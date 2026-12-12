@@ -277,3 +277,20 @@ export async function askAssistant(messages: { content: string; role: 'assistant
   const res = await trpc<{ data?: unknown }>('aiChat.outputJSON', { ...picked, messages, schema, tracing: { scenario: 'live2d-studio.assistant' } }, 'mutation');
   return res.data;
 }
+
+// ---- speech --------------------------------------------------------------------------------------------------------
+
+export interface SpeechOptions { model?: string; provider?: string; voice?: string }
+
+/** Reads one line aloud with a LobeHub text-to-speech model; returns the audio and its file type. */
+export async function synthesizeSpeech(text: string, opts: SpeechOptions = {}): Promise<{ blob: Blob; ext: 'mp3' | 'ogg' | 'wav' }> {
+  const r = await trpc<{ audioBase64: string; format?: string }>(
+    'tts.synthesize',
+    { input: text, model: opts.model || 'tts-1', ...(opts.provider ? { provider: opts.provider } : {}), ...(opts.voice ? { voice: opts.voice } : {}) },
+    'mutation',
+  );
+  const ext = r.format === 'wav' ? 'wav' : r.format === 'ogg' || r.format === 'opus' ? 'ogg' : 'mp3';
+  const bin = atob(r.audioBase64);
+  const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+  return { blob: new Blob([bytes], { type: ext === 'mp3' ? 'audio/mpeg' : `audio/${ext}` }), ext };
+}
