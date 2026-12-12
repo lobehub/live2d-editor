@@ -1,0 +1,22 @@
+# 角色包（LobePet `kind: "studio"`）
+
+Studio 导出的角色包是一个 zip，LobePet 导入后成为一位独立角色。字段对齐 LobePet 的 `docs/pet-packs.md`、`docs/voice-packs.md` 和 `src/core/touch-zones.js`。代码：`src/core/characterPack.ts`。
+
+```
+my-girl.zip
+├── pack.json            schema 2, kind "studio"
+├── rig.json             Studio 的 rig@1（网格、变形器、物理）
+├── preview.png          列表、衣柜和没有 WebGL 时显示
+├── parts/<part id>.png  每个部件一张
+└── voice/               可选
+    ├── manifest.json    LobePet `character` 语音包（format 1）
+    └── <hash>.ogg
+```
+
+- `pack.json`：`id`（3–40 位 a-z 0-9 `-`，不以 `-clips` / `-adult` 结尾）、`name`、`version`、`author`、`license`、`species`（默认 `generic`）、`gender`、`kind: "studio"`、`studio: { rig, parts, format }`、`outfits: { daily: "preview.png" }`、可选 `touch`、`voicePack`。
+- 触摸 `touch.zones`：部位 `head face chest hands belly butt legs feet tail`，值是 `[x0,y0,x1,y1]` 列表，0..1，相对角色可见区域，左上为 0。`touch.lines.<部位>.{low,mid,high}`：按好感三档的台词；`touch.lines.streak.{annoyed,angry}`：连续戳的台词。校验规则与 LobePet 一致（`validateCharacterPack`）。
+- 语音：`voice/manifest.json` 就是 LobePet 的专属语音包，`character` 填角色包 id，`lines` 是台词原文 → 文件名（ogg / mp3 / wav）。命中台词播放文件，其余由 LobePet 的 TTS 引擎朗读；`engine` / `voiceId` 写了就同时作为她的默认音色。
+- 口型：LobePet 播放音频时用音量驱动 `ParamMouthOpenY`。
+- 内容：只允许全年龄，与 LobePet 的内容要求一致。
+
+LobePet 侧的导入与渲染尚未实现（见任务 T-15590）。
