@@ -57,11 +57,15 @@ export function createPlayer(canvas: HTMLCanvasElement, rig: Rig, images: Record
     frame(dt, fill = 0.86) {
       const v = controller.update(dt);
       const ph = physics.step(dt, rig.physics, v, true, controller.settings);
-      const view = renderer.fitView(canvas.width, canvas.height);
+      // the renderers take CSS pixels and multiply by devicePixelRatio themselves
+      const dpr = window.devicePixelRatio || 1;
+      const cssW = canvas.width / dpr;
+      const cssH = canvas.height / dpr;
+      const view = renderer.fitView(cssW, cssH);
       if (fill !== 0.86) {
         const k = fill / 0.86;
-        const cx = canvas.width / 2;
-        const cy = canvas.height / 2;
+        const cx = cssW / 2;
+        const cy = cssH / 2;
         view.scale *= k;
         view.tx = cx + (view.tx - cx) * k;
         view.ty = cy + (view.ty - cy) * k;
