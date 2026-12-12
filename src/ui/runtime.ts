@@ -12,6 +12,7 @@ import { blobToRaw, downloadBytes } from './imageio.ts';
 import { canvasToPngBytes } from './imageio.ts';
 import { deleteDraft, deleteProject, fetchProjectFile, getDraft, listDrafts, listProjects, getProject, newProjectId, saveDraft, saveProject, type SplitMeta } from '../lib/projects.ts';
 import { fetchSamples, layoutHintOf, readSampleSplit, type SplitLayoutHint } from '../lib/samples.ts';
+import { PackDraft } from './packDraft.ts';
 import { makeModel, exportPartsZip, projectManifest, projectThumbnail, exportRigJson, importLayered, layeredModel, loadLayeredFromUrl, rebuildFromLayout, splitLocal, type Model } from './model.ts';
 
 export type { Theme } from './themeMode.ts';
@@ -65,6 +66,8 @@ export interface Snapshot {
 /** The studio: controller + physics + renderer + model + render loop. No React in here. */
 export class Studio {
   readonly controller = new Controller();
+  /** the voice lines and touch reactions of the character on the stage, exported with her as a LobePet character pack */
+  readonly pack = new PackDraft(this.controller);
   private physics = new PhysicsSimulator();
   private renderer: MeshRenderer | null = null;
   private canvas: HTMLCanvasElement | null = null;
@@ -324,6 +327,7 @@ export class Studio {
       const m = await fn();
       this.setModel(m, true, !pristine);
       this.set({ loadRev: this.snap.loadRev + 1 });
+      this.pack.reset();
       after?.(m);
       this.say(`${t('done')}: ${label || m.name} (${m.parts.length} ${t('parts')})`);
       if (openInspector) this.set({ inspector: true });
@@ -610,6 +614,17 @@ export class Studio {
     downloadBytes(exportRigJson(m), name, 'application/json');
     this.set({ unsaved: false });
     this.say(`${t('saved')}: ${name}`);
+  };
+  exportPack = async (meta: { author?: string; id: string; name: string }): Promise<void> => {
+    const m = this.snap.model;
+    if (!m) return;
+    try {
+      const z = await this.pack.build(m, meta);
+      downloadBytes(z, `${meta.id}.lobepet.zip`, 'application/zip');
+      this.say(`${t('saved')}: ${meta.id}.lobepet.zip (${(z.length / 1024).toFixed(0)} KB)`);
+    } catch (e) {
+      this.say(`${t('failed')}: ${(e as Error).message}`);
+    }
   };
   exportZip = async (): Promise<void> => {
     const m = this.snap.model;

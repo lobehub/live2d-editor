@@ -112,6 +112,9 @@ export class Controller {
     return (t - 0.4) / 0.6;
   }
 
+  /** mouth opening driven by playing audio, 0 when nothing is playing */
+  speechLevel = 0;
+
   update(dt: number): Values {
     dt = Math.min(dt, 0.1);
     this.time += dt;
@@ -260,6 +263,9 @@ export class Controller {
       }
       return true;
     });
+
+    // recorded voice: the mouth follows the loudness (0..1) set by whoever plays the audio
+    if (this.speechLevel > 0) v.ParamMouthOpenY = Math.max(v.ParamMouthOpenY, this.speechLevel);
 
     for (const p of PARAMS) v[p.id] = clampParam(p.id, v[p.id]);
     this.values = v;
