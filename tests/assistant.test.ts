@@ -23,6 +23,19 @@ describe('assistant reply parsing', () => {
     expect(parseAssistantReply(null, layers)).toEqual({ actions: [], dropped: 0, reply: '' });
   });
 
+  it('runs built-in motions and drops unknown ones', () => {
+    const r = parseAssistantReply({ actions: [act({ type: 'play_motion', id: 'jump' }), act({ type: 'play_motion', id: 'fly' })], reply: '' }, layers);
+    expect(r.actions).toEqual([{ id: 'jump', type: 'play_motion' }]);
+    expect(r.dropped).toBe(1);
+  });
+
+  it('tells the model to use presets for faces and movements', () => {
+    const p = buildSystemPrompt({ layers: [], values: {} }, 'zh');
+    expect(p).toContain('jump (蹦跳)');
+    expect(p).toContain('cry (大哭)');
+    expect(p).toContain('Never imitate a preset');
+  });
+
   it('lists the layers and parameters of the open character in the prompt', () => {
     const p = buildSystemPrompt({ layers: [{ id: 'body', name: '身体', opacity: 1, visible: true }], values: { ParamAngleX: 5 } }, 'zh');
     expect(p).toContain('body "身体" visible');
