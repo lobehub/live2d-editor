@@ -268,7 +268,7 @@ function SettingsTab() {
 export function RightPanel() {
   const [tab, setTab] = useState('params');
   return (
-    <Flexbox className={styles.right} gap={8}>
+    <Flexbox className={styles.right} data-panel="right" gap={8}>
       <PanelBlock className={styles.sticky} padding={4}>
         <Tabs
           activeKey={tab}

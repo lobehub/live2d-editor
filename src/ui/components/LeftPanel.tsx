@@ -111,7 +111,7 @@ export function LeftPanel() {
     });
 
   return (
-    <Flexbox className={styles.left} gap={8}>
+    <Flexbox className={styles.left} data-panel="left" gap={8}>
       <Flexbox gap={8} style={{ flex: 1, minHeight: 0, overflowY: 'auto', scrollbarWidth: 'none' }}>
       <ProjectSwitcher
         actions={(
