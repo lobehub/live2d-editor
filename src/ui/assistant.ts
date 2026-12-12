@@ -89,6 +89,10 @@ export async function runActions(studio: Studio, actions: AssistantAction[], nam
           studio.setExpression(a.id);
           done.push(a.id);
           break;
+        case 'play_motion':
+          studio.triggerMotion(a.id);
+          done.push(a.id);
+          break;
         case 'set_toggle':
           studio.setToggle(a.key, a.on);
           done.push(`${a.key} ${a.on ? 'on' : 'off'}`);

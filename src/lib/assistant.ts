@@ -1,11 +1,12 @@
 import { clampParam, PARAMS } from '../core/params.ts';
-import { EXPRESSIONS, type ExpressionId } from '../core/controller.ts';
+import { EXPRESSIONS, MOTION_DURATION, type ExpressionId, type MotionId } from '../core/controller.ts';
 
 /** The things the assistant can do to the open character. Everything it answers with is one of these, so nothing is free text to execute. */
 export type AssistantAction =
   | { type: 'set_param'; id: string; value: number }
   | { type: 'reset_params' }
   | { type: 'set_expression'; id: ExpressionId }
+  | { type: 'play_motion'; id: MotionId }
   | { type: 'set_toggle'; key: ToggleKey; on: boolean }
   | { type: 'set_layer_visible'; id: string; visible: boolean }
   | { type: 'set_layer_opacity'; id: string; opacity: number }
@@ -14,7 +15,7 @@ export type AssistantAction =
 export const TOGGLE_KEYS = ['follow', 'blink', 'breath', 'physics', 'glow'] as const;
 export type ToggleKey = (typeof TOGGLE_KEYS)[number];
 
-export const ACTION_TYPES = ['set_param', 'reset_params', 'set_expression', 'set_toggle', 'set_layer_visible', 'set_layer_opacity', 'redraw_layer'] as const;
+export const ACTION_TYPES = ['set_param', 'reset_params', 'set_expression', 'play_motion', 'set_toggle', 'set_layer_visible', 'set_layer_opacity', 'redraw_layer'] as const;
 
 /** A flat schema (every field optional but `type`) so strict structured output accepts it; `parseAssistantReply` checks each action by its type. */
 export const ASSISTANT_SCHEMA = {
@@ -48,6 +49,14 @@ export const ASSISTANT_SCHEMA = {
   strict: true,
 } as const;
 
+/** The built-in faces and movements, with what they look like, so "跳一下" or "哭" maps to a preset instead of hand-set parameters. */
+export const EXPRESSION_HINTS: Record<ExpressionId, string> = {
+  angry: '生气', cry: '大哭', happy: '开心', laugh: '大笑', normal: '通常/复位表情', pout: '鼓腮', sad: '难过', shy: '害羞', sleep: '晚安/闭眼睡着', sleepy: '犯困/打哈欠', smug: '得意', surprised: '惊讶', tsun: '傲娇', wink: '眨眼',
+};
+export const MOTION_HINTS: Record<MotionId, string> = {
+  breeze: '微风(头发裙摆轻飘)', cheer: '欢呼', jump: '蹦跳', lookaround: '东张西望', nod: '点头', shake: '摇头', sway: '摇摆', talk: '说话(嘴动)', tilt: '歪头',
+};
+
 export interface AssistantContext {
   /** the layers of the open character */
   layers: { id: string; name: string; opacity: number; visible: boolean }[];
@@ -64,7 +73,9 @@ export const buildSystemPrompt = (ctx: AssistantContext, lang: string): string =
     'Express every change as an entry of "actions". Unused fields of an action must be null. Action types:',
     '- set_param: id = a parameter id, value = number within its range.',
     '- reset_params: put every parameter back to default.',
-    `- set_expression: id = one of ${Object.keys(EXPRESSIONS).join(', ')}.`,
+    `- set_expression: switch the face to a built-in preset. id = one of ${(Object.keys(EXPRESSIONS) as ExpressionId[]).map((k) => `${k} (${EXPRESSION_HINTS[k]})`).join(', ')}.`,
+    `- play_motion: play a built-in movement once (it eases back by itself). id = one of ${(Object.keys(MOTION_DURATION) as MotionId[]).map((k) => `${k} (${MOTION_HINTS[k]})`).join(', ')}.`,
+    'For any emotion/face request use set_expression, and for any movement (jump, nod, shake, sway...) use play_motion, optionally together. Never imitate a preset by hand with many set_param entries; use set_param only for a specific value the user asks for (e.g. "turn the head 20 degrees").',
     `- set_toggle: key = one of ${TOGGLE_KEYS.join(', ')}, on = true/false.`,
     '- set_layer_visible: id = a layer id, visible = true/false.',
     '- set_layer_opacity: id = a layer id, opacity = 0..1.',
@@ -98,6 +109,10 @@ export function parseAssistantReply(data: unknown, layerIds: ReadonlySet<string>
         break;
       case 'set_expression':
         if (id in EXPRESSIONS) out.push({ id: id as ExpressionId, type: 'set_expression' });
+        else dropped++;
+        break;
+      case 'play_motion':
+        if (id in MOTION_DURATION) out.push({ id: id as MotionId, type: 'play_motion' });
         else dropped++;
         break;
       case 'set_toggle':
