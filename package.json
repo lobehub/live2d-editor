@@ -7,6 +7,7 @@
   "scripts": {
     "dev": "vite --host 0.0.0.0 --port 5173",
     "build": "tsc --noEmit && vite build",
+    "build:embed": "vite build --config vite.embed.ts",
     "preview": "vite preview --host 0.0.0.0 --port 4173",
     "test": "vitest run",
     "benchmark": "node --experimental-strip-types scripts/benchmark.ts",
