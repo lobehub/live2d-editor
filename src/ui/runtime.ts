@@ -210,9 +210,31 @@ export class Studio {
   private panning = false;
   private last = { x: 0, y: 0 };
   private downAt = { x: 0, y: 0 };
+  // touch: one finger taps (jump); two fingers pinch to zoom and drag to pan
+  private touches = new Map<number, { x: number; y: number }>();
+  private gesture = false;
+  private pinch(): { cx: number; cy: number; d: number } {
+    const [a, b] = [...this.touches.values()];
+    return { cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2, d: Math.hypot(a.x - b.x, a.y - b.y) || 1 };
+  }
   onPointerMove = (e: PointerEvent): void => {
     const c = this.canvas!;
     const r = c.getBoundingClientRect();
+    if (e.pointerType === 'touch' && this.touches.has(e.pointerId)) {
+      const before = this.touches.size >= 2 ? this.pinch() : null;
+      this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (before) {
+        const now = this.pinch();
+        const ns = Math.max(0.15, Math.min(6, this.view.scale * (now.d / before.d)));
+        const f = ns / this.view.scale;
+        const mx = before.cx - r.left;
+        const my = before.cy - r.top;
+        this.view.tx = mx - (mx - this.view.tx) * f + (now.cx - before.cx);
+        this.view.ty = my - (my - this.view.ty) * f + (now.cy - before.cy);
+        this.view.scale = ns;
+        return;
+      }
+    }
     if (this.panning) {
       this.view.tx += e.clientX - this.last.x;
       this.view.ty += e.clientY - this.last.y;
@@ -230,6 +252,10 @@ export class Studio {
   onPointerDown = (e: PointerEvent): void => {
     this.canvas!.setPointerCapture(e.pointerId);
     this.downAt = { x: e.clientX, y: e.clientY };
+    if (e.pointerType === 'touch') {
+      this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (this.touches.size >= 2) this.gesture = true;
+    }
     if (e.button === 2) {
       this.panning = true;
       this.last = { x: e.clientX, y: e.clientY };
@@ -237,7 +263,9 @@ export class Studio {
   };
   onPointerUp = (e: PointerEvent): void => {
     this.panning = false;
-    if (e.button === 0 && Math.hypot(e.clientX - this.downAt.x, e.clientY - this.downAt.y) < 4) this.controller.triggerMotion('jump');
+    const wasGesture = this.gesture;
+    if (this.touches.delete(e.pointerId) && this.touches.size === 0) this.gesture = false;
+    if (e.button === 0 && !wasGesture && Math.hypot(e.clientX - this.downAt.x, e.clientY - this.downAt.y) < 4) this.controller.triggerMotion('jump');
   };
   onWheel = (e: WheelEvent): void => {
     const r = this.canvas!.getBoundingClientRect();

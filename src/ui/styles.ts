@@ -38,6 +38,52 @@ export const styles = createStaticStyles(({ css, cssVar }) => ({
     &[data-stage='dark']::before {
       display: none;
     }
+
+    @media (max-width: 768px) {
+      /* the model owns the whole screen; the panels slide up from the bottom when a dock button asks for them */
+      & > [data-panel] {
+        position: fixed;
+        z-index: 20;
+        inset-block: auto 0;
+        inset-inline: 0;
+        overflow-y: auto;
+        width: auto;
+        max-height: min(62dvh, 560px);
+        padding: 12px 12px calc(76px + env(safe-area-inset-bottom));
+        background: ${cssVar.colorBgLayout};
+        border-start-start-radius: 20px;
+        border-start-end-radius: 20px;
+        box-shadow: 0 -8px 32px rgb(0 0 0 / 28%);
+        transform: translateY(105%);
+        transition: transform 0.25s ease;
+        overscroll-behavior: contain;
+        visibility: hidden;
+      }
+      &[data-sheet='left'] > [data-panel='left'],
+      &[data-sheet='right'] > [data-panel='right'] {
+        transform: none;
+        visibility: visible;
+      }
+      & > [data-top] {
+        inset-block-start: calc(8px + env(safe-area-inset-top));
+        inset-inline: 8px;
+        justify-content: flex-start;
+      }
+      & > [data-dock] {
+        position: fixed;
+        z-index: 25;
+        inset-block-end: calc(14px + env(safe-area-inset-bottom));
+        inset-inline: 0;
+        display: flex;
+        gap: 10px;
+        justify-content: center;
+        pointer-events: none;
+        > * {
+          pointer-events: auto;
+          box-shadow: 0 4px 16px rgb(0 0 0 / 30%);
+        }
+      }
+    }
   `,
   stage: css`
     position: absolute;
@@ -96,6 +142,9 @@ export const styles = createStaticStyles(({ css, cssVar }) => ({
     > * {
       pointer-events: auto;
     }
+  `,
+  dock: css`
+    display: none;
   `,
   toast: css`
     pointer-events: none;

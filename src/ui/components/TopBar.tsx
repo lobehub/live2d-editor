@@ -19,7 +19,7 @@ export function TopBar() {
   const [workshop, setWorkshop] = useState(false);
   const canSave = !!s.model && !!account.user && !account.readOnly;
   return (
-    <Flexbox className={styles.top} horizontal>
+    <Flexbox className={styles.top} data-top="" horizontal>
       <ToggleButton data-toggle="mesh" onClick={() => studio.setMesh(!s.mesh)} pressed={s.mesh} shape={'round'} size={'small'}>
         {t('meshBtn')}
       </ToggleButton>

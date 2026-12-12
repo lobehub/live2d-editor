@@ -1,4 +1,5 @@
-import { ConfigProvider, ToastHost, toast } from '@lobehub/ui';
+import { Button, ConfigProvider, ToastHost, toast } from '@lobehub/ui';
+import { SlidersHorizontal, UserRound, X } from 'lucide-react';
 import { LazyMotion, domAnimation } from 'motion/react';
 import * as m from 'motion/react-m';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -19,6 +20,9 @@ function Shell({ studio }: { studio: Studio }) {
   const s = useSnapshot();
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [dragging, setDragging] = useState(false);
+  // phones: the stage is full screen and one panel at a time slides up from the bottom
+  const [sheet, setSheet] = useState<'left' | 'right' | null>(null);
+  const toggle = (k: 'left' | 'right') => setSheet((cur) => (cur === k ? null : k));
 
   // renderer + loop + the first model
   useEffect(() => {
@@ -76,13 +80,14 @@ function Shell({ studio }: { studio: Studio }) {
   }, [studio]);
 
   return (
-    <div className={styles.root} data-lang={s.lang} data-stage={s.stageBg} data-theme={s.theme}>
+    <div className={styles.root} data-lang={s.lang} data-sheet={sheet ?? ''} data-stage={s.stageBg} data-theme={s.theme}>
       <canvas
         className={styles.stage}
         id="stage"
         onContextMenu={(e) => e.preventDefault()}
         onPointerDown={(e) => studio.onPointerDown(e.nativeEvent)}
         onPointerLeave={studio.onPointerLeave}
+        onPointerCancel={(e) => studio.onPointerUp(e.nativeEvent)}
         onPointerMove={(e) => studio.onPointerMove(e.nativeEvent)}
         onPointerUp={(e) => studio.onPointerUp(e.nativeEvent)}
         ref={canvasRef}
@@ -90,6 +95,11 @@ function Shell({ studio }: { studio: Studio }) {
       <LeftPanel />
       <TopBar />
       <RightPanel />
+      <div className={styles.dock} data-dock="">
+        <Button icon={UserRound} onClick={() => toggle('left')} shape={'round'} variant={sheet === 'left' ? 'primary' : 'outlined'}>{t('dock.control')}</Button>
+        {sheet && <Button aria-label="close" icon={X} onClick={() => setSheet(null)} shape={'round'} />}
+        <Button icon={SlidersHorizontal} onClick={() => toggle('right')} shape={'round'} variant={sheet === 'right' ? 'primary' : 'outlined'}>{t('dock.params')}</Button>
+      </div>
       <SplitInspector />
       <UnsavedPrompt />
       <SpaceNotice />
