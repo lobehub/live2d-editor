@@ -12,7 +12,7 @@ import { blobToRaw, downloadBytes } from './imageio.ts';
 import { canvasToPngBytes } from './imageio.ts';
 import { deleteDraft, deleteProject, fetchProjectFile, getDraft, listDrafts, listProjects, getProject, newProjectId, saveDraft, saveProject, type SplitMeta } from '../lib/projects.ts';
 import { fetchSamples, layoutHintOf, readSampleSplit, type SplitLayoutHint } from '../lib/samples.ts';
-import { exportPartsZip, projectManifest, projectThumbnail, exportRigJson, importLayered, layeredModel, loadLayeredFromUrl, rebuildFromLayout, splitLocal, type Model } from './model.ts';
+import { makeModel, exportPartsZip, projectManifest, projectThumbnail, exportRigJson, importLayered, layeredModel, loadLayeredFromUrl, rebuildFromLayout, splitLocal, type Model } from './model.ts';
 
 export type { Theme } from './themeMode.ts';
 export type StageBg = 'grid' | 'alpha' | 'green' | 'dark';
@@ -619,6 +619,14 @@ export class Studio {
     downloadBytes(z, name, 'application/zip');
     this.set({ unsaved: false });
     this.say(`${t('saved')}: ${name} (${(z.length / 1024).toFixed(0)} KB)`);
+  };
+
+  /** Puts a new picture on one layer (same place, size and order), keeping the view and the controls as they are. */
+  replacePartImage = (id: string, image: RawImage): void => {
+    const m = this.snap.model;
+    if (!m) return;
+    const parts = m.parts.map((p) => (p.id === id ? { ...p, image } : p));
+    this.setModel(makeModel(m.name, m.source, parts, m.layout, m.owner, m.mode, m.notes), false, true, true);
   };
 
   // inspector

@@ -1,6 +1,6 @@
-import { ActionIcon, Button, Flexbox, Input, Segmented, Slider, Switch, Tabs, Tag, Text } from '@lobehub/ui';
+import { ActionIcon, Button, Flexbox, Input, Segmented, Slider, Switch, Tabs, Tag, Text, TextArea } from '@lobehub/ui';
 import { PanelBlock } from './PanelBlock';
-import { Camera, ChevronDown, Trash2, Eye, FileArchive, FileJson, EyeOff, RotateCcw, ScanSearch } from 'lucide-react';
+import { Camera, ChevronDown, Eraser, Send, Square, Trash2, Eye, FileArchive, FileJson, EyeOff, RotateCcw, ScanSearch } from 'lucide-react';
 import { memo, useEffect, useRef, useState } from 'react';
 
 import type { Controller } from '../../core/controller.ts';
@@ -14,6 +14,8 @@ import { VersionList } from './workbench/VersionsModal.tsx';
 import { getLang, paramLabel, partLabel, t } from '../i18n.ts';
 import { useLiveValues, useSnapshot, useStudio } from '../store.tsx';
 import { styles } from '../styles.ts';
+import { ask, runActions } from '../assistant.ts';
+import { type KV, loadTurns, saveTurns, type Turn, turnsToHistory } from '../../lib/assistantChat.ts';
 
 const GROUPS = ['head', 'eyes', 'brows', 'mouth', 'body', 'physics'] as const;
 
@@ -265,6 +267,84 @@ function SettingsTab() {
   );
 }
 
+
+const chatKV = (): KV => ({ getItem: (k) => window.localStorage.getItem(k), setItem: (k, v) => window.localStorage.setItem(k, v) });
+
+/** One continuous conversation with an assistant that changes the open character through a fixed set of actions. Saved per character, so the user can keep adjusting later. */
+function AssistantTab() {
+  const studio = useStudio();
+  const s = useSnapshot();
+  const character = s.model?.name ?? '';
+  const [turns, setTurns] = useState<Turn[]>([]);
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState<string | null>(null);
+  const abort = useRef<AbortController | null>(null);
+  const end = useRef<HTMLDivElement>(null);
+  const loaded = useRef('');
+  useEffect(() => {
+    setTurns(character ? loadTurns(chatKV(), character) : []);
+    loaded.current = character;
+  }, [character]);
+  const commit = (next: Turn[]) => {
+    setTurns(next);
+    if (character && loaded.current === character) saveTurns(chatKV(), character, next);
+  };
+  useEffect(() => { end.current?.scrollIntoView({ block: 'end' }); }, [turns.length, busy]);
+  const nameOf = (id: string): string => {
+    const rp = studio.getSnapshot().model?.rig.parts.find((p) => p.id === id);
+    return rp ? layerName(rp) : id;
+  };
+  const send = async () => {
+    const msg = text.trim();
+    if (!msg || busy || !s.model) return;
+    setText('');
+    const history = turnsToHistory([...turns, { role: 'user', text: msg }]);
+    let cur: Turn[] = [...turns, { role: 'user', text: msg }];
+    commit(cur);
+    setBusy(t('ai.thinking'));
+    const ctl = new AbortController();
+    abort.current = ctl;
+    try {
+      const res = await ask(studio, history, nameOf);
+      const notes = await runActions(studio, res.actions, nameOf, ctl.signal, (name) => setBusy(`${t('ai.drawing')}${name}`));
+      if (res.dropped) notes.push(t('ai.dropped').replace('{n}', String(res.dropped)));
+      cur = [...cur, { notes, role: 'assistant', text: res.reply || (res.actions.length ? '✓' : '…') }];
+    } catch (e) {
+      if ((e as Error).name !== 'AbortError') cur = [...cur, { role: 'assistant', text: `${t('failed')}: ${(e as Error).message}` }];
+    } finally {
+      commit(cur);
+      setBusy(null);
+      abort.current = null;
+    }
+  };
+  return (
+    <Flexbox data-testid="assistant" gap={8}>
+      <PanelBlock gap={8} padding={12}>
+        {turns.length === 0 && <Text fontSize={12} type={'secondary'}>{s.model ? t('ai.hint') : t('ai.noModel')}</Text>}
+        {turns.length === 0 && s.model && <Text fontSize={12} type={'secondary'}>{t('ai.continueHint')}</Text>}
+        {turns.map((b, i) => (
+          <Flexbox align={b.role === 'user' ? 'flex-end' : 'flex-start'} gap={4} key={i}>
+            <Text style={{ background: b.role === 'user' ? 'var(--lobe-color-fill-secondary, rgba(128,128,128,.15))' : undefined, borderRadius: 8, maxWidth: '92%', padding: b.role === 'user' ? '6px 10px' : 0, whiteSpace: 'pre-wrap' }}>{b.text}</Text>
+            {b.notes?.map((n, j) => <Tag className={styles.mono} key={j}>{n}</Tag>)}
+          </Flexbox>
+        ))}
+        {busy && <Text fontSize={12} type={'secondary'}>{busy}</Text>}
+        <div ref={end} />
+      </PanelBlock>
+      <PanelBlock gap={8} padding={12}>
+        <TextArea autoSize={{ maxRows: 6, minRows: 2 }} data-testid="assistant-input" disabled={!s.model} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }} placeholder={t('ai.placeholder')} value={text} />
+        <Flexbox align={'center'} gap={6} horizontal justify={'space-between'}>
+          <Text fontSize={12} type={'secondary'}>{t('ai.cost')}</Text>
+          <Flexbox gap={6} horizontal>
+            <ActionIcon disabled={!turns.length || !!busy} icon={Eraser} onClick={() => commit([])} size={'small'} title={t('ai.clear')} />
+            {busy ? <Button icon={Square} onClick={() => abort.current?.abort()} size={'small'}>{t('ai.stop')}</Button> : <Button data-testid="assistant-send" disabled={!text.trim() || !s.model} icon={Send} onClick={() => void send()} size={'small'} variant={'primary'}>{t('ai.send')}</Button>}
+          </Flexbox>
+        </Flexbox>
+      </PanelBlock>
+    </Flexbox>
+  );
+}
+
 export function RightPanel() {
   const [tab, setTab] = useState('params');
   return (
@@ -276,6 +356,7 @@ export function RightPanel() {
             { key: 'params', label: t('tab.params') },
             { key: 'layers', label: t('tab.layers') },
             { key: 'physics', label: t('tab.physics') },
+            { key: 'assistant', label: t('tab.assistant') },
             { key: 'settings', label: t('tab.settings') },
           ]}
           onChange={setTab}
@@ -283,7 +364,9 @@ export function RightPanel() {
           variant={'rounded'}
         />
       </PanelBlock>
-      {tab === 'params' ? <ParamsTab /> : tab === 'layers' ? <LayersTab /> : tab === 'settings' ? <SettingsTab /> : <PhysicsTab />}
+      {/* the chat stays mounted so a conversation (and a redraw in flight) survives a visit to another tab */}
+      <div hidden={tab !== 'assistant'}><AssistantTab /></div>
+      {tab === 'params' ? <ParamsTab /> : tab === 'layers' ? <LayersTab /> : tab === 'settings' ? <SettingsTab /> : tab === 'physics' ? <PhysicsTab /> : null}
     </Flexbox>
   );
 }

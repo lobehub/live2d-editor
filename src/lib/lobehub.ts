@@ -269,3 +269,11 @@ export async function detectParts(imageUrl: string): Promise<DetectedPart[]> {
   );
   return parseDetected(res.data);
 }
+
+/** One round of the studio assistant: a LobeHub text model answers with structured JSON (checked by the caller). */
+export async function askAssistant(messages: { content: string; role: 'assistant' | 'system' | 'user' }[], schema: object): Promise<unknown> {
+  const picked = await pickVisionModel();
+  if (!picked) throw new Error('No LobeHub chat model is enabled for this account');
+  const res = await trpc<{ data?: unknown }>('aiChat.outputJSON', { ...picked, messages, schema, tracing: { scenario: 'live2d-studio.assistant' } }, 'mutation');
+  return res.data;
+}
