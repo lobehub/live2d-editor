@@ -96,9 +96,9 @@ function Shell({ studio }: { studio: Studio }) {
       <TopBar />
       <RightPanel />
       <div className={styles.dock} data-dock="">
-        <Button icon={UserRound} onClick={() => toggle('left')} shape={'round'} variant={sheet === 'left' ? 'primary' : 'outlined'}>{t('dock.control')}</Button>
+        <Button icon={UserRound} onClick={() => toggle('left')} shape={'round'} variant={sheet === 'left' ? 'primary' : 'outline'}>{t('dock.control')}</Button>
         {sheet && <Button aria-label="close" icon={X} onClick={() => setSheet(null)} shape={'round'} />}
-        <Button icon={SlidersHorizontal} onClick={() => toggle('right')} shape={'round'} variant={sheet === 'right' ? 'primary' : 'outlined'}>{t('dock.params')}</Button>
+        <Button icon={SlidersHorizontal} onClick={() => toggle('right')} shape={'round'} variant={sheet === 'right' ? 'primary' : 'outline'}>{t('dock.params')}</Button>
       </div>
       <SplitInspector />
       <UnsavedPrompt />
