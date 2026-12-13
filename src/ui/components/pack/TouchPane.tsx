@@ -12,7 +12,6 @@ import { usePack } from '../../packDraft.ts';
 import { useSnapshot, useStudio } from '../../store.tsx';
 import { ToggleButton } from '../ToggleButton.tsx';
 import { PanelBlock } from '../PanelBlock.tsx';
-import { PackExport } from './PackExport.tsx';
 
 const COLORS: Record<TouchZoneId, string> = { belly: '#f59e0b', butt: '#a855f7', chest: '#ef4444', face: '#ec4899', feet: '#14b8a6', hands: '#22c55e', head: '#3b82f6', legs: '#06b6d4', tail: '#eab308' };
 
@@ -124,7 +123,6 @@ export function TouchPane() {
           <TextArea autoSize={{ maxRows: 6, minRows: 2 }} key={k} onChange={(e) => { setRaw((r) => ({ ...r, [`streak.${k}`]: e.target.value })); pack.setStreak(k, rows(e.target.value)); }} placeholder={t(`pack.streak.${k}`)} value={text(`streak.${k}`, p.streak[k])} />
         ))}
       </PanelBlock>
-      <PackExport />
     </>
   );
 }

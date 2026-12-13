@@ -7,7 +7,6 @@ import { t } from '../../i18n.ts';
 import { usePack } from '../../packDraft.ts';
 import { useStudio } from '../../store.tsx';
 import { PanelBlock } from '../PanelBlock.tsx';
-import { PackExport } from './PackExport.tsx';
 
 const extOf = (name: string): 'mp3' | 'ogg' | 'wav' | null => {
   const e = name.split('.').pop()?.toLowerCase();
@@ -99,7 +98,6 @@ export function VoicePane() {
           </Flexbox>
         ))}
       </PanelBlock>
-      <PackExport />
     </>
   );
 }

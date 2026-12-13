@@ -1,6 +1,6 @@
 import { ActionIcon, Button, Flexbox, Modal, Tabs, Tag, Text } from '@lobehub/ui';
 import { PanelBlock } from './PanelBlock';
-import { Moon, ScanFace, Sun } from 'lucide-react';
+import { Moon, ScanFace, Sun, UserRound } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
 import { ToggleButton } from './ToggleButton.tsx';
@@ -11,9 +11,7 @@ import { ProjectSwitcher, WorksPane } from './ProjectSwitcher.tsx';
 import { AccountMenu } from './AccountMenu.tsx';
 import { NewWorkPane } from './workbench/NewWorkPane.tsx';
 import { SplitPane } from './workbench/SplitPane.tsx';
-import { CharacterPane } from './pack/CharacterPane.tsx';
-import { TouchPane } from './pack/TouchPane.tsx';
-import { VoicePane } from './pack/VoicePane.tsx';
+import { CharacterPanel } from './pack/CharacterPanel.tsx';
 import { useAccount } from '../account.tsx';
 import { type SplitSession as SplitSessionType, SplitSession } from '../splitSession.ts';
 import { useWorkbench } from './workbench/useWorkbench.ts';
@@ -47,6 +45,7 @@ export function LeftPanel() {
   const [tab, setTab] = useState('control');
   // the gallery is a dialog opened from the top bar, next to the workshop
   const [galleryOpen, setGalleryOpen] = useState(false);
+  const [panelOpen, setPanelOpen] = useState(false);
   // the new-work dialog picks where creating begins; uploading goes straight to the file picker
   useEffect(() => {
     const on = (e: Event) => setTab((e as CustomEvent<string>).detail);
@@ -132,8 +131,7 @@ export function LeftPanel() {
       />
 
 
-      <PanelBlock className={styles.sticky} gap={2} padding={4}>
-        {/* two rows: the work's own tabs, then the character's (设定 · 语音 · 触摸), so none of them is cut off */}
+      <PanelBlock className={styles.sticky} padding={4}>
         <Tabs
           activeKey={tab}
           items={[
@@ -141,17 +139,6 @@ export function LeftPanel() {
             { key: 'new', label: t('tab.new') },
             { key: 'control', label: t('tab.control') },
             { key: 'split', label: t('tab.split') },
-          ]}
-          onChange={setTab}
-          size={'small'}
-          variant={'rounded'}
-        />
-        <Tabs
-          activeKey={tab}
-          items={[
-            { key: 'character', label: t('tab.character') },
-            { key: 'voice', label: t('tab.voice') },
-            { key: 'touch', label: t('tab.touch') },
           ]}
           onChange={setTab}
           size={'small'}
@@ -192,15 +179,14 @@ export function LeftPanel() {
 
         </>
       )}
-      {tab === 'character' && <CharacterPane />}
-      {tab === 'voice' && <VoicePane />}
-      {tab === 'touch' && <TouchPane />}
       {tab === 'split' && <SplitPane onClose={() => setSession(null)} onPick={() => aiRef.current?.click()} session={session} wb={wb} />}
       {tab === 'split' && (
         <Flexbox gap={8}>
           <Button block data-testid="open-inspector" disabled={!s.model} icon={ScanFace} onClick={studio.openInspector} size={'small'}>{t('inspector')}</Button>
         </Flexbox>
       )}
+      <Button block data-testid="open-character-panel" disabled={!s.model} icon={UserRound} onClick={() => setPanelOpen(true)} size={'small'}>{t('pack.panelOpen')}</Button>
+      <CharacterPanel onClose={() => setPanelOpen(false)} open={panelOpen} />
       <Modal destroyOnHidden footer={null} onCancel={() => setGalleryOpen(false)} open={galleryOpen} title={t('tab.works')} width={720}>
         <CreationsPane onAiSplit={(blob, name) => { setGalleryOpen(false); void openAi(blob, name); }} wb={wb} />
       </Modal>

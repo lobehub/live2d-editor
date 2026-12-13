@@ -4,17 +4,16 @@ import { t } from '../../i18n.ts';
 import { usePack } from '../../packDraft.ts';
 import { useSnapshot, useStudio } from '../../store.tsx';
 import { PanelBlock } from '../PanelBlock.tsx';
-import { PackExport, packIdentity } from './PackExport.tsx';
+import { packIdentity } from './PackExport.tsx';
 
-/** 角色: who she is. Everything the pack says about her is set here; 语音 and 触摸 are her voice and her reactions. */
-export function CharacterPane() {
+/** 信息: who she is in the pack (name, id, author, gender, description) */
+export function InfoBlock() {
   const studio = useStudio();
   const pack = studio.pack;
   const p = usePack(pack);
   const m = useSnapshot().model;
   const who = packIdentity(p, m?.name ?? '');
   return (
-    <>
       <PanelBlock gap={8} padding={12}>
         <Text fontSize={12} type={'secondary'} weight={600}>{t('pack.infoTitle')}</Text>
         <Text fontSize={12} type={'secondary'}>{t('pack.infoHint')}</Text>
@@ -32,12 +31,18 @@ export function CharacterPane() {
           <TextArea autoSize={{ maxRows: 4, minRows: 2 }} maxLength={200} onChange={(e) => pack.setProfile({ description: e.target.value })} placeholder={t('pack.description')} value={p.profile.description} />
         </Flexbox>
       </PanelBlock>
+  );
+}
+
+/** 人设: who she is, in words; the touch lines are written from it */
+export function PersonaBlock() {
+  const pack = useStudio().pack;
+  const p = usePack(pack);
+  return (
       <PanelBlock gap={8} padding={12}>
         <Text fontSize={12} type={'secondary'} weight={600}>{t('pack.personaTitle')}</Text>
         <Text fontSize={12} type={'secondary'}>{t('pack.personaHint')}</Text>
         <TextArea autoSize={{ maxRows: 10, minRows: 4 }} data-testid="persona" onChange={(e) => pack.setPersona(e.target.value)} placeholder={t('pack.personaPlaceholder')} value={p.persona} />
       </PanelBlock>
-      <PackExport />
-    </>
   );
 }
