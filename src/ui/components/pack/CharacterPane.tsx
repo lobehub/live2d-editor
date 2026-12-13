@@ -6,7 +6,18 @@ import { useSnapshot, useStudio } from '../../store.tsx';
 import { PanelBlock } from '../PanelBlock.tsx';
 import { packIdentity } from './PackExport.tsx';
 
-/** 信息: who she is in the pack (name, id, author, gender, description) */
+/** a labelled field, with an optional note under it */
+function Field({ children, hint, label }: { children: React.ReactNode; hint?: string; label: string }) {
+  return (
+    <Flexbox gap={4}>
+      <Text fontSize={12} weight={500}>{label}</Text>
+      {children}
+      {hint && <Text fontSize={11} type={'secondary'}>{hint}</Text>}
+    </Flexbox>
+  );
+}
+
+/** 信息: who she is in the pack, in groups — how she is called, who made her, and a few words about her */
 export function InfoBlock() {
   const studio = useStudio();
   const pack = studio.pack;
@@ -14,13 +25,19 @@ export function InfoBlock() {
   const m = useSnapshot().model;
   const who = packIdentity(p, m?.name ?? '');
   return (
-      <PanelBlock gap={8} padding={12}>
-        <Text fontSize={12} type={'secondary'} weight={600}>{t('pack.infoTitle')}</Text>
-        <Text fontSize={12} type={'secondary'}>{t('pack.infoHint')}</Text>
-        <Flexbox gap={6}>
-          <Input data-testid="char-name" maxLength={40} onChange={(e) => pack.setProfile({ name: e.target.value })} placeholder={t('pack.name')} value={p.profile.name || who.name} />
-          <Input data-testid="char-id" onChange={(e) => pack.setId(e.target.value.toLowerCase())} placeholder={t('pack.id')} value={who.id} />
-          <Input onChange={(e) => pack.setProfile({ author: e.target.value })} placeholder={t('pack.author')} value={p.profile.author} />
+    <>
+      <PanelBlock gap={10} padding={12}>
+        <Text fontSize={12} type={'secondary'} weight={600}>{t('pack.group.name')}</Text>
+        <Field label={t('pack.name')}>
+          <Input data-testid="char-name" maxLength={40} onChange={(e) => pack.setProfile({ name: e.target.value })} value={p.profile.name || who.name} />
+        </Field>
+        <Field hint={t('pack.idHint')} label={t('pack.id')}>
+          <Input data-testid="char-id" onChange={(e) => pack.setId(e.target.value.toLowerCase())} value={who.id} />
+        </Field>
+      </PanelBlock>
+      <PanelBlock gap={10} padding={12}>
+        <Text fontSize={12} type={'secondary'} weight={600}>{t('pack.group.about')}</Text>
+        <Field label={t('pack.gender')}>
           <Segmented
             block
             onChange={(v) => pack.setProfile({ gender: v as '' | 'female' | 'male' })}
@@ -28,9 +45,18 @@ export function InfoBlock() {
             size={'small'}
             value={p.profile.gender}
           />
-          <TextArea autoSize={{ maxRows: 4, minRows: 2 }} maxLength={200} onChange={(e) => pack.setProfile({ description: e.target.value })} placeholder={t('pack.description')} value={p.profile.description} />
-        </Flexbox>
+        </Field>
+        <Field hint={`${p.profile.description.length} / 200`} label={t('pack.description')}>
+          <TextArea autoSize={{ maxRows: 6, minRows: 3 }} maxLength={200} onChange={(e) => pack.setProfile({ description: e.target.value })} placeholder={t('pack.descriptionPh')} value={p.profile.description} />
+        </Field>
       </PanelBlock>
+      <PanelBlock gap={10} padding={12}>
+        <Text fontSize={12} type={'secondary'} weight={600}>{t('pack.group.credit')}</Text>
+        <Field label={t('pack.author')}>
+          <Input onChange={(e) => pack.setProfile({ author: e.target.value })} placeholder={t('pack.authorPh')} value={p.profile.author} />
+        </Field>
+      </PanelBlock>
+    </>
   );
 }
 
