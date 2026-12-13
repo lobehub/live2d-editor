@@ -37,7 +37,7 @@
 
 1. 本文：边界清单。
 2. 在本仓库内引入 `PlatformServices`，把上面各处直接调用 `lib/*` 改为从它取，LobeHub 实现暂时仍在本仓库，行为和测试不变。
-3. 开源侧补本地存储实现，编辑器可脱离 LobeHub 单独运行。
+3. 开源侧补本地存储实现（`src/platform/local.ts`，IndexedDB），编辑器可脱离 LobeHub 单独运行：`VITE_PLATFORM=local npm run build`。已完成。
 4. 新建平台仓库，搬走 `src/server`、`api`、`src/lib` 里的平台实现和平台界面，依赖本仓库发布的编辑器包。
 5. 清理本仓库里的平台代码，更新文档。
 

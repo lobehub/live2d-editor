@@ -5,6 +5,7 @@ import { useState } from 'react';
 
 import { useAccount } from '../account.tsx';
 import { NameModal } from './NameModal.tsx';
+import { hasWorkshop } from '../../platform/index.ts';
 import { WorkshopModal } from './workshop/WorkshopModal.tsx';
 
 import { t } from '../i18n.ts';
@@ -48,10 +49,14 @@ export function TopBar() {
       <Button data-testid="gallery-open" icon={Images} onClick={() => window.dispatchEvent(new CustomEvent('studio:gallery'))} shape={'round'} size={'small'} variant={'outline'}>
         {t('tab.works')}
       </Button>
-      <Button data-testid="workshop-open" icon={Store} onClick={() => setWorkshop(true)} shape={'round'} size={'small'} variant={'outline'}>
-        {t('ws.open')}
-      </Button>
-      <WorkshopModal onClose={() => setWorkshop(false)} open={workshop} />
+      {hasWorkshop() && (
+        <>
+          <Button data-testid="workshop-open" icon={Store} onClick={() => setWorkshop(true)} shape={'round'} size={'small'} variant={'outline'}>
+            {t('ws.open')}
+          </Button>
+          <WorkshopModal onClose={() => setWorkshop(false)} open={workshop} />
+        </>
+      )}
       <Button data-testid="snapshot" disabled={!s.model} icon={Camera} onClick={() => void studio.takeSnapshot()} shape={'round'} size={'small'} variant={'outline'}>
         {t('snapshot')}
       </Button>
