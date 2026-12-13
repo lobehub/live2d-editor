@@ -71,9 +71,8 @@ export function TouchPane() {
   return (
     <>
       <PanelBlock gap={8} padding={12}>
-        <Text fontSize={12} type={'secondary'} weight={600}>{t('pack.personaTitle')}</Text>
-        <Text fontSize={12} type={'secondary'}>{t('pack.personaHint')}</Text>
-        <TextArea autoSize={{ maxRows: 8, minRows: 3 }} data-testid="persona" onChange={(e) => pack.setPersona(e.target.value)} placeholder={t('pack.personaPlaceholder')} value={p.persona} />
+        <Text fontSize={12} type={'secondary'} weight={600}>{t('pack.writeTitle')}</Text>
+        <Text fontSize={12} type={'secondary'}>{p.persona.trim() ? t('pack.writeHint') : t('pack.writeNeedPersona')}</Text>
         <Button disabled={!p.persona.trim() || p.generating} icon={Sparkles} loading={p.generating} onClick={writeLines} variant={'primary'}>{t('pack.writeLines')}</Button>
       </PanelBlock>
       <PanelBlock gap={8} padding={12}>

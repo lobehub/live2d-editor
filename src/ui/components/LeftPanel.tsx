@@ -11,6 +11,7 @@ import { ProjectSwitcher, WorksPane } from './ProjectSwitcher.tsx';
 import { AccountMenu } from './AccountMenu.tsx';
 import { NewWorkPane } from './workbench/NewWorkPane.tsx';
 import { SplitPane } from './workbench/SplitPane.tsx';
+import { CharacterPane } from './pack/CharacterPane.tsx';
 import { TouchPane } from './pack/TouchPane.tsx';
 import { VoicePane } from './pack/VoicePane.tsx';
 import { useAccount } from '../account.tsx';
@@ -139,6 +140,7 @@ export function LeftPanel() {
             { key: 'new', label: t('tab.new') },
             { key: 'control', label: t('tab.control') },
             { key: 'split', label: t('tab.split') },
+            { key: 'character', label: t('tab.character') },
             { key: 'voice', label: t('tab.voice') },
             { key: 'touch', label: t('tab.touch') },
           ]}
@@ -181,6 +183,7 @@ export function LeftPanel() {
 
         </>
       )}
+      {tab === 'character' && <CharacterPane />}
       {tab === 'voice' && <VoicePane />}
       {tab === 'touch' && <TouchPane />}
       {tab === 'split' && <SplitPane onClose={() => setSession(null)} onPick={() => aiRef.current?.click()} session={session} wb={wb} />}
