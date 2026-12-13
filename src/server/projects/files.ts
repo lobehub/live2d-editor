@@ -8,11 +8,13 @@ import { del, get, head, put } from '@vercel/blob';
  */
 export const HASH = /^[a-f0-9]{64}$/;
 export const FILE_NAME = /^[A-Za-z0-9_.-]{1,80}\.png$/;
+/** a recorded line kept with a work: a short audio file */
+export const AUDIO_NAME = /^[A-Za-z0-9_-]{1,60}\.(mp3|ogg|wav)$/;
 export const PROJECT_ID = /^prj_[A-Za-z0-9]{10,32}$/;
 export const MAX_FILE_BYTES = 4 * 1024 * 1024;
 export const GALLERY_ID = /^gal_[A-Za-z0-9]{10,32}$/;
 
-export { type ImageType, sniffImageType } from '../../lib/imageType.js';
+export { type AudioType, type ImageType, sniffAudioType, sniffFileType, sniffImageType } from '../../lib/imageType.js';
 
 export const sha256Hex = async (bytes: ArrayBuffer): Promise<string> =>
   [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map((b) => b.toString(16).padStart(2, '0')).join('');

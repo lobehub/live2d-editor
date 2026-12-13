@@ -1,5 +1,5 @@
 import { isSameOriginRequest, json } from '../lobehub/cookies.js';
-import { FILE_NAME, GALLERY_ID, HASH, MAX_FILE_BYTES, type ObjectStore, PROJECT_ID, sha256Hex, sniffImageType } from './files.js';
+import { AUDIO_NAME, FILE_NAME, GALLERY_ID, HASH, MAX_FILE_BYTES, type ObjectStore, PROJECT_ID, sha256Hex, sniffFileType } from './files.js';
 import { type Actor, AUTO_NOTE, ConflictError, ForbiddenError, type GalleryRow, NotFoundError, type ProjectStore } from './store.js';
 
 export interface Deps {
@@ -36,6 +36,18 @@ const readSplit = (value: unknown): { files: { file: string; hash: string }[]; r
   return { files: [v.source, ...layers], raw: { layers, source: { file: v.source.file, hash: v.source.hash }, tier: v.tier } };
 };
 
+/** The lines she was recorded saying, kept beside the parts: each is a short audio file named by hash; malformed data is dropped, not rejected. */
+const MAX_VOICE_LINES = 400;
+const readVoice = (value: unknown): { files: { file: string; hash: string }[]; raw: { file: string; hash: string; text: string }[] } | null => {
+  if (!Array.isArray(value) || value.length === 0 || value.length > MAX_VOICE_LINES) return null;
+  const raw: { file: string; hash: string; text: string }[] = [];
+  for (const l of value as Record<string, unknown>[]) {
+    if (typeof l?.file !== 'string' || !AUDIO_NAME.test(l.file) || typeof l.hash !== 'string' || !HASH.test(l.hash) || typeof l.text !== 'string' || !l.text.trim() || l.text.length > 200) return null;
+    raw.push({ file: l.file, hash: l.hash, text: l.text });
+  }
+  return { files: raw.map(({ file, hash }) => ({ file, hash })), raw };
+};
+
 const readManifest = (value: unknown): { extra: { file: string; hash: string }[]; parts: ManifestPart[]; raw: Record<string, unknown> } | null => {
   if (!value || typeof value !== 'object') return null;
   const m = value as Record<string, unknown>;
@@ -48,8 +60,9 @@ const readManifest = (value: unknown): { extra: { file: string; hash: string }[]
     parts.push({ file: p.file, hash: p.hash, id: p.id });
   }
   const split = readSplit(m.split);
-  const { split: _drop, ...rest } = m;
-  return { extra: split?.files ?? [], parts, raw: split ? { ...rest, split: split.raw } : rest };
+  const voice = readVoice(m.voice);
+  const { split: _drop, voice: _dropVoice, ...rest } = m;
+  return { extra: [...(split?.files ?? []), ...(voice?.files ?? [])], parts, raw: { ...rest, ...(split ? { split: split.raw } : {}), ...(voice ? { voice: voice.raw } : {}) } };
 };
 
 const hashesOf = (manifest: unknown, thumb: string | null): string[] => [...new Set([...(readManifest(manifest)?.parts.map((p) => p.hash) ?? []), ...(readManifest(manifest)?.extra.map((f) => f.hash) ?? []), ...(thumb ? [thumb] : [])])];
@@ -215,12 +228,12 @@ export const handleProjectFile = async (request: Request, deps: Deps): Promise<R
     const hash = url.searchParams.get('hash') ?? '';
     if (!HASH.test(hash)) return json({ error: 'Invalid picture hash' }, 400);
     const declared = (request.headers.get('content-type') ?? '').split(';')[0].trim();
-    if (declared !== 'image/png' && declared !== 'image/jpeg' && declared !== 'image/webp') return json({ error: 'Only PNG, JPEG or WebP pictures can be stored' }, 415);
+    if (!['image/png', 'image/jpeg', 'image/webp', 'audio/mpeg', 'audio/ogg', 'audio/wav'].includes(declared)) return json({ error: 'Only PNG, JPEG or WebP pictures and MP3, Ogg or WAV audio can be stored' }, 415);
     const bytes = await request.arrayBuffer();
     if (bytes.byteLength === 0) return json({ error: 'Empty file' }, 400);
     if (bytes.byteLength > MAX_FILE_BYTES) return json({ error: 'The picture is larger than 4 MB' }, 413);
     // what is stored must really be the picture it claims to be, whatever the sender says
-    if (sniffImageType(bytes) !== declared) return json({ error: 'The file is not the kind of picture it says it is' }, 415);
+    if (sniffFileType(bytes) !== declared) return json({ error: 'The file is not the kind of file it says it is' }, 415);
     if ((await sha256Hex(bytes)) !== hash) return json({ error: 'The picture does not match its hash' }, 400);
     await deps.objects.put(me.userId, hash, bytes, declared);
     return json({ ok: true });
@@ -230,7 +243,7 @@ export const handleProjectFile = async (request: Request, deps: Deps): Promise<R
     const id = url.searchParams.get('id') ?? '';
     const name = url.searchParams.get('name') ?? '';
     const version = parseVersion(url.searchParams.get('version'));
-    if (!PROJECT_ID.test(id) || !FILE_NAME.test(name) || Number.isNaN(version)) return json({ error: 'Invalid project or file name' }, 400);
+    if (!PROJECT_ID.test(id) || !(FILE_NAME.test(name) || AUDIO_NAME.test(name)) || Number.isNaN(version)) return json({ error: 'Invalid project or file name' }, 400);
     // the project (or its draft) must exist in the space the page is working in; the picture is then named by its own manifest
     const project = url.searchParams.get('draft') === '1' ? await deps.store.draftGet(me, id) : await deps.store.get(me, id, version);
     if (!project) return json({ error: 'Not found' }, 404);
@@ -238,7 +251,7 @@ export const handleProjectFile = async (request: Request, deps: Deps): Promise<R
     if (!hash) return json({ error: 'Not found' }, 404);
     const file = await deps.objects.get(me.userId, hash);
     if (!file) return json({ error: 'Not found' }, 404);
-    return new Response(file.body, { headers: { 'cache-control': 'private, max-age=300', 'content-type': file.type } });
+    return new Response(file.body, { headers: { 'cache-control': 'private, max-age=300', 'content-type': file.type, 'x-content-type-options': 'nosniff' } });
   }
   return json({ error: 'Method not allowed' }, 405);
 };

@@ -72,6 +72,18 @@ export class Studio {
   private characterOf = (): { character: unknown } => ({ character: this.pack.config() });
   /** the character kept with the work being opened, put back once the model is in place */
   private pendingCharacter: unknown;
+  private pendingVoice: Promise<{ blob: Blob; ext: 'mp3' | 'ogg' | 'wav'; text: string }[]> = Promise.resolve([]);
+  /** reads the recorded lines a saved work holds (an unreadable one is left out: the work still opens) */
+  private readVoice(id: string, manifest: unknown, version: number | undefined, draft: boolean): Promise<{ blob: Blob; ext: 'mp3' | 'ogg' | 'wav'; text: string }[]> {
+    const list = (manifest as { voice?: { file: string; text: string }[] }).voice;
+    if (!Array.isArray(list)) return Promise.resolve([]);
+    return Promise.all(list.map(async (l) => {
+      try {
+        const ext = l.file.split('.').pop() as 'mp3' | 'ogg' | 'wav';
+        return { blob: await fetchProjectFile(id, l.file, version, draft), ext, text: l.text };
+      } catch { return null; }
+    })).then((r) => r.filter((x): x is NonNullable<typeof x> => !!x));
+  }
   private physics = new PhysicsSimulator();
   private renderer: MeshRenderer | null = null;
   private canvas: HTMLCanvasElement | null = null;
@@ -371,11 +383,12 @@ export class Studio {
     try {
       const partFiles = await Promise.all(m.parts.map(async (p) => ({ blob: new Blob([await canvasToPngBytes(m.textures.get(p.id)!) as BlobPart], { type: 'image/png' }), name: `${p.id}.png` })));
       const sp = this.splitFiles();
-      const files = [...partFiles, ...sp.files];
+      const voice = this.pack.voiceFiles();
+      const files = [...partFiles, ...sp.files, ...voice.files];
       const row = await saveProject({
         files,
         id: this.snap.projectId ?? this.snap.draftId ?? undefined,
-        manifest: { ...projectManifest({ ...m, name }), ...(sp.meta ? { split: sp.meta } : {}), ...this.characterOf() } as never,
+        manifest: { ...projectManifest({ ...m, name }), ...(sp.meta ? { split: sp.meta } : {}), ...this.characterOf(), ...(voice.manifest.length ? { voice: voice.manifest } : {}) } as never,
         name,
         note,
         onProgress: (done, total) => this.set({ saving: { done, total } }),
@@ -477,17 +490,18 @@ export class Studio {
     try {
       const partFiles = await Promise.all(m.parts.map(async (p) => ({ blob: new Blob([await canvasToPngBytes(m.textures.get(p.id)!) as BlobPart], { type: 'image/png' }), name: `${p.id}.png` })));
       const sp = this.splitFiles();
-      const files = [...partFiles, ...sp.files];
+      const voice = this.pack.voiceFiles();
+      const files = [...partFiles, ...sp.files, ...voice.files];
       // a work that is already saved is kept up to date in the work itself: the autosave replaces the autosave before it, never an explicit version
       if (this.snap.projectId) {
-        const row = await saveProject({ auto: true, files, id, manifest: { ...projectManifest({ ...m, name }), ...(sp.meta ? { split: sp.meta } : {}), ...this.characterOf() } as never, name, thumb: await projectThumbnail(m) });
+        const row = await saveProject({ auto: true, files, id, manifest: { ...projectManifest({ ...m, name }), ...(sp.meta ? { split: sp.meta } : {}), ...this.characterOf(), ...(voice.manifest.length ? { voice: voice.manifest } : {}) } as never, name, thumb: await projectThumbnail(m) });
         // the work was deleted while this was saving: the autosave must not bring it back
         if (!this.snap.model) { await deleteProject(id).catch(() => undefined); this.set({ projectsRev: this.snap.projectsRev + 1 }); return; }
         // changed again while this ran: it stays unsaved and the next autosave follows
         this.set({ projectId: row.id, projectName: row.name, projectsRev: this.snap.projectsRev + 1, ...(this.snap.model === m ? { draftAt: null, draftId: null, unsaved: false } : {}) });
         return;
       }
-      await saveDraft({ files, id, manifest: { ...projectManifest({ ...m, name }), ...(sp.meta ? { split: sp.meta } : {}), ...this.characterOf() } as never, name, thumb: await projectThumbnail(m) });
+      await saveDraft({ files, id, manifest: { ...projectManifest({ ...m, name }), ...(sp.meta ? { split: sp.meta } : {}), ...this.characterOf(), ...(voice.manifest.length ? { voice: voice.manifest } : {}) } as never, name, thumb: await projectThumbnail(m) });
       // the work was deleted while this was saving: the draft just stored must not bring it back
       if (!this.snap.model) { await deleteDraft(id).catch(() => undefined); this.set({ projectsRev: this.snap.projectsRev + 1 }); return; }
       // saved explicitly while this ran: the draft was just deleted by that save, so it must not be marked as stored
@@ -505,10 +519,11 @@ export class Studio {
     this.ask(() => this.guard('', async () => {
       const detail = await getDraft(id);
       this.pendingCharacter = (detail.manifest as { character?: unknown }).character;
+      this.pendingVoice = this.readVoice(id, detail.manifest, undefined, true);
       await this.readSplit(id, detail.manifest.split, undefined, true, detail.manifest);
       const entries = await Promise.all(detail.manifest.parts.map(async (p) => ({ image: await blobToRaw(await fetchProjectFile(id, p.file, undefined, true), 4096), name: p.file })));
       return layeredModel(detail.name, entries, detail.manifest as unknown as PartManifest);
-    }, false, false, (m) => { this.pack.restore(this.pendingCharacter); this.set({ draftAt: Date.now(), draftId: id, inspector: false, projectName: m.name, ...(ofProject ? { projectId: id } : {}) }); }).then(() => this.hintNoSplit()));
+    }, false, false, (m) => { this.pack.restore(this.pendingCharacter); void this.pendingVoice.then((l) => { if (this.snap.model === m && l.length) this.pack.restoreLines(l); }); this.set({ draftAt: Date.now(), draftId: id, inspector: false, projectName: m.name, ...(ofProject ? { projectId: id } : {}) }); }).then(() => this.hintNoSplit()));
 
   removeDraft = async (id: string): Promise<void> => {
     this.clearDraftTimer();
@@ -553,11 +568,12 @@ export class Studio {
     this.ask(() => this.guard('', async () => {
       const detail = await getProject(id, version);
       this.pendingCharacter = (detail.manifest as { character?: unknown }).character;
+      this.pendingVoice = this.readVoice(id, detail.manifest, version, false);
       await this.readSplit(id, detail.manifest.split, version, false, detail.manifest);
       const entries = await Promise.all(detail.manifest.parts.map(async (p) => ({ image: await blobToRaw(await fetchProjectFile(id, p.file, version), 4096), name: p.file })));
       const model = layeredModel(detail.name, entries, detail.manifest as unknown as PartManifest);
       return model;
-    }, false, true, (m) => { this.pack.restore(this.pendingCharacter); this.set({ inspector: false, projectId: id, projectName: m.name }); }).then(() => this.hintNoSplit()));
+    }, false, true, (m) => { this.pack.restore(this.pendingCharacter); void this.pendingVoice.then((l) => { if (this.snap.model === m && l.length) this.pack.restoreLines(l); }); this.set({ inspector: false, projectId: id, projectName: m.name }); }).then(() => this.hintNoSplit()));
 
   removeProject = async (id: string): Promise<void> => {
     this.clearDraftTimer();

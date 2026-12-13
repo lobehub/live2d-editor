@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import superjson from 'superjson';
 
 import { resolveActorFromLobehub } from '../src/server/projects/actor.ts';
-import { getObjectStore, type ObjectStore, r2ObjectStore, sha256Hex, sniffImageType } from '../src/server/projects/files.ts';
+import { getObjectStore, type ObjectStore, r2ObjectStore, sha256Hex, sniffFileType, sniffImageType } from '../src/server/projects/files.ts';
 import { handleGallery, handleGalleryFile, handleProjectDrafts, handleProjectFile, handleProjects, handleProjectVersions } from '../src/server/projects/handlers.ts';
 import { type Actor, AUTO_NOTE, ConflictError, type DraftDetail, type DraftInput, ForbiddenError, type GalleryInput, type GalleryRow, MAX_DRAFTS, MAX_VERSIONS, NotFoundError, type ProjectDetail, type ProjectStore, type SaveInput, type VersionRow } from '../src/server/projects/store.ts';
 
@@ -572,5 +572,48 @@ describe('a picture labelled with the wrong type', () => {
     expect(await withRealType(already)).toBe(already);
     expect((await withRealType(new Blob([webp(1)], { type: '' }))).type).toBe('image/webp');
     await expect(withRealType(new Blob(['<html></html>'], { type: 'image/png' }))).rejects.toThrow(/PNG, JPEG or WebP/);
+  });
+});
+
+describe('recorded lines kept with a work', () => {
+  const ogg = (n: number) => new Uint8Array([0x4f, 0x67, 0x67, 0x53, n, n, n, n]).buffer;
+  const mp3 = (n: number) => new Uint8Array([0x49, 0x44, 0x33, 3, 0, 0, n]).buffer;
+  const wav = (n: number) => new Uint8Array([0x52, 0x49, 0x46, 0x46, 1, 2, 3, 4, 0x57, 0x41, 0x56, 0x45, n]).buffer;
+  const ID = 'prj_voice0000001';
+
+  it('tells Ogg, MP3 and WAV by their first bytes, and a picture is not audio', () => {
+    expect(sniffFileType(ogg(1))).toBe('audio/ogg');
+    expect(sniffFileType(mp3(1))).toBe('audio/mpeg');
+    expect(sniffFileType(wav(1))).toBe('audio/wav');
+    expect(sniffFileType(png(1))).toBe('image/png');
+    expect(sniffFileType(new TextEncoder().encode('<html/>').buffer as ArrayBuffer)).toBeNull();
+  });
+
+  it('stores audio only when it is what it claims, and serves a work its recordings under their file names', async () => {
+    const f = fakes();
+    const put = async (bytes: ArrayBuffer, type: string) => handleProjectFile(req(`/api/project-file?hash=${await sha256Hex(bytes)}`, { body: bytes, headers: { 'content-type': type }, method: 'PUT' }), deps(f));
+    expect((await put(ogg(1), 'audio/ogg')).status).toBe(200);
+    expect((await put(mp3(1), 'audio/mpeg')).status).toBe(200);
+    expect((await put(ogg(2), 'audio/mpeg')).status).toBe(415); // claims MP3, is Ogg
+    expect((await put(png(9), 'audio/wav')).status).toBe(415); // claims WAV, is a picture
+    const [hf, ho] = [await sha256Hex(png(1)), await sha256Hex(ogg(1))];
+    expect((await put(png(1), 'image/png')).status).toBe(200);
+    const body = { id: ID, manifest: { ...manifestOf({ face: hf }), voice: [{ file: 'line-001.ogg', hash: ho, text: '你好' }] }, name: 'x', thumb: hf };
+    expect((await handleProjectDrafts(req('/api/project-drafts', json(body)), deps(f))).status).toBe(200);
+    const got = await (await handleProjectDrafts(req(`/api/project-drafts?id=${ID}`), deps(f))).json() as { manifest: { voice?: { text: string }[] } };
+    expect(got.manifest.voice?.[0].text).toBe('你好');
+    const file = await handleProjectFile(req(`/api/project-file?id=${ID}&name=line-001.ogg&draft=1`), deps(f));
+    expect(file.status).toBe(200);
+    expect(file.headers.get('content-type')).toBe('audio/ogg');
+  });
+
+  it('drops malformed recordings instead of rejecting the work', async () => {
+    const f = fakes();
+    const hf = await sha256Hex(png(1));
+    await handleProjectFile(req(`/api/project-file?hash=${hf}`, { body: png(1), headers: { 'content-type': 'image/png' }, method: 'PUT' }), deps(f));
+    const body = { id: ID, manifest: { ...manifestOf({ face: hf }), voice: [{ file: '../x.ogg', hash: hf, text: 'x' }] }, name: 'x', thumb: hf };
+    expect((await handleProjectDrafts(req('/api/project-drafts', json(body)), deps(f))).status).toBe(200);
+    const got = await (await handleProjectDrafts(req(`/api/project-drafts?id=${ID}`), deps(f))).json() as { manifest: { voice?: unknown } };
+    expect(got.manifest.voice).toBeUndefined();
   });
 });
