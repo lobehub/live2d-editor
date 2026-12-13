@@ -92,6 +92,7 @@ function Shell({ studio }: { studio: Studio }) {
         onPointerUp={(e) => studio.onPointerUp(e.nativeEvent)}
         ref={canvasRef}
       />
+      <canvas className={styles.stage} ref={(c) => studio.attachOverlay(c)} style={{ pointerEvents: 'none' }} />
       {s.bubble && (
         <div data-testid="touch-bubble" key={s.bubble.key} style={{ background: 'var(--lobe-color-bg-elevated, #fffe)', border: '1px solid var(--lobe-color-border-secondary, #8884)', borderRadius: 14, bottom: '12%', boxShadow: '0 4px 16px #0003', fontSize: 14, left: '50%', maxWidth: 'min(320px, 70vw)', padding: '8px 14px', pointerEvents: 'none', position: 'absolute', transform: 'translateX(-50%)', zIndex: 5 }}>
           {s.bubble.text}

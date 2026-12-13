@@ -1,3 +1,5 @@
+import { readClips } from '../core/clip.ts';
+import { applySkeleton, type Skeleton } from '../core/skeleton.ts';
 import { splitWithImageModel } from '../core/aiSplit.ts';
 import { buildRig } from '../core/rig.ts';
 import { buildParts, detectLayout, extractForeground, PART_IDS } from '../core/segmentation.ts';
@@ -19,6 +21,8 @@ export interface Model {
   textures: Map<string, HTMLCanvasElement>;
   mode: SplitMode;
   notes: string[];
+  /** the bones of this look and how its parts follow them (applied to `rig`) */
+  skeleton?: Skeleton;
 }
 
 export function makeModel(name: string, source: RawImage, parts: Part[], layout: Layout, owner: Uint8Array | null, mode: SplitMode, notes: string[] = []): Model {
@@ -179,4 +183,16 @@ export async function projectThumbnail(m: Model, maxSide = 320): Promise<Blob> {
   g.imageSmoothingQuality = 'high';
   g.drawImage(src, 0, 0, c.width, c.height);
   return new Promise((ok, bad) => c.toBlob((b) => (b ? ok(b) : bad(new Error('thumbnail failed'))), 'image/png'));
+}
+
+/** a skeleton read back from a saved work (anything that does not fit is dropped); put on the model's rig */
+export function withSkeleton(model: Model, raw: unknown): Model {
+  const sk = raw as Partial<Skeleton> | null | undefined;
+  if (!sk || !Array.isArray(sk.bones)) return model;
+  const num = (v: unknown) => typeof v === 'number' && Number.isFinite(v);
+  const bones = sk.bones.filter((b) => b && typeof b.id === 'string' && typeof b.name === 'string' && num(b.x) && num(b.y) && num(b.angle) && num(b.length) && (b.parent === null || typeof b.parent === 'string'));
+  if (!bones.length) return model;
+  model.skeleton = { bones, skins: sk.skins && typeof sk.skins === 'object' ? sk.skins : {}, clips: readClips(sk.clips) };
+  applySkeleton(model.rig, model.skeleton);
+  return model;
 }

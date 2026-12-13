@@ -82,6 +82,29 @@ export interface MeshData {
   triangles: number[];
 }
 
+/**
+ * A bone (Spine-style): a segment from `head` (its joint, where it rotates) to a tail `length` away along `angle`, in canvas
+ * pixels at rest. A bone follows its parent; a posed bone is rotated / moved relative to the parent.
+ */
+export interface Bone {
+  id: string;
+  name: string;
+  /** parent bone id, null for a root */
+  parent: string | null;
+  /** rest position of the joint (canvas px) */
+  x: number;
+  y: number;
+  /** rest direction in degrees (0 = right, 90 = down) */
+  angle: number;
+  length: number;
+}
+
+/** how a part's mesh follows the bones: per vertex, one weight for each of `bones` (they sum to 1) */
+export interface Skin {
+  bones: string[];
+  weights: number[];
+}
+
 export interface RigPart {
   id: AnyPartId;
   name: string;
@@ -97,6 +120,8 @@ export interface RigPart {
   mesh: MeshData;
   /** ordered deformer ids applied to this part's vertices */
   deformers: string[];
+  /** the bones the mesh follows, applied after the deformers */
+  skin?: Skin;
 }
 
 export type Deformer =
@@ -136,4 +161,6 @@ export interface Rig {
   parts: RigPart[];
   deformers: Deformer[];
   physics: PhysicsDef[];
+  /** the skeleton (optional) */
+  bones?: Bone[];
 }
