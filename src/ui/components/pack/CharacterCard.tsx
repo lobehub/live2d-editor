@@ -1,5 +1,5 @@
 import { Button, Flexbox, Text } from '@lobehub/ui';
-import { Pencil } from 'lucide-react';
+import { Pencil, Repeat2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
 import { t } from '../../i18n.ts';
@@ -10,7 +10,7 @@ import { PanelBlock } from '../PanelBlock.tsx';
 import { packIdentity } from './PackExport.tsx';
 
 /** the character on the stage, as a small card under the title: her picture, her name, and the button that opens the character panel */
-export function CharacterCard({ onEdit }: { onEdit: () => void }) {
+export function CharacterCard({ onEdit, onSwitch }: { onEdit: () => void; onSwitch: () => void }) {
   const studio = useStudio();
   const { model, modelId } = useSnapshot();
   const p = usePack(studio.pack);
@@ -25,7 +25,7 @@ export function CharacterCard({ onEdit }: { onEdit: () => void }) {
   if (!model) return null;
   const who = packIdentity(p, model.name);
   return (
-    <PanelBlock data-testid="character-card" padding={8}>
+    <PanelBlock data-testid="character-card" gap={8} padding={8}>
       <Flexbox align={'center'} gap={10} horizontal>
         <div style={{ background: 'var(--lobe-color-fill-secondary, #8882)', borderRadius: '50%', flex: 'none', height: 40, overflow: 'hidden', width: 40 }}>
           {thumb && <img alt="" draggable={false} src={thumb} style={{ height: '100%', objectFit: 'cover', objectPosition: 'center', transform: 'scale(1.9)', transformOrigin: '50% 24%', width: '100%' }} />}
@@ -34,7 +34,10 @@ export function CharacterCard({ onEdit }: { onEdit: () => void }) {
           <Text ellipsis fontSize={13} weight={600}>{who.name}</Text>
           <Text ellipsis fontSize={11} type={'secondary'}>{who.id}</Text>
         </Flexbox>
-        <Button data-testid="open-character-panel" icon={Pencil} onClick={onEdit} size={'small'}>{t('pack.panelOpen')}</Button>
+      </Flexbox>
+      <Flexbox gap={6} horizontal>
+        <Button block data-testid="open-character-list" icon={Repeat2} onClick={onSwitch} size={'small'} title={t('chars.switch')}>{t('chars.switchShort')}</Button>
+        <Button block data-testid="open-character-panel" icon={Pencil} onClick={onEdit} size={'small'}>{t('pack.panelOpen')}</Button>
       </Flexbox>
     </PanelBlock>
   );
