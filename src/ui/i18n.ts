@@ -5,6 +5,18 @@ export type Lang = 'zh' | 'ja' | 'en';
 type Dict = Record<string, string>;
 
 const zh: Dict = {
+  'bones.title': '骨骼',
+  'bones.bone': '骨骼',
+  'bones.draw': '画骨骼',
+  'bones.pose': '摆姿势',
+  'bones.empty': '还没有骨骼：选「画骨骼」，在舞台上拖出一根；接着在骨骼尾端拖，会长出子骨骼',
+  'bones.hintPose': '点骨骼选中，拖动它来转；在滑块里可精确调整',
+  'bones.bind': '自动绑定',
+  'bones.rebind': '重新绑定',
+  'bones.reset': '重置姿势',
+  'bones.rot': '旋转',
+  'bones.bound': '已绑定 {n} 个部件',
+  'bones.hintDraw': '在舞台上拖出骨骼；从已有骨骼的尾端开始拖，会成为它的子骨骼',
   'tab.voice': '语音',
   'tab.touch': '触摸',
   'pack.voiceTitle': '台词与语音',
@@ -535,6 +547,18 @@ const zh: Dict = {
 };
 
 const ja: Dict = {
+  'bones.title': 'ボーン',
+  'bones.bone': 'ボーン',
+  'bones.draw': 'ボーンを描く',
+  'bones.pose': 'ポーズ',
+  'bones.empty': 'ボーンがありません：「ボーンを描く」でステージ上にドラッグ。先端からドラッグすると子ボーンが伸びます',
+  'bones.hintPose': 'ボーンをクリックで選択、ドラッグで回転。スライダーで細かく調整',
+  'bones.bind': '自動バインド',
+  'bones.rebind': '再バインド',
+  'bones.reset': 'ポーズをリセット',
+  'bones.rot': '回転',
+  'bones.bound': '{n} 個のパーツをバインドしました',
+  'bones.hintDraw': 'ステージ上でドラッグして描く。ボーンの先端から始めると子になります',
   'sw.builtin': '内蔵作品',
   'sw.search': 'キャラ名で検索',
   'sw.noMatch': '一致するキャラがありません',
@@ -915,6 +939,18 @@ const ja: Dict = {
 };
 
 const en: Dict = {
+  'bones.title': 'Bones',
+  'bones.bone': 'Bone',
+  'bones.draw': 'Draw bones',
+  'bones.pose': 'Pose',
+  'bones.empty': "No bones yet: pick Draw bones and drag one out on the stage; drag from a bone's tip to grow a child",
+  'bones.hintPose': 'Click a bone to select, drag to turn it; the slider is exact',
+  'bones.bind': 'Auto bind',
+  'bones.rebind': 'Rebind',
+  'bones.reset': 'Reset pose',
+  'bones.rot': 'Rotation',
+  'bones.bound': 'Bound {n} parts',
+  'bones.hintDraw': "Drag on the stage to draw a bone; start from a bone's tip to make it a child",
   'sw.builtin': 'Built-in works',
   'sw.search': 'Search by name',
   'sw.noMatch': 'No characters match',

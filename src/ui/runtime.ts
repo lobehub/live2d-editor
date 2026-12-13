@@ -4,7 +4,8 @@ import { autoZones } from '../core/touchZones.ts';
 import { Controller, type ExpressionId, type MotionId } from '../core/controller.ts';
 import { PhysicsSimulator } from '../core/physics.ts';
 import { detectLayout } from '../core/segmentation.ts';
-import type { Layout, RawImage } from '../core/types.ts';
+import { applySkeleton, autoSkin, boneEnds, boneTail, poseKey, type Skeleton } from '../core/skeleton.ts';
+import type { Bone, Layout, RawImage } from '../core/types.ts';
 import type { PartManifest } from '../core/zip.ts';
 import { GLRenderer } from '../render/gl.ts';
 import { Renderer } from '../render/renderer.ts';
@@ -16,7 +17,7 @@ import { canvasToPngBytes } from './imageio.ts';
 import { deleteDraft, deleteProject, fetchProjectFile, getDraft, listDrafts, listProjects, getProject, newProjectId, saveDraft, saveProject, type SplitMeta } from '../lib/projects.ts';
 import { fetchSamples, layoutHintOf, readSampleSplit, type SplitLayoutHint } from '../lib/samples.ts';
 import { PackDraft, type Tier } from './packDraft.ts';
-import { makeModel, exportPartsZip, projectManifest, projectThumbnail, exportRigJson, importLayered, layeredModel, loadLayeredFromUrl, rebuildFromLayout, splitLocal, type Model } from './model.ts';
+import { withSkeleton, makeModel, exportPartsZip, projectManifest, projectThumbnail, exportRigJson, importLayered, layeredModel, loadLayeredFromUrl, rebuildFromLayout, splitLocal, type Model } from './model.ts';
 
 export type { Theme } from './themeMode.ts';
 export type StageBg = 'grid' | 'alpha' | 'green' | 'dark';
@@ -76,6 +77,10 @@ export interface Snapshot {
   /** the looks of the character when she has more than the one she is made of, and the one on the stage */
   looks: { id: string; name: string }[];
   lookId: string;
+  /** the skeleton editor: which tool the stage pointer has (off = the usual touch / pan), the bones of the look on stage, the selected one */
+  boneTool: 'draw' | 'off' | 'pose';
+  bones: Bone[];
+  boneId: string | null;
 }
 
 
@@ -131,7 +136,7 @@ export class Studio {
     this.snap = {
       lang: getLang(), theme: resolveTheme(mode), themeMode: mode, model: null, modelId: 0, toggles: { ...this.controller.toggles }, mesh: false, framing: 'full', touch: true, touchVoice: false, touchTier: 'mid', bubble: null, stageBg: 'grid',
       expression: 'normal', playing: [], fps: 0, triangles: 0, loading: false, message: null, inspector: false, unsaved: false, loadRev: 0, projectId: null, projectName: '', draftId: null, draftAt: null, saving: null, projectsRev: 0, confirmLoad: false,
-      hidden: this.hidden, opacity: this.opacity, solo: null, rev: 0, looks: [], lookId: 'main',
+      hidden: this.hidden, opacity: this.opacity, solo: null, rev: 0, looks: [], lookId: 'main', boneTool: 'off', bones: [], boneId: null,
     };
   }
 
@@ -199,6 +204,7 @@ export class Studio {
         const cur = this.snap.playing;
         if (act.length !== cur.length || act.some((a, i) => a !== cur[i])) this.set({ playing: act });
       }
+      this.drawBones();
       this.raf = requestAnimationFrame(loop);
     };
     this.raf = requestAnimationFrame(loop);
@@ -261,6 +267,7 @@ export class Studio {
   onPointerMove = (e: PointerEvent): void => {
     const c = this.canvas!;
     const r = c.getBoundingClientRect();
+    if (this.boneDrag) { this.boneMove(e); return; }
     if (e.pointerType === 'touch' && this.touches.has(e.pointerId)) {
       const before = this.touches.size >= 2 ? this.pinch() : null;
       this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -293,6 +300,7 @@ export class Studio {
   onPointerDown = (e: PointerEvent): void => {
     this.canvas!.setPointerCapture(e.pointerId);
     this.downAt = { x: e.clientX, y: e.clientY };
+    if (e.button === 0 && e.pointerType !== 'touch' && this.snap.boneTool !== 'off' && this.snap.model) { this.boneDown(e); return; }
     if (e.pointerType === 'touch') {
       this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (this.touches.size >= 2) this.gesture = true;
@@ -304,6 +312,8 @@ export class Studio {
   };
   onPointerUp = (e: PointerEvent): void => {
     this.panning = false;
+    if (this.boneDrag) { this.boneUp(); return; }
+    if (e.button === 0 && this.snap.boneTool !== 'off') return;
     const wasGesture = this.gesture;
     if (this.touches.delete(e.pointerId) && this.touches.size === 0) this.gesture = false;
     if (e.button === 0 && !wasGesture && Math.hypot(e.clientX - this.downAt.x, e.clientY - this.downAt.y) < 4 && !this.touchAt(e.clientX, e.clientY)) this.controller.triggerMotion('jump');
@@ -319,6 +329,209 @@ export class Studio {
     this.view.scale = ns;
   };
 
+  // ---- skeleton ---------------------------------------------------------------------------
+  private boneDrag: { mode: 'draw'; id: string } | { mode: 'rot'; id: string } | null = null;
+  private overlay: HTMLCanvasElement | null = null;
+  attachOverlay(c: HTMLCanvasElement | null): void {
+    this.overlay = c;
+  }
+  private world(e: { clientX: number; clientY: number }): [number, number] {
+    const r = this.canvas!.getBoundingClientRect();
+    return [(e.clientX - r.left - this.view.tx) / this.view.scale, (e.clientY - r.top - this.view.ty) / this.view.scale];
+  }
+  private skeleton(): Skeleton | null {
+    const m = this.snap.model;
+    if (!m) return null;
+    return (m.skeleton ??= { bones: [], skins: {} });
+  }
+  /** a change of the bones (or of how the parts follow them): put on the rig, shown, and kept as an edit of the work */
+  private bonesChanged(): void {
+    const m = this.snap.model;
+    const sk = m?.skeleton;
+    if (!m || !sk) return;
+    applySkeleton(m.rig, sk);
+    this.set({ bones: sk.bones.slice(), unsaved: true });
+    this.scheduleDraft();
+  }
+  setBoneTool = (tool: 'draw' | 'off' | 'pose'): void => {
+    this.boneDrag = null;
+    if (this.snap.boneTool !== tool) this.set({ boneTool: tool });
+  };
+  selectBone = (id: string | null): void => {
+    if (this.snap.boneId !== id) this.set({ boneId: id });
+  };
+  private pickBone(p: [number, number], tailOnly = false): Bone | null {
+    const sk = this.snap.model?.skeleton;
+    if (!sk) return null;
+    const ends = boneEnds(sk.bones, this.controller.values);
+    const near = 22 / this.view.scale;
+    let best: Bone | null = null;
+    let bd = Infinity;
+    for (const b of sk.bones) {
+      const e = ends.get(b.id);
+      if (!e) continue;
+      const dt = Math.hypot(p[0] - e.tail[0], p[1] - e.tail[1]);
+      let d = dt;
+      if (!tailOnly) {
+        // distance to the segment
+        const [hx, hy] = e.head;
+        const dx = e.tail[0] - hx;
+        const dy = e.tail[1] - hy;
+        const l2 = dx * dx + dy * dy || 1;
+        const k = Math.max(0, Math.min(1, ((p[0] - hx) * dx + (p[1] - hy) * dy) / l2));
+        d = Math.min(d, Math.hypot(p[0] - (hx + dx * k), p[1] - (hy + dy * k)));
+      }
+      if (d < near && d < bd) { best = b; bd = d; }
+    }
+    return best;
+  }
+  private boneDown(e: PointerEvent): void {
+    const sk = this.skeleton()!;
+    const p = this.world(e);
+    if (this.snap.boneTool === 'draw') {
+      // a new bone grows from the tail of the bone it is dropped near (or from the point itself)
+      const parent = this.pickBone(p, true) ?? null;
+      const from = parent ? boneTail(parent) : p;
+      const id = `b${Date.now().toString(36)}${Math.floor(Math.random() * 1296).toString(36)}`;
+      sk.bones = [...sk.bones, { id, name: `${t('bones.bone')} ${sk.bones.length + 1}`, parent: parent?.id ?? null, x: from[0], y: from[1], angle: 0, length: 0 }];
+      this.boneDrag = { mode: 'draw', id };
+      this.set({ bones: sk.bones.slice(), boneId: id });
+      return;
+    }
+    const hit = this.pickBone(p);
+    this.selectBone(hit?.id ?? null);
+    if (hit) this.boneDrag = { mode: 'rot', id: hit.id };
+  }
+  private boneMove(e: PointerEvent): void {
+    const sk = this.snap.model?.skeleton;
+    const drag = this.boneDrag;
+    if (!sk || !drag) return;
+    const p = this.world(e);
+    const b = sk.bones.find((x) => x.id === drag.id);
+    if (!b) return;
+    if (drag.mode === 'draw') {
+      b.angle = (Math.atan2(p[1] - b.y, p[0] - b.x) * 180) / Math.PI;
+      b.length = Math.hypot(p[0] - b.x, p[1] - b.y);
+      this.set({ bones: sk.bones.slice() });
+      return;
+    }
+    // pose: turn the bone to point at the pointer
+    const cur = boneEnds(sk.bones, this.controller.values).get(b.id);
+    if (!cur) return;
+    const now = Math.atan2(cur.tail[1] - cur.head[1], cur.tail[0] - cur.head[0]);
+    const want = Math.atan2(p[1] - cur.head[1], p[0] - cur.head[0]);
+    let d = ((want - now) * 180) / Math.PI;
+    d = ((((d + 180) % 360) + 360) % 360) - 180;
+    this.setBoneRot(b.id, (this.controller.values[poseKey(b.id, 'rot')] ?? 0) + d);
+  }
+  private boneUp(): void {
+    const drag = this.boneDrag;
+    this.boneDrag = null;
+    const sk = this.snap.model?.skeleton;
+    if (!drag || !sk || drag.mode !== 'draw') return;
+    const b = sk.bones.find((x) => x.id === drag.id);
+    if (!b) return;
+    if (b.length < 6) {
+      sk.bones = sk.bones.filter((x) => x.id !== b.id);
+      this.set({ bones: sk.bones.slice(), boneId: b.parent });
+      return;
+    }
+    this.bonesChanged();
+    this.rebindIfBound();
+  }
+  setBoneRot = (id: string, deg: number): void => {
+    const v = Math.max(-180, Math.min(180, deg));
+    this.controller.setBase(poseKey(id, 'rot'), Math.round(v * 10) / 10);
+    this.set({ rev: this.snap.rev });
+  };
+  resetPose = (): void => {
+    for (const b of this.snap.bones) for (const k of ['rot', 'x', 'y'] as const) this.controller.setBase(poseKey(b.id, k), 0);
+    this.set({});
+  };
+  renameBone = (id: string, name: string): void => {
+    const b = this.snap.model?.skeleton?.bones.find((x) => x.id === id);
+    if (!b || !name.trim()) return;
+    b.name = name.trim();
+    this.bonesChanged();
+  };
+  removeBone = (id: string): void => {
+    const sk = this.snap.model?.skeleton;
+    const b = sk?.bones.find((x) => x.id === id);
+    if (!sk || !b) return;
+    sk.bones = sk.bones.filter((x) => x.id !== id).map((x) => (x.parent === id ? { ...x, parent: b.parent } : x));
+    this.controller.setBase(poseKey(id, 'rot'), 0);
+    this.set({ boneId: this.snap.boneId === id ? null : this.snap.boneId });
+    const bound = Object.keys(sk.skins).length > 0;
+    sk.skins = {};
+    if (bound) this.autoBindInto(sk);
+    this.bonesChanged();
+  };
+  private rebindIfBound(): void {
+    const sk = this.snap.model?.skeleton;
+    if (sk && Object.keys(sk.skins).length) { this.autoBindInto(sk); this.bonesChanged(); }
+  }
+  private autoBindInto(sk: Skeleton): void {
+    const m = this.snap.model;
+    if (!m) return;
+    const reach = Math.max(40, 0.08 * Math.max(m.rig.canvas.width, m.rig.canvas.height));
+    sk.skins = {};
+    for (const p of m.rig.parts) {
+      const s = autoSkin(p.mesh.vertices, sk.bones, { reach });
+      if (s) sk.skins[p.id] = s;
+    }
+  }
+  /** weights from the distance to the bones, for every part */
+  autoBind = (): void => {
+    const sk = this.snap.model?.skeleton;
+    if (!sk?.bones.length) return;
+    this.autoBindInto(sk);
+    this.bonesChanged();
+    this.say(t('bones.bound').replace('{n}', String(Object.keys(sk.skins).length)));
+  };
+  /** the bones on the overlay: posed, the selected one marked */
+  private drawBones(): void {
+    const o = this.overlay;
+    const c = this.canvas;
+    if (!o || !c) return;
+    const dpr = window.devicePixelRatio || 1;
+    const w = Math.round(c.clientWidth * dpr);
+    const h = Math.round(c.clientHeight * dpr);
+    if (o.width !== w || o.height !== h) { o.width = w; o.height = h; }
+    const g = o.getContext('2d');
+    if (!g) return;
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.clearRect(0, 0, o.width, o.height);
+    const bones = this.snap.model?.skeleton?.bones;
+    if (this.snap.boneTool === 'off' || !bones?.length) return;
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const ends = boneEnds(bones, this.controller.values);
+    const sx = (x: number) => x * this.view.scale + this.view.tx;
+    const sy = (y: number) => y * this.view.scale + this.view.ty;
+    for (const b of bones) {
+      const e = ends.get(b.id);
+      if (!e) continue;
+      const sel = b.id === this.snap.boneId;
+      const [hx, hy, tx, ty] = [sx(e.head[0]), sy(e.head[1]), sx(e.tail[0]), sy(e.tail[1])];
+      const len = Math.hypot(tx - hx, ty - hy);
+      const nx = len ? (-(ty - hy) / len) * Math.min(7, len * 0.18) : 0;
+      const ny = len ? ((tx - hx) / len) * Math.min(7, len * 0.18) : 0;
+      const mx = hx + (tx - hx) * 0.2;
+      const my = hy + (ty - hy) * 0.2;
+      g.beginPath();
+      g.moveTo(hx, hy); g.lineTo(mx + nx, my + ny); g.lineTo(tx, ty); g.lineTo(mx - nx, my - ny); g.closePath();
+      g.fillStyle = sel ? 'rgba(255,180,40,0.75)' : 'rgba(60,140,255,0.6)';
+      g.fill();
+      g.lineWidth = 1.5;
+      g.strokeStyle = sel ? '#ff9a00' : '#1d5fd1';
+      g.stroke();
+      g.beginPath();
+      g.arc(hx, hy, 4, 0, Math.PI * 2);
+      g.fillStyle = '#fff';
+      g.fill();
+      g.stroke();
+    }
+  }
+
   // ---- model ------------------------------------------------------------------------------
   /** `keepState` swaps the layers but keeps the pose, expression and layer view as they are (a model being refined live). */
   setModel(m: Model, resetView = true, unsaved = true, keepState = false): void {
@@ -331,7 +544,7 @@ export class Studio {
       this.solo = null;
     }
     // any change makes the stored draft out of date until the next autosave
-    this.set({ model: m, modelId: ++this.modelId, unsaved, draftAt: null, ...(keepState ? {} : { expression: 'normal', hidden: this.hidden, opacity: this.opacity, solo: null, projectId: null, projectName: '', draftId: null, draftAt: null }) });
+    this.set({ model: m, modelId: ++this.modelId, unsaved, draftAt: null, bones: m.skeleton?.bones ?? [], boneId: null, ...(keepState ? {} : { expression: 'normal', hidden: this.hidden, opacity: this.opacity, solo: null, projectId: null, projectName: '', draftId: null, draftAt: null }) });
     // the view fits the model that is now on the stage
     if (resetView) this.fitView();
     this.scheduleDraft();
@@ -422,7 +635,7 @@ export class Studio {
     const out = await Promise.all(list.map(async (l) => {
       try {
         const entries = await Promise.all(l.parts.map(async (p) => ({ image: await blobToRaw(await fetchProjectFile(id, p.file, version, draft), 4096), name: p.file })));
-        return { id: l.id, model: layeredModel(l.name, entries, l as unknown as PartManifest), name: l.name };
+        return { id: l.id, model: withSkeleton(layeredModel(l.name, entries, l as unknown as PartManifest), (l as { skeleton?: unknown }).skeleton), name: l.name };
       } catch (e) {
         console.warn('[live2d-studio] a look could not be read', e);
         return null;
@@ -532,12 +745,12 @@ export class Studio {
       files.push(...(await png(l.model, `${l.id}-`)));
       const thumbFile = `${l.id}-thumb.png`;
       files.push({ blob: await projectThumbnail(l.model, 240), name: thumbFile });
-      looks.push({ ...projectManifest(l.model), id: l.id, name: l.name, parts: projectManifest(l.model).parts.map((p) => ({ ...p, file: `${l.id}-${p.file}` })), thumb: thumbFile });
+      looks.push({ ...projectManifest(l.model), ...(l.model.skeleton?.bones.length ? { skeleton: l.model.skeleton } : {}), id: l.id, name: l.name, parts: projectManifest(l.model).parts.map((p) => ({ ...p, file: `${l.id}-${p.file}` })), thumb: thumbFile });
     }
     const sp = this.splitFiles();
     const voice = this.pack.voiceFiles();
     files.push(...sp.files, ...voice.files);
-    const manifest = { ...projectManifest({ ...first, name }), ...(sp.meta ? { split: sp.meta } : {}), ...this.characterOf(), ...(voice.manifest.length ? { voice: voice.manifest } : {}), ...(looks.length ? { lookName: all[0].name, looks } : {}) };
+    const manifest = { ...projectManifest({ ...first, name }), ...(sp.meta ? { split: sp.meta } : {}), ...this.characterOf(), ...(voice.manifest.length ? { voice: voice.manifest } : {}), ...(looks.length ? { lookName: all[0].name, looks } : {}), ...(first.skeleton?.bones.length ? { skeleton: first.skeleton } : {}) };
     return { files, manifest: manifest as never, thumb: await projectThumbnail(first) };
   }
 
@@ -681,7 +894,7 @@ export class Studio {
       await this.readSplit(id, detail.manifest.split, undefined, true, detail.manifest);
       await this.readLooks(id, detail.manifest, undefined, true);
       const entries = await Promise.all(detail.manifest.parts.map(async (p) => ({ image: await blobToRaw(await fetchProjectFile(id, p.file, undefined, true), 4096), name: p.file })));
-      return layeredModel(detail.name, entries, detail.manifest as unknown as PartManifest);
+      return withSkeleton(layeredModel(detail.name, entries, detail.manifest as unknown as PartManifest), (detail.manifest as { skeleton?: unknown }).skeleton);
     }, false, false, (m) => { this.restoreLooks(); this.pack.restore(this.pendingCharacter); void this.pendingVoice.then((l) => { if (this.snap.model === m && l.length) this.pack.restoreLines(l); }); this.set({ draftAt: Date.now(), draftId: id, inspector: false, projectName: m.name, ...(ofProject ? { projectId: id } : {}) }); }).then(() => this.hintNoSplit()));
 
   removeDraft = async (id: string): Promise<void> => {
@@ -732,8 +945,7 @@ export class Studio {
       await this.readSplit(id, detail.manifest.split, version, false, detail.manifest);
       await this.readLooks(id, detail.manifest, version, false);
       const entries = await Promise.all(detail.manifest.parts.map(async (p) => ({ image: await blobToRaw(await fetchProjectFile(id, p.file, version), 4096), name: p.file })));
-      const model = layeredModel(detail.name, entries, detail.manifest as unknown as PartManifest);
-      return model;
+      return withSkeleton(layeredModel(detail.name, entries, detail.manifest as unknown as PartManifest), (detail.manifest as { skeleton?: unknown }).skeleton);
     }, false, true, (m) => { this.restoreLooks(); this.pack.restore(this.pendingCharacter); void this.pendingVoice.then((l) => { if (this.snap.model === m && l.length) this.pack.restoreLines(l); }); this.set({ inspector: false, projectId: id, projectName: m.name }); }).then(() => this.hintNoSplit()));
 
   removeProject = async (id: string): Promise<void> => {

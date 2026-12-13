@@ -63,3 +63,13 @@ describe('skeleton', () => {
     expect(rig.bones).toBeUndefined();
   });
 });
+
+import { withSkeleton } from '../src/ui/model.ts';
+describe('withSkeleton', () => {
+  it('ignores junk and keeps valid bones', () => {
+    const m = { rig: { parts: [], canvas: { width: 1, height: 1 } } } as never;
+    expect(withSkeleton(m, { bones: [{ id: 1 }] }).skeleton).toBeUndefined();
+    const ok = withSkeleton(m, { bones: [{ id: 'a', name: 'A', parent: null, x: 0, y: 0, angle: 0, length: 10 }], skins: {} });
+    expect(ok.skeleton?.bones.length).toBe(1);
+  });
+});

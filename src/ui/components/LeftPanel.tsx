@@ -12,6 +12,7 @@ import { AccountMenu } from './AccountMenu.tsx';
 import { CreateModal, type CreateTarget } from './workbench/CreateModal.tsx';
 import { SplitPane } from './workbench/SplitPane.tsx';
 import { LooksPane } from './LooksPane.tsx';
+import { BonesPane } from './BonesPane.tsx';
 import { CharacterCard } from './pack/CharacterCard.tsx';
 import { CharacterPanel } from './pack/CharacterPanel.tsx';
 import { useAccount } from '../account.tsx';
@@ -156,6 +157,7 @@ export function LeftPanel() {
           items={[
             { key: 'looks', label: t('looks.title') },
             { key: 'control', label: t('tab.control') },
+            { key: 'bones', label: t('bones.title') },
             { key: 'split', label: t('tab.split') },
           ]}
           onChange={setTab}
@@ -165,6 +167,7 @@ export function LeftPanel() {
       </PanelBlock>
 
       {tab === 'looks' && <LooksPane />}
+      {tab === 'bones' && s.model && <BonesPane />}
       {tab === 'control' && (
         <>
       <Section title={t('expressions')}>
