@@ -66,7 +66,7 @@ export class PackDraft {
 
   /** called when something kept with the work was edited (not when she was opened), so the work can be autosaved */
   onEdit: (() => void) | null = null;
-  private static readonly KEPT: (keyof PackState)[] = ['id', 'persona', 'profile', 'speech', 'streak', 'touchLines', 'zones'];
+  private static readonly KEPT: (keyof PackState)[] = ['id', 'lines', 'persona', 'profile', 'speech', 'streak', 'touchLines', 'zones'];
 
   constructor(private controller: Controller) {}
 
@@ -113,6 +113,16 @@ export class PackDraft {
       touchLines,
       zones,
     };
+    this.listeners.forEach((l) => l());
+  };
+  /** her recorded lines as files for the work store, and what the manifest says about them */
+  voiceFiles = (): { files: { blob: Blob; name: string }[]; manifest: { file: string; text: string }[] } => {
+    const files = this.state.lines.map((l, i) => ({ blob: l.blob, name: `line-${String(i + 1).padStart(3, '0')}.${l.ext}` }));
+    return { files, manifest: this.state.lines.map((l, i) => ({ file: files[i].name, text: l.text })) };
+  };
+  /** puts back the recordings read from a saved work (not an edit: it is what was already saved) */
+  restoreLines = (lines: { blob: Blob; ext: VoiceLine['ext']; text: string }[]): void => {
+    this.state = { ...this.state, lines: lines.map((l) => ({ ...l, id: `v${++this.seq}` })) };
     this.listeners.forEach((l) => l());
   };
   setProfile = (patch: Partial<Profile>): void => this.set({ profile: { ...this.state.profile, ...patch } });

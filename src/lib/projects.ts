@@ -1,4 +1,4 @@
-import { sniffImageType } from './imageType.ts';
+import { sniffFileType } from './imageType.ts';
 import { getActiveWorkspaceId, getWorkspaceHeaders } from './workspace.ts';
 
 export interface ProjectRow {
@@ -100,7 +100,7 @@ async function storePictures(input: Pick<SaveInput, 'files' | 'manifest' | 'onPr
     [...input.files, { blob: input.thumb, name: 'thumb.png' }].map(async (f) => {
       const bytes = await f.blob.arrayBuffer();
       // the server checks the label against the real bytes, so label each picture with the type it really is (a source photo can be a JPEG or WebP)
-      return { ...f, hash: await sha256Hex(bytes), type: sniffImageType(bytes) ?? 'image/png' };
+      return { ...f, hash: await sha256Hex(bytes), type: sniffFileType(bytes) ?? 'image/png' };
     }),
   );
   const byName = new Map(hashed.map((f) => [f.name, f.hash]));
@@ -110,6 +110,8 @@ async function storePictures(input: Pick<SaveInput, 'files' | 'manifest' | 'onPr
     parts: input.manifest.parts.map((p) => ({ ...p, hash: byName.get(p.file) })),
     ...(split ? { split: { layers: split.layers.map((l) => ({ ...l, hash: byName.get(l.file) })), source: { ...split.source, hash: byName.get(split.source.file) }, tier: split.tier } } : {}),
   };
+  const voice = input.manifest.voice as { file: string; text: string }[] | undefined;
+  if (voice) (manifest as Record<string, unknown>).voice = voice.map((l) => ({ ...l, hash: byName.get(l.file) }));
   const unique = [...new Set(hashed.map((f) => f.hash))];
   const { missing } = await apiSend<{ missing: string[] }>('/api/project-file', { hashes: unique });
   const todo = hashed.filter((f, i) => missing.includes(f.hash) && hashed.findIndex((g) => g.hash === f.hash) === i);
