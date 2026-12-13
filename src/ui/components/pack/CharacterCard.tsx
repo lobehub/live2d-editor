@@ -1,4 +1,4 @@
-import { Button, Flexbox, Text } from '@lobehub/ui';
+import { Button, Flexbox, Tag, Text } from '@lobehub/ui';
 import { Pencil, Repeat2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
@@ -12,16 +12,18 @@ import { packIdentity } from './PackExport.tsx';
 /** the character on the stage, as a small card under the title: her picture, her name, and the button that opens the character panel */
 export function CharacterCard({ onEdit, onSwitch }: { onEdit: () => void; onSwitch: () => void }) {
   const studio = useStudio();
-  const { model, modelId } = useSnapshot();
+  const { model, modelId, looks, lookId } = useSnapshot();
   const p = usePack(studio.pack);
   const [thumb, setThumb] = useState('');
   useEffect(() => {
     if (!model) { setThumb(''); return; }
     let url = '';
     let gone = false;
-    void projectThumbnail(model, 96).then((b) => { if (gone) return; url = URL.createObjectURL(b); setThumb(url); });
+    // her own picture, not the look on the stage
+    void projectThumbnail(studio.characterModel() ?? model, 96).then((b) => { if (gone) return; url = URL.createObjectURL(b); setThumb(url); });
     return () => { gone = true; if (url) URL.revokeObjectURL(url); };
-  }, [modelId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [modelId, looks.length]); // eslint-disable-line react-hooks/exhaustive-deps
+  void lookId;
   if (!model) return null;
   const who = packIdentity(p, studio.characterName());
   return (
@@ -31,7 +33,10 @@ export function CharacterCard({ onEdit, onSwitch }: { onEdit: () => void; onSwit
           {thumb && <img alt="" draggable={false} src={thumb} style={{ height: '100%', objectFit: 'cover', objectPosition: 'center', transform: 'scale(1.9)', transformOrigin: '50% 24%', width: '100%' }} />}
         </div>
         <Flexbox flex={1} style={{ minWidth: 0 }}>
-          <Text ellipsis fontSize={13} weight={600}>{who.name}</Text>
+          <Flexbox align={'center'} gap={6} horizontal>
+            <Text ellipsis fontSize={13} style={{ minWidth: 0 }} weight={600}>{who.name}</Text>
+            {looks.length > 0 && <Tag data-testid="current-look-tag" size={'small'} style={{ flex: 'none' }}>{studio.currentLookName()}</Tag>}
+          </Flexbox>
           <Text ellipsis fontSize={11} type={'secondary'}>{who.id}</Text>
         </Flexbox>
       </Flexbox>

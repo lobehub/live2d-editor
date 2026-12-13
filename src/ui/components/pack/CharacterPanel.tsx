@@ -34,9 +34,9 @@ export function CharacterPanel({ onClose, open }: { onClose: () => void; open: b
   useEffect(() => {
     if (!open || !model) return;
     let url = '';
-    void projectThumbnail(model, 320).then((b) => { url = URL.createObjectURL(b); setThumb(url); });
+    void projectThumbnail(studio.characterModel() ?? model, 320).then((b) => { url = URL.createObjectURL(b); setThumb(url); });
     return () => { if (url) URL.revokeObjectURL(url); };
-  }, [open, model]);
+  }, [open, model === null]); // eslint-disable-line react-hooks/exhaustive-deps
   const who = packIdentity(p, studio.characterName());
   return (
     <Modal destroyOnHidden footer={null} onCancel={onClose} open={open} styles={{ body: { padding: 0 } }} title={t('pack.panelTitle')} width={'min(960px, 94vw)'}>
