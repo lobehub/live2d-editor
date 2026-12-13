@@ -25,23 +25,9 @@ function GenerateModal({ onAiSplit, onClose, open, wb }: { onAiSplit: (url: stri
   );
 }
 
-/** The picture of the work on the stage (a built-in sample or one of the account's works), if it has one. */
-function useCurrentThumb(wb: Workbench): string | undefined {
-  const { draftId, model, projectId, projectsRev, unsaved } = useSnapshot();
-  const [samples, setSamples] = useState<SampleEntry[]>([]);
-  const [items, setItems] = useState<ProjectRow[]>([]);
-  const usable = !!wb.user && wb.ready;
-  useEffect(() => { void fetchSamples().then(setSamples, () => setSamples([])); }, []);
-  useEffect(() => { if (usable) void listProjects().then(setItems, () => setItems([])); }, [usable, projectsRev]);
-  const id = projectId ?? draftId ?? undefined;
-  if (id) return items.find((p) => p.id === id)?.thumb ? projectFileUrl(id, 'thumb.png') : undefined;
-  return !unsaved ? samples.find((x) => x.id === model?.name)?.thumb : undefined;
-}
-
 /** The brand header (logo, theme, GitHub) with the generate dialog, which other panels can open. */
 export function ProjectSwitcher({ actions, onAiSplit, wb }: { actions?: ReactNode; onAiSplit: (url: string) => void; wb: Workbench }) {
   const [dialog, setDialog] = useState<'generate' | null>(null);
-  const thumb = useCurrentThumb(wb);
   useEffect(() => {
     const on = () => setDialog('generate');
     window.addEventListener('studio:newwork', on);
@@ -50,7 +36,7 @@ export function ProjectSwitcher({ actions, onAiSplit, wb }: { actions?: ReactNod
   return (
     <>
       <PanelBlock align={'center'} gap={8} horizontal padding={12}>
-        {thumb ? <span data-testid="brand-avatar" style={{ alignItems: 'center', background: '#fff', borderRadius: '50%', display: 'inline-flex', flex: 'none', height: 28, justifyContent: 'center', overflow: 'hidden', width: 28 }}><img alt="" src={thumb} style={{ height: '88%', objectFit: 'contain', width: '88%' }} /></span> : <LobeHub.Color size={22} />}
+        <LobeHub.Color size={22} />
         <Text fontSize={15} style={{ flex: 1, minWidth: 0, whiteSpace: 'nowrap' }} weight={600}>{t('title')}</Text>
         {actions}
       </PanelBlock>
@@ -73,6 +59,7 @@ export function WorksPane({ cards = false, onNew, onPicked, wb }: { cards?: bool
   const [deleting, setDeleting] = useState<{ id: string; label: string } | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [query, setQuery] = useState('');
+  const [picked, setPicked] = useState<string | null>(null);
   const usable = !!wb.user && wb.ready;
 
   useEffect(() => { void fetchSamples().then(setSamples, () => setSamples([])); }, []);
@@ -148,60 +135,81 @@ export function WorksPane({ cards = false, onNew, onPicked, wb }: { cards?: bool
   );
 
   const match = (o: { label: string }) => !query.trim() || o.label.toLowerCase().includes(query.trim().toLowerCase());
-  // LobePet's character list: a search box, a count, and a grid of cards (her picture, name, 切换); double click switches too
-  const card = (o: { label: string; tag?: string; thumb?: string; value: string }, own: boolean) => {
+  // LobePet's character list: square tiles on the left, the picked one in a panel on the right; double click switches
+  const all = [
+    ...mine.map((o) => ({ ...o, own: true, sub: `${t('sw.mine')} · ${o.at.slice(0, 10)}` })),
+    ...builtin.map((o) => ({ ...o, at: '', own: false, sub: t('sw.sample') })),
+  ].filter(match);
+  const sel = all.find((o) => o.value === picked) ?? all.find((o) => o.value === currentValue) ?? all[0];
+  const tile = (o: (typeof all)[number]) => {
     const current = o.value === currentValue;
+    const on = sel?.value === o.value;
     return (
-      <Block
-        clickable
-        data-testid="character-card-item"
-        gap={8}
+      <button
+        aria-pressed={on}
+        data-testid="character-tile"
+        data-tile-selected={on}
         key={o.value}
+        onClick={() => setPicked(o.value)}
         onDoubleClick={() => choose(o.value)}
-        padding={8}
-        style={{ position: 'relative' }}
-        variant={current ? 'filled' : 'outlined'}
+        style={{ background: 'none', border: 0, color: 'inherit', cursor: 'pointer', display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0, padding: 0, textAlign: 'start', width: '100%' }}
+        title={current ? o.label : `${o.label} · ${t('chars.dbl')}`}
+        type="button"
       >
-        <div style={{ alignItems: 'center', background: 'var(--lobe-color-fill-quaternary, #8881)', borderRadius: 8, display: 'flex', height: 150, justifyContent: 'center', overflow: 'hidden' }}>
-          {o.thumb ? <img alt={o.label} draggable={false} src={o.thumb} style={{ height: '100%', objectFit: 'contain', width: '100%' }} /> : <Text fontSize={28} type={'secondary'}>{o.label.slice(0, 1).toUpperCase()}</Text>}
-        </div>
-        <Flexbox align={'center'} gap={6} horizontal>
-          <Text ellipsis style={{ flex: 1, minWidth: 0 }} weight={600}>{o.label}</Text>
-          {o.tag && <Tag size={'small'}>{o.tag}</Tag>}
-          {own && (
-            <span onClick={(e) => e.stopPropagation()} style={{ display: 'inline-flex', flex: 'none' }}>
-              <DropdownMenu
-                items={[
-                  ...(items.some((p) => p.id === o.value) ? [{ icon: Pencil, key: 'rename', label: t('proj.rename'), onClick: () => setRenaming(items.find((p) => p.id === o.value) ?? null) }] : []),
-                  { danger: true, icon: Trash2, key: 'delete', label: t('wb.delete'), onClick: () => setDeleting({ id: o.value, label: o.label }) },
-                ]}
-                placement={'bottomRight'}
-              >
-                <ActionIcon aria-label={t('art.more')} data-testid="work-more" icon={MoreHorizontal} size={'small'} />
-              </DropdownMenu>
-            </span>
-          )}
-        </Flexbox>
-        <Button data-testid="character-switch" disabled={current} icon={current ? Check : undefined} onClick={() => choose(o.value)} size={'small'} variant={current ? 'outline' : 'primary'}>{current ? t('chars.current') : t('chars.switch')}</Button>
-      </Block>
+        <span style={{ alignItems: 'center', aspectRatio: '1 / 1', background: 'var(--lobe-color-fill-tertiary, #8882)', border: `3px solid ${current ? 'var(--lobe-color-info, #1677ff)' : on ? 'var(--lobe-color-primary-border, #888)' : 'transparent'}`, borderRadius: 12, boxShadow: 'inset 0 0 0 1px var(--lobe-color-border-secondary, #8883)', display: 'flex', justifyContent: 'center', overflow: 'hidden', position: 'relative', width: '100%' }}>
+          {o.thumb ? <img alt={o.label} draggable={false} src={o.thumb} style={{ background: '#fff', display: 'block', height: '100%', objectFit: 'contain', width: '100%' }} /> : <Text fontSize={28} type={'secondary'}>{o.label.slice(0, 1).toUpperCase()}</Text>}
+          {current && <span style={{ background: 'var(--lobe-color-info, #1677ff)', borderRadius: 999, color: '#fff', fontSize: 12, fontWeight: 600, left: 8, lineHeight: '20px', padding: '0 8px', position: 'absolute', top: 8 }}>{t('chars.currentTag')}</span>}
+        </span>
+        <span style={{ display: 'flex', flexDirection: 'column', minWidth: 0, paddingInline: 2 }}>
+          <Text ellipsis fontSize={14} weight={600}>{o.label}</Text>
+          <Text ellipsis fontSize={12} type={'secondary'}>{o.sub}</Text>
+        </span>
+      </button>
     );
   };
-  const cardsView = (
-    <Flexbox gap={12}>
-      <Flexbox align={'center'} gap={8} horizontal>
-        <Input allowClear onChange={(e) => setQuery(e.target.value)} placeholder={t('sw.search')} prefix={<Search size={14} />} style={{ flex: 1 }} value={query} />
-        {onNew && <Button data-testid="character-new" icon={Plus} onClick={onNew}>{t('sw.new')}</Button>}
+  const panel = sel ? (
+    <Flexbox data-testid="character-panel-detail" gap={14} style={{ flex: 'none', width: 280 }}>
+      <div style={{ alignItems: 'center', aspectRatio: '1 / 1', background: 'var(--lobe-color-fill-quaternary, #8881)', borderRadius: 12, display: 'flex', justifyContent: 'center', overflow: 'hidden', width: '100%' }}>
+        {sel.thumb ? <img alt={sel.label} draggable={false} src={sel.thumb} style={{ background: '#fff', height: '100%', objectFit: 'contain', width: '100%' }} /> : <Text fontSize={48} type={'secondary'}>{sel.label.slice(0, 1).toUpperCase()}</Text>}
+      </div>
+      <Flexbox gap={6}>
+        <Text fontSize={18} style={{ margin: 0 }} weight={600}>{sel.label}</Text>
+        <Flexbox gap={4} horizontal wrap={'wrap'}>
+          {sel.value === currentValue && <Tag color={'success'} size={'small'}>{t('chars.currentTag')}</Tag>}
+          <Tag size={'small'}>{sel.own ? t('sw.mine') : t('sw.sample')}</Tag>
+        </Flexbox>
+        <Text fontSize={13} type={'secondary'}>{sel.own ? t('chars.updated').replace('{d}', sel.at.slice(0, 10)) : t('chars.sampleNote')}</Text>
       </Flexbox>
-      <Text fontSize={12} type={'secondary'}>{t('chars.hint').replace('{n}', String(mine.length + builtin.length))}</Text>
-      {usable && !loaded ? (
-        <Flexbox data-testid="works-skeleton" gap={8}><Skeleton.Avatar shape={'square'} size={96} /></Flexbox>
+      {sel.value === currentValue ? (
+        <Button block data-testid="character-switch" disabled icon={Check}>{t('chars.editing')}</Button>
       ) : (
-        <div style={{ display: 'grid', gap: 12, gridTemplateColumns: 'repeat(auto-fill, minmax(176px, 1fr))' }}>
-          {mine.filter(match).map((o) => card({ ...o, tag: undefined }, true))}
-          {builtin.filter(match).map((o) => card(o, false))}
-        </div>
+        <Button block data-testid="character-switch" onClick={() => choose(sel.value)} variant={'primary'}>{t('chars.switchTo')}</Button>
       )}
-      {(loaded || !usable) && !mine.some(match) && !builtin.some(match) && <Text fontSize={12} type={'secondary'}>{t('sw.noMatch')}</Text>}
+      {sel.own && (
+        <Flexbox gap={6} horizontal>
+          {items.some((p) => p.id === sel.value) && <Button block icon={Pencil} onClick={() => setRenaming(items.find((p) => p.id === sel.value) ?? null)}>{t('proj.rename')}</Button>}
+          <Button block danger icon={Trash2} onClick={() => setDeleting({ id: sel.value, label: sel.label })}>{t('wb.delete')}</Button>
+        </Flexbox>
+      )}
+    </Flexbox>
+  ) : null;
+  const cardsView = (
+    <Flexbox gap={16} horizontal style={{ alignItems: 'flex-start' }}>
+      <Flexbox gap={12} style={{ flex: 1, minWidth: 0 }}>
+        <Flexbox align={'center'} gap={8} horizontal>
+          <Input allowClear onChange={(e) => setQuery(e.target.value)} placeholder={t('sw.search')} prefix={<Search size={14} />} style={{ flex: 1 }} value={query} />
+          {onNew && <Button data-testid="character-new" icon={Plus} onClick={onNew}>{t('sw.new')}</Button>}
+        </Flexbox>
+        <Text fontSize={12} type={'secondary'}>{t('chars.hint').replace('{n}', String(mine.length + builtin.length))}</Text>
+        {usable && !loaded ? (
+          <Flexbox data-testid="works-skeleton" gap={8}><Skeleton.Avatar shape={'square'} size={96} /></Flexbox>
+        ) : all.length ? (
+          <div style={{ display: 'grid', gap: '16px 12px', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))' }}>{all.map(tile)}</div>
+        ) : (
+          <Text fontSize={12} type={'secondary'}>{t('sw.noMatch')}</Text>
+        )}
+      </Flexbox>
+      {panel}
     </Flexbox>
   );
 

@@ -190,7 +190,7 @@ export function LeftPanel() {
           <Button block data-testid="open-inspector" disabled={!s.model} icon={ScanFace} onClick={studio.openInspector} size={'small'}>{t('inspector')}</Button>
         </Flexbox>
       )}
-      <Modal destroyOnHidden footer={null} onCancel={() => setListOpen(false)} open={listOpen} title={t('chars.title')} width={'min(900px, 94vw)'}>
+      <Modal destroyOnHidden footer={null} onCancel={() => setListOpen(false)} open={listOpen} title={t('chars.title')} width={'min(1040px, 94vw)'}>
         <div data-testid="character-list" style={{ maxHeight: '70vh', overflowY: 'auto' }}>
           <WorksPane cards onNew={() => { setListOpen(false); setTab('new'); }} onPicked={() => setListOpen(false)} wb={wb} />
         </div>
