@@ -1,4 +1,4 @@
-import { Button, Flexbox, Text, TextArea } from '@lobehub/ui';
+import { Button, Flexbox, Segmented, Text, TextArea } from '@lobehub/ui';
 import { Eraser, Sparkles } from 'lucide-react';
 import { NotSignedInError } from '../../../lib/lobehub.ts';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -8,7 +8,7 @@ import { t } from '../../i18n.ts';
 import { rawToCanvas } from '../../imageio.ts';
 import type { Model } from '../../model.ts';
 import { autoZones } from '../../../core/touchZones.ts';
-import { usePack } from '../../packDraft.ts';
+import { usePack, type Tier } from '../../packDraft.ts';
 import { useSnapshot, useStudio } from '../../store.tsx';
 import { ToggleButton } from '../ToggleButton.tsx';
 import { PanelBlock } from '../PanelBlock.tsx';
@@ -77,6 +77,11 @@ export function TouchPane() {
       <PanelBlock gap={8} padding={12}>
         <Text fontSize={12} type={'secondary'} weight={600}>{t('pack.touchTitle')}</Text>
         <Text fontSize={12} type={'secondary'}>{t('pack.touchHint')}</Text>
+        <Text fontSize={12} type={'secondary'}>{t('pack.tryHint')}</Text>
+        <Flexbox align={'center'} gap={8} horizontal>
+          <Text fontSize={12}>{t('pack.tryTier')}</Text>
+          <Segmented data-testid="try-tier" onChange={(v) => studio.setTouchTier(v as Tier)} options={TOUCH_TIERS.map((x) => ({ label: t(`pack.tier.${x}`).split(/[（(]/)[0].trim(), value: x }))} size={'small'} value={s.touchTier} />
+        </Flexbox>
         <Flexbox gap={6} style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr' }}>
           {TOUCH_ZONE_IDS.map((z) => (
             <ToggleButton data-zone={z} key={z} onClick={() => setZone(z)} pressed={zone === z} size={'small'}>
