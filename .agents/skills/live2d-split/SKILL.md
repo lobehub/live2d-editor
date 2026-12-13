@@ -7,7 +7,7 @@ metadata:
 
 # Live2D 拆件（Nano Banana 3）
 
-把一张立绘拆成可绑定的透明图层，接进本仓库的 rig（`lobehub-live2d-studio`）。提示词全文见 [prompts.md](prompts.md)；可直接运行的流水线是 `scripts/nanobanana/split.py`。
+把一张立绘拆成可绑定的透明图层，接进本仓库的 rig（`lobe-live2d-editor`）。提示词全文见 [prompts.md](prompts.md)；可直接运行的流水线是 `scripts/nanobanana/split.py`。
 
 ## 先记住的三条结论
 

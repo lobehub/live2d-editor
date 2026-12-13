@@ -1,5 +1,5 @@
 {
-  "name": "lobehub-live2d-studio",
+  "name": "lobe-live2d-editor",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -44,9 +44,9 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/lobehub/lobehub-live2d-studio.git"
+    "url": "git+https://github.com/lobehub/lobe-live2d-editor.git"
   },
-  "homepage": "https://github.com/lobehub/lobehub-live2d-studio#readme",
+  "homepage": "https://github.com/lobehub/lobe-live2d-editor#readme",
   "keywords": [
     "live2d",
     "vtuber",

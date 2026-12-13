@@ -23,7 +23,7 @@ import { t } from '../i18n.ts';
 import { useSnapshot, useStudio } from '../store.tsx';
 import { styles } from '../styles.ts';
 
-const REPO_URL = 'https://github.com/lobehub/lobehub-live2d-studio';
+const REPO_URL = 'https://github.com/lobehub/lobe-live2d-editor';
 
 
 function Section({ children, title }: { children: React.ReactNode; title: string }) {

@@ -65,8 +65,8 @@ WebGL2 only. No Cubism SDK, no backend, no API key.
 [![][pnpm-shield]][pnpm-link]
 
 ```bash
-$ git clone https://github.com/lobehub/lobehub-live2d-studio.git
-$ cd lobehub-live2d-studio
+$ git clone https://github.com/lobehub/lobe-live2d-editor.git
+$ cd lobe-live2d-editor
 $ pnpm install
 $ pnpm dev
 ```
@@ -217,7 +217,7 @@ $ pnpm build        # type-check and production build
 Use `?renderer=2d` in the URL to force the Canvas2D renderer.
 
 ```
-lobehub-live2d-studio/
+lobe-live2d-editor/
 ├─ public/sample/          the sample character, as transparent layers
 ├─ scripts/                command-line export and the Nano Banana workflow
 ├─ src/core/               pure logic, tested in Node: split, rig, deform, physics, controller
@@ -279,20 +279,20 @@ This project is [MIT](./LICENSE) licensed.
 <!-- LINK GROUP -->
 
 [back-to-top]: https://img.shields.io/badge/-BACK_TO_TOP-151515?style=flat-square
-[contributors-contrib]: https://contrib.rocks/image?repo=lobehub/lobehub-live2d-studio
-[contributors-link]: https://github.com/lobehub/lobehub-live2d-studio/graphs/contributors
-[github-contributors-link]: https://github.com/lobehub/lobehub-live2d-studio/graphs/contributors
-[github-contributors-shield]: https://img.shields.io/github/contributors/lobehub/lobehub-live2d-studio?color=c4f042&labelColor=black&style=flat-square
-[github-forks-link]: https://github.com/lobehub/lobehub-live2d-studio/network/members
-[github-forks-shield]: https://img.shields.io/github/forks/lobehub/lobehub-live2d-studio?color=8ae8ff&labelColor=black&style=flat-square
-[github-issues-link]: https://github.com/lobehub/lobehub-live2d-studio/issues
-[github-issues-shield]: https://img.shields.io/github/issues/lobehub/lobehub-live2d-studio?color=ff80eb&labelColor=black&style=flat-square
-[github-license-link]: https://github.com/lobehub/lobehub-live2d-studio/blob/main/LICENSE
-[github-license-shield]: https://img.shields.io/github/license/lobehub/lobehub-live2d-studio?color=white&labelColor=black&style=flat-square
-[github-stars-link]: https://github.com/lobehub/lobehub-live2d-studio/stargazers
-[github-stars-shield]: https://img.shields.io/github/stars/lobehub/lobehub-live2d-studio?color=ffcb47&labelColor=black&style=flat-square
+[contributors-contrib]: https://contrib.rocks/image?repo=lobehub/lobe-live2d-editor
+[contributors-link]: https://github.com/lobehub/lobe-live2d-editor/graphs/contributors
+[github-contributors-link]: https://github.com/lobehub/lobe-live2d-editor/graphs/contributors
+[github-contributors-shield]: https://img.shields.io/github/contributors/lobehub/lobe-live2d-editor?color=c4f042&labelColor=black&style=flat-square
+[github-forks-link]: https://github.com/lobehub/lobe-live2d-editor/network/members
+[github-forks-shield]: https://img.shields.io/github/forks/lobehub/lobe-live2d-editor?color=8ae8ff&labelColor=black&style=flat-square
+[github-issues-link]: https://github.com/lobehub/lobe-live2d-editor/issues
+[github-issues-shield]: https://img.shields.io/github/issues/lobehub/lobe-live2d-editor?color=ff80eb&labelColor=black&style=flat-square
+[github-license-link]: https://github.com/lobehub/lobe-live2d-editor/blob/main/LICENSE
+[github-license-shield]: https://img.shields.io/github/license/lobehub/lobe-live2d-editor?color=white&labelColor=black&style=flat-square
+[github-stars-link]: https://github.com/lobehub/lobe-live2d-editor/stargazers
+[github-stars-shield]: https://img.shields.io/github/stars/lobehub/lobe-live2d-editor?color=ffcb47&labelColor=black&style=flat-square
 [pnpm-link]: https://pnpm.io
 [pnpm-shield]: https://img.shields.io/badge/-pnpm-F69220?logo=pnpm&style=for-the-badge
-[pr-welcome-link]: https://github.com/lobehub/lobehub-live2d-studio/pulls
+[pr-welcome-link]: https://github.com/lobehub/lobe-live2d-editor/pulls
 [pr-welcome-shield]: https://img.shields.io/badge/🤯_pr_welcome-%E2%86%92-ffcb47?labelColor=black&style=for-the-badge
 [profile-link]: https://github.com/lobehub
