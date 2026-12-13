@@ -1,6 +1,6 @@
-import { ActionIcon, Block, DropdownMenu, Flexbox, Modal, Skeleton, Tag, Text, Tooltip } from '@lobehub/ui';
+import { ActionIcon, Block, Button, DropdownMenu, Flexbox, Input, Modal, Skeleton, Tag, Text, Tooltip } from '@lobehub/ui';
 import { LobeHub } from '@lobehub/icons';
-import { Check, MoreHorizontal, Pencil, Trash2 } from 'lucide-react';
+import { Check, MoreHorizontal, Pencil, Plus, Search, Trash2 } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useState } from 'react';
 
 import { fetchSamples, type SampleEntry } from '../../lib/samples.ts';
@@ -63,7 +63,7 @@ export function ProjectSwitcher({ actions, onAiSplit, wb }: { actions?: ReactNod
  * The works tab: every work on the account (and the built-in ones) as a list. Picking
  * a row opens it on the stage; every other tab edits that work.
  */
-export function WorksPane({ onPicked, wb }: { onPicked?: () => void; wb: Workbench }) {
+export function WorksPane({ cards = false, onNew, onPicked, wb }: { cards?: boolean; onNew?: () => void; onPicked?: () => void; wb: Workbench }) {
   const studio = useStudio();
   const { draftId, lang, model, projectId, projectsRev, unsaved } = useSnapshot();
   const [items, setItems] = useState<ProjectRow[]>([]);
@@ -72,6 +72,7 @@ export function WorksPane({ onPicked, wb }: { onPicked?: () => void; wb: Workben
   const [renaming, setRenaming] = useState<ProjectRow | null>(null);
   const [deleting, setDeleting] = useState<{ id: string; label: string } | null>(null);
   const [loaded, setLoaded] = useState(false);
+  const [query, setQuery] = useState('');
   const usable = !!wb.user && wb.ready;
 
   useEffect(() => { void fetchSamples().then(setSamples, () => setSamples([])); }, []);
@@ -146,9 +147,67 @@ export function WorksPane({ onPicked, wb }: { onPicked?: () => void; wb: Workben
     </Block>
   );
 
+  const match = (o: { label: string }) => !query.trim() || o.label.toLowerCase().includes(query.trim().toLowerCase());
+  // LobePet's character list: a search box, a count, and a grid of cards (her picture, name, 切换); double click switches too
+  const card = (o: { label: string; tag?: string; thumb?: string; value: string }, own: boolean) => {
+    const current = o.value === currentValue;
+    return (
+      <Block
+        clickable
+        data-testid="character-card-item"
+        gap={8}
+        key={o.value}
+        onDoubleClick={() => choose(o.value)}
+        padding={8}
+        style={{ position: 'relative' }}
+        variant={current ? 'filled' : 'outlined'}
+      >
+        <div style={{ alignItems: 'center', background: 'var(--lobe-color-fill-quaternary, #8881)', borderRadius: 8, display: 'flex', height: 150, justifyContent: 'center', overflow: 'hidden' }}>
+          {o.thumb ? <img alt={o.label} draggable={false} src={o.thumb} style={{ height: '100%', objectFit: 'contain', width: '100%' }} /> : <Text fontSize={28} type={'secondary'}>{o.label.slice(0, 1).toUpperCase()}</Text>}
+        </div>
+        <Flexbox align={'center'} gap={6} horizontal>
+          <Text ellipsis style={{ flex: 1, minWidth: 0 }} weight={600}>{o.label}</Text>
+          {o.tag && <Tag size={'small'}>{o.tag}</Tag>}
+          {own && (
+            <span onClick={(e) => e.stopPropagation()} style={{ display: 'inline-flex', flex: 'none' }}>
+              <DropdownMenu
+                items={[
+                  ...(items.some((p) => p.id === o.value) ? [{ icon: Pencil, key: 'rename', label: t('proj.rename'), onClick: () => setRenaming(items.find((p) => p.id === o.value) ?? null) }] : []),
+                  { danger: true, icon: Trash2, key: 'delete', label: t('wb.delete'), onClick: () => setDeleting({ id: o.value, label: o.label }) },
+                ]}
+                placement={'bottomRight'}
+              >
+                <ActionIcon aria-label={t('art.more')} data-testid="work-more" icon={MoreHorizontal} size={'small'} />
+              </DropdownMenu>
+            </span>
+          )}
+        </Flexbox>
+        <Button data-testid="character-switch" disabled={current} icon={current ? Check : undefined} onClick={() => choose(o.value)} size={'small'} variant={current ? 'outline' : 'primary'}>{current ? t('chars.current') : t('chars.switch')}</Button>
+      </Block>
+    );
+  };
+  const cardsView = (
+    <Flexbox gap={12}>
+      <Flexbox align={'center'} gap={8} horizontal>
+        <Input allowClear onChange={(e) => setQuery(e.target.value)} placeholder={t('sw.search')} prefix={<Search size={14} />} style={{ flex: 1 }} value={query} />
+        {onNew && <Button data-testid="character-new" icon={Plus} onClick={onNew}>{t('sw.new')}</Button>}
+      </Flexbox>
+      <Text fontSize={12} type={'secondary'}>{t('chars.hint').replace('{n}', String(mine.length + builtin.length))}</Text>
+      {usable && !loaded ? (
+        <Flexbox data-testid="works-skeleton" gap={8}><Skeleton.Avatar shape={'square'} size={96} /></Flexbox>
+      ) : (
+        <div style={{ display: 'grid', gap: 12, gridTemplateColumns: 'repeat(auto-fill, minmax(176px, 1fr))' }}>
+          {mine.filter(match).map((o) => card({ ...o, tag: undefined }, true))}
+          {builtin.filter(match).map((o) => card(o, false))}
+        </div>
+      )}
+      {(loaded || !usable) && !mine.some(match) && !builtin.some(match) && <Text fontSize={12} type={'secondary'}>{t('sw.noMatch')}</Text>}
+    </Flexbox>
+  );
+
   return (
     <>
-      {usable ? (
+      {cards ? cardsView : usable ? (
         <>
           <PanelBlock gap={4} padding={8}>
             <Text fontSize={12} style={{ paddingInline: 4 }} type={'secondary'} weight={600}>{t('sw.mine')}</Text>

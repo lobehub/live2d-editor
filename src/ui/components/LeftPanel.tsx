@@ -11,6 +11,7 @@ import { ProjectSwitcher, WorksPane } from './ProjectSwitcher.tsx';
 import { AccountMenu } from './AccountMenu.tsx';
 import { NewWorkPane } from './workbench/NewWorkPane.tsx';
 import { SplitPane } from './workbench/SplitPane.tsx';
+import { LooksPane } from './LooksPane.tsx';
 import { CharacterCard } from './pack/CharacterCard.tsx';
 import { CharacterPanel } from './pack/CharacterPanel.tsx';
 import { useAccount } from '../account.tsx';
@@ -46,6 +47,8 @@ export function LeftPanel() {
   const [tab, setTab] = useState('control');
   // the gallery is a dialog opened from the top bar, next to the workshop
   const [galleryOpen, setGalleryOpen] = useState(false);
+  // the character list is a dialog opened from the character card (switch to another character)
+  const [listOpen, setListOpen] = useState(false);
   const [panelOpen, setPanelOpen] = useState(false);
   // the new-work dialog picks where creating begins; uploading goes straight to the file picker
   useEffect(() => {
@@ -130,14 +133,14 @@ export function LeftPanel() {
         onAiSplit={(url) => void openAi(url)}
         wb={wb}
       />
-      <CharacterCard onEdit={() => setPanelOpen(true)} />
+      <CharacterCard onEdit={() => setPanelOpen(true)} onSwitch={() => setListOpen(true)} />
 
 
       <PanelBlock className={styles.sticky} padding={4}>
         <Tabs
           activeKey={tab}
           items={[
-            { key: 'works', label: t('sw.title') },
+            { key: 'looks', label: t('looks.title') },
             { key: 'new', label: t('tab.new') },
             { key: 'control', label: t('tab.control') },
             { key: 'split', label: t('tab.split') },
@@ -148,7 +151,7 @@ export function LeftPanel() {
         />
       </PanelBlock>
 
-      {tab === 'works' && <WorksPane wb={wb} />}
+      {tab === 'looks' && <LooksPane />}
       {tab === 'new' && <NewWorkPane wb={wb} />}
       {tab === 'control' && (
         <>
@@ -187,6 +190,11 @@ export function LeftPanel() {
           <Button block data-testid="open-inspector" disabled={!s.model} icon={ScanFace} onClick={studio.openInspector} size={'small'}>{t('inspector')}</Button>
         </Flexbox>
       )}
+      <Modal destroyOnHidden footer={null} onCancel={() => setListOpen(false)} open={listOpen} title={t('chars.title')} width={'min(900px, 94vw)'}>
+        <div data-testid="character-list" style={{ maxHeight: '70vh', overflowY: 'auto' }}>
+          <WorksPane cards onNew={() => { setListOpen(false); setTab('new'); }} onPicked={() => setListOpen(false)} wb={wb} />
+        </div>
+      </Modal>
       <CharacterPanel onClose={() => setPanelOpen(false)} open={panelOpen} />
       <Modal destroyOnHidden footer={null} onCancel={() => setGalleryOpen(false)} open={galleryOpen} title={t('tab.works')} width={720}>
         <CreationsPane onAiSplit={(blob, name) => { setGalleryOpen(false); void openAi(blob, name); }} wb={wb} />
