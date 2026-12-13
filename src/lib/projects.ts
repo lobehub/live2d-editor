@@ -110,6 +110,8 @@ async function storePictures(input: Pick<SaveInput, 'files' | 'manifest' | 'onPr
     parts: input.manifest.parts.map((p) => ({ ...p, hash: byName.get(p.file) })),
     ...(split ? { split: { layers: split.layers.map((l) => ({ ...l, hash: byName.get(l.file) })), source: { ...split.source, hash: byName.get(split.source.file) }, tier: split.tier } } : {}),
   };
+  const looks = input.manifest.looks as { parts: { file: string }[]; thumb?: string }[] | undefined;
+  if (looks) (manifest as Record<string, unknown>).looks = looks.map((l) => ({ ...l, parts: l.parts.map((p) => ({ ...p, hash: byName.get(p.file) })), thumb: l.thumb ? byName.get(l.thumb) : undefined }));
   const voice = input.manifest.voice as { file: string; text: string }[] | undefined;
   if (voice) (manifest as Record<string, unknown>).voice = voice.map((l) => ({ ...l, hash: byName.get(l.file) }));
   const unique = [...new Set(hashed.map((f) => f.hash))];

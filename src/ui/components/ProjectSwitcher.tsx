@@ -187,7 +187,7 @@ export function WorksPane({ cards = false, onEdit, onNew, onPicked, wb }: { card
     const voice = isCur ? live.lines.length : ((d?.manifest as { voice?: unknown[] } | undefined)?.voice?.length ?? 0);
     const partsN = isCur ? (model?.parts.length ?? 0) : (d?.parts ?? items.find((x) => x.id === sel.value)?.parts ?? 0);
     const canvas = isCur && model ? model.canvas : d?.manifest.canvas;
-    const cid = isCur && model ? packIdentity(live, model.name).id : cfg.id;
+    const cid = isCur && model ? packIdentity(live, studio.characterName()).id : cfg.id;
     if (cid) out.push([t('chars.f.id'), cid]);
     if (cfg.profile?.gender) out.push([t('chars.f.gender'), t(`pack.gender.${cfg.profile.gender}`)]);
     if (cfg.profile?.author) out.push([t('chars.f.author'), cfg.profile.author]);
