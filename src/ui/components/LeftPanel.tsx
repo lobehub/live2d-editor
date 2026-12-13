@@ -132,7 +132,8 @@ export function LeftPanel() {
       />
 
 
-      <PanelBlock className={styles.sticky} padding={4}>
+      <PanelBlock className={styles.sticky} gap={2} padding={4}>
+        {/* two rows: the work's own tabs, then the character's (设定 · 语音 · 触摸), so none of them is cut off */}
         <Tabs
           activeKey={tab}
           items={[
@@ -140,6 +141,14 @@ export function LeftPanel() {
             { key: 'new', label: t('tab.new') },
             { key: 'control', label: t('tab.control') },
             { key: 'split', label: t('tab.split') },
+          ]}
+          onChange={setTab}
+          size={'small'}
+          variant={'rounded'}
+        />
+        <Tabs
+          activeKey={tab}
+          items={[
             { key: 'character', label: t('tab.character') },
             { key: 'voice', label: t('tab.voice') },
             { key: 'touch', label: t('tab.touch') },
