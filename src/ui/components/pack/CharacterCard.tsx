@@ -27,8 +27,9 @@ export function CharacterCard({ onEdit, onSwitch }: { onEdit: () => void; onSwit
   if (!model) return null;
   const who = packIdentity(p, studio.characterName());
   return (
-    <PanelBlock data-testid="character-card" gap={8} padding={8}>
-      <Flexbox align={'center'} gap={10} horizontal>
+    <PanelBlock clickable data-testid="character-card" gap={8} onClick={onSwitch} padding={8} style={{ cursor: 'pointer' }} title={t('chars.switch')}>
+      <Flexbox align={'center'} gap={8} horizontal>
+        <Repeat2 aria-hidden data-testid="open-character-list" size={16} style={{ flex: 'none', opacity: 0.6 }} />
         <div style={{ background: 'var(--lobe-color-fill-secondary, #8882)', borderRadius: '50%', flex: 'none', height: 40, overflow: 'hidden', width: 40 }}>
           {thumb && <img alt="" draggable={false} src={thumb} style={{ height: '100%', objectFit: 'cover', objectPosition: 'center', transform: 'scale(1.9)', transformOrigin: '50% 24%', width: '100%' }} />}
         </div>
@@ -40,9 +41,8 @@ export function CharacterCard({ onEdit, onSwitch }: { onEdit: () => void; onSwit
           <Text ellipsis fontSize={11} type={'secondary'}>{who.id}</Text>
         </Flexbox>
         <Flexbox gap={2} horizontal style={{ flex: 'none' }}>
-          <ActionIcon aria-label={t('chars.switch')} data-testid="open-character-list" icon={Repeat2} onClick={onSwitch} size={'small'} title={t('chars.switch')} />
-          <ActionIcon aria-label={t('create.character')} data-testid="new-character" icon={Plus} onClick={() => window.dispatchEvent(new CustomEvent('studio:create', { detail: 'character' }))} size={'small'} title={t('create.character')} />
-          <ActionIcon aria-label={t('pack.editShort')} data-testid="open-character-panel" icon={Pencil} onClick={onEdit} size={'small'} title={t('pack.editShort')} />
+          <ActionIcon aria-label={t('create.character')} data-testid="new-character" icon={Plus} onClick={(e) => { e.stopPropagation(); window.dispatchEvent(new CustomEvent('studio:create', { detail: 'character' })); }} size={'small'} title={t('create.character')} />
+          <ActionIcon aria-label={t('pack.editShort')} data-testid="open-character-panel" icon={Pencil} onClick={(e) => { e.stopPropagation(); onEdit(); }} size={'small'} title={t('pack.editShort')} />
         </Flexbox>
       </Flexbox>
     </PanelBlock>
