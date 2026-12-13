@@ -180,3 +180,50 @@ export function applySkeleton(rig: Rig, sk: Skeleton | null | undefined): void {
 
 /** a skeleton's bone ids, for the pose keys */
 export const poseKeys = (bones: Bone[]): string[] => bones.flatMap((b) => [poseKey(b.id, 'rot'), poseKey(b.id, 'x'), poseKey(b.id, 'y')]);
+
+export type BrushMode = 'add' | 'subtract' | 'smooth';
+
+/**
+ * Paints one bone's weight on a part around (cx, cy): `add` pulls the vertices toward the bone, `subtract` pushes them away, `smooth`
+ * moves them toward the average of what is under the brush. The weights of each vertex stay summing to at most 1.
+ * Returns the new skin (the bone is added to it when it was not there) and how many vertices were touched.
+ */
+export function paintWeights(vertices: ArrayLike<number>, skin: Skin | undefined, boneId: string, cx: number, cy: number, radius: number, strength: number, mode: BrushMode): { skin: Skin; touched: number } {
+  const n = vertices.length / 2;
+  let bones = skin ? skin.bones.slice() : [];
+  let w = skin ? skin.weights.slice() : new Array<number>(0);
+  if (!skin) w = new Array<number>(n * 0).fill(0);
+  let col = bones.indexOf(boneId);
+  if (col < 0) {
+    const old = bones.length;
+    bones = [...bones, boneId];
+    const next = new Array<number>(n * bones.length).fill(0);
+    for (let i = 0; i < n; i++) for (let j = 0; j < old; j++) next[i * bones.length + j] = w[i * old + j] ?? 0;
+    w = next;
+    col = bones.length - 1;
+  }
+  const m = bones.length;
+  const inside: number[] = [];
+  for (let i = 0; i < n; i++) if (Math.hypot(vertices[i * 2] - cx, vertices[i * 2 + 1] - cy) <= radius) inside.push(i);
+  let avg = 0;
+  if (mode === 'smooth' && inside.length) avg = inside.reduce((a, i) => a + w[i * m + col], 0) / inside.length;
+  for (const i of inside) {
+    const fall = 1 - Math.hypot(vertices[i * 2] - cx, vertices[i * 2 + 1] - cy) / radius;
+    const k = Math.min(1, strength * (0.35 + 0.65 * fall));
+    const cur = w[i * m + col];
+    let next = cur;
+    if (mode === 'add') next = cur + (1 - cur) * k;
+    else if (mode === 'subtract') next = cur * (1 - k);
+    else next = cur + (avg - cur) * k;
+    w[i * m + col] = next;
+    // the other bones give way so the total stays at most 1
+    let others = 0;
+    for (let j = 0; j < m; j++) if (j !== col) others += w[i * m + j];
+    const room = 1 - next;
+    if (others > room) {
+      const f = others ? room / others : 0;
+      for (let j = 0; j < m; j++) if (j !== col) w[i * m + j] *= f;
+    }
+  }
+  return { skin: { bones, weights: w }, touched: inside.length };
+}

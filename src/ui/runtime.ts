@@ -4,7 +4,8 @@ import { autoZones } from '../core/touchZones.ts';
 import { Controller, type ExpressionId, type MotionId } from '../core/controller.ts';
 import { PhysicsSimulator } from '../core/physics.ts';
 import { detectLayout } from '../core/segmentation.ts';
-import { applySkeleton, autoSkin, boneEnds, boneTail, poseKey, type Skeleton } from '../core/skeleton.ts';
+import { generateSkeleton, bindAll } from '../core/autoRig.ts';
+import { applySkeleton, boneEnds, boneTail, paintWeights, poseKey, type BrushMode, type Skeleton } from '../core/skeleton.ts';
 import type { Bone, Layout, RawImage } from '../core/types.ts';
 import type { PartManifest } from '../core/zip.ts';
 import { GLRenderer } from '../render/gl.ts';
@@ -24,6 +25,8 @@ export type StageBg = 'grid' | 'alpha' | 'green' | 'dark';
 export const STAGE_BGS: StageBg[] = ['grid', 'alpha', 'green', 'dark'];
 
 /** everything the React tree needs to re-render on; replaced (never mutated) so useSyncExternalStore sees a change */
+export type BoneTool = 'create' | 'off' | 'rotate' | 'select' | 'translate' | 'weights';
+
 export interface Snapshot {
   lang: Lang;
   theme: Theme;
@@ -78,7 +81,11 @@ export interface Snapshot {
   looks: { id: string; name: string }[];
   lookId: string;
   /** the skeleton editor: which tool the stage pointer has (off = the usual touch / pan), the bones of the look on stage, the selected one */
-  boneTool: 'draw' | 'off' | 'pose';
+  boneTool: BoneTool;
+  /** Setup edits the bones and weights; Animate only poses them */
+  boneMode: 'animate' | 'setup';
+  brush: { mode: BrushMode; radius: number; strength: number };
+  hiddenBones: string[];
   bones: Bone[];
   boneId: string | null;
 }
@@ -136,7 +143,7 @@ export class Studio {
     this.snap = {
       lang: getLang(), theme: resolveTheme(mode), themeMode: mode, model: null, modelId: 0, toggles: { ...this.controller.toggles }, mesh: false, framing: 'full', touch: true, touchVoice: false, touchTier: 'mid', bubble: null, stageBg: 'grid',
       expression: 'normal', playing: [], fps: 0, triangles: 0, loading: false, message: null, inspector: false, unsaved: false, loadRev: 0, projectId: null, projectName: '', draftId: null, draftAt: null, saving: null, projectsRev: 0, confirmLoad: false,
-      hidden: this.hidden, opacity: this.opacity, solo: null, rev: 0, looks: [], lookId: 'main', boneTool: 'off', bones: [], boneId: null,
+      hidden: this.hidden, opacity: this.opacity, solo: null, rev: 0, looks: [], lookId: 'main', boneTool: 'off', boneMode: 'setup', brush: { mode: 'add', radius: 60, strength: 0.35 }, hiddenBones: [], bones: [], boneId: null,
     };
   }
 
@@ -330,7 +337,7 @@ export class Studio {
   };
 
   // ---- skeleton ---------------------------------------------------------------------------
-  private boneDrag: { mode: 'draw'; id: string } | { mode: 'rot'; id: string } | null = null;
+  private boneDrag: { mode: 'create' | 'rotate' | 'translate' | 'paint'; id: string; from?: [number, number]; at?: [number, number] } | null = null;
   private overlay: HTMLCanvasElement | null = null;
   attachOverlay(c: HTMLCanvasElement | null): void {
     this.overlay = c;
@@ -353,12 +360,32 @@ export class Studio {
     this.set({ bones: sk.bones.slice(), unsaved: true });
     this.scheduleDraft();
   }
-  setBoneTool = (tool: 'draw' | 'off' | 'pose'): void => {
+  setBoneTool = (tool: BoneTool): void => {
     this.boneDrag = null;
     if (this.snap.boneTool !== tool) this.set({ boneTool: tool });
   };
+  setBoneMode = (mode: 'animate' | 'setup'): void => {
+    if (mode === 'animate' && (this.snap.boneTool === 'create' || this.snap.boneTool === 'weights')) this.setBoneTool('rotate');
+    this.set({ boneMode: mode });
+  };
+  setBrush = (p: Partial<Snapshot['brush']>): void => this.set({ brush: { ...this.snap.brush, ...p } });
   selectBone = (id: string | null): void => {
     if (this.snap.boneId !== id) this.set({ boneId: id });
+  };
+  toggleBoneHidden = (id: string): void => {
+    const h = this.snap.hiddenBones;
+    this.set({ hiddenBones: h.includes(id) ? h.filter((x) => x !== id) : [...h, id] });
+  };
+  /** moves a bone under another one (or to the top); the bones stay where they are on the stage */
+  reparentBone = (id: string, parent: string | null): void => {
+    const sk = this.snap.model?.skeleton;
+    if (!sk || id === parent) return;
+    // a bone cannot go under its own descendant
+    for (let p = parent; p; p = sk.bones.find((x) => x.id === p)?.parent ?? null) if (p === id) return;
+    const b = sk.bones.find((x) => x.id === id);
+    if (!b || b.parent === parent) return;
+    sk.bones = sk.bones.map((x) => (x.id === id ? { ...x, parent } : x));
+    this.bonesChanged();
   };
   private pickBone(p: [number, number], tailOnly = false): Bone | null {
     const sk = this.snap.model?.skeleton;
@@ -368,12 +395,11 @@ export class Studio {
     let best: Bone | null = null;
     let bd = Infinity;
     for (const b of sk.bones) {
+      if (this.snap.hiddenBones.includes(b.id)) continue;
       const e = ends.get(b.id);
       if (!e) continue;
-      const dt = Math.hypot(p[0] - e.tail[0], p[1] - e.tail[1]);
-      let d = dt;
+      let d = Math.hypot(p[0] - e.tail[0], p[1] - e.tail[1]);
       if (!tailOnly) {
-        // distance to the segment
         const [hx, hy] = e.head;
         const dx = e.tail[0] - hx;
         const dy = e.tail[1] - hy;
@@ -388,34 +414,81 @@ export class Studio {
   private boneDown(e: PointerEvent): void {
     const sk = this.skeleton()!;
     const p = this.world(e);
-    if (this.snap.boneTool === 'draw') {
-      // a new bone grows from the tail of the bone it is dropped near (or from the point itself)
+    const tool = this.snap.boneTool;
+    if (tool === 'create') {
+      // a new bone grows from the tip of the bone it is dropped near (or from the point itself)
       const parent = this.pickBone(p, true) ?? null;
       const from = parent ? boneTail(parent) : p;
       const id = `b${Date.now().toString(36)}${Math.floor(Math.random() * 1296).toString(36)}`;
       sk.bones = [...sk.bones, { id, name: `${t('bones.bone')} ${sk.bones.length + 1}`, parent: parent?.id ?? null, x: from[0], y: from[1], angle: 0, length: 0 }];
-      this.boneDrag = { mode: 'draw', id };
+      this.boneDrag = { mode: 'create', id };
       this.set({ bones: sk.bones.slice(), boneId: id });
+      return;
+    }
+    if (tool === 'weights') {
+      const id = this.snap.boneId;
+      if (!id) { this.say(t('bones.pickFirst')); return; }
+      this.boneDrag = { mode: 'paint', id };
+      this.paintAt(p);
       return;
     }
     const hit = this.pickBone(p);
     this.selectBone(hit?.id ?? null);
-    if (hit) this.boneDrag = { mode: 'rot', id: hit.id };
+    if (!hit || tool === 'select') return;
+    this.boneDrag = { mode: tool === 'translate' ? 'translate' : 'rotate', id: hit.id, from: p, at: p };
+  }
+  private paintAt(p: [number, number]): void {
+    const m = this.snap.model;
+    const sk = m?.skeleton;
+    const id = this.snap.boneId;
+    if (!m || !sk || !id) return;
+    const { mode, radius, strength } = this.snap.brush;
+    let any = false;
+    for (const part of m.rig.parts) {
+      const r = paintWeights(part.mesh.vertices, sk.skins[part.id], id, p[0], p[1], radius / this.view.scale, strength, mode);
+      if (r.touched) { sk.skins[part.id] = r.skin; any = true; }
+    }
+    if (any) this.bonesChanged();
   }
   private boneMove(e: PointerEvent): void {
     const sk = this.snap.model?.skeleton;
     const drag = this.boneDrag;
     if (!sk || !drag) return;
     const p = this.world(e);
+    if (drag.mode === 'paint') { this.paintAt(p); return; }
     const b = sk.bones.find((x) => x.id === drag.id);
     if (!b) return;
-    if (drag.mode === 'draw') {
+    const setup = this.snap.boneMode === 'setup';
+    if (drag.mode === 'create') {
       b.angle = (Math.atan2(p[1] - b.y, p[0] - b.x) * 180) / Math.PI;
       b.length = Math.hypot(p[0] - b.x, p[1] - b.y);
       this.set({ bones: sk.bones.slice() });
       return;
     }
-    // pose: turn the bone to point at the pointer
+    if (drag.mode === 'translate') {
+      const dx = p[0] - drag.at![0];
+      const dy = p[1] - drag.at![1];
+      drag.at = p;
+      if (setup) {
+        // Setup: the joint moves (and the bones below it follow, as in Spine)
+        const move = new Set<string>([b.id]);
+        for (let grew = true; grew; ) { grew = false; for (const x of sk.bones) if (x.parent && move.has(x.parent) && !move.has(x.id)) { move.add(x.id); grew = true; } }
+        sk.bones = sk.bones.map((x) => (move.has(x.id) ? { ...x, x: x.x + dx, y: x.y + dy } : x));
+        this.set({ bones: sk.bones.slice(), unsaved: true });
+      } else {
+        const k = (a: 'x' | 'y') => poseKey(b.id, a);
+        this.controller.setBase(k('x'), (this.controller.values[k('x')] ?? 0) + dx);
+        this.controller.setBase(k('y'), (this.controller.values[k('y')] ?? 0) + dy);
+        this.set({});
+      }
+      return;
+    }
+    // rotate: turn the bone to point at the pointer
+    if (setup) {
+      b.angle = (Math.atan2(p[1] - b.y, p[0] - b.x) * 180) / Math.PI;
+      this.set({ bones: sk.bones.slice(), unsaved: true });
+      return;
+    }
     const cur = boneEnds(sk.bones, this.controller.values).get(b.id);
     if (!cur) return;
     const now = Math.atan2(cur.tail[1] - cur.head[1], cur.tail[0] - cur.head[0]);
@@ -428,7 +501,12 @@ export class Studio {
     const drag = this.boneDrag;
     this.boneDrag = null;
     const sk = this.snap.model?.skeleton;
-    if (!drag || !sk || drag.mode !== 'draw') return;
+    if (!drag || !sk) return;
+    if (drag.mode === 'paint') return;
+    if (drag.mode !== 'create') {
+      if (this.snap.boneMode === 'setup') this.bonesChanged();
+      return;
+    }
     const b = sk.bones.find((x) => x.id === drag.id);
     if (!b) return;
     if (b.length < 6) {
@@ -437,12 +515,18 @@ export class Studio {
       return;
     }
     this.bonesChanged();
-    this.rebindIfBound();
   }
   setBoneRot = (id: string, deg: number): void => {
     const v = Math.max(-180, Math.min(180, deg));
     this.controller.setBase(poseKey(id, 'rot'), Math.round(v * 10) / 10);
-    this.set({ rev: this.snap.rev });
+    this.set({});
+  };
+  /** Setup: the angle a bone rests at (degrees) */
+  setBoneAngle = (id: string, deg: number): void => {
+    const b = this.snap.model?.skeleton?.bones.find((x) => x.id === id);
+    if (!b) return;
+    b.angle = Math.max(-180, Math.min(180, deg));
+    this.bonesChanged();
   };
   resetPose = (): void => {
     for (const b of this.snap.bones) for (const k of ['rot', 'x', 'y'] as const) this.controller.setBase(poseKey(b.id, k), 0);
@@ -461,30 +545,36 @@ export class Studio {
     sk.bones = sk.bones.filter((x) => x.id !== id).map((x) => (x.parent === id ? { ...x, parent: b.parent } : x));
     this.controller.setBase(poseKey(id, 'rot'), 0);
     this.set({ boneId: this.snap.boneId === id ? null : this.snap.boneId });
-    const bound = Object.keys(sk.skins).length > 0;
-    sk.skins = {};
-    if (bound) this.autoBindInto(sk);
+    for (const [pid, skin] of Object.entries(sk.skins)) {
+      const col = skin.bones.indexOf(id);
+      if (col < 0) continue;
+      const m = skin.bones.length;
+      const bones = skin.bones.filter((x) => x !== id);
+      const weights: number[] = [];
+      for (let i = 0; i * m < skin.weights.length; i++) for (let j = 0; j < m; j++) if (j !== col) weights.push(skin.weights[i * m + j]);
+      if (bones.length) sk.skins[pid] = { bones, weights }; else delete sk.skins[pid];
+    }
     this.bonesChanged();
   };
-  private rebindIfBound(): void {
-    const sk = this.snap.model?.skeleton;
-    if (sk && Object.keys(sk.skins).length) { this.autoBindInto(sk); this.bonesChanged(); }
-  }
-  private autoBindInto(sk: Skeleton): void {
+  /** lays out a humanoid skeleton from where the parts are and binds every part to it */
+  generateBones = (): void => {
     const m = this.snap.model;
     if (!m) return;
-    const reach = Math.max(40, 0.08 * Math.max(m.rig.canvas.width, m.rig.canvas.height));
-    sk.skins = {};
-    for (const p of m.rig.parts) {
-      const s = autoSkin(p.mesh.vertices, sk.bones, { reach });
-      if (s) sk.skins[p.id] = s;
-    }
-  }
+    const sk = generateSkeleton(m.rig);
+    if (!sk) { this.say(t('bones.genFail')); return; }
+    bindAll(m.rig, sk);
+    m.skeleton = sk;
+    this.resetPose();
+    this.bonesChanged();
+    this.set({ boneId: null });
+    this.say(t('bones.generated').replace('{n}', String(sk.bones.length)));
+  };
   /** weights from the distance to the bones, for every part */
   autoBind = (): void => {
-    const sk = this.snap.model?.skeleton;
-    if (!sk?.bones.length) return;
-    this.autoBindInto(sk);
+    const m = this.snap.model;
+    const sk = m?.skeleton;
+    if (!m || !sk?.bones.length) return;
+    bindAll(m.rig, sk);
     this.bonesChanged();
     this.say(t('bones.bound').replace('{n}', String(Object.keys(sk.skins).length)));
   };
@@ -507,7 +597,22 @@ export class Studio {
     const ends = boneEnds(bones, this.controller.values);
     const sx = (x: number) => x * this.view.scale + this.view.tx;
     const sy = (y: number) => y * this.view.scale + this.view.ty;
+    if (this.snap.boneTool === 'weights' && this.snap.boneId) {
+      // weight of the selected bone on every vertex: blue none, red all
+      const m = this.snap.model!;
+      for (const part of m.rig.parts) {
+        const sk = part.skin;
+        const col = sk ? sk.bones.indexOf(this.snap.boneId) : -1;
+        const vs = part.mesh.vertices;
+        for (let i = 0; i * 2 < vs.length; i++) {
+          const w = col >= 0 ? sk!.weights[i * sk!.bones.length + col] : 0;
+          g.fillStyle = `hsla(${240 - 240 * w}, 90%, 50%, ${0.25 + 0.5 * w})`;
+          g.fillRect(sx(vs[i * 2]) - 1.5, sy(vs[i * 2 + 1]) - 1.5, 3, 3);
+        }
+      }
+    }
     for (const b of bones) {
+      if (this.snap.hiddenBones.includes(b.id)) continue;
       const e = ends.get(b.id);
       if (!e) continue;
       const sel = b.id === this.snap.boneId;
