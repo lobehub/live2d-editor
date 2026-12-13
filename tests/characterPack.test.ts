@@ -28,6 +28,18 @@ describe('character pack', () => {
     expect(z['voice/hello.ogg']).toBeDefined();
     expect(Object.keys(z).filter((k) => k.startsWith('parts/')).length).toBe(JSON.parse(strFromU8(z['rig.json'])).parts.length);
   });
+  it('writes the other looks as outfits with their own rig and parts', () => {
+    const other = input();
+    const z = unzipSync(buildCharacterPack(input({ lookName: '日常', looks: [{ id: 'swim', name: '泳装', partPngs: other.partPngs, preview: other.preview, rig: other.rig }] })));
+    const pack = JSON.parse(strFromU8(z['pack.json']));
+    expect(pack.outfits).toEqual({ daily: 'preview.png', swim: 'looks/swim/preview.png' });
+    expect(pack.studio.looks).toEqual({ daily: { name: '日常' }, swim: { name: '泳装', rig: 'looks/swim/rig.json', parts: 'looks/swim/parts/' } });
+    expect(z['looks/swim/rig.json']).toBeDefined();
+    expect(Object.keys(z).filter((k) => k.startsWith('looks/swim/parts/')).length).toBe(other.rig.parts.length);
+    expect(validateCharacterPack(input({ looks: [{ id: 'daily', name: 'x', partPngs: other.partPngs, preview: other.preview, rig: other.rig }] }))[0]).toMatch(/look id/);
+    // a single look keeps the old shape
+    expect(JSON.parse(strFromU8(unzipSync(buildCharacterPack(input()))['pack.json'])).studio.looks).toBeUndefined();
+  });
   it('rejects what LobePet would reject', () => {
     expect(validateCharacterPack(input({ id: 'ab' }))).toHaveLength(1);
     expect(validateCharacterPack(input({ id: 'x-adult' }))).toHaveLength(1);

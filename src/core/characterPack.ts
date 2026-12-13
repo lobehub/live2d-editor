@@ -47,6 +47,20 @@ export interface CharacterPackInput {
   preview: Uint8Array;
   voice?: PackVoice;
   touch?: PackTouch;
+  /** what the first look is called in her wardrobe (it is the `daily` outfit); only written when she has other looks */
+  lookName?: string;
+  /** her other looks, each an outfit of hers in LobePet's wardrobe (the first look is the pack's own rig and parts) */
+  looks?: PackLook[];
+}
+
+/** another look of the character: its own rig and part pictures, shown as an outfit */
+export interface PackLook {
+  /** the outfit key: a-z, 0-9, `_`, `-` (1-32 characters), not `daily` */
+  id: string;
+  name: string;
+  partPngs: Record<string, Uint8Array>;
+  preview: Uint8Array;
+  rig: Rig;
 }
 
 const ID_RE = /^[a-z0-9-]{3,40}$/;
@@ -61,6 +75,13 @@ export function validateCharacterPack(p: CharacterPackInput): string[] {
   if (p.framing !== undefined && p.framing !== 'full' && p.framing !== 'half') errs.push('framing must be full or half');
   if ((p.description?.length ?? 0) > 200) errs.push('description is at most 200 characters');
   for (const part of p.rig.parts) if (!p.partPngs[part.id]) errs.push(`part picture missing: ${part.id}`);
+  const seen = new Set<string>(['daily']);
+  for (const l of p.looks ?? []) {
+    if (!/^[a-z0-9_-]{1,32}$/.test(l.id) || seen.has(l.id)) errs.push(`look id not allowed or used twice: ${l.id}`);
+    seen.add(l.id);
+    if (!l.name.trim() || l.name.length > 40) errs.push(`look ${l.id}: name must be 1-40 characters`);
+    for (const part of l.rig.parts) if (!l.partPngs[part.id]) errs.push(`look ${l.id}: part picture missing: ${part.id}`);
+  }
   const t = p.touch;
   if (t?.zones) {
     for (const [id, rects] of Object.entries(t.zones)) {
@@ -101,8 +122,13 @@ export function packJson(p: CharacterPackInput): Record<string, unknown> {
     ...(p.gender ? { gender: p.gender } : {}),
     ...(p.framing ? { framing: p.framing } : {}),
     kind: 'studio',
-    studio: { rig: 'rig.json', parts: 'parts/', format: p.rig.format },
-    outfits: { daily: 'preview.png' },
+    studio: {
+      rig: 'rig.json',
+      parts: 'parts/',
+      format: p.rig.format,
+      ...(p.looks?.length ? { looks: { daily: { name: p.lookName?.trim() || p.name }, ...Object.fromEntries(p.looks.map((l) => [l.id, { name: l.name, rig: `looks/${l.id}/rig.json`, parts: `looks/${l.id}/parts/` }])) } } : {}),
+    },
+    outfits: { daily: 'preview.png', ...Object.fromEntries((p.looks ?? []).map((l) => [l.id, `looks/${l.id}/preview.png`])) },
     ...(p.touch ? { touch: p.touch } : {}),
     ...(p.voice ? { voicePack: 'voice/manifest.json' } : {}),
   };
@@ -133,6 +159,11 @@ export function buildCharacterPack(p: CharacterPackInput): Uint8Array {
     'preview.png': p.preview,
   };
   for (const [id, png] of Object.entries(p.partPngs)) files[`parts/${id}.png`] = png;
+  for (const l of p.looks ?? []) {
+    files[`looks/${l.id}/rig.json`] = strToU8(JSON.stringify(l.rig));
+    files[`looks/${l.id}/preview.png`] = l.preview;
+    for (const [id, png] of Object.entries(l.partPngs)) files[`looks/${l.id}/parts/${id}.png`] = png;
+  }
   const vm = voiceManifest(p);
   if (vm) {
     files['voice/manifest.json'] = strToU8(JSON.stringify(vm, null, 2));

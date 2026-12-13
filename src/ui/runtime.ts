@@ -508,6 +508,10 @@ export class Studio {
     this.scheduleDraft();
   };
   /** the name she goes by when she has none of her own: that of the model her project is made of, whichever look is on the stage */
+  /** her own picture: the model her project is made of, whichever look is on the stage */
+  characterModel = (): Model | null => this.looksWithModels()[0]?.model ?? null;
+  /** the name of the look on the stage, when she has several */
+  currentLookName = (): string => (this.snap.looks.length ? (this.snap.looks.find((l) => l.id === this.snap.lookId)?.name ?? '') : '');
   characterName = (): string => this.looksWithModels()[0]?.model.name ?? '';
   /** the models of all looks, the one on the stage included, in order */
   looksWithModels(): { id: string; model: Model; name: string }[] {
@@ -800,11 +804,15 @@ export class Studio {
     this.set({ unsaved: false });
     this.say(`${t('saved')}: ${name}`);
   };
-  exportPack = async (meta: { author?: string; id: string; name: string }): Promise<void> => {
+  /** Downloads her LobePet pack; with several looks, `lookIds` are the ones to include (the first of them is her default look). */
+  exportPack = async (meta: { author?: string; id: string; name: string }, lookIds?: string[]): Promise<void> => {
     const m = this.snap.model;
     if (!m) return;
     try {
-      const z = await this.pack.build(m, meta);
+      const all = this.looksWithModels();
+      const chosen = lookIds?.length ? all.filter((l) => lookIds.includes(l.id)) : all;
+      const [base, ...more] = chosen.length ? chosen : all;
+      const z = await this.pack.build(base.model, meta, more, base.name);
       downloadBytes(z, `${meta.id}.lobepet.zip`, 'application/zip');
       this.say(`${t('saved')}: ${meta.id}.lobepet.zip (${(z.length / 1024).toFixed(0)} KB)`);
     } catch (e) {

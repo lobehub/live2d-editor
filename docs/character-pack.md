@@ -14,6 +14,7 @@ my-girl.zip
 ```
 
 - `pack.json`：`id`（3–40 位 a-z 0-9 `-`，不以 `-clips` / `-adult` 结尾）、`name`、`version`、`author`、`license`、`species`（默认 `generic`）、`gender`、`kind: "studio"`、`studio: { rig, parts, format }`、`outfits: { daily: "preview.png" }`、可选 `touch`、`voicePack`。
+- **多个形象**：角色有多个形象时，其余形象放在 `looks/<形象 id>/`（`rig.json`、`parts/`、`preview.png`），`pack.json` 的 `outfits` 为每个形象加一项（`<形象 id>: "looks/<形象 id>/preview.png"`），`studio.looks` 记录每个形象的名字和路径（`daily` 是默认形象，用包里的 `rig.json` / `parts/`）。LobePet 在衣柜里把它们当服饰切换；人设、台词和触摸设置各形象共用。
 - 触摸部位由 Studio 按拆件自动识别（`src/core/touchZones.ts`：头 / 脸看脸部件，手看手臂，尾巴看尾巴部件，头以下的身体按比例分胸 / 肚子 / 屁股 / 腿 / 脚），用户只在识别不准时才改；台词默认预设为 LobePet 自带的（`src/core/presetLines.ts`），用户可写一段人设让 AI 按部位×好感档重写（`src/core/lineGen.ts`，经 LobeHub `aiChat.outputJSON`），生成后逐句可改；语音页列出还没录的触摸台词和 LobePet 通用日常台词，可逐句或批量生成。触摸 `touch.zones`：部位 `head face chest hands belly butt legs feet tail`，值是 `[x0,y0,x1,y1]` 列表，0..1，相对角色可见区域，左上为 0。`touch.lines.<部位>.{low,mid,high}`：按好感三档的台词；`touch.lines.streak.{annoyed,angry}`：连续戳的台词。校验规则与 LobePet 一致（`validateCharacterPack`）。
 - 语音：`voice/manifest.json` 就是 LobePet 的专属语音包，`character` 填角色包 id，`lines` 是台词原文 → 文件名（ogg / mp3 / wav）。命中台词播放文件，其余由 LobePet 的 TTS 引擎朗读；`engine` / `voiceId` 写了就同时作为她的默认音色。
 - 口型：LobePet 播放音频时用音量驱动 `ParamMouthOpenY`。
