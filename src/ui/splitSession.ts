@@ -1,4 +1,4 @@
-import { NotSignedInError } from '../lib/lobehub.ts';
+import { NotSignedInError } from '../platform/index.ts';
 import { scaleLayoutHint, type SplitLayoutHint } from '../lib/samples.ts';
 import { type DetectedPart, PACK_EXTRAS, TIERS, type Tier, tierForLayers } from '../lib/splitPlan.ts';
 import { type Assembled, assembleSplit, type DoneLayer, detectExtras, drawLayer, layerDefaultPrompt, type PlacedCache, prepareSplit, type SplitCtx, type SplitLayerId } from './nbSplit.ts';

@@ -1,4 +1,4 @@
-import { createImageTopic, detectParts, fetchGeneratedBlob, generateImage, uploadReference } from '../lib/lobehub.ts';
+import { createImageTopic, detectParts, fetchGeneratedBlob, generateImage, uploadReference } from '../platform/index.ts';
 import type { PartManifest } from '../core/zip.ts';
 import {
   CLOSEUPS,

@@ -4,7 +4,7 @@ import { Moon, ScanFace, Sun } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
 import { ToggleButton } from './ToggleButton.tsx';
-import { fetchGeneratedBlob } from '../../lib/lobehub.ts';
+import { fetchGeneratedBlob } from '../../platform/index.ts';
 import { rawToCanvas } from '../imageio.ts';
 import { CreationsPane } from './workbench/CreationsPane.tsx';
 import { ProjectSwitcher, WorksPane } from './ProjectSwitcher.tsx';

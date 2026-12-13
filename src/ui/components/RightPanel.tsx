@@ -9,7 +9,7 @@ import { LAYER_GROUPS, layerGroup, prettyId, type LayerGroup } from '../../core/
 import { PARAMS } from '../../core/params.ts';
 import { DEFAULT_SETTINGS, type PhysicsSettings } from '../../core/physics.ts';
 import type { ParamDef, RigPart } from '../../core/types.ts';
-import { listProjects, type ProjectRow, renameProject } from '../../lib/projects.ts';
+import { listProjects, type ProjectRow, renameProject } from '../../platform/index.ts';
 import { VersionList } from './workbench/VersionsModal.tsx';
 import { getLang, paramLabel, partLabel, t } from '../i18n.ts';
 import { useLiveValues, useSnapshot, useStudio } from '../store.tsx';

@@ -2,7 +2,7 @@ import { ActionIcon, Button, Flexbox, Input, Segmented, Text, TextArea } from '@
 import { Download, Loader2, Play, Sparkles, Square, Trash2, Upload } from 'lucide-react';
 import { useRef, useState } from 'react';
 
-import { NotSignedInError } from '../../../lib/lobehub.ts';
+import { NotSignedInError } from '../../../platform/index.ts';
 import { t } from '../../i18n.ts';
 import type { VoicePresetId } from '../../../core/voicePresets.ts';
 import { usePack } from '../../packDraft.ts';

@@ -2,9 +2,9 @@ import { Button, Flexbox, Segmented, Tag, Text, TextArea } from '@lobehub/ui';
 import { Download, ImagePlus, RefreshCw, ScanFace, Sparkles, Wand2, X } from 'lucide-react';
 import { useState } from 'react';
 
-import { fetchGalleryBlob } from '../../../lib/gallery.ts';
+import { fetchGalleryBlob } from '../../../platform/index.ts';
 import { isInsufficientCredits } from '../../../lib/billing.ts';
-import { DEFAULT_MODEL } from '../../../lib/lobehub.ts';
+import { DEFAULT_MODEL } from '../../../platform/index.ts';
 import { formatCredits, formatUsd } from '../../../lib/imageCost.ts';
 import { t } from '../../i18n.ts';
 import { ArtworkPickerModal } from './ArtworkPicker.tsx';

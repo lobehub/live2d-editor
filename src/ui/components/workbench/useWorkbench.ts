@@ -9,9 +9,9 @@ import {
   generateImage,
   type GeneratedImage,
   NotSignedInError,
-} from '../../../lib/lobehub.ts';
+} from '../../../platform/index.ts';
 import { imageCredits, type ModelPricing } from '../../../lib/imageCost.ts';
-import { addToGallery } from '../../../lib/gallery.ts';
+import { addToGallery } from '../../../platform/index.ts';
 import { useAccount } from '../../account.tsx';
 import { shrinkForUpload } from '../../refImage.ts';
 import { t } from '../../i18n.ts';

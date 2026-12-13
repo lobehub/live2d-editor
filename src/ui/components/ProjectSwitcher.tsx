@@ -4,7 +4,7 @@ import { Check, MoreHorizontal, Pencil, Plus, Search, Trash2 } from 'lucide-reac
 import { type ReactNode, useCallback, useEffect, useState } from 'react';
 
 import { fetchSamples, type SampleEntry } from '../../lib/samples.ts';
-import { type DraftRow, getProject, type ProjectDetail, listDrafts, listProjects, type ProjectRow, projectFileUrl, renameProject } from '../../lib/projects.ts';
+import { type DraftRow, getProject, type ProjectDetail, listDrafts, listProjects, type ProjectRow, projectFileUrl, renameProject } from '../../platform/index.ts';
 import { t } from '../i18n.ts';
 import { usePack } from '../packDraft.ts';
 import { packIdentity } from './pack/PackExport.tsx';

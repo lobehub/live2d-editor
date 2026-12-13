@@ -2,7 +2,7 @@ import { Button, Flexbox, Text } from '@lobehub/ui';
 import { Check, LogIn } from 'lucide-react';
 import type { ReactNode } from 'react';
 
-import { signInUrl } from '../../../lib/lobehub.ts';
+import { signInUrl } from '../../../platform/index.ts';
 import { t } from '../../i18n.ts';
 import { PanelBlock } from '../PanelBlock.tsx';
 import type { Workbench } from './useWorkbench.ts';

@@ -1,5 +1,5 @@
 import { type AssistantAction, type AssistantContext, assistantMessages, ASSISTANT_SCHEMA, buildSystemPrompt, type ChatTurn, parseAssistantReply } from '../lib/assistant.ts';
-import { askAssistant, fetchGeneratedBlob, generateImage, uploadReference } from '../lib/lobehub.ts';
+import { askAssistant, fetchGeneratedBlob, generateImage, uploadReference } from '../platform/index.ts';
 import { LAYER_PREFIX, nearestRatio, RATIOS } from '../lib/splitPlan.ts';
 import type { RawImage } from '../core/types.ts';
 import { getLang } from './i18n.ts';
