@@ -1,6 +1,7 @@
 import type { Deformer, Rig, RigPart } from './types.ts';
 import { isHeadPart } from './rig.ts';
 import type { Values } from './params.ts';
+import { skinMatrices, skinVertices, type Mat } from './skeleton.ts';
 
 const DEG = Math.PI / 180;
 
@@ -20,6 +21,8 @@ export interface FrameCtx {
   jumpPx: number;
   /** the renderer clips eye contents with a stencil mask, so the iris may travel further */
   stencil: boolean;
+  /** the skinning transform of each bone at this frame's pose (null without a skeleton) */
+  skin: Map<string, Mat> | null;
 }
 
 export function makeCtx(rig: Rig, v: Values, phys: Record<string, number> = {}, opts: { stencil?: boolean } = {}): FrameCtx {
@@ -38,6 +41,7 @@ export function makeCtx(rig: Rig, v: Values, phys: Record<string, number> = {}, 
     hipY: L.bounds.y + L.bounds.h * 0.85,
     jumpPx: (v._jump ?? 0) * L.face.w * 0.12,
     stencil: !!opts.stencil,
+    skin: rig.bones?.length ? skinMatrices(rig.bones, v) : null,
   };
 }
 
@@ -232,6 +236,7 @@ export function deformPart(ctx: FrameCtx, part: RigPart, into?: Float32Array): F
     out[i] = p[0];
     out[i + 1] = p[1];
   }
+  if (part.skin && ctx.skin) skinVertices(part, ctx.skin, out);
   return out;
 }
 
