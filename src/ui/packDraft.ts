@@ -2,6 +2,7 @@ import { useSyncExternalStore } from 'react';
 
 import { TOUCH_TIERS, TOUCH_ZONE_IDS, buildCharacterPack, type CharacterPackInput, type PackTouch, type Rect, type TouchZoneId } from '../core/characterPack.ts';
 import type { Controller } from '../core/controller.ts';
+import { autoZones } from '../core/touchZones.ts';
 import { synthesizeSpeech, type SpeechOptions } from '../lib/lobehub.ts';
 import { canvasToPngBytes } from './imageio.ts';
 import type { Model } from './model.ts';
@@ -117,8 +118,10 @@ export class PackDraft {
   setStreak = (kind: StreakKind, lines: string[]): void => this.set({ streak: { ...this.state.streak, [kind]: lines } });
 
   /** the touch part of the pack: zones with their lines (a missing tier borrows the nearest one that has lines), none when nothing was drawn */
-  touch(): PackTouch | undefined {
-    const { zones, touchLines, streak } = this.state;
+  touch(m?: Model | null): PackTouch | undefined {
+    const { touchLines, streak } = this.state;
+    // parts the user drew a zone for keep theirs; every other part is recognised from the character's parts
+    const zones = { ...(m ? autoZones(m.parts.map((p) => ({ h: p.image.height, id: p.id, w: p.image.width, x: p.x, y: p.y }))) : {}), ...this.state.zones };
     const outZones: PackTouch['zones'] = {};
     const outLines: NonNullable<PackTouch['lines']> = {};
     for (const z of TOUCH_ZONE_IDS) {
@@ -150,7 +153,7 @@ export class PackDraft {
       partPngs,
       preview,
       rig: m.rig,
-      touch: this.touch(),
+      touch: this.touch(m),
       // the engine names differ from LobeHub's models, so only a credit is written, not a LobePet voice id
       voice: lines.length ? { ...(model ? { credit: `${model}${voice ? ` · ${voice}` : ''}` } : {}), lines } : undefined,
     };
