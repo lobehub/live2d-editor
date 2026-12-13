@@ -87,6 +87,21 @@ Open <http://localhost:5173>. The sample character loads and starts moving right
 
 </div>
 
+## 📦 Use it as a package
+
+The editor is published as `@lobehub/live2d-editor` and is meant to be embedded in an app. The app supplies the account, AI and storage through `setPlatform` (see `src/platform/types.ts`); without one the editor keeps works in the browser.
+
+```tsx
+import { Editor, configureEditor, setPlatform } from '@lobehub/live2d-editor';
+import '@lobehub/ui/theme.css'; import '@lobehub/ui/global.css'; import '@lobehub/ui/style.css';
+
+configureEditor({ assetsBase: '/editor/' }); // where sample/ and voices/ are served
+setPlatform(myPlatform);                      // optional
+<Editor slots={{ topBar: <MyButtons /> }} />;
+```
+
+`pnpm build:package` writes `dist-pkg/`. This repository contains only the editor; hosted features (accounts, cloud storage, publishing) live in the app that embeds it.
+
 ## 🧭 Using the Studio
 
 | Where        | What you can do                                                                                                                      |

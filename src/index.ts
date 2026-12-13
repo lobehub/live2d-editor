@@ -10,12 +10,15 @@
  * The editor talks to the outside world only through `PlatformServices` (see ./platform/types.ts).
  */
 export { App as Editor } from './ui/App.tsx';
+export type { EditorSlots } from './ui/slots.tsx';
+export { addMessages, getLang, t, type Lang } from './ui/i18n.ts';
+export { type Account, useAccount } from './ui/account.tsx';
 export { configureEditor, type EditorConfig } from './config.ts';
-export {
-  getPlatform,
-  hasWorkshop,
-  setPlatform,
-  type PlatformServices,
-} from './platform/index.ts';
+export * from './platform/contract.ts';
+export { getPlatform, hasWorkshop, setPlatform } from './platform/index.ts';
+export type { PlatformServices } from './platform/types.ts';
+export { sniffAudioType, sniffFileType, sniffImageType, withRealType } from './lib/imageType.ts';
+export type { ModelPricing } from './lib/imageCost.ts';
+export * from './lib/splitPlan.ts';
 export { createLocalPlatform, type LocalPlatformOptions } from './platform/local.ts';
 export { indexedDb, type LocalDb, memoryDb } from './platform/localDb.ts';

@@ -12,6 +12,7 @@ import { TopBar } from './components/TopBar.tsx';
 import { UnsavedPrompt } from './components/UnsavedPrompt.tsx';
 import { t } from './i18n.ts';
 import { Studio } from './runtime.ts';
+import { type EditorSlots, SlotsProvider } from './slots.tsx';
 import { StudioProvider, useSnapshot } from './store.tsx';
 import { styles } from './styles.ts';
 
@@ -112,14 +113,16 @@ function Shell({ studio }: { studio: Studio }) {
   );
 }
 
-export function App() {
+export function App({ slots = {} }: { slots?: EditorSlots }) {
   const studio = useMemo(() => new Studio(), []);
   return (
     <LazyMotion features={domAnimation} strict={false}>
       <ConfigProvider motion={m}>
         <StudioProvider studio={studio}>
           <AccountProvider>
-            <Shell studio={studio} />
+            <SlotsProvider value={slots}>
+              <Shell studio={studio} />
+            </SlotsProvider>
           </AccountProvider>
         </StudioProvider>
       </ConfigProvider>

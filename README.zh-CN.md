@@ -87,6 +87,21 @@ $ pnpm dev
 
 </div>
 
+## 📦 作为包使用
+
+编辑器以 `@lobehub/live2d-editor` 发布，用来嵌入到应用里。账号、AI 和存储由应用通过 `setPlatform` 提供（接口见 `src/platform/types.ts`）；不设置时作品保存在浏览器里。
+
+```tsx
+import { Editor, configureEditor, setPlatform } from '@lobehub/live2d-editor';
+import '@lobehub/ui/theme.css'; import '@lobehub/ui/global.css'; import '@lobehub/ui/style.css';
+
+configureEditor({ assetsBase: '/editor/' }); // sample/ 和 voices/ 所在的地址
+setPlatform(myPlatform);                      // 可选
+<Editor slots={{ topBar: <MyButtons /> }} />;
+```
+
+`pnpm build:package` 输出 `dist-pkg/`。本仓库只包含编辑器；账号、云端存储、发布等托管功能在嵌入它的应用里。
+
 ## 🧭 使用方法
 
 | 位置     | 可以做什么                                                                                                   |

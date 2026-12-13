@@ -3,8 +3,8 @@
  * AI calls are not available until a provider is plugged in. It is what the open-source editor runs on by itself.
  */
 import { sniffFileType } from '../lib/imageType.ts';
-import { type DraftDetail, type DraftRow, newProjectId, type ProjectDetail, type ProjectRow, ProjectError, type SaveInput, sha256Hex, type VersionRow, withHashes } from '../lib/projects.ts';
-import type { GalleryItem } from '../lib/gallery.ts';
+import { type DraftDetail, type DraftRow, newProjectId, type ProjectDetail, type ProjectRow, ProjectError, type SaveInput, sha256Hex, type VersionRow, withHashes } from './contract.ts';
+import type { GalleryItem } from './contract.ts';
 import { type LocalDb, memoryDb } from './localDb.ts';
 import type { PlatformServices } from './types.ts';
 
@@ -227,6 +227,7 @@ export function createLocalPlatform({ db = memoryDb(), ai = {} }: LocalPlatformO
       fetchGeneratedBlob: unavailable('Generating pictures'),
       fetchImagePricing: unavailable('Generating pictures'),
       generateImage: unavailable('Generating pictures'),
+      generatedImageUrl: (url: string) => url,
       synthesizeSpeech: unavailable('Speech'),
       uploadReference: unavailable('Generating pictures'),
       ...ai,

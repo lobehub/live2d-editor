@@ -11,7 +11,7 @@ export default defineConfig({
     minify: false,
     outDir: 'dist-pkg',
     rollupOptions: {
-      external: (id) => /^(react|react-dom|react\/jsx-runtime|@lobehub\/ui|@lobehub\/icons|@lobehub\/fluent-emoji|lucide-react|motion|superjson|fflate)(\/|$)/.test(id),
+      external: (id) => /^(react|react-dom|react\/jsx-runtime|@lobehub\/ui|@lobehub\/icons|@lobehub\/fluent-emoji|lucide-react|motion|fflate)(\/|$)/.test(id),
     },
     target: 'es2022',
   },
