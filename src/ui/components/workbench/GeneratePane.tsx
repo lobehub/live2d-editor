@@ -3,10 +3,12 @@ import { Download, ImagePlus, RefreshCw, ScanFace, Sparkles, Wand2, X } from 'lu
 import { useState } from 'react';
 
 import { fetchGalleryBlob } from '../../../lib/gallery.ts';
+import { isInsufficientCredits } from '../../../lib/billing.ts';
 import { DEFAULT_MODEL } from '../../../lib/lobehub.ts';
 import { formatCredits, formatUsd } from '../../../lib/imageCost.ts';
 import { t } from '../../i18n.ts';
 import { ArtworkPickerModal } from './ArtworkPicker.tsx';
+import { CreditNotice } from './CreditNotice.tsx';
 import { Gate } from './Gate.tsx';
 import { IdeaChips } from './IdeasPane.tsx';
 import type { Workbench } from './useWorkbench.ts';
@@ -103,8 +105,8 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
               <img alt="" data-testid="wb-image" src={proxied(image.url)} style={{ height: '100%', objectFit: 'contain', width: '100%' }} />
             ) : phase === 'error' ? (
               <Flexbox align={'center'} gap={6} style={{ padding: 20, textAlign: 'center' }}>
-                <Text data-testid="wb-error" type={'danger'}>{error}</Text>
-                <Text fontSize={12} type={'secondary'}>{t('wb.errorHint')}</Text>
+                <CreditNotice error={error} onRetry={() => void wb.run()} wb={wb} />
+                {!isInsufficientCredits(error) && <Text fontSize={12} type={'secondary'}>{t('wb.errorHint')}</Text>}
               </Flexbox>
             ) : (
               <Flexbox align={'center'} gap={8} style={{ padding: 20, textAlign: 'center' }}>

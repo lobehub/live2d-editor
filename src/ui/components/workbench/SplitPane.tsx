@@ -2,11 +2,13 @@ import { Button, Flexbox, Modal, Segmented, Tag, Text, TextArea, Tooltip } from 
 import { AlertTriangle, Check, ChevronDown, ChevronRight, Clock, Loader2, Pencil, Plus, RefreshCw, Sparkles, Square, X } from 'lucide-react';
 import { useState, useSyncExternalStore } from 'react';
 
+import { isInsufficientCredits } from '../../../lib/billing.ts';
 import { formatCredits, formatUsd, imageCredits } from '../../../lib/imageCost.ts';
 import { layerResolution, TIERS, tierImages } from '../../../lib/splitPlan.ts';
 import { t } from '../../i18n.ts';
 import type { SplitLayerState, SplitSession } from '../../splitSession.ts';
 import { useSnapshot } from '../../store.tsx';
+import { CreditNotice } from './CreditNotice.tsx';
 import { Gate } from './Gate.tsx';
 import type { Workbench } from './useWorkbench.ts';
 
@@ -49,7 +51,7 @@ function Row({ layer, perImage, readOnly, session }: { layer: SplitLayerState; p
         />
       </Flexbox>
       {layer.warn && <Text data-testid={`warn-${layer.id}`} fontSize={12} type={'warning'}>{t(`sp.warn.${layer.warn}`)}</Text>}
-      {layer.error && !running && <Text fontSize={12} type={'danger'}>{layer.error}</Text>}
+      {layer.error && !running && <Text fontSize={12} type={'danger'}>{isInsufficientCredits(layer.error) ? t('wb.noCreditsShort') : layer.error}</Text>}
       {editing && (
         <Flexbox gap={6}>
           <TextArea autoSize={{ maxRows: 8, minRows: 3 }} onChange={(e) => session.setPrompt(layer.id, e.target.value)} value={layer.prompt} />
@@ -121,8 +123,9 @@ function Body({ onClose, session, wb }: { onClose: () => void; session: SplitSes
       </Flexbox>
 
       {snap.phase === 'preparing' && <Text type={'secondary'}>{t('sp.preparing')}</Text>}
-      {snap.phase === 'error' && <Text data-testid="split-error" type={'danger'}>{snap.error === 'noForeground' ? t('noForeground') : snap.error}</Text>}
+      {snap.phase === 'error' && (snap.error === 'noForeground' ? <Text data-testid="split-error" type={'danger'}>{t('noForeground')}</Text> : <CreditNotice error={snap.error ?? ''} wb={wb} />)}
 
+      {snap.phase === 'ready' && snap.layers.some((l) => l.status === 'error' && isInsufficientCredits(l.error)) && <CreditNotice error="insufficient credits" wb={wb} />}
       {snap.phase === 'ready' && (
         <>
           <Flexbox gap={6}>

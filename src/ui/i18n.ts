@@ -5,6 +5,15 @@ export type Lang = 'zh' | 'ja' | 'en';
 type Dict = Record<string, string>;
 
 const zh: Dict = {
+  'wb.noCredits': '额度用完了',
+  'wb.noCreditsBody': '生成会扣你 LobeHub 账号的额度。去 LobeHub 充值后回来，点“充值后重试”就能继续。',
+  'wb.topUp': '去 LobeHub 充值',
+  'wb.retryAfterTopUp': '充值后重试',
+  'wb.noCreditsShort': '额度不足',
+  'wb.signInPoint1': '用 Nano Banana 3 生成角色原型图，也可以上传自己的图',
+  'wb.signInPoint2': 'AI 拆件：把一张图拆成可驱动的角色图层',
+  'wb.signInPoint3': '作品和图库保存在你的账号里，换设备也能接着做',
+  'wb.signInAfter': '登录后会回到这里，已经写好的内容不会丢。生成按次扣你自己的 LobeHub 额度，不会产生其他费用。',
   'tab.voice': '语音',
   'tab.touch': '触摸',
   'pack.voiceTitle': '台词与语音',
@@ -535,6 +544,15 @@ const zh: Dict = {
 };
 
 const ja: Dict = {
+  'wb.noCredits': 'クレジットが足りません',
+  'wb.noCreditsBody': '生成には LobeHub アカウントのクレジットを使います。LobeHub でチャージして戻り、「チャージ後に再試行」を押してください。',
+  'wb.topUp': 'LobeHub でチャージ',
+  'wb.retryAfterTopUp': 'チャージ後に再試行',
+  'wb.noCreditsShort': 'クレジット不足',
+  'wb.signInPoint1': 'Nano Banana 3 でキャラを生成、または自分の画像をアップロード',
+  'wb.signInPoint2': 'AI 分割：1 枚の画像を動かせるレイヤーに分解',
+  'wb.signInPoint3': '作品とギャラリーはアカウントに保存され、別の端末でも続けられます',
+  'wb.signInAfter': 'ログイン後はここに戻ります。生成ごとにあなたの LobeHub クレジットを消費し、それ以外の費用はありません。',
   'sw.builtin': '内蔵作品',
   'sw.search': 'キャラ名で検索',
   'sw.noMatch': '一致するキャラがありません',
@@ -915,6 +933,15 @@ const ja: Dict = {
 };
 
 const en: Dict = {
+  'wb.noCredits': 'Out of credits',
+  'wb.noCreditsBody': 'Generating spends credits from your LobeHub account. Top up on LobeHub, come back and press "Retry after top-up".',
+  'wb.topUp': 'Top up on LobeHub',
+  'wb.retryAfterTopUp': 'Retry after top-up',
+  'wb.noCreditsShort': 'Not enough credits',
+  'wb.signInPoint1': 'Generate a character with Nano Banana 3, or upload your own picture',
+  'wb.signInPoint2': 'AI split: turn one picture into layers a character can be driven from',
+  'wb.signInPoint3': 'Your works and gallery live in your account, on any device',
+  'wb.signInAfter': 'You come back here after signing in. Each generation spends your own LobeHub credits, nothing else is charged.',
   'sw.builtin': 'Built-in works',
   'sw.search': 'Search by name',
   'sw.noMatch': 'No characters match',
