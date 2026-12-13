@@ -2,8 +2,11 @@ import { useSyncExternalStore } from 'react';
 
 import { TOUCH_TIERS, TOUCH_ZONE_IDS, buildCharacterPack, type CharacterPackInput, type PackTouch, type Rect, type TouchZoneId } from '../core/characterPack.ts';
 import type { Controller } from '../core/controller.ts';
+import { buildLinesPrompt, LINES_SCHEMA, parseGeneratedLines } from '../core/lineGen.ts';
+import { PRESET_STREAK, PRESET_TOUCH, PRESET_VOICE_LINES } from '../core/presetLines.ts';
 import { autoZones } from '../core/touchZones.ts';
-import { synthesizeSpeech, type SpeechOptions } from '../lib/lobehub.ts';
+import { askAssistant, synthesizeSpeech, type SpeechOptions } from '../lib/lobehub.ts';
+import { getLang } from './i18n.ts';
 import { canvasToPngBytes } from './imageio.ts';
 import type { Model } from './model.ts';
 import { projectThumbnail } from './model.ts';
@@ -23,9 +26,14 @@ export interface PackState {
   streak: Record<StreakKind, string[]>;
   zones: Partial<Record<TouchZoneId, Rect[]>>;
   playing: string | null;
+  /** who she is, in the user's words: the touch lines are written from it */
+  persona: string;
+  generating: boolean;
 }
 
-const empty = (): PackState => ({ id: '', lines: [], playing: null, speech: {}, streak: { angry: [], annoyed: [] }, touchLines: {}, zones: {} });
+/** LobePet's own touch lines to start from: every zone and tier is filled, so nothing is missing and the user edits what she says */
+const presetTouch = (): PackState['touchLines'] => Object.fromEntries(Object.entries(PRESET_TOUCH).map(([z, tiers]) => [z, { high: [...tiers.high], low: [...tiers.low], mid: [...tiers.mid] }]));
+const empty = (): PackState => ({ generating: false, id: '', lines: [], persona: '', playing: null, speech: {}, streak: { angry: [...PRESET_STREAK.angry], annoyed: [...PRESET_STREAK.annoyed] }, touchLines: presetTouch(), zones: {} });
 
 export const slugId = (name: string): string => {
   const s = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
@@ -54,6 +62,33 @@ export class PackDraft {
 
   setSpeech = (speech: SpeechOptions): void => this.set({ speech });
   setId = (id: string): void => this.set({ id });
+  setPersona = (persona: string): void => this.set({ persona });
+
+  /** Writes the touch lines from the persona with a LobeHub text model, replacing the lines now there (the user edits them after). */
+  generateTouchLines = async (name: string): Promise<void> => {
+    const persona = this.state.persona.trim();
+    if (!persona) return;
+    this.set({ generating: true });
+    try {
+      const data = await askAssistant([{ content: buildLinesPrompt(persona, name, getLang()), role: 'system' }, { content: persona, role: 'user' }], LINES_SCHEMA);
+      const got = parseGeneratedLines(data);
+      const touchLines = { ...this.state.touchLines };
+      for (const [z, tiers] of Object.entries(got.touch)) touchLines[z as TouchZoneId] = { ...touchLines[z as TouchZoneId], ...tiers };
+      this.set({ streak: { angry: got.streak.angry.length ? got.streak.angry : this.state.streak.angry, annoyed: got.streak.annoyed.length ? got.streak.annoyed : this.state.streak.annoyed }, touchLines });
+    } finally {
+      this.set({ generating: false });
+    }
+  };
+
+  /** every line LobePet may say for her that has no recording yet: her touch lines first, then the preset everyday lines */
+  missingLines = (): { preset: string[]; touch: string[] } => {
+    const have = new Set(this.state.lines.map((l) => l.text));
+    const touch = new Set<string>();
+    for (const tiers of Object.values(this.state.touchLines)) for (const ls of Object.values(tiers ?? {})) for (const l of ls ?? []) if (l.trim()) touch.add(l.trim());
+    for (const l of [...this.state.streak.annoyed, ...this.state.streak.angry]) if (l.trim()) touch.add(l.trim());
+    const t = [...touch].filter((l) => !have.has(l));
+    return { preset: PRESET_VOICE_LINES.filter((l) => !have.has(l) && !touch.has(l)), touch: t };
+  };
 
   addLine = (text: string, blob: Blob, ext: VoiceLine['ext']): void => {
     const line: VoiceLine = { blob, ext, id: `v${++this.seq}`, text: text.trim() };

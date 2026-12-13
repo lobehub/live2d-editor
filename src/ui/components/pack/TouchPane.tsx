@@ -1,5 +1,6 @@
 import { Button, Flexbox, Text, TextArea } from '@lobehub/ui';
-import { Eraser } from 'lucide-react';
+import { Eraser, Sparkles } from 'lucide-react';
+import { NotSignedInError } from '../../../lib/lobehub.ts';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { TOUCH_TIERS, TOUCH_ZONE_IDS, type Rect, type TouchZoneId } from '../../../core/characterPack.ts';
@@ -52,6 +53,15 @@ export function TouchPane() {
   useEffect(() => setRaw({}), [s.loadRev]);
   const text = (key: string, lines: string[] | undefined) => raw[key] ?? (lines ?? []).join('\n');
 
+  const writeLines = async () => {
+    try {
+      await pack.generateTouchLines('');
+      setRaw({});
+    } catch (e) {
+      studio.say(e instanceof NotSignedInError ? t('wb.signInTitle') : `${t('failed')}: ${(e as Error).message}`);
+    }
+  };
+
   const at = (e: React.PointerEvent): [number, number] => {
     const r = e.currentTarget.getBoundingClientRect();
     return [Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), Math.min(1, Math.max(0, (e.clientY - r.top) / r.height))];
@@ -60,6 +70,12 @@ export function TouchPane() {
 
   return (
     <>
+      <PanelBlock gap={8} padding={12}>
+        <Text fontSize={12} type={'secondary'} weight={600}>{t('pack.personaTitle')}</Text>
+        <Text fontSize={12} type={'secondary'}>{t('pack.personaHint')}</Text>
+        <TextArea autoSize={{ maxRows: 8, minRows: 3 }} data-testid="persona" onChange={(e) => pack.setPersona(e.target.value)} placeholder={t('pack.personaPlaceholder')} value={p.persona} />
+        <Button disabled={!p.persona.trim() || p.generating} icon={Sparkles} loading={p.generating} onClick={writeLines} variant={'primary'}>{t('pack.writeLines')}</Button>
+      </PanelBlock>
       <PanelBlock gap={8} padding={12}>
         <Text fontSize={12} type={'secondary'} weight={600}>{t('pack.touchTitle')}</Text>
         <Text fontSize={12} type={'secondary'}>{t('pack.touchHint')}</Text>
