@@ -48,6 +48,36 @@ const readVoice = (value: unknown): { files: { file: string; hash: string }[]; r
   return { files: raw.map(({ file, hash }) => ({ file, hash })), raw };
 };
 
+/**
+ * The other looks of the character (a manifest's `looks`): each is a model of its own — canvas and parts like the manifest itself, with
+ * picture file names of its own (`<look id>-<part>.png`) so they never meet the first look's. Their pictures are stored, served and released
+ * with the project; malformed data is dropped, not rejected.
+ */
+const MAX_LOOKS = 12;
+const LOOK_ID = /^[a-z0-9_-]{1,32}$/;
+interface RawLook { canvas: { height: number; width: number }; id: string; name: string; parts: Record<string, unknown>[]; thumb?: string }
+const readLooks = (value: unknown): { files: { file: string; hash: string }[]; raw: RawLook[] } | null => {
+  if (!Array.isArray(value) || value.length === 0 || value.length > MAX_LOOKS) return null;
+  const files: { file: string; hash: string }[] = [];
+  const raw: RawLook[] = [];
+  const seen = new Set<string>();
+  for (const l of value as Record<string, unknown>[]) {
+    const canvas = l?.canvas as { height?: unknown; width?: unknown } | undefined;
+    if (typeof l?.id !== 'string' || !LOOK_ID.test(l.id) || seen.has(l.id) || typeof l.name !== 'string' || !l.name.trim() || l.name.length > 60) return null;
+    if (!canvas || typeof canvas.width !== 'number' || typeof canvas.height !== 'number') return null;
+    if (!Array.isArray(l.parts) || l.parts.length === 0 || l.parts.length > MAX_PARTS) return null;
+    seen.add(l.id);
+    for (const p of l.parts as Record<string, unknown>[]) {
+      if (typeof p?.id !== 'string' || typeof p.file !== 'string' || !FILE_NAME.test(p.file) || !p.file.startsWith(`${l.id}-`) || typeof p.hash !== 'string' || !HASH.test(p.hash) || typeof p.x !== 'number' || typeof p.y !== 'number') return null;
+      files.push({ file: p.file, hash: p.hash });
+    }
+    const thumb = typeof l.thumb === 'string' && HASH.test(l.thumb) ? l.thumb : undefined;
+    if (thumb) files.push({ file: `${l.id}-thumb.png`, hash: thumb });
+    raw.push({ ...(l as unknown as RawLook), ...(thumb ? { thumb } : { thumb: undefined }) });
+  }
+  return { files, raw };
+};
+
 const readManifest = (value: unknown): { extra: { file: string; hash: string }[]; parts: ManifestPart[]; raw: Record<string, unknown> } | null => {
   if (!value || typeof value !== 'object') return null;
   const m = value as Record<string, unknown>;
@@ -61,8 +91,9 @@ const readManifest = (value: unknown): { extra: { file: string; hash: string }[]
   }
   const split = readSplit(m.split);
   const voice = readVoice(m.voice);
-  const { split: _drop, voice: _dropVoice, ...rest } = m;
-  return { extra: [...(split?.files ?? []), ...(voice?.files ?? [])], parts, raw: { ...rest, ...(split ? { split: split.raw } : {}), ...(voice ? { voice: voice.raw } : {}) } };
+  const looks = readLooks(m.looks);
+  const { looks: _dropLooks, split: _drop, voice: _dropVoice, ...rest } = m;
+  return { extra: [...(split?.files ?? []), ...(voice?.files ?? []), ...(looks?.files ?? [])], parts, raw: { ...rest, ...(split ? { split: split.raw } : {}), ...(voice ? { voice: voice.raw } : {}), ...(looks ? { looks: looks.raw } : {}) } };
 };
 
 const hashesOf = (manifest: unknown, thumb: string | null): string[] => [...new Set([...(readManifest(manifest)?.parts.map((p) => p.hash) ?? []), ...(readManifest(manifest)?.extra.map((f) => f.hash) ?? []), ...(thumb ? [thumb] : [])])];
