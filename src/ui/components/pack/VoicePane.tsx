@@ -35,6 +35,21 @@ export function VoicePane() {
       setBusy(false);
     }
   };
+  const todo = pack.missingLines();
+  const [batch, setBatch] = useState<{ done: number; total: number } | null>(null);
+  const generateMany = async (lines: string[]) => {
+    setBatch({ done: 0, total: lines.length });
+    try {
+      for (const [i, l] of lines.entries()) {
+        await pack.generateLine(l);
+        setBatch({ done: i + 1, total: lines.length });
+      }
+    } catch (e) {
+      studio.say(e instanceof NotSignedInError ? t('wb.signInTitle') : `${t('failed')}: ${(e as Error).message}`);
+    } finally {
+      setBatch(null);
+    }
+  };
   const upload = (f: File) => {
     const ext = extOf(f.name);
     if (!ext) return studio.say(t('pack.audioType'));
@@ -57,6 +72,21 @@ export function VoicePane() {
           <Input onChange={(e) => pack.setSpeech({ ...p.speech, voice: e.target.value.trim() || undefined })} placeholder={t('pack.voice')} value={p.speech.voice ?? ''} />
         </Flexbox>
         <input accept=".mp3,.ogg,.wav,audio/*" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) upload(f); e.target.value = ''; }} ref={fileRef} type="file" />
+      </PanelBlock>
+      <PanelBlock gap={6} padding={12}>
+        <Text fontSize={12} type={'secondary'} weight={600}>{t('pack.todoTitle').replace('{n}', String(todo.touch.length + todo.preset.length))}</Text>
+        <Text fontSize={12} type={'secondary'}>{t('pack.todoHint')}</Text>
+        <Flexbox gap={6} horizontal wrap={'wrap'}>
+          <Button disabled={!todo.touch.length || !!batch} onClick={() => void generateMany(todo.touch)} size={'small'}>{t('pack.recordTouch').replace('{n}', String(todo.touch.length))}</Button>
+          <Button disabled={!todo.preset.length || !!batch} onClick={() => void generateMany(todo.preset)} size={'small'}>{t('pack.recordPreset').replace('{n}', String(todo.preset.length))}</Button>
+        </Flexbox>
+        {batch && <Text fontSize={12}>{t('pack.recording').replace('{done}', String(batch.done)).replace('{total}', String(batch.total))}</Text>}
+        {[...todo.touch, ...todo.preset].slice(0, 12).map((l) => (
+          <Flexbox align={'center'} gap={6} horizontal key={l}>
+            <Text ellipsis={{ rows: 1 }} fontSize={13} style={{ flex: 1, minWidth: 0 }} type={'secondary'}>{l}</Text>
+            <ActionIcon disabled={!!batch} icon={Sparkles} onClick={() => void generateMany([l])} size={'small'} title={t('pack.generate')} />
+          </Flexbox>
+        ))}
       </PanelBlock>
       <PanelBlock gap={6} padding={12}>
         <Text fontSize={12} type={'secondary'} weight={600}>{t('pack.lines').replace('{n}', String(p.lines.length))}</Text>
