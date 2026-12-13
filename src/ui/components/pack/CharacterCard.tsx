@@ -1,4 +1,4 @@
-import { Button, Flexbox, Tag, Text } from '@lobehub/ui';
+import { ActionIcon, Flexbox, Tag, Text } from '@lobehub/ui';
 import { Pencil, Plus, Repeat2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
@@ -39,11 +39,11 @@ export function CharacterCard({ onEdit, onSwitch }: { onEdit: () => void; onSwit
           </Flexbox>
           <Text ellipsis fontSize={11} type={'secondary'}>{who.id}</Text>
         </Flexbox>
-      </Flexbox>
-      <Flexbox gap={6} horizontal>
-        <Button block data-testid="open-character-list" icon={Repeat2} onClick={onSwitch} size={'small'} title={t('chars.switch')}>{t('chars.switchShort')}</Button>
-        <Button block data-testid="new-character" icon={Plus} onClick={() => window.dispatchEvent(new CustomEvent('studio:create', { detail: 'character' }))} size={'small'}>{t('create.character')}</Button>
-        <Button block data-testid="open-character-panel" icon={Pencil} onClick={onEdit} size={'small'}>{t('pack.editShort')}</Button>
+        <Flexbox gap={2} horizontal style={{ flex: 'none' }}>
+          <ActionIcon aria-label={t('chars.switch')} data-testid="open-character-list" icon={Repeat2} onClick={onSwitch} size={'small'} title={t('chars.switch')} />
+          <ActionIcon aria-label={t('create.character')} data-testid="new-character" icon={Plus} onClick={() => window.dispatchEvent(new CustomEvent('studio:create', { detail: 'character' }))} size={'small'} title={t('create.character')} />
+          <ActionIcon aria-label={t('pack.editShort')} data-testid="open-character-panel" icon={Pencil} onClick={onEdit} size={'small'} title={t('pack.editShort')} />
+        </Flexbox>
       </Flexbox>
     </PanelBlock>
   );
