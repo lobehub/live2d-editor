@@ -11,8 +11,8 @@ import { ProjectSwitcher, WorksPane } from './ProjectSwitcher.tsx';
 import { AccountMenu } from './AccountMenu.tsx';
 import { NewWorkPane } from './workbench/NewWorkPane.tsx';
 import { SplitPane } from './workbench/SplitPane.tsx';
-import { TouchPane } from './pack/TouchPane.tsx';
-import { VoicePane } from './pack/VoicePane.tsx';
+import { CharacterCard } from './pack/CharacterCard.tsx';
+import { CharacterPanel } from './pack/CharacterPanel.tsx';
 import { useAccount } from '../account.tsx';
 import { type SplitSession as SplitSessionType, SplitSession } from '../splitSession.ts';
 import { useWorkbench } from './workbench/useWorkbench.ts';
@@ -46,6 +46,7 @@ export function LeftPanel() {
   const [tab, setTab] = useState('control');
   // the gallery is a dialog opened from the top bar, next to the workshop
   const [galleryOpen, setGalleryOpen] = useState(false);
+  const [panelOpen, setPanelOpen] = useState(false);
   // the new-work dialog picks where creating begins; uploading goes straight to the file picker
   useEffect(() => {
     const on = (e: Event) => setTab((e as CustomEvent<string>).detail);
@@ -129,6 +130,7 @@ export function LeftPanel() {
         onAiSplit={(url) => void openAi(url)}
         wb={wb}
       />
+      <CharacterCard onEdit={() => setPanelOpen(true)} />
 
 
       <PanelBlock className={styles.sticky} padding={4}>
@@ -139,8 +141,6 @@ export function LeftPanel() {
             { key: 'new', label: t('tab.new') },
             { key: 'control', label: t('tab.control') },
             { key: 'split', label: t('tab.split') },
-            { key: 'voice', label: t('tab.voice') },
-            { key: 'touch', label: t('tab.touch') },
           ]}
           onChange={setTab}
           size={'small'}
@@ -181,14 +181,13 @@ export function LeftPanel() {
 
         </>
       )}
-      {tab === 'voice' && <VoicePane />}
-      {tab === 'touch' && <TouchPane />}
       {tab === 'split' && <SplitPane onClose={() => setSession(null)} onPick={() => aiRef.current?.click()} session={session} wb={wb} />}
       {tab === 'split' && (
         <Flexbox gap={8}>
           <Button block data-testid="open-inspector" disabled={!s.model} icon={ScanFace} onClick={studio.openInspector} size={'small'}>{t('inspector')}</Button>
         </Flexbox>
       )}
+      <CharacterPanel onClose={() => setPanelOpen(false)} open={panelOpen} />
       <Modal destroyOnHidden footer={null} onCancel={() => setGalleryOpen(false)} open={galleryOpen} title={t('tab.works')} width={720}>
         <CreationsPane onAiSplit={(blob, name) => { setGalleryOpen(false); void openAi(blob, name); }} wb={wb} />
       </Modal>

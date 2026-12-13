@@ -29,11 +29,27 @@ export interface PackState {
   /** who she is, in the user's words: the touch lines are written from it */
   persona: string;
   generating: boolean;
+  /** who she is in the pack: shown in LobePet's list and written to pack.json */
+  profile: Profile;
+}
+
+export interface Profile { author: string; description: string; gender: '' | 'female' | 'male'; name: string }
+
+/** what is kept with a work so she comes back as she was left (the recordings are not: the work store holds pictures only) */
+export interface CharacterConfig {
+  id: string;
+  persona: string;
+  profile: Profile;
+  speech: SpeechOptions;
+  streak: Record<StreakKind, string[]>;
+  touchLines: PackState['touchLines'];
+  zones: PackState['zones'];
 }
 
 /** LobePet's own touch lines to start from: every zone and tier is filled, so nothing is missing and the user edits what she says */
 const presetTouch = (): PackState['touchLines'] => Object.fromEntries(Object.entries(PRESET_TOUCH).map(([z, tiers]) => [z, { high: [...tiers.high], low: [...tiers.low], mid: [...tiers.mid] }]));
-const empty = (): PackState => ({ generating: false, id: '', lines: [], persona: '', playing: null, speech: {}, streak: { angry: [...PRESET_STREAK.angry], annoyed: [...PRESET_STREAK.annoyed] }, touchLines: presetTouch(), zones: {} });
+const emptyProfile = (): Profile => ({ author: '', description: '', gender: '', name: '' });
+const empty = (): PackState => ({ generating: false, id: '', lines: [], persona: '', playing: null, profile: emptyProfile(), speech: {}, streak: { angry: [...PRESET_STREAK.angry], annoyed: [...PRESET_STREAK.annoyed] }, touchLines: presetTouch(), zones: {} });
 
 export const slugId = (name: string): string => {
   const s = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
@@ -48,6 +64,10 @@ export class PackDraft {
   private raf = 0;
   private seq = 0;
 
+  /** called when something kept with the work was edited (not when she was opened), so the work can be autosaved */
+  onEdit: (() => void) | null = null;
+  private static readonly KEPT: (keyof PackState)[] = ['id', 'persona', 'profile', 'speech', 'streak', 'touchLines', 'zones'];
+
   constructor(private controller: Controller) {}
 
   subscribe = (cb: () => void): (() => void) => { this.listeners.add(cb); return () => this.listeners.delete(cb); };
@@ -55,7 +75,47 @@ export class PackDraft {
   private set(patch: Partial<PackState>): void {
     this.state = { ...this.state, ...patch };
     this.listeners.forEach((l) => l());
+    if (PackDraft.KEPT.some((k) => k in patch)) this.onEdit?.();
   }
+
+  /** the part of her that is kept with the work */
+  config = (): CharacterConfig => {
+    const { id, persona, profile, speech, streak, touchLines, zones } = this.state;
+    return { id, persona, profile, speech, streak, touchLines, zones };
+  };
+
+  /** puts back what `config` kept; anything missing or of the wrong shape stays at its preset */
+  restore = (raw: unknown): void => {
+    this.stop();
+    const base = empty();
+    const c = (raw && typeof raw === 'object' ? raw : {}) as Partial<CharacterConfig>;
+    const str = (v: unknown, d = '') => (typeof v === 'string' ? v : d);
+    const lines = (v: unknown): string[] | null => (Array.isArray(v) && v.every((x) => typeof x === 'string') ? (v as string[]) : null);
+    const pr = (c.profile ?? {}) as Partial<Profile>;
+    const touchLines = { ...base.touchLines };
+    for (const z of TOUCH_ZONE_IDS) for (const tier of TOUCH_TIERS) {
+      const l = lines((c.touchLines as Record<string, Record<string, unknown>> | undefined)?.[z]?.[tier]);
+      if (l) touchLines[z] = { ...touchLines[z], [tier]: l };
+    }
+    const zones: PackState['zones'] = {};
+    for (const z of TOUCH_ZONE_IDS) {
+      const r = (c.zones as Record<string, unknown> | undefined)?.[z];
+      if (Array.isArray(r)) zones[z] = r.filter((x): x is Rect => Array.isArray(x) && x.length === 4 && x.every((n) => typeof n === 'number'));
+    }
+    const sp = (c.speech ?? {}) as SpeechOptions;
+    this.state = {
+      ...base,
+      id: str(c.id),
+      persona: str(c.persona),
+      profile: { author: str(pr.author), description: str(pr.description), gender: pr.gender === 'female' || pr.gender === 'male' ? pr.gender : '', name: str(pr.name) },
+      speech: { ...(typeof sp.model === 'string' ? { model: sp.model } : {}), ...(typeof sp.voice === 'string' ? { voice: sp.voice } : {}) },
+      streak: { angry: lines(c.streak?.angry) ?? base.streak.angry, annoyed: lines(c.streak?.annoyed) ?? base.streak.annoyed },
+      touchLines,
+      zones,
+    };
+    this.listeners.forEach((l) => l());
+  };
+  setProfile = (patch: Partial<Profile>): void => this.set({ profile: { ...this.state.profile, ...patch } });
 
   /** a different character was opened: her voice and touch do not carry over */
   reset = (): void => { this.stop(); this.state = empty(); this.listeners.forEach((l) => l()); };
@@ -183,6 +243,8 @@ export class PackDraft {
     const { model, voice } = this.state.speech;
     return {
       ...(meta.author ? { author: meta.author } : {}),
+      ...(this.state.profile.description.trim() ? { description: this.state.profile.description.trim().slice(0, 200) } : {}),
+      ...(this.state.profile.gender ? { gender: this.state.profile.gender } : {}),
       id: meta.id,
       name: meta.name,
       partPngs,
