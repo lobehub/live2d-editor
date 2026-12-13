@@ -1,3 +1,4 @@
+import { type Framing, framedView } from '../core/framing.ts';
 import { Controller, type ExpressionId, type MotionId } from '../core/controller.ts';
 import { PhysicsSimulator } from '../core/physics.ts';
 import { detectLayout } from '../core/segmentation.ts';
@@ -30,6 +31,8 @@ export interface Snapshot {
   modelId: number;
   toggles: Controller['toggles'];
   mesh: boolean;
+  /** 取景 of the stage: 全身 or 半身 (head to waist), as LobePet frames her */
+  framing: Framing;
   /** the stage background: grid lines on the theme colour, a transparency checkerboard, a green screen, or plain dark */
   stageBg: StageBg;
   expression: ExpressionId;
@@ -113,7 +116,7 @@ export class Studio {
     if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && this.draftTimer) void this.flushDraft(); });
     const mode = readThemeMode();
     this.snap = {
-      lang: getLang(), theme: resolveTheme(mode), themeMode: mode, model: null, modelId: 0, toggles: { ...this.controller.toggles }, mesh: false, stageBg: 'grid',
+      lang: getLang(), theme: resolveTheme(mode), themeMode: mode, model: null, modelId: 0, toggles: { ...this.controller.toggles }, mesh: false, framing: 'full', stageBg: 'grid',
       expression: 'normal', playing: [], fps: 0, triangles: 0, loading: false, message: null, inspector: false, unsaved: false, loadRev: 0, projectId: null, projectName: '', draftId: null, draftAt: null, saving: null, projectsRev: 0, confirmLoad: false,
       hidden: this.hidden, opacity: this.opacity, solo: null, rev: 0,
     };
@@ -214,7 +217,7 @@ export class Studio {
   }
 
   fitView = (): void => {
-    if (this.canvas && this.renderer) this.view = this.renderer.fitView(this.canvas.clientWidth, this.canvas.clientHeight);
+    if (this.canvas && this.renderer) this.view = framedView(this.snap.model?.rig ?? null, this.canvas.clientWidth, this.canvas.clientHeight, this.snap.framing);
   };
 
   /** Saves what the stage shows right now (the current pose, transparent background) as a PNG. */
@@ -700,6 +703,7 @@ export class Studio {
     this.set({ expression: 'normal' });
   };
   setMesh = (on: boolean): void => this.set({ mesh: on });
+  setFraming = (framing: Framing): void => { this.set({ framing }); this.fitView(); };
   /** the next stage background in the cycle Grid, Alpha, Green, Dark */
   cycleStageBg = (): void => this.set({ stageBg: STAGE_BGS[(STAGE_BGS.indexOf(this.snap.stageBg) + 1) % STAGE_BGS.length] });
   setThemeMode = (mode: ThemeMode): void => {

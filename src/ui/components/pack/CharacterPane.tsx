@@ -46,6 +46,15 @@ export function InfoBlock() {
             value={p.profile.gender}
           />
         </Field>
+        <Field hint={t('pack.framingHint')} label={t('pack.framing')}>
+          <Segmented
+            block
+            onChange={(v) => pack.setProfile({ framing: v as '' | 'full' | 'half' })}
+            options={[{ label: t('pack.framing.none'), value: '' }, { label: t('framing.full'), value: 'full' }, { label: t('framing.half'), value: 'half' }]}
+            size={'small'}
+            value={p.profile.framing}
+          />
+        </Field>
         <Field hint={`${p.profile.description.length} / 200`} label={t('pack.description')}>
           <TextArea autoSize={{ maxRows: 6, minRows: 3 }} maxLength={200} onChange={(e) => pack.setProfile({ description: e.target.value })} placeholder={t('pack.descriptionPh')} value={p.profile.description} />
         </Field>

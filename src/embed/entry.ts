@@ -1,3 +1,4 @@
+import { type Framing, framedView, waistShare } from '../core/framing.ts';
 import { Controller, type ExpressionId, type MotionId } from '../core/controller.ts';
 import { PhysicsSimulator } from '../core/physics.ts';
 import type { Rig } from '../core/types.ts';
@@ -14,8 +15,10 @@ export interface Player {
   readonly kind: 'webgl2' | 'canvas2d';
   /** the character's visible box in rig pixels */
   readonly bounds: { x: number; y: number; w: number; h: number };
-  /** advance the animation by dt seconds and draw one frame; `fill` is the share of the canvas height she is fitted to */
-  frame(dt: number, fill?: number): void;
+  /** advance the animation by dt seconds and draw one frame; `fill` is the share of the canvas height she is fitted to in 全身, `framing` is 全身 (default) or 半身 (head to waist) */
+  frame(dt: number, fill?: number, framing?: Framing): void;
+  /** the share of her visible height that 半身 shows, from the top of her head (what touch zones are measured against) */
+  readonly cut: number;
   setExpression(id: ExpressionId): void;
   motion(id: MotionId): void;
   /** mouth opening 0..1 driven by playing audio */
@@ -54,22 +57,15 @@ export function createPlayer(canvas: HTMLCanvasElement, rig: Rig, images: Record
     controller,
     kind: renderer.kind,
     bounds: rig.layout.bounds,
-    frame(dt, fill = 0.86) {
+    cut: waistShare(rig),
+    frame(dt, fill = 0.86, framing = 'full') {
       const v = controller.update(dt);
       const ph = physics.step(dt, rig.physics, v, true, controller.settings);
       // the renderers take CSS pixels and multiply by devicePixelRatio themselves
       const dpr = window.devicePixelRatio || 1;
       const cssW = canvas.width / dpr;
       const cssH = canvas.height / dpr;
-      const view = renderer.fitView(cssW, cssH);
-      if (fill !== 0.86) {
-        const k = fill / 0.86;
-        const cx = cssW / 2;
-        const cy = cssH / 2;
-        view.scale *= k;
-        view.tx = cx + (view.tx - cx) * k;
-        view.ty = cy + (view.ty - cy) * k;
-      }
+      const view = framedView(rig, cssW, cssH, framing, fill);
       renderer.render(v, ph, { view, mesh: false, hidden: none, solo: null });
     },
     setExpression: (id) => controller.setExpression(id),
