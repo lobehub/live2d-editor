@@ -1,3 +1,4 @@
+import { readClips } from '../core/clip.ts';
 import { applySkeleton, type Skeleton } from '../core/skeleton.ts';
 import { splitWithImageModel } from '../core/aiSplit.ts';
 import { buildRig } from '../core/rig.ts';
@@ -191,7 +192,7 @@ export function withSkeleton(model: Model, raw: unknown): Model {
   const num = (v: unknown) => typeof v === 'number' && Number.isFinite(v);
   const bones = sk.bones.filter((b) => b && typeof b.id === 'string' && typeof b.name === 'string' && num(b.x) && num(b.y) && num(b.angle) && num(b.length) && (b.parent === null || typeof b.parent === 'string'));
   if (!bones.length) return model;
-  model.skeleton = { bones, skins: sk.skins && typeof sk.skins === 'object' ? sk.skins : {} };
+  model.skeleton = { bones, skins: sk.skins && typeof sk.skins === 'object' ? sk.skins : {}, clips: readClips(sk.clips) };
   applySkeleton(model.rig, model.skeleton);
   return model;
 }

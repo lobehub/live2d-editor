@@ -4,6 +4,7 @@ import { autoZones } from '../core/touchZones.ts';
 import { Controller, type ExpressionId, type MotionId } from '../core/controller.ts';
 import { PhysicsSimulator } from '../core/physics.ts';
 import { detectLayout } from '../core/segmentation.ts';
+import { pruneClip, removeKey, sampleClip, setKey, trackKey, type Clip } from '../core/clip.ts';
 import { generateSkeleton, bindAll } from '../core/autoRig.ts';
 import { applySkeleton, boneEnds, boneTail, paintWeights, poseKey, type BrushMode, type Skeleton } from '../core/skeleton.ts';
 import type { Bone, Layout, RawImage } from '../core/types.ts';
@@ -86,6 +87,12 @@ export interface Snapshot {
   boneMode: 'animate' | 'setup';
   brush: { mode: BrushMode; radius: number; strength: number };
   hiddenBones: string[];
+  /** the animations of the bones, the one being edited, where its playhead is, and whether it plays */
+  clips: Clip[];
+  clipId: string | null;
+  clipTime: number;
+  clipPlaying: boolean;
+  autoKey: boolean;
   bones: Bone[];
   boneId: string | null;
 }
@@ -143,7 +150,7 @@ export class Studio {
     this.snap = {
       lang: getLang(), theme: resolveTheme(mode), themeMode: mode, model: null, modelId: 0, toggles: { ...this.controller.toggles }, mesh: false, framing: 'full', touch: true, touchVoice: false, touchTier: 'mid', bubble: null, stageBg: 'grid',
       expression: 'normal', playing: [], fps: 0, triangles: 0, loading: false, message: null, inspector: false, unsaved: false, loadRev: 0, projectId: null, projectName: '', draftId: null, draftAt: null, saving: null, projectsRev: 0, confirmLoad: false,
-      hidden: this.hidden, opacity: this.opacity, solo: null, rev: 0, looks: [], lookId: 'main', boneTool: 'off', boneMode: 'setup', brush: { mode: 'add', radius: 60, strength: 0.35 }, hiddenBones: [], bones: [], boneId: null,
+      hidden: this.hidden, opacity: this.opacity, solo: null, rev: 0, looks: [], lookId: 'main', boneTool: 'off', boneMode: 'setup', brush: { mode: 'add', radius: 60, strength: 0.35 }, hiddenBones: [], clips: [], clipId: null, clipTime: 0, clipPlaying: false, autoKey: true, bones: [], boneId: null,
     };
   }
 
@@ -189,6 +196,7 @@ export class Studio {
       const dt = (now - last) / 1000;
       last = now;
       this.resize();
+      this.stepClip(dt);
       const v = this.controller.update(dt);
       const m = this.snap.model;
       if (m && this.renderer) {
@@ -357,7 +365,7 @@ export class Studio {
     const sk = m?.skeleton;
     if (!m || !sk) return;
     applySkeleton(m.rig, sk);
-    this.set({ bones: sk.bones.slice(), unsaved: true });
+    this.set({ bones: sk.bones.slice(), clips: sk.clips ?? [], unsaved: true });
     this.scheduleDraft();
   }
   setBoneTool = (tool: BoneTool): void => {
@@ -477,9 +485,10 @@ export class Studio {
         this.set({ bones: sk.bones.slice(), unsaved: true });
       } else {
         const k = (a: 'x' | 'y') => poseKey(b.id, a);
-        this.controller.setBase(k('x'), (this.controller.values[k('x')] ?? 0) + dx);
-        this.controller.setBase(k('y'), (this.controller.values[k('y')] ?? 0) + dy);
+        this.controller.setBase(k('x'), (this.controller.base[k('x')] ?? 0) + dx);
+        this.controller.setBase(k('y'), (this.controller.base[k('y')] ?? 0) + dy);
         this.set({});
+        this.autoKeyBone(b.id);
       }
       return;
     }
@@ -495,7 +504,7 @@ export class Studio {
     const want = Math.atan2(p[1] - cur.head[1], p[0] - cur.head[0]);
     let d = ((want - now) * 180) / Math.PI;
     d = ((((d + 180) % 360) + 360) % 360) - 180;
-    this.setBoneRot(b.id, (this.controller.values[poseKey(b.id, 'rot')] ?? 0) + d);
+    this.setBoneRot(b.id, (this.controller.base[poseKey(b.id, 'rot')] ?? 0) + d);
   }
   private boneUp(): void {
     const drag = this.boneDrag;
@@ -520,6 +529,92 @@ export class Studio {
     const v = Math.max(-180, Math.min(180, deg));
     this.controller.setBase(poseKey(id, 'rot'), Math.round(v * 10) / 10);
     this.set({});
+    this.autoKeyBone(id);
+  };
+  // ---- animation clips --------------------------------------------------------------------
+  private clip(): Clip | null {
+    return this.snap.model?.skeleton?.clips?.find((c) => c.id === this.snap.clipId) ?? null;
+  }
+  private updateClip(fn: (c: Clip) => Clip): void {
+    const sk = this.snap.model?.skeleton;
+    const cur = this.clip();
+    if (!sk || !cur) return;
+    sk.clips = (sk.clips ?? []).map((c) => (c.id === cur.id ? fn(c) : c));
+    this.bonesChanged();
+  }
+  /** puts the clip's value at time t on the pose */
+  private applyClip(t: number): void {
+    const c = this.clip();
+    if (!c) return;
+    for (const [k, v] of Object.entries(sampleClip(c, t))) {
+      const i = k.lastIndexOf('.');
+      this.controller.setBase(poseKey(k.slice(0, i), k.slice(i + 1) as 'rot' | 'x' | 'y'), v);
+    }
+  }
+  private stepClip(dt: number): void {
+    const c = this.clip();
+    if (!c || !this.snap.clipPlaying) return;
+    let t = this.snap.clipTime + Math.min(dt, 0.1);
+    let playing = true;
+    if (t >= c.duration) {
+      if (c.loop) t %= c.duration; else { t = c.duration; playing = false; }
+    }
+    this.applyClip(t);
+    this.clipSince = ++this.clipSince % 2;
+    if (this.clipSince === 0 || !playing) this.set({ clipTime: t, clipPlaying: playing });
+    else this.snap = { ...this.snap, clipTime: t };
+  }
+  private clipSince = 0;
+  addClip = (name?: string): void => {
+    const sk = this.skeleton();
+    if (!sk) return;
+    const id = `c${Date.now().toString(36)}`;
+    sk.clips = [...(sk.clips ?? []), { id, name: name ?? `${t('bones.clip')} ${(sk.clips?.length ?? 0) + 1}`, duration: 2, loop: true, tracks: {} }];
+    this.set({ clipId: id, clipTime: 0, clipPlaying: false });
+    this.bonesChanged();
+  };
+  removeClip = (id: string): void => {
+    const sk = this.snap.model?.skeleton;
+    if (!sk) return;
+    sk.clips = (sk.clips ?? []).filter((c) => c.id !== id);
+    this.set({ clipId: this.snap.clipId === id ? sk.clips[0]?.id ?? null : this.snap.clipId, clipPlaying: false });
+    this.bonesChanged();
+  };
+  selectClip = (id: string | null): void => this.set({ clipId: id, clipTime: 0, clipPlaying: false });
+  setClipTime = (t: number): void => {
+    const c = this.clip();
+    if (!c) return;
+    const v = Math.max(0, Math.min(c.duration, t));
+    this.set({ clipTime: v, clipPlaying: false });
+    this.applyClip(v);
+  };
+  playClip = (on: boolean): void => {
+    const c = this.clip();
+    if (!c) return;
+    this.set({ clipPlaying: on, clipTime: on && this.snap.clipTime >= c.duration ? 0 : this.snap.clipTime });
+  };
+  setClipProps = (p: Partial<Pick<Clip, 'duration' | 'loop' | 'name'>>): void => {
+    this.updateClip((c) => ({ ...c, ...p, duration: Math.max(0.2, Math.min(60, p.duration ?? c.duration)) }));
+  };
+  setAutoKey = (on: boolean): void => this.set({ autoKey: on });
+  /** keys the selected bone's pose at the playhead */
+  keyBone = (id?: string): void => {
+    const bid = id ?? this.snap.boneId;
+    const c = this.clip();
+    if (!bid || !c) return;
+    const t = this.snap.clipTime;
+    const val = (ch: 'rot' | 'x' | 'y') => this.controller.base[poseKey(bid, ch)] ?? 0;
+    this.updateClip((cur) => {
+      let n = setKey(cur, trackKey(bid, 'rot'), t, val('rot'));
+      for (const ch of ['x', 'y'] as const) if (val(ch) !== 0 || n.tracks[trackKey(bid, ch)]) n = setKey(n, trackKey(bid, ch), t, val(ch));
+      return n;
+    });
+  };
+  private autoKeyBone(id: string): void {
+    if (this.snap.autoKey && this.snap.boneMode === 'animate' && this.clip()) this.keyBone(id);
+  }
+  unkeyBone = (id: string, t: number): void => {
+    this.updateClip((c) => (['rot', 'x', 'y'] as const).reduce((n, ch) => removeKey(n, trackKey(id, ch), t), c));
   };
   /** Setup: the angle a bone rests at (degrees) */
   setBoneAngle = (id: string, deg: number): void => {
@@ -554,6 +649,7 @@ export class Studio {
       for (let i = 0; i * m < skin.weights.length; i++) for (let j = 0; j < m; j++) if (j !== col) weights.push(skin.weights[i * m + j]);
       if (bones.length) sk.skins[pid] = { bones, weights }; else delete sk.skins[pid];
     }
+    if (sk.clips) { const ids = new Set(sk.bones.map((x) => x.id)); sk.clips = sk.clips.map((c) => pruneClip(c, ids)); }
     this.bonesChanged();
   };
   /** lays out a humanoid skeleton from where the parts are and binds every part to it */
@@ -649,7 +745,7 @@ export class Studio {
       this.solo = null;
     }
     // any change makes the stored draft out of date until the next autosave
-    this.set({ model: m, modelId: ++this.modelId, unsaved, draftAt: null, bones: m.skeleton?.bones ?? [], boneId: null, ...(keepState ? {} : { expression: 'normal', hidden: this.hidden, opacity: this.opacity, solo: null, projectId: null, projectName: '', draftId: null, draftAt: null }) });
+    this.set({ model: m, modelId: ++this.modelId, unsaved, draftAt: null, bones: m.skeleton?.bones ?? [], boneId: null, clips: m.skeleton?.clips ?? [], clipId: m.skeleton?.clips?.[0]?.id ?? null, clipTime: 0, clipPlaying: false, ...(keepState ? {} : { expression: 'normal', hidden: this.hidden, opacity: this.opacity, solo: null, projectId: null, projectName: '', draftId: null, draftAt: null }) });
     // the view fits the model that is now on the stage
     if (resetView) this.fitView();
     this.scheduleDraft();

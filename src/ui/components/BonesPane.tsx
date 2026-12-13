@@ -1,8 +1,9 @@
 import { ActionIcon, Button, Flexbox, Input, Text } from '@lobehub/ui';
-import { Eye, EyeOff, Trash2 } from 'lucide-react';
+import { Eye, EyeOff, Pause, Play, Plus, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
 import type { Bone } from '../../core/types.ts';
+import { keyTimes } from '../../core/clip.ts';
 import { poseKey } from '../../core/skeleton.ts';
 import { t } from '../i18n.ts';
 import type { BoneTool } from '../runtime.ts';
@@ -53,6 +54,9 @@ export function BonesPane() {
   const sel = s.bones.find((b) => b.id === s.boneId) ?? null;
   const bound = !!s.model?.skeleton && Object.keys(s.model.skeleton.skins).length > 0;
   const rot = sel ? studio.controller.values[poseKey(sel.id, 'rot')] ?? 0 : 0;
+  const clip = s.clips.find((c) => c.id === s.clipId) ?? null;
+  const selKeys = clip ? keyTimes(clip, s.boneId) : [];
+  const atKey = selKeys.some((k) => Math.abs(k - s.clipTime) < 0.006);
   return (
     <>
       <PanelBlock gap={8} padding={12}>
@@ -99,6 +103,39 @@ export function BonesPane() {
         ))}
         {rows.length > 1 && setup && <Text fontSize={11} type={'secondary'}>{t('bones.dragHint')}</Text>}
       </PanelBlock>
+      {!setup && rows.length > 0 && (
+        <PanelBlock data-testid="timeline" gap={8} padding={12}>
+          <Flexbox align={'center'} gap={6} horizontal>
+            <select data-testid="clip-select" onChange={(e) => studio.selectClip(e.target.value || null)} style={{ background: 'transparent', color: 'inherit', flex: 1, minWidth: 0 }} value={s.clipId ?? ''}>
+              {s.clips.length === 0 && <option value="">{t('bones.noClip')}</option>}
+              {s.clips.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+            </select>
+            <ActionIcon data-testid="clip-add" icon={Plus} onClick={() => studio.addClip()} size={'small'} />
+            {clip && <ActionIcon icon={Trash2} onClick={() => studio.removeClip(clip.id)} size={'small'} />}
+          </Flexbox>
+          {clip && (
+            <>
+              <Flexbox align={'center'} gap={6} horizontal>
+                <ActionIcon data-testid="clip-play" icon={s.clipPlaying ? Pause : Play} onClick={() => studio.playClip(!s.clipPlaying)} size={'small'} />
+                <Text fontSize={12} style={{ fontVariantNumeric: 'tabular-nums' }}>{s.clipTime.toFixed(2)} / </Text>
+                <input defaultValue={clip.duration} key={clip.id + clip.duration} min={0.2} onBlur={(e) => studio.setClipProps({ duration: Number(e.target.value) })} step={0.5} style={{ background: 'transparent', color: 'inherit', width: 44 }} type="number" />
+                <ToggleButton onClick={() => studio.setClipProps({ loop: !clip.loop })} pressed={clip.loop} size={'small'}>{t('bones.loop')}</ToggleButton>
+              </Flexbox>
+              <div style={{ height: 18, position: 'relative' }}>
+                {selKeys.map((k) => (
+                  <span data-key={k} key={k} onClick={() => studio.setClipTime(k)} style={{ background: Math.abs(k - s.clipTime) < 0.006 ? '#ff9a00' : '#4a90ff', cursor: 'pointer', height: 10, left: `calc(${(k / clip.duration) * 100}% - 5px)`, position: 'absolute', top: 4, transform: 'rotate(45deg) scale(0.8)', width: 10 }} />
+                ))}
+              </div>
+              <input data-testid="clip-time" max={clip.duration} min={0} onChange={(e) => studio.setClipTime(Number(e.target.value))} step={0.01} type="range" value={s.clipTime} />
+              <Flexbox gap={6} horizontal>
+                <Button data-testid="key-bone" disabled={!s.boneId} onClick={() => studio.keyBone()} size={'small'}>{t('bones.key')}</Button>
+                {atKey && s.boneId && <Button onClick={() => studio.unkeyBone(s.boneId!, s.clipTime)} size={'small'}>{t('bones.unkey')}</Button>}
+                <ToggleButton onClick={() => studio.setAutoKey(!s.autoKey)} pressed={s.autoKey} size={'small'}>{t('bones.autoKey')}</ToggleButton>
+              </Flexbox>
+            </>
+          )}
+        </PanelBlock>
+      )}
       {rows.length > 0 && (
         <PanelBlock gap={8} padding={12}>
           {setup && <Button data-testid="bones-bind" onClick={studio.autoBind} size={'small'} type={bound ? 'default' : 'primary'}>{bound ? t('bones.rebind') : t('bones.bind')}</Button>}

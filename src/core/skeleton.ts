@@ -1,4 +1,5 @@
 import type { Bone, Rig, RigPart, Skin } from './types.ts';
+import type { Clip } from './clip.ts';
 import type { Values } from './params.ts';
 
 /** a 2D affine transform: x' = a x + c y + e, y' = b x + d y + f */
@@ -161,6 +162,8 @@ export function autoSkin(vertices: ArrayLike<number>, bones: Bone[], opts: { max
 export interface Skeleton {
   bones: Bone[];
   skins: Record<string, Skin>;
+  /** keyframe animations of the bones */
+  clips?: Clip[];
 }
 
 /** puts a skeleton on a rig (null removes it) */

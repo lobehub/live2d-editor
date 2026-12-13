@@ -5,6 +5,12 @@ export type Lang = 'zh' | 'ja' | 'en';
 type Dict = Record<string, string>;
 
 const zh: Dict = {
+  'bones.clip': '动画',
+  'bones.noClip': '还没有动画，点 + 新建',
+  'bones.loop': '循环',
+  'bones.key': '打关键帧',
+  'bones.unkey': '删除关键帧',
+  'bones.autoKey': '自动打帧',
   'bones.setup': '设置',
   'bones.animate': '动画',
   'bones.tool.create': '创建骨骼',
@@ -571,6 +577,12 @@ const zh: Dict = {
 };
 
 const ja: Dict = {
+  'bones.clip': 'アニメ',
+  'bones.noClip': 'アニメがありません。+ で追加',
+  'bones.loop': 'ループ',
+  'bones.key': 'キーを打つ',
+  'bones.unkey': 'キーを削除',
+  'bones.autoKey': 'オートキー',
   'bones.setup': 'セットアップ',
   'bones.animate': 'アニメート',
   'bones.tool.create': '作成',
@@ -987,6 +999,12 @@ const ja: Dict = {
 };
 
 const en: Dict = {
+  'bones.clip': 'Clip',
+  'bones.noClip': 'No clips yet, press + to add',
+  'bones.loop': 'Loop',
+  'bones.key': 'Set key',
+  'bones.unkey': 'Delete key',
+  'bones.autoKey': 'Auto key',
   'bones.setup': 'Setup',
   'bones.animate': 'Animate',
   'bones.tool.create': 'Create',
