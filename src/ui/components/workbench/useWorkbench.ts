@@ -24,7 +24,7 @@ export function useWorkbench(active: boolean) {
   const studio = useStudio();
   const { lang } = useSnapshot();
   const account = useAccount();
-  const { readOnly, ready, session, user } = account;
+  const { session, user } = account;
   const [description, setDescription] = useState(t('wb.promptDefault'));
   const [ratio, setRatio] = useState('3:4');
   const [quality, setQuality] = useState<'1K' | '2K'>('2K');
@@ -43,11 +43,11 @@ export function useWorkbench(active: boolean) {
   // the prompt box starts in the interface language
   useEffect(() => { setDescription(t('wb.promptDefault')); }, [lang]);
 
-  // the model's price is read once the account and its space are known, from LobeHub itself (a workspace may price differently)
+  // the model's price is read once the account is known, from LobeHub itself
   useEffect(() => {
-    if (!active || !user || !ready) return;
+    if (!active || !user) return;
     fetchImagePricing().then(setPricing, () => setPricing(null));
-  }, [active, user, ready]);
+  }, [active, user]);
 
   const run = useCallback(async () => {
     abort.current?.abort();
@@ -111,7 +111,7 @@ export function useWorkbench(active: boolean) {
 
   const creditsPerImage = imageCredits(pricing, { inputImages: reference ? 1 : 0, resolution: quality });
 
-  return { busy: phase === 'generating' || phase === 'loading', description, error, image, leave, phase, quality, ratio, refreshKey, creditsPerImage, pricing, expire: account.expire, reference, referenceError, referenceMode, setReference, setReferenceMode, readOnly, ready, rig, run, session, space: account.space, setDescription, setQuality, setRatio, status, user };
+  return { busy: phase === 'generating' || phase === 'loading', description, error, image, leave, phase, quality, ratio, refreshKey, creditsPerImage, pricing, expire: account.expire, reference, referenceError, referenceMode, setReference, setReferenceMode, rig, run, session, setDescription, setQuality, setRatio, status, user };
 }
 
 export type Workbench = ReturnType<typeof useWorkbench>;

@@ -7,7 +7,6 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { AccountProvider } from './account.tsx';
 import { LeftPanel } from './components/LeftPanel.tsx';
 import { RightPanel } from './components/RightPanel.tsx';
-import { SpaceNotice } from './components/SpaceNotice.tsx';
 import { SplitInspector } from './components/SplitInspector.tsx';
 import { TopBar } from './components/TopBar.tsx';
 import { UnsavedPrompt } from './components/UnsavedPrompt.tsx';
@@ -107,7 +106,6 @@ function Shell({ studio }: { studio: Studio }) {
       </div>
       <SplitInspector />
       <UnsavedPrompt />
-      <SpaceNotice />
       <ToastHost position={'bottom'} />
       {dragging && <div className={styles.drop}>{t('dropHint')}</div>}
     </div>

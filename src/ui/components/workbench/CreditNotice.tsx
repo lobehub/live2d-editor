@@ -9,7 +9,6 @@ import type { Workbench } from './useWorkbench.ts';
 export function CreditNotice({ error, onRetry, wb }: { error: string; onRetry?: () => void; wb: Workbench }) {
   const out = isInsufficientCredits(error);
   const url = wb.session && typeof wb.session === 'object' ? wb.session.lobehubUrl : '';
-  const slug = wb.space.status === 'ready' ? wb.space.workspace?.slug ?? null : null;
   if (!out) return <Text data-testid="wb-error" type={'danger'}>{error}</Text>;
   return (
     <Flexbox align={'center'} data-testid="wb-no-credits" gap={8}>
@@ -17,7 +16,7 @@ export function CreditNotice({ error, onRetry, wb }: { error: string; onRetry?: 
       <Text weight={600}>{t('wb.noCredits')}</Text>
       <Text fontSize={12} type={'secondary'}>{t('wb.noCreditsBody')}</Text>
       <Flexbox gap={8} horizontal>
-        {url && <Button href={creditsUrl(url, slug)} icon={Coins} size={'small'} target="_blank" variant={'primary'}>{t('wb.topUp')}</Button>}
+        {url && <Button href={creditsUrl(url)} icon={Coins} size={'small'} target="_blank" variant={'primary'}>{t('wb.topUp')}</Button>}
         {onRetry && <Button icon={RefreshCw} onClick={onRetry} size={'small'}>{t('wb.retryAfterTopUp')}</Button>}
       </Flexbox>
     </Flexbox>

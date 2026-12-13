@@ -10,11 +10,11 @@ const TYPES: Record<string, string> = { 'image/jpeg': 'jpg', 'image/png': 'png',
 type Fetch = typeof fetch;
 
 /** One tRPC mutation against LobeHub with the user's cookie, answered directly (no redirect is ever followed). */
-const mutate = async <T>(fetchImpl: Fetch, appUrl: string, cookie: string, procedure: string, input: unknown, workspaceId?: string): Promise<T> => {
+const mutate = async <T>(fetchImpl: Fetch, appUrl: string, cookie: string, procedure: string, input: unknown): Promise<T> => {
   const res = await fetchImpl(new URL(`/trpc/lambda/${procedure}?batch=1`, appUrl), {
     body: JSON.stringify({ 0: superjson.serialize(input) }),
     cache: 'no-store',
-    headers: { accept: 'application/json', 'content-type': 'application/json', cookie, ...(workspaceId && { 'x-workspace-id': workspaceId }) },
+    headers: { accept: 'application/json', 'content-type': 'application/json', cookie },
     method: 'POST',
     redirect: 'manual',
   });
@@ -40,7 +40,7 @@ export interface UploadedFile {
  * CORS rules never matter and the browser never sees a signed URL.
  */
 export const uploadToLobehub = async (
-  input: { bytes: ArrayBuffer; contentType: string; cookie: string; fileName: string; /** the workspace the file belongs to; none = the personal space */ workspaceId?: string },
+  input: { bytes: ArrayBuffer; contentType: string; cookie: string; fileName: string },
   fetchImpl: Fetch = fetch,
   appUrl: string = getLobehubAppUrl(),
 ): Promise<UploadedFile> => {
@@ -54,18 +54,18 @@ export const uploadToLobehub = async (
   const safeName = (input.fileName.split(/[\\\\/]/).pop() ?? 'image').replace(/[^\w.\- ]+/g, '_').slice(0, 80) || 'image';
   const fileName = safeName.toLowerCase().endsWith(`.${ext}`) ? safeName : `${safeName}.${ext}`;
 
-  const existing = await mutate<{ isExist?: boolean; url?: string }>(fetchImpl, appUrl, input.cookie, 'file.checkFileHash', { hash }, input.workspaceId);
+  const existing = await mutate<{ isExist?: boolean; url?: string }>(fetchImpl, appUrl, input.cookie, 'file.checkFileHash', { hash });
   let pathname: string;
   if (existing?.isExist && existing.url) {
     pathname = existing.url;
   } else {
     pathname = `files/${date}/${hash}.${ext}`;
     try {
-      const presigned = await mutate<string | { url: string }>(fetchImpl, appUrl, input.cookie, 'upload.createS3PreSignedUrl', { pathname, size: input.bytes.byteLength }, input.workspaceId);
+      const presigned = await mutate<string | { url: string }>(fetchImpl, appUrl, input.cookie, 'upload.createS3PreSignedUrl', { pathname, size: input.bytes.byteLength });
       const put = await fetchImpl(typeof presigned === 'string' ? presigned : presigned.url, { body: input.bytes, headers: { 'content-type': input.contentType }, method: 'PUT' });
       if (!put.ok) throw new Error(`Storage refused the upload (${put.status})`);
     } catch (error) {
-      await mutate(fetchImpl, appUrl, input.cookie, 'upload.abortS3Upload', { pathname }, input.workspaceId).catch(() => undefined);
+      await mutate(fetchImpl, appUrl, input.cookie, 'upload.abortS3Upload', { pathname }).catch(() => undefined);
       throw error;
     }
   }
@@ -76,6 +76,6 @@ export const uploadToLobehub = async (
     name: fileName,
     size: input.bytes.byteLength,
     url: pathname,
-  }, input.workspaceId);
+  });
   return { id: file.id, url: `${new URL(appUrl).origin}/f/${file.id}` };
 };

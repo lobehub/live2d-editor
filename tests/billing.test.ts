@@ -10,7 +10,6 @@ describe('billing', () => {
     expect(isInsufficientCredits(null)).toBe(false);
   });
   it('builds the top-up link', () => {
-    expect(creditsUrl('https://lobehub.com/', null)).toBe('https://lobehub.com/settings/credits');
-    expect(creditsUrl('https://lobehub.com', 'acme')).toBe('https://lobehub.com/acme/settings/credits');
+    expect(creditsUrl('https://lobehub.com/')).toBe('https://lobehub.com/settings/credits');
   });
 });

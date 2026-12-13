@@ -1,6 +1,4 @@
 import { apiRequest, apiSend, ProjectError } from './projects.ts';
-import { getActiveWorkspaceIdForLinks } from './projects.ts';
-import { getWorkspaceHeaders } from './workspace.ts';
 
 export type WorkshopStatus = 'needs_changes' | 'pending' | 'published' | 'rejected' | 'taken_down' | 'withdrawn';
 
@@ -36,7 +34,7 @@ export const withdrawItem = (id: string): Promise<void> => apiRequest(`/api/work
 export const reportItem = (input: { contact?: string; itemId: string; reason: string }): Promise<void> => apiSend('/api/workshop-report', input);
 
 export const submitItem = async (input: SubmitInput): Promise<WorkshopItem> => {
-  const res = await fetch('/api/workshop', { body: JSON.stringify(input), credentials: 'same-origin', headers: { ...getWorkspaceHeaders(), 'content-type': 'application/json' }, method: 'POST' });
+  const res = await fetch('/api/workshop', { body: JSON.stringify(input), credentials: 'same-origin', headers: { 'content-type': 'application/json' }, method: 'POST' });
   const body = (await res.json().catch(() => null)) as { code?: string; error?: string; item?: WorkshopItem; reason?: string } | null;
   if (res.ok && body?.item) return body.item;
   if (body?.code === 'upload_banned') throw new UploadBannedError(body.error ?? 'upload_banned', body.reason ?? '');
@@ -45,6 +43,5 @@ export const submitItem = async (input: SubmitInput): Promise<WorkshopItem> => {
 
 /** A picture link for an image tag: the thumbnail, or one layer of a model by its file name. */
 export const workshopFileUrl = (id: string, what: { kind: 'thumb' } | { name: string }): string => {
-  const ws = getActiveWorkspaceIdForLinks();
-  return `/api/workshop-file?${new URLSearchParams({ id, ...('kind' in what ? { kind: what.kind } : { name: what.name }), ...(ws ? { ws } : {}) })}`;
+  return `/api/workshop-file?${new URLSearchParams({ id, ...('kind' in what ? { kind: what.kind } : { name: what.name })})}`;
 };

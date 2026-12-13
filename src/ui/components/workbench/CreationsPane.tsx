@@ -144,7 +144,7 @@ function Gallery({ onAiSplit, refreshKey }: { onAiSplit: (blob: Blob, name: stri
 export function CreationsPane({ onAiSplit, wb }: { onAiSplit: (blob: Blob, name: string) => void; wb: Workbench }) {
   return (
     <Gate wb={wb}>
-      <Gallery onAiSplit={(b, n) => !wb.readOnly && onAiSplit(b, n)} refreshKey={wb.refreshKey} />
+      <Gallery onAiSplit={onAiSplit} refreshKey={wb.refreshKey} />
     </Gate>
   );
 }
