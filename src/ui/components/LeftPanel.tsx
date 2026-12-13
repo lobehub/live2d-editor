@@ -9,7 +9,7 @@ import { rawToCanvas } from '../imageio.ts';
 import { CreationsPane } from './workbench/CreationsPane.tsx';
 import { ProjectSwitcher, WorksPane } from './ProjectSwitcher.tsx';
 import { AccountMenu } from './AccountMenu.tsx';
-import { NewWorkPane } from './workbench/NewWorkPane.tsx';
+import { CreateModal, type CreateTarget } from './workbench/CreateModal.tsx';
 import { SplitPane } from './workbench/SplitPane.tsx';
 import { LooksPane } from './LooksPane.tsx';
 import { CharacterCard } from './pack/CharacterCard.tsx';
@@ -44,7 +44,10 @@ export function LeftPanel() {
   const fileRef = useRef<HTMLInputElement>(null);
   const layerRef = useRef<HTMLInputElement>(null);
   const resplitRef = useRef<() => void>(() => {});
-  const [tab, setTab] = useState('control');
+  const [tab, setTab] = useState(s.model ? 'control' : 'looks');
+  // what creating is for: a new character, or a new look of the one on the stage; set by every way in, so a later entry never inherits it
+  const target = useRef<CreateTarget | 'replace'>('character');
+  const [createOpen, setCreateOpen] = useState<CreateTarget | null>(null);
   // the gallery is a dialog opened from the top bar, next to the workshop
   const [galleryOpen, setGalleryOpen] = useState(false);
   // the character list is a dialog opened from the character card (switch to another character)
@@ -53,18 +56,22 @@ export function LeftPanel() {
   // the new-work dialog picks where creating begins; uploading goes straight to the file picker
   useEffect(() => {
     const on = (e: Event) => setTab((e as CustomEvent<string>).detail);
-    const upload = () => aiRef.current?.click();
-    const gallery = () => setGalleryOpen(true);
-    const layered = () => layerRef.current?.click();
+    const mark = (e: Event) => { target.current = (e as CustomEvent<string>).detail === 'look' ? 'look' : 'character'; };
+    const upload = (e: Event) => { mark(e); aiRef.current?.click(); };
+    const gallery = (e: Event) => { mark(e); setGalleryOpen(true); };
+    const layered = (e: Event) => { mark(e); layerRef.current?.click(); };
     const local = () => fileRef.current?.click();
     const resplit = () => resplitRef.current();
+    const create = (e: Event) => setCreateOpen(((e as CustomEvent<string>).detail as CreateTarget) === 'look' ? 'look' : 'character');
+    window.addEventListener('studio:create', create);
+    window.addEventListener('studio:newwork', mark);
     window.addEventListener('studio:tab', on);
     window.addEventListener('studio:upload', upload);
     window.addEventListener('studio:gallery', gallery);
     window.addEventListener('studio:layered', layered);
     window.addEventListener('studio:local', local);
     window.addEventListener('studio:resplit', resplit);
-    return () => { window.removeEventListener('studio:local', local); window.removeEventListener('studio:resplit', resplit); window.removeEventListener('studio:tab', on); window.removeEventListener('studio:upload', upload); window.removeEventListener('studio:gallery', gallery); window.removeEventListener('studio:layered', layered); };
+    return () => { window.removeEventListener('studio:newwork', mark); window.removeEventListener('studio:create', create); window.removeEventListener('studio:local', local); window.removeEventListener('studio:resplit', resplit); window.removeEventListener('studio:tab', on); window.removeEventListener('studio:upload', upload); window.removeEventListener('studio:gallery', gallery); window.removeEventListener('studio:layered', layered); };
   }, []);
   const account = useAccount();
   // autosave needs an account that may write in this space
@@ -96,10 +103,16 @@ export function LeftPanel() {
     studio.splitProvider = () => session?.exportState() ?? null;
     return () => { studio.splitProvider = null; };
   }, [session, studio]);
-  const resplit = () => { const m = s.model; if (m) rawToCanvas(m.source).toBlob((b) => { if (b) void openAi(b, m.name); }, 'image/png'); };
+  const resplit = () => { const m = s.model; if (m) { target.current = 'replace'; } if (m) rawToCanvas(m.source).toBlob((b) => { if (b) void openAi(b, m.name); }, 'image/png'); };
   resplitRef.current = resplit;
-  const openAi = (src: Blob | string, name = 'generated') =>
-    studio.startNewWork(async () => {
+  const openAi = (src: Blob | string, name = 'generated') => {
+    const asLook = target.current === 'look' && !!s.model;
+    const asReplace = target.current === 'replace' && !!s.model;
+    target.current = 'character';
+    // a new look adds to the character on the stage, and a re-split was confirmed already: there is nothing to ask about replacing
+    const begin = asLook || asReplace ? async (run: () => Promise<void>) => run() : studio.startNewWork;
+    return begin(async () => {
+      studio.expectLook(asLook ? (src instanceof File ? src.name.replace(/\.[^.]+$/, '') : name) : null, asReplace);
       let blob: Blob;
       try {
         blob = typeof src === 'string' ? await fetchGeneratedBlob(src) : src;
@@ -115,6 +128,7 @@ export function LeftPanel() {
       setTab('split');
       void next.init();
     });
+  };
 
   return (
     <Flexbox className={styles.left} data-panel="left" gap={8}>
@@ -141,7 +155,6 @@ export function LeftPanel() {
           activeKey={tab}
           items={[
             { key: 'looks', label: t('looks.title') },
-            { key: 'new', label: t('tab.new') },
             { key: 'control', label: t('tab.control') },
             { key: 'split', label: t('tab.split') },
           ]}
@@ -152,7 +165,6 @@ export function LeftPanel() {
       </PanelBlock>
 
       {tab === 'looks' && <LooksPane />}
-      {tab === 'new' && <NewWorkPane wb={wb} />}
       {tab === 'control' && (
         <>
       <Section title={t('expressions')}>
@@ -192,9 +204,10 @@ export function LeftPanel() {
       )}
       <Modal destroyOnHidden footer={null} onCancel={() => setListOpen(false)} open={listOpen} title={t('chars.title')} width={'min(1040px, 94vw)'}>
         <div data-testid="character-list" style={{ height: 'min(640px, 74vh)', overflowY: 'auto' }}>
-          <WorksPane cards onEdit={() => { setListOpen(false); setPanelOpen(true); }} onNew={() => { setListOpen(false); setTab('new'); }} onPicked={() => setListOpen(false)} wb={wb} />
+          <WorksPane cards onEdit={() => { setListOpen(false); setPanelOpen(true); }} onNew={() => { setListOpen(false); setCreateOpen('character'); }} onPicked={() => setListOpen(false)} wb={wb} />
         </div>
       </Modal>
+      <CreateModal onClose={() => setCreateOpen(null)} open={createOpen !== null} target={createOpen ?? 'character'} wb={wb} />
       <CharacterPanel onClose={() => setPanelOpen(false)} open={panelOpen} />
       <Modal destroyOnHidden footer={null} onCancel={() => setGalleryOpen(false)} open={galleryOpen} title={t('tab.works')} width={720}>
         <CreationsPane onAiSplit={(blob, name) => { setGalleryOpen(false); void openAi(blob, name); }} wb={wb} />
@@ -232,7 +245,8 @@ export function LeftPanel() {
           multiple
           onChange={(e) => {
             const f = [...(e.target.files ?? [])];
-            if (f.length) void studio.loadLayered(f);
+            if (f.length) void (target.current === 'look' && s.model ? studio.addLookFromLayers(f) : studio.loadLayered(f));
+            target.current = 'character';
             e.target.value = '';
           }}
           ref={layerRef}

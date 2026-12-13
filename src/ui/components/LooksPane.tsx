@@ -1,6 +1,6 @@
 import { ActionIcon, Block, Button, Flexbox, Input, Tag, Text } from '@lobehub/ui';
 import { Pencil, Plus, Trash2 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import { projectThumbnail } from '../model.ts';
 import { t } from '../i18n.ts';
@@ -17,7 +17,6 @@ export function LooksPane() {
   const [thumbs, setThumbs] = useState<Record<string, string>>({});
   const [editing, setEditing] = useState<string | null>(null);
   const [draftName, setDraftName] = useState('');
-  const file = useRef<HTMLInputElement>(null);
   useEffect(() => {
     let gone = false;
     const urls: string[] = [];
@@ -32,7 +31,7 @@ export function LooksPane() {
     })();
     return () => { gone = true; urls.forEach((u) => URL.revokeObjectURL(u)); };
   }, [modelId, looks.length]); // eslint-disable-line react-hooks/exhaustive-deps
-  if (!model) return <PanelBlock padding={12}><Text fontSize={12} type={'secondary'}>{t('stage.empty')}</Text></PanelBlock>;
+  if (!model) return <PanelBlock gap={8} padding={12}><Text fontSize={12} type={'secondary'}>{t('stage.empty')}</Text><Button data-testid="create-character" icon={Plus} onClick={() => window.dispatchEvent(new CustomEvent('studio:create', { detail: 'character' }))} variant={'primary'}>{t('create.character')}</Button></PanelBlock>;
   const who = packIdentity(p, studio.characterName());
   const items = studio.looksWithModels().map((l) => ({ id: l.id, name: looks.length ? l.name : who.name }));
   return (
@@ -58,8 +57,7 @@ export function LooksPane() {
           </Block>
         );
       })}
-      <input accept="image/*" data-testid="look-file" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void studio.addLookFromImage(f); }} ref={file} type="file" />
-      <Button disabled={loading} icon={Plus} onClick={() => file.current?.click()} title={t('looks.addHint')}>{t('looks.add')}</Button>
+      <Button data-testid="create-look" disabled={loading} icon={Plus} onClick={() => window.dispatchEvent(new CustomEvent('studio:create', { detail: 'look' }))} title={t('looks.addHint')}>{t('create.look')}</Button>
     </PanelBlock>
   );
 }

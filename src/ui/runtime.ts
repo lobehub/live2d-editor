@@ -767,8 +767,26 @@ export class Studio {
   confirmReplace = (run: () => Promise<void> | void): Promise<void> => this.ask(async () => { await run(); });
 
   /** Puts the layers of a split in progress on the stage, keeping the pose; the first one also fits the view. */
+  /** set when the split being made is another look of the character: its first assembly is added as that look instead of replacing her */
+  private lookPending: string | null = null;
+  /** or it re-splits the look on the stage: the first assembly takes its place and the character stays */
+  private lookReplace = false;
+  expectLook = (name: string | null, replace = false): void => { this.lookPending = name; this.lookReplace = replace; };
+
   applySplit = (split: { entries: { image: RawImage; name: string }[]; manifest: PartManifest }, first: boolean): void => {
     try {
+      if (first && this.lookReplace && this.snap.model) {
+        this.lookReplace = false;
+        this.showLook(layeredModel(split.manifest.name ?? 'split', split.entries, split.manifest));
+        this.set({ unsaved: true });
+        return;
+      }
+      if (first && this.lookPending !== null && this.snap.model) {
+        const name = this.lookPending;
+        this.lookPending = null;
+        this.addLook(layeredModel(split.manifest.name ?? 'split', split.entries, split.manifest), name);
+        return;
+      }
       // The view is fitted once, on the first assembly. Later assemblies may change the canvas size (the image model answers at its own
       // size) and the extent of the drawing; fitting again would make the character jump in size and position every time a layer lands.
       // So the view is only compensated for the canvas size change, and the character stays where it is on the screen.

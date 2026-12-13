@@ -1,15 +1,13 @@
-import { Flexbox, Modal, Text } from '@lobehub/ui';
-import { Images, RefreshCw, Upload, Wand2 } from 'lucide-react';
+import { Flexbox, Text } from '@lobehub/ui';
+import { Images, Upload, Wand2 } from 'lucide-react';
 import type { ComponentType, ReactNode } from 'react';
-import { useState } from 'react';
 
 import { t } from '../../i18n.ts';
-import { useSnapshot } from '../../store.tsx';
 import { PanelBlock } from '../PanelBlock.tsx';
 import { Gate } from './Gate.tsx';
 import type { Workbench } from './useWorkbench.ts';
 
-const fire = (name: string) => () => window.dispatchEvent(new CustomEvent(name));
+const fire = (name: string, detail?: string) => () => window.dispatchEvent(new CustomEvent(name, { detail }));
 
 /** One way of starting a work: the whole card is the click target. */
 function StartCard({ disabled, hint, icon: Icon, id, onClick, title }: { disabled?: boolean; hint: ReactNode; icon: ComponentType<{ size?: number }>; id: string; onClick: () => void; title: string }) {
@@ -36,34 +34,21 @@ function StartCard({ disabled, hint, icon: Icon, id, onClick, title }: { disable
   );
 }
 
-/** The “New” tab: every way of creating a work is a card. Importing a layered file needs no account, so it sits outside the sign-in gate. */
-export function NewWorkPane({ wb }: { wb: Workbench }) {
-  const hasModel = !!useSnapshot().model;
-  const [confirming, setConfirming] = useState(false);
+/** The ways of creating: each is a card. Importing a layered file needs no account, so it sits outside the sign-in gate. `onPick` runs first (it closes the dialog); `target` rides on the event so the receiver knows what the result is for. */
+export function NewWorkPane({ onPick, target = 'character', wb }: { onPick?: () => void; target?: string; wb: Workbench }) {
+  const go = (name: string) => () => { onPick?.(); fire(name, target)(); };
   const cards = (
     <>
-      <StartCard hint={t('sw.aiBody')} icon={Wand2} id="generate" onClick={fire('studio:newwork')} title={t('sw.aiTitle')} />
-      <StartCard hint={t('sw.byUploadHint')} icon={Upload} id="upload" onClick={fire('studio:upload')} title={t('sw.byUpload')} />
-      <StartCard hint={t('sp.emptyBody')} icon={Images} id="gallery" onClick={fire('studio:gallery')} title={t('sp.pickArtwork')} />
+      <StartCard hint={t('sw.aiBody')} icon={Wand2} id="generate" onClick={go('studio:newwork')} title={t('sw.aiTitle')} />
+      <StartCard hint={t('sw.byUploadHint')} icon={Upload} id="upload" onClick={go('studio:upload')} title={t('sw.byUpload')} />
+      <StartCard hint={t('sp.emptyBody')} icon={Images} id="gallery" onClick={go('studio:gallery')} title={t('sp.pickArtwork')} />
     </>
   );
   return (
     <Flexbox data-testid="new-work-pane" gap={8}>
       {/* a usable account gets the cards directly; otherwise the gate explains why they are not there */}
       {wb.user && wb.ready && !wb.readOnly ? cards : <Gate wb={wb}>{cards}</Gate>}
-      <StartCard disabled={!hasModel} hint={t('sw.byResplitHint')} icon={RefreshCw} id="resplit" onClick={() => setConfirming(true)} title={t('resplitCurrent')} />
-      <StartCard hint={t('sw.byLayeredHint')} icon={Images} id="layered" onClick={fire('studio:layered')} title={t('importLayered')} />
-      <Modal
-        cancelText={t('art.cancel')}
-        okText={t('resplit.ok')}
-        onCancel={() => setConfirming(false)}
-        onOk={() => { setConfirming(false); fire('studio:resplit')(); }}
-        open={confirming}
-        title={t('resplit.ask')}
-        width={360}
-      >
-        <Text fontSize={13} type={'secondary'}>{t('resplit.warn')}</Text>
-      </Modal>
+      <StartCard hint={t('sw.byLayeredHint')} icon={Images} id="layered" onClick={go('studio:layered')} title={t('importLayered')} />
     </Flexbox>
   );
 }
