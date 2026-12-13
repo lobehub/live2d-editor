@@ -6,6 +6,7 @@ import { TOUCH_TIERS, TOUCH_ZONE_IDS, type Rect, type TouchZoneId } from '../../
 import { t } from '../../i18n.ts';
 import { rawToCanvas } from '../../imageio.ts';
 import type { Model } from '../../model.ts';
+import { autoZones } from '../../../core/touchZones.ts';
 import { usePack } from '../../packDraft.ts';
 import { useSnapshot, useStudio } from '../../store.tsx';
 import { ToggleButton } from '../ToggleButton.tsx';
@@ -42,6 +43,7 @@ export function TouchPane() {
   const p = usePack(pack);
   const s = useSnapshot();
   const preview = usePreview(s.model);
+  const auto = useMemo(() => (s.model ? autoZones(s.model.parts.map((q) => ({ h: q.image.height, id: q.id, w: q.image.width, x: q.x, y: q.y }))) : {}), [s.model]);
   const [zone, setZone] = useState<TouchZoneId>('head');
   const [drag, setDrag] = useState<Rect | null>(null);
   const start = useRef<[number, number] | null>(null);
@@ -64,7 +66,7 @@ export function TouchPane() {
         <Flexbox gap={6} style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr' }}>
           {TOUCH_ZONE_IDS.map((z) => (
             <ToggleButton data-zone={z} key={z} onClick={() => setZone(z)} pressed={zone === z} size={'small'}>
-              {t(`pack.zone.${z}`)}{p.zones[z]?.length ? ` · ${p.zones[z]!.length}` : ''}
+              {t(`pack.zone.${z}`)}{p.zones[z]?.length ? ` · ${p.zones[z]!.length}` : auto[z] ? ` · ${t('pack.auto')}` : ''}
             </ToggleButton>
           ))}
         </Flexbox>
@@ -83,6 +85,9 @@ export function TouchPane() {
             style={{ aspectRatio: String(preview.ratio), background: 'repeating-conic-gradient(#8881 0% 25%, transparent 0% 50%) 0 0 / 16px 16px', borderRadius: 8, cursor: 'crosshair', maxHeight: 360, position: 'relative', touchAction: 'none', width: '100%' }}
           >
             <img alt="" draggable={false} src={preview.url} style={{ height: '100%', objectFit: 'contain', pointerEvents: 'none', position: 'absolute', width: '100%' }} />
+            {TOUCH_ZONE_IDS.flatMap((z) => (p.zones[z]?.length ? [] : auto[z] ?? []).map((r, i) => (
+              <div key={`a${z}${i}`} style={{ border: `1px dashed ${COLORS[z]}`, height: `${(r[3] - r[1]) * 100}%`, left: `${r[0] * 100}%`, opacity: z === zone ? 1 : 0.5, pointerEvents: 'none', position: 'absolute', top: `${r[1] * 100}%`, width: `${(r[2] - r[0]) * 100}%` }} />
+            )))}
             {TOUCH_ZONE_IDS.flatMap((z) => (p.zones[z] ?? []).map((r, i) => (
               <div key={`${z}${i}`} style={{ background: `${COLORS[z]}${z === zone ? '55' : '22'}`, border: `${z === zone ? 2 : 1}px solid ${COLORS[z]}`, height: `${(r[3] - r[1]) * 100}%`, left: `${r[0] * 100}%`, pointerEvents: 'none', position: 'absolute', top: `${r[1] * 100}%`, width: `${(r[2] - r[0]) * 100}%` }} />
             )))}
