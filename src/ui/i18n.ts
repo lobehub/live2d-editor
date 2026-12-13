@@ -1,4 +1,3 @@
-import { workshopEn, workshopJa, workshopZh } from './workshopStrings.ts';
 import { DEFAULT_PROMPT, IDEA_PROMPTS } from './prompts.ts';
 export type Lang = 'zh' | 'ja' | 'en';
 
@@ -1488,7 +1487,12 @@ const PART_LABELS: Record<string, { zh: string; ja: string; en: string }> = {
   mouth_smile: { zh: '嘴 微笑', ja: '口 笑顔', en: 'Mouth smile' },
 };
 
-const dicts: Record<Lang, Dict> = { en: { ...en, ...workshopEn }, ja: { ...ja, ...workshopJa }, zh: { ...zh, ...workshopZh } };
+const dicts: Record<Lang, Dict> = { en: { ...en }, ja: { ...ja }, zh: { ...zh } };
+
+/** Adds strings (a platform's own screens) to the editor's dictionaries. */
+export function addMessages(messages: Partial<Record<Lang, Dict>>): void {
+  for (const l of Object.keys(messages) as Lang[]) Object.assign(dicts[l], messages[l]);
+}
 let lang: Lang = 'zh';
 
 export function getLang(): Lang {

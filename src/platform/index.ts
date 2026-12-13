@@ -3,7 +3,6 @@ import { indexedDb, memoryDb } from './localDb.ts';
 import type { PlatformServices } from './types.ts';
 
 export type { PlatformServices } from './types.ts';
-export { lobehubPlatform } from './lobehub.ts';
 
 let current: PlatformServices | null = null;
 
@@ -20,14 +19,7 @@ export const hasWorkshop = (): boolean => !!platform().workshop;
 
 export const getPlatform = (): PlatformServices => platform();
 
-// Types and error classes the editor shares with the platform. They still live next to the LobeHub
-// implementation and move into this folder when that implementation leaves the repository.
-export type { GeneratedImage, LobehubUser, ReferenceMode, SessionInfo, SpeechOptions } from '../lib/lobehub.ts';
-export { buildPrototypePrompt, DEFAULT_MODEL, NotSignedInError } from '../lib/lobehub.ts';
-export type { GalleryItem } from '../lib/gallery.ts';
-export type { DraftRow, ProjectDetail, ProjectRow, SplitMeta, VersionRow } from '../lib/projects.ts';
-export type { WorkshopItem, WorkshopStatus, WorkshopTerms } from '../lib/workshop.ts';
-export { UploadBannedError } from '../lib/workshop.ts';
+export * from './contract.ts';
 
 // lobehub
 export const fetchImagePricing: PlatformServices['ai']['fetchImagePricing'] = ((...args: never[]) => (platform().ai.fetchImagePricing as (...a: never[]) => unknown)(...args)) as never;
@@ -73,3 +65,4 @@ export const reportItem: NonNullable<PlatformServices['workshop']>['reportItem']
 export const submitItem: NonNullable<PlatformServices['workshop']>['submitItem'] = ((...args: never[]) => (platform().workshop!.submitItem as (...a: never[]) => unknown)(...args)) as never;
 export const withdrawItem: NonNullable<PlatformServices['workshop']>['withdrawItem'] = ((...args: never[]) => (platform().workshop!.withdrawItem as (...a: never[]) => unknown)(...args)) as never;
 export const workshopFileUrl: NonNullable<PlatformServices['workshop']>['workshopFileUrl'] = ((...args: never[]) => (platform().workshop!.workshopFileUrl as (...a: never[]) => unknown)(...args)) as never;
+export const generatedImageUrl: PlatformServices['ai']['generatedImageUrl'] = ((...args: never[]) => (platform().ai.generatedImageUrl as (...a: never[]) => unknown)(...args)) as never;

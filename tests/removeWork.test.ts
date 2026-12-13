@@ -1,13 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { lobehubPlatform, setPlatform } from '../src/platform/index.ts';
+import { setPlatform } from '../src/platform/index.ts';
+import { createLocalPlatform } from '../src/platform/local.ts';
 import type { Model } from '../src/ui/model.ts';
 import { Studio } from '../src/ui/runtime.ts';
 
 const fake = { name: 'x', parts: [{ id: 'a' }], rig: { parts: [] }, textures: new Map() } as unknown as Model;
 
 describe('deleting the work on the stage', () => {
-  beforeEach(() => setPlatform(lobehubPlatform));
+  let drafts = 0;
+  beforeEach(() => {
+    drafts = 0;
+    const base = createLocalPlatform();
+    setPlatform({ ...base, projects: { ...base.projects, deleteProject: async () => undefined, saveDraft: async (i) => { drafts++; return base.projects.saveDraft(i); } } });
+  });
   afterEach(() => vi.unstubAllGlobals());
   it('empties the stage and cancels autosave so the work does not come back', async () => {
     const calls: string[] = [];
@@ -22,6 +28,7 @@ describe('deleting the work on the stage', () => {
     expect(s.unsaved).toBe(false);
     expect(s.projectId).toBeNull();
     await studio.flushDraft();
-    expect(calls.some((c) => c.startsWith('POST') || c.startsWith('PUT'))).toBe(false);
+    expect(drafts).toBe(0);
+    expect(calls).toEqual([]);
   });
 });

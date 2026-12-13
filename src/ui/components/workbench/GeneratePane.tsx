@@ -2,7 +2,7 @@ import { Button, Flexbox, Segmented, Tag, Text, TextArea } from '@lobehub/ui';
 import { Download, ImagePlus, RefreshCw, ScanFace, Sparkles, Wand2, X } from 'lucide-react';
 import { useState } from 'react';
 
-import { fetchGalleryBlob } from '../../../platform/index.ts';
+import { fetchGalleryBlob, generatedImageUrl } from '../../../platform/index.ts';
 import { isInsufficientCredits } from '../../../lib/billing.ts';
 import { DEFAULT_MODEL } from '../../../platform/index.ts';
 import { formatCredits, formatUsd } from '../../../lib/imageCost.ts';
@@ -13,7 +13,6 @@ import { Gate } from './Gate.tsx';
 import { IdeaChips } from './IdeasPane.tsx';
 import type { Workbench } from './useWorkbench.ts';
 
-const proxied = (url: string) => `/api/image?${new URLSearchParams({ url })}`;
 
 /**
  * Generating a character picture: the form on the left, the picture on the right. The one action that matters (generate) sits
@@ -102,7 +101,7 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
                 {status && <Text className="mono" fontSize={12} type={'secondary'}>{status}</Text>}
               </Flexbox>
             ) : image ? (
-              <img alt="" data-testid="wb-image" src={proxied(image.url)} style={{ height: '100%', objectFit: 'contain', width: '100%' }} />
+              <img alt="" data-testid="wb-image" src={generatedImageUrl(image.url)} style={{ height: '100%', objectFit: 'contain', width: '100%' }} />
             ) : phase === 'error' ? (
               <Flexbox align={'center'} gap={6} style={{ padding: 20, textAlign: 'center' }}>
                 <CreditNotice error={error} onRetry={() => void wb.run()} wb={wb} />
@@ -124,7 +123,7 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
                 <Button block disabled={busy} icon={ScanFace} id="wb-use" loading={phase === 'loading'} onClick={() => void wb.rig(image)} size={'small'}>
                   {t('wb.useThis')}
                 </Button>
-                <Button block href={proxied(image.url)} icon={Download} size={'small'} target="_blank">
+                <Button block href={generatedImageUrl(image.url)} icon={Download} size={'small'} target="_blank">
                   {t('wb.download')}
                 </Button>
               </Flexbox>

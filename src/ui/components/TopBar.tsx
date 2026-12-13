@@ -1,12 +1,11 @@
 import { Button, Flexbox } from '@lobehub/ui';
 import { ToggleButton } from './ToggleButton.tsx';
-import { Camera, Crop, Hand, Volume2, Images, Scan, Layers, Store, RotateCcw, Save } from 'lucide-react';
+import { Camera, Crop, Hand, Volume2, Images, Scan, Layers, RotateCcw, Save } from 'lucide-react';
 import { useState } from 'react';
 
 import { useAccount } from '../account.tsx';
 import { NameModal } from './NameModal.tsx';
-import { hasWorkshop } from '../../platform/index.ts';
-import { WorkshopModal } from './workshop/WorkshopModal.tsx';
+import { useSlots } from '../slots.tsx';
 
 import { t } from '../i18n.ts';
 import { useSnapshot, useStudio } from '../store.tsx';
@@ -17,7 +16,7 @@ export function TopBar() {
   const s = useSnapshot();
   const account = useAccount();
   const [naming, setNaming] = useState(false);
-  const [workshop, setWorkshop] = useState(false);
+  const slots = useSlots();
   const canSave = !!s.model && !!account.user;
   return (
     <Flexbox className={styles.top} data-top="" horizontal>
@@ -49,14 +48,7 @@ export function TopBar() {
       <Button data-testid="gallery-open" icon={Images} onClick={() => window.dispatchEvent(new CustomEvent('studio:gallery'))} shape={'round'} size={'small'} variant={'outline'}>
         {t('tab.works')}
       </Button>
-      {hasWorkshop() && (
-        <>
-          <Button data-testid="workshop-open" icon={Store} onClick={() => setWorkshop(true)} shape={'round'} size={'small'} variant={'outline'}>
-            {t('ws.open')}
-          </Button>
-          <WorkshopModal onClose={() => setWorkshop(false)} open={workshop} />
-        </>
-      )}
+      {slots.topBar}
       <Button data-testid="snapshot" disabled={!s.model} icon={Camera} onClick={() => void studio.takeSnapshot()} shape={'round'} size={'small'} variant={'outline'}>
         {t('snapshot')}
       </Button>

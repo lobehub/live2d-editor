@@ -1,22 +1,69 @@
 /**
- * What the editor needs from the platform around it: the signed-in account, AI calls, where projects and
- * the gallery are stored, and publishing. The editor only calls the functions exported here; the platform
- * decides how they are served. `lobehubPlatform` (./lobehub.ts) is the implementation shipped today; a
- * standalone build or the closed platform repository supplies its own with `setPlatform`.
+ * What the editor needs from the platform around it: the signed-in account, AI calls, where projects and the gallery are stored,
+ * and publishing. The editor only calls the functions exported by ./index.ts; the platform decides how they are served. Without
+ * one set, the editor uses the local platform (./local.ts). The LobeHub platform is a separate package built on this interface.
  */
-import type * as gallery from '../lib/gallery.ts';
-import type * as lobehub from '../lib/lobehub.ts';
-import type * as projects from '../lib/projects.ts';
-import type * as workshop from '../lib/workshop.ts';
-
-type Fns<M, K extends keyof M> = Pick<M, K>;
+import type { ModelPricing } from '../lib/imageCost.ts';
+import type { DetectedPart } from '../lib/splitPlan.ts';
+import type {
+  DraftDetail, DraftRow, GalleryItem, GenerateRequest, GeneratedImage, ProjectDetail, ProjectRow, SaveInput,
+  SessionInfo, SpeechOptions, SubmitInput, VersionRow, WorkshopItem, WorkshopTerms,
+} from './contract.ts';
 
 export interface PlatformServices {
-  /** Account and AI generation / understanding. */
-  account: Fns<typeof lobehub, 'fetchSession' | 'signOut' | 'signInUrl'>;
-  ai: Fns<typeof lobehub, 'askAssistant' | 'createImageTopic' | 'detectParts' | 'fetchImagePricing' | 'fetchGeneratedBlob' | 'generateImage' | 'synthesizeSpeech' | 'uploadReference'>;
-  gallery: Fns<typeof gallery, 'addToGallery' | 'deleteGalleryItem' | 'fetchGalleryBlob' | 'galleryFileUrl' | 'listGallery'>;
-  projects: Fns<typeof projects, 'deleteDraft' | 'deleteProject' | 'fetchProjectFile' | 'getDraft' | 'getProject' | 'listDrafts' | 'listProjects' | 'listVersions' | 'newProjectId' | 'noteVersion' | 'pinVersion' | 'projectFileUrl' | 'removeVersion' | 'renameProject' | 'restoreVersion' | 'saveDraft' | 'saveProject'>;
-  /** Publishing to the workshop; leave out to hide the entry. */
-  workshop?: Fns<typeof workshop, 'getTerms' | 'listMine' | 'listWorkshop' | 'reportItem' | 'submitItem' | 'withdrawItem' | 'workshopFileUrl'>;
+  account: {
+    fetchSession(): Promise<SessionInfo>;
+    signInUrl(to?: string): string;
+    signOut(): Promise<void>;
+  };
+  /** AI generation and understanding. Every call may reject with `NotSignedInError`. */
+  ai: {
+    askAssistant(messages: { content: string; role: 'assistant' | 'system' | 'user' }[], schema: object): Promise<unknown>;
+    createImageTopic(): Promise<string>;
+    detectParts(imageUrl: string): Promise<DetectedPart[]>;
+    fetchGeneratedBlob(url: string): Promise<Blob>;
+    fetchImagePricing(): Promise<ModelPricing | null>;
+    /** A link an image tag can show for a generated picture's address. */
+    generatedImageUrl(url: string): string;
+    generateImage(req: GenerateRequest, opts?: { onStatus?: (s: string) => void; signal?: AbortSignal }): Promise<GeneratedImage>;
+    synthesizeSpeech(text: string, opts?: SpeechOptions): Promise<{ blob: Blob; ext: 'mp3' | 'ogg' | 'wav' }>;
+    uploadReference(blob: Blob, fileName: string): Promise<string>;
+  };
+  gallery: {
+    addToGallery(file: Blob, meta: { description?: string; name: string; origin: GalleryItem['origin']; sourceId?: string }): Promise<{ created: boolean; item: GalleryItem }>;
+    deleteGalleryItem(id: string): Promise<void>;
+    fetchGalleryBlob(id: string): Promise<Blob>;
+    /** A link usable in an image tag; may be empty until the item has been listed. */
+    galleryFileUrl(id: string, kind?: 'full' | 'thumb'): string;
+    listGallery(origin?: GalleryItem['origin']): Promise<GalleryItem[]>;
+  };
+  projects: {
+    deleteDraft(id: string): Promise<void>;
+    deleteProject(id: string): Promise<void>;
+    fetchProjectFile(id: string, name: string, version?: number, draft?: boolean): Promise<Blob>;
+    getDraft(id: string): Promise<DraftDetail>;
+    getProject(id: string, version?: number): Promise<ProjectDetail>;
+    listDrafts(): Promise<DraftRow[]>;
+    listProjects(): Promise<ProjectRow[]>;
+    listVersions(id: string): Promise<VersionRow[]>;
+    newProjectId(): string;
+    noteVersion(id: string, version: number, note: string): Promise<void>;
+    pinVersion(id: string, version: number, pinned: boolean): Promise<void>;
+    projectFileUrl(id: string, name: string, version?: number, draft?: boolean): string;
+    removeVersion(id: string, version: number): Promise<void>;
+    renameProject(id: string, name: string): Promise<ProjectRow>;
+    restoreVersion(id: string, version: number): Promise<ProjectRow>;
+    saveDraft(input: SaveInput & { id: string }): Promise<DraftRow>;
+    saveProject(input: SaveInput): Promise<ProjectRow>;
+  };
+  /** Publishing to a community workshop; leave out to hide the entry. */
+  workshop?: {
+    getTerms(): Promise<WorkshopTerms>;
+    listMine(): Promise<WorkshopItem[]>;
+    listWorkshop(tag?: string): Promise<WorkshopItem[]>;
+    reportItem(input: { contact?: string; itemId: string; reason: string }): Promise<void>;
+    submitItem(input: SubmitInput): Promise<WorkshopItem>;
+    withdrawItem(id: string): Promise<void>;
+    workshopFileUrl(id: string, what: { kind: 'thumb' } | { name: string }): string;
+  };
 }

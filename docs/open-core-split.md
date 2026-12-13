@@ -35,10 +35,11 @@
 
 ## 4. 搬迁顺序
 
-1. 本文：边界清单。
-2. 在本仓库内引入 `PlatformServices`，把上面各处直接调用 `lib/*` 改为从它取，LobeHub 实现暂时仍在本仓库，行为和测试不变。
-3. 开源侧补本地存储实现（`src/platform/local.ts`，IndexedDB），编辑器可脱离 LobeHub 单独运行：`VITE_PLATFORM=local npm run build`。已完成。
-4. 新建平台仓库，搬走 `src/server`、`api`、`src/lib` 里的平台实现和平台界面，依赖本仓库发布的编辑器包。
-5. 清理本仓库里的平台代码，更新文档。
+1. 边界清单（本文）。已完成。
+2. 在本仓库内引入 `PlatformServices`，调用点改为从它取。已完成。
+3. 开源侧本地存储实现（`src/platform/local.ts`），编辑器可脱离 LobeHub 单独运行。已完成。
+4. 编辑器打成包 `@lobehub/live2d-editor`（`src/index.ts`）。已完成。
+5. 应用部分搬走：服务端、接口、LobeHub 平台实现、工坊界面、应用外壳和部署配置移到闭源仓库 `lobehub-biz/lobe-live2d-studio`，本仓库只留编辑器。平台界面通过 `slots` 接入，平台自己的文案用 `addMessages` 加入。已完成。
+6. 闭源仓库切换部署（Vercel 项目指向新仓库）并改为从 npm 安装编辑器。待办。
 
 提交历史里已有的平台代码无法收回；需要时另起不带历史的新仓库。
