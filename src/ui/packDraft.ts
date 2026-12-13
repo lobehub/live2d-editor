@@ -3,6 +3,7 @@ import { useSyncExternalStore } from 'react';
 import { TOUCH_TIERS, TOUCH_ZONE_IDS, buildCharacterPack, type CharacterPackInput, type PackTouch, type Rect, type TouchZoneId } from '../core/characterPack.ts';
 import type { Controller } from '../core/controller.ts';
 import { buildLinesPrompt, LINES_SCHEMA, parseGeneratedLines } from '../core/lineGen.ts';
+import { VOICE_PRESETS, presetBase, type VoicePresetId } from '../core/voicePresets.ts';
 import { PRESET_STREAK, PRESET_TOUCH, PRESET_VOICE_LINES } from '../core/presetLines.ts';
 import { autoZones } from '../core/touchZones.ts';
 import { askAssistant, synthesizeSpeech, type SpeechOptions } from '../lib/lobehub.ts';
@@ -108,7 +109,7 @@ export class PackDraft {
       id: str(c.id),
       persona: str(c.persona),
       profile: { author: str(pr.author), description: str(pr.description), framing: pr.framing === 'full' || pr.framing === 'half' ? pr.framing : '', gender: pr.gender === 'female' || pr.gender === 'male' ? pr.gender : '', name: str(pr.name) },
-      speech: { ...(typeof sp.model === 'string' ? { model: sp.model } : {}), ...(typeof sp.voice === 'string' ? { voice: sp.voice } : {}) },
+      speech: { ...(typeof sp.credit === 'string' ? { credit: sp.credit } : {}), ...(typeof sp.provider === 'string' ? { provider: sp.provider } : {}), ...(typeof sp.model === 'string' ? { model: sp.model } : {}), ...(typeof sp.voice === 'string' ? { voice: sp.voice } : {}) },
       streak: { angry: lines(c.streak?.angry) ?? base.streak.angry, annoyed: lines(c.streak?.annoyed) ?? base.streak.annoyed },
       touchLines,
       zones,
@@ -166,6 +167,34 @@ export class PackDraft {
     this.set({ lines: [...this.state.lines.filter((l) => l.text !== line.text), line] });
   };
   removeLine = (id: string): void => { if (this.state.playing === id) this.stop(); this.set({ lines: this.state.lines.filter((l) => l.id !== id) }); };
+  /** records new lines with a LobePet voice (online text-to-speech); null goes back to the default model */
+  setVoicePreset = (id: VoicePresetId | null): void => {
+    if (!id) return this.set({ speech: {} });
+    const v = VOICE_PRESETS[id];
+    this.set({ speech: { credit: v.credit, model: v.model, provider: v.provider, voice: v.voice } });
+  };
+  /** which voice preset the speech settings are, if any */
+  presetOf = (): VoicePresetId | null => (Object.values(VOICE_PRESETS).find((v) => v.voice === this.state.speech.voice && v.provider === this.state.speech.provider)?.id ?? null);
+  /** adds LobePet's bundled recordings of its everyday lines; lines she already has a recording for are kept; returns how many were added */
+  applyGeneric = async (id: VoicePresetId, onProgress?: (done: number, total: number) => void): Promise<number> => {
+    const base = presetBase(id);
+    const man = (await (await fetch(`${base}manifest.json`)).json()) as { lines: Record<string, string> };
+    const have = new Set(this.state.lines.map((l) => l.text));
+    const todo = Object.entries(man.lines).filter(([text]) => !have.has(text.trim()));
+    let done = 0;
+    for (let i = 0; i < todo.length; i += 8) {
+      const got = await Promise.all(todo.slice(i, i + 8).map(async ([text, file]) => {
+        const r = await fetch(`${base}${file}`);
+        if (!r.ok) throw new Error(`${file}: HTTP ${r.status}`);
+        return { blob: new Blob([await r.arrayBuffer()], { type: 'audio/ogg' }), text };
+      }));
+      for (const g of got) this.addLine(g.text, g.blob, 'ogg');
+      done += got.length;
+      onProgress?.(done, todo.length);
+    }
+    this.setVoicePreset(id);
+    return todo.length;
+  };
   generateLine = async (text: string): Promise<void> => {
     const r = await synthesizeSpeech(text.trim(), this.state.speech);
     this.addLine(text, r.blob, r.ext);
@@ -265,7 +294,7 @@ export class PackDraft {
     for (const p of m.parts) partPngs[p.id] = await canvasToPngBytes(m.textures.get(p.id)!);
     const preview = new Uint8Array(await (await projectThumbnail(m, 512)).arrayBuffer());
     const lines = await Promise.all(this.state.lines.map(async (l, i) => ({ bytes: new Uint8Array(await l.blob.arrayBuffer()), file: `line-${String(i + 1).padStart(3, '0')}.${l.ext}`, text: l.text })));
-    const { model, voice } = this.state.speech;
+    const { credit: presetCredit, model, voice } = this.state.speech;
     return {
       ...(meta.author ? { author: meta.author } : {}),
       ...(this.state.profile.description.trim() ? { description: this.state.profile.description.trim().slice(0, 200) } : {}),
@@ -278,7 +307,7 @@ export class PackDraft {
       rig: m.rig,
       touch: this.touch(m),
       // the engine names differ from LobeHub's models, so only a credit is written, not a LobePet voice id
-      voice: lines.length ? { ...(model ? { credit: `${model}${voice ? ` · ${voice}` : ''}` } : {}), lines } : undefined,
+      voice: lines.length ? { ...(presetCredit ? { credit: presetCredit } : model ? { credit: `${model}${voice ? ` · ${voice}` : ''}` } : {}), lines } : undefined,
     };
   }
 

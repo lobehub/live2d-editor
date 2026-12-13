@@ -280,7 +280,13 @@ export async function askAssistant(messages: { content: string; role: 'assistant
 
 // ---- speech --------------------------------------------------------------------------------------------------------
 
-export interface SpeechOptions { model?: string; provider?: string; voice?: string }
+export interface SpeechOptions {
+  /** credit written into the exported pack for the voice (set with a voice preset) */
+  credit?: string;
+  model?: string;
+  provider?: string;
+  voice?: string;
+}
 
 /** Reads one line aloud with a LobeHub text-to-speech model; returns the audio and its file type. */
 export async function synthesizeSpeech(text: string, opts: SpeechOptions = {}): Promise<{ blob: Blob; ext: 'mp3' | 'ogg' | 'wav' }> {
