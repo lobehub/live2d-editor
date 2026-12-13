@@ -1,3 +1,4 @@
+import { assetsBase, configuredSamplesUrl } from '../config.ts';
 import type { Layout } from '../core/types.ts';
 /** One built-in character the studio can load. `base` is the folder holding its `manifest.json` and part PNGs. */
 export interface SampleEntry {
@@ -38,8 +39,8 @@ export function resolveSamples(json: unknown, indexUrl: string): SampleEntry[] {
 
 /** Where the index lives: `VITE_SAMPLES_URL` (a CDN or storage address) when set, else the app's own `sample/index.json`. */
 export const samplesIndexUrl = (): string => {
-  const custom = import.meta.env.VITE_SAMPLES_URL as string | undefined;
-  const raw = custom || `${import.meta.env.BASE_URL}sample/index.json`;
+  const custom = configuredSamplesUrl() ?? (import.meta.env.VITE_SAMPLES_URL as string | undefined);
+  const raw = custom || `${assetsBase()}sample/index.json`;
   return new URL(raw, typeof location === 'undefined' ? 'http://localhost/' : location.href).toString();
 };
 
@@ -58,7 +59,7 @@ export function fetchSamples(): Promise<SampleEntry[]> {
     } catch {
       // fall through to the bundled sample
     }
-    const base = new URL(`${import.meta.env.BASE_URL}sample/claude/`, typeof location === 'undefined' ? 'http://localhost/' : location.href).toString();
+    const base = new URL(`${assetsBase()}sample/claude/`, typeof location === 'undefined' ? 'http://localhost/' : location.href).toString();
     return [{ base, id: 'claude', name: 'Claude', nameZh: 'Claude' }];
   })();
   return cached;

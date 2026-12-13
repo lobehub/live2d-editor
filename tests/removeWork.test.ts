@@ -1,11 +1,13 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { lobehubPlatform, setPlatform } from '../src/platform/index.ts';
 import type { Model } from '../src/ui/model.ts';
 import { Studio } from '../src/ui/runtime.ts';
 
 const fake = { name: 'x', parts: [{ id: 'a' }], rig: { parts: [] }, textures: new Map() } as unknown as Model;
 
 describe('deleting the work on the stage', () => {
+  beforeEach(() => setPlatform(lobehubPlatform));
   afterEach(() => vi.unstubAllGlobals());
   it('empties the stage and cancels autosave so the work does not come back', async () => {
     const calls: string[] = [];

@@ -1,7 +1,6 @@
 {
-  "name": "lobehub-live2d-studio",
+  "name": "@lobehub/live2d-editor",
   "version": "0.1.0",
-  "private": true,
   "type": "module",
   "description": "Live2D-style rig generator & viewer: turn one character illustration into an animated, mesh-deformed model in the browser (WebGL2, no Cubism SDK).",
   "scripts": {
@@ -14,7 +13,9 @@
     "typecheck": "tsc --noEmit",
     "export-sample": "node --experimental-strip-types scripts/export-sample.ts",
     "db:migrate": "node --experimental-strip-types --import ./scripts/register-ts-resolve.mjs scripts/migrate.ts",
-    "live2d": "node scripts/live2d-cli.mjs"
+    "live2d": "node scripts/live2d-cli.mjs",
+    "build:package": "rm -rf dist-pkg && vite build --config vite.package.ts && tsc -p tsconfig.package.json",
+    "prepack": "npm run build:package"
   },
   "dependencies": {
     "@lobehub/fluent-emoji": "^5.0.1",
@@ -57,5 +58,28 @@
   ],
   "engines": {
     "node": "22.x"
+  },
+  "main": "./dist-pkg/index.js",
+  "module": "./dist-pkg/index.js",
+  "types": "./dist-pkg/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist-pkg/types/index.d.ts",
+      "import": "./dist-pkg/index.js"
+    }
+  },
+  "files": [
+    "dist-pkg",
+    "README.md",
+    "LICENSE",
+    "NOTICE.md"
+  ],
+  "sideEffects": false,
+  "peerDependencies": {
+    "react": "19.2.7",
+    "react-dom": "19.2.7",
+    "@lobehub/ui": "^6.27.3",
+    "lucide-react": "^1.31.0",
+    "motion": "^15.0.1"
   }
 }
