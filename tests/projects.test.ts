@@ -527,14 +527,12 @@ describe('who is asking', () => {
     expect(await resolveActorFromLobehub(req('/x'), lobehub([]), 'https://app.lobehub.com')).toBeNull();
     expect(await resolveActorFromLobehub(req('/x', { headers: { cookie: 'a=b' } }), lobehub([], null), 'https://app.lobehub.com')).toBeNull();
   });
-  it('is the personal space without a workspace header, and a workspace only for a member', async () => {
+  it('is always the personal space: a workspace in the request is ignored', async () => {
     const withCookie = (h: Record<string, string>) => req('/x', { headers: { cookie: 'a=b', ...h } });
-    expect(await resolveActorFromLobehub(withCookie({}), lobehub([]), 'https://app.lobehub.com')).toEqual({ userId: 'user_a', workspaceId: null });
-    expect(await resolveActorFromLobehub(withCookie({ 'x-workspace-id': 'ws_1' }), lobehub([{ id: 'ws_1' }]), 'https://app.lobehub.com')).toEqual({ userId: 'user_a', workspaceId: 'ws_1' });
-    expect(await resolveActorFromLobehub(withCookie({ 'x-workspace-id': 'ws_2' }), lobehub([{ id: 'ws_1' }]), 'https://app.lobehub.com')).toBeNull();
-    expect(await resolveActorFromLobehub(withCookie({ 'x-workspace-id': 'a/../b' }), lobehub([]), 'https://app.lobehub.com')).toBeNull();
-    expect(await resolveActorFromLobehub(req('/x?ws=ws_1', { headers: { cookie: 'a=b' } }), lobehub([{ id: 'ws_1' }]), 'https://app.lobehub.com')).toEqual({ userId: 'user_a', workspaceId: 'ws_1' });
-    expect(await resolveActorFromLobehub(req('/x?ws=ws_9', { headers: { cookie: 'a=b' } }), lobehub([{ id: 'ws_1' }]), 'https://app.lobehub.com')).toBeNull();
+    const me = { userId: 'user_a', workspaceId: null };
+    expect(await resolveActorFromLobehub(withCookie({}), lobehub([]), 'https://app.lobehub.com')).toEqual(me);
+    expect(await resolveActorFromLobehub(withCookie({ 'x-workspace-id': 'ws_1' }), lobehub([{ id: 'ws_1' }]), 'https://app.lobehub.com')).toEqual(me);
+    expect(await resolveActorFromLobehub(req('/x?ws=ws_1', { headers: { cookie: 'a=b' } }), lobehub([{ id: 'ws_1' }]), 'https://app.lobehub.com')).toEqual(me);
   });
 });
 

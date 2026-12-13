@@ -1,5 +1,4 @@
 import { sniffFileType } from './imageType.ts';
-import { getActiveWorkspaceId, getWorkspaceHeaders } from './workspace.ts';
 
 export interface ProjectRow {
   createdAt: string;
@@ -32,7 +31,7 @@ export class ProjectError extends Error {
 }
 
 export const apiRequest = async <T>(url: string, init: RequestInit = {}): Promise<T> => {
-  const res = await fetch(url, { ...init, credentials: 'same-origin', headers: { ...getWorkspaceHeaders(), ...(init.headers as Record<string, string>) } });
+  const res = await fetch(url, { ...init, credentials: 'same-origin', headers: init.headers });
   if (!res.ok) {
     const body = (await res.json().catch(() => null)) as { error?: string } | null;
     throw new ProjectError(body?.error ?? `request failed (${res.status})`, res.status);
@@ -40,9 +39,6 @@ export const apiRequest = async <T>(url: string, init: RequestInit = {}): Promis
   return (await res.json()) as T;
 };
 export const apiSend = <T>(url: string, body: unknown, method = 'POST'): Promise<T> => apiRequest<T>(url, { body: JSON.stringify(body), headers: { 'content-type': 'application/json' }, method });
-
-/** The workspace id to put in a picture link (a picture tag cannot send the workspace header). */
-export const getActiveWorkspaceIdForLinks = (): string | null => getActiveWorkspaceId();
 
 export const newProjectId = (): string => {
   const bytes = crypto.getRandomValues(new Uint8Array(12));
@@ -62,10 +58,9 @@ export const pinVersion = (id: string, version: number, pinned: boolean): Promis
 export const noteVersion = (id: string, version: number, note: string): Promise<void> => apiSend('/api/project-versions', { action: 'note', id, note, version });
 export const removeVersion = (id: string, version: number): Promise<void> => apiRequest(`/api/project-versions?${new URLSearchParams({ id, version: String(version) })}`, { method: 'DELETE' });
 
-/** A link for a stored picture, usable in an image tag (which cannot send the workspace header, so the link names it). */
+/** A link for a stored picture, usable in an image tag. */
 export const projectFileUrl = (id: string, name: string, version?: number, draft = false): string => {
-  const ws = getActiveWorkspaceId();
-  return `/api/project-file?${new URLSearchParams({ id, name, ...(version ? { version: String(version) } : {}), ...(draft ? { draft: '1' } : {}), ...(ws ? { ws } : {}) })}`;
+  return `/api/project-file?${new URLSearchParams({ id, name, ...(version ? { version: String(version) } : {}), ...(draft ? { draft: '1' } : {})})}`;
 };
 
 export const fetchProjectFile = async (id: string, name: string, version?: number, draft = false): Promise<Blob> => {

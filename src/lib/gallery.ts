@@ -1,5 +1,5 @@
 import { withRealType } from './imageType.ts';
-import { apiRequest, apiSend, getActiveWorkspaceIdForLinks, sha256Hex } from './projects.ts';
+import { apiRequest, apiSend, sha256Hex } from './projects.ts';
 
 export interface GalleryItem {
   bytes: number;
@@ -63,10 +63,9 @@ export const listGallery = async (origin?: GalleryItem['origin']): Promise<Galle
 
 export const deleteGalleryItem = (id: string): Promise<void> => apiRequest(`/api/gallery?${new URLSearchParams({ id })}`, { method: 'DELETE' });
 
-/** A link usable in an image tag (which cannot send the workspace header, so the link names it). */
+/** A link usable in an image tag. */
 export const galleryFileUrl = (id: string, kind: 'full' | 'thumb' = 'thumb'): string => {
-  const ws = getActiveWorkspaceIdForLinks();
-  return `/api/gallery-file?${new URLSearchParams({ id, kind, ...(ws ? { ws } : {}) })}`;
+  return `/api/gallery-file?${new URLSearchParams({ id, kind})}`;
 };
 
 export const fetchGalleryBlob = async (id: string): Promise<Blob> => {

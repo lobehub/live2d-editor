@@ -21,7 +21,7 @@ const GROUPS: { id: 'body' | 'extra' | 'eyes' | 'face'; match: (id: string) => b
 
 const checker = 'repeating-conic-gradient(rgba(128,128,128,.25) 0% 25%, transparent 0% 50%) 50% / 10px 10px';
 
-function Row({ layer, perImage, readOnly, session }: { layer: SplitLayerState; perImage: number | undefined; readOnly: boolean; session: SplitSession }) {
+function Row({ layer, perImage, session }: { layer: SplitLayerState; perImage: number | undefined; session: SplitSession }) {
   const [editing, setEditing] = useState(false);
   const queued = layer.status === 'queued';
   const running = layer.status === 'running' || queued;
@@ -39,10 +39,10 @@ function Row({ layer, perImage, readOnly, session }: { layer: SplitLayerState; p
             {layer.edited && <Tag size={'small'}>{t('sp.edited')}</Tag>}
           </Flexbox>
         </Flexbox>
-        <Button disabled={running || readOnly} icon={Pencil} onClick={() => setEditing((v) => !v)} size={'small'} title={t('sp.edit')} variant={editing ? 'secondary' : 'text'} />
+        <Button disabled={running} icon={Pencil} onClick={() => setEditing((v) => !v)} size={'small'} title={t('sp.edit')} variant={editing ? 'secondary' : 'text'} />
         <Button
           data-testid={`regen-${layer.id}`}
-          disabled={running || readOnly}
+          disabled={running}
           icon={layer.status === 'idle' ? Sparkles : RefreshCw}
           onClick={() => session.regenerate(layer.id)}
           size={'small'}
@@ -100,7 +100,6 @@ export function SplitPane({ onPick, onClose, session, wb }: { onClose: () => voi
 function Body({ onClose, session, wb }: { onClose: () => void; session: SplitSession; wb: Workbench }) {
   const snap = useSyncExternalStore(session.subscribe, session.getSnapshot);
   const [extrasOpen, setExtrasOpen] = useState(false);
-  const readOnly = !!wb.readOnly;
   const priceOf = (id: string) => imageCredits(wb.pricing, { inputImages: 1, resolution: layerResolution(id) });
   const pending = snap.layers.filter((l) => l.status === 'idle' || l.status === 'error').length;
   const todo = snap.layers.filter((l) => l.status !== 'done').length;
@@ -157,8 +156,8 @@ function Body({ onClose, session, wb }: { onClose: () => void; session: SplitSes
                     <Text fontSize={12} type={'secondary'}>{t('sp.extras')}</Text>
                     <Flexbox gap={8} horizontal wrap={'wrap'}>
                       {snap.extras.map((e) => (
-                        <label key={e.id} style={{ alignItems: 'center', cursor: readOnly ? 'default' : 'pointer', display: 'flex', fontSize: 13, gap: 4 }}>
-                          <input checked={e.checked} disabled={readOnly} onChange={() => session.toggleExtra(e.id)} type="checkbox" />
+                        <label key={e.id} style={{ alignItems: 'center', cursor: 'pointer', display: 'flex', fontSize: 13, gap: 4 }}>
+                          <input checked={e.checked} onChange={() => session.toggleExtra(e.id)} type="checkbox" />
                           {e.nameZh || e.name}
                         </label>
                       ))}
@@ -181,7 +180,7 @@ function Body({ onClose, session, wb }: { onClose: () => void; session: SplitSes
               {running > 0 && (
                 <Button data-testid="split-stop" icon={Square} onClick={() => session.stop()} size={'small'}>{t('sp.stop')}</Button>
               )}
-              <Button block disabled={pending === 0 || readOnly} icon={Sparkles} id="split-run" loading={running > 0} onClick={() => session.run()} size={'small'} variant={'primary'}>
+              <Button block disabled={pending === 0} icon={Sparkles} id="split-run" loading={running > 0} onClick={() => session.run()} size={'small'} variant={'primary'}>
                 {running > 0 ? t('sp.running').replace('{done}', String(doneCount)).replace('{total}', String(snap.layers.length)) : t('sp.run').replace('{n}', String(pending))}
               </Button>
             </Flexbox>
@@ -193,7 +192,7 @@ function Body({ onClose, session, wb }: { onClose: () => void; session: SplitSes
             return (
               <Flexbox gap={8} key={g.id}>
                 <Text fontSize={12} type={'secondary'} weight={600}>{t(`sp.group.${g.id}`)}</Text>
-                {layers.map((l) => <Row key={l.id} layer={l} perImage={priceOf(l.id)} readOnly={readOnly} session={session} />)}
+                {layers.map((l) => <Row key={l.id} layer={l} perImage={priceOf(l.id)} session={session} />)}
               </Flexbox>
             );
           })}

@@ -13,12 +13,8 @@ export const ALLOWED_PROCEDURES = new Set([
   'generationBatch.listRecentBatches',
   'generationBatch.deleteGenerationBatch',
   'aiProvider.getAiProviderRuntimeState',
-  'workspace.list',
   'aiChat.outputJSON',
 ]);
-
-/** LobeHub workspace ids; LobeHub itself checks that the account is a member. */
-export const WORKSPACE_ID = /^[\w-]{1,64}$/;
 
 export const parseProcedures = (raw: string): string[] | null => {
   const names = raw.split(',');
@@ -37,12 +33,6 @@ export const proxyTrpc = async (request: Request, procedure: string, fetchImpl: 
   const headers: Record<string, string> = { accept: request.headers.get('accept') ?? 'application/json', cookie };
   const contentType = request.headers.get('content-type');
   if (contentType) headers['content-type'] = contentType;
-  // the space the page works in (none = personal): records, files and billing follow it
-  const workspaceId = request.headers.get('x-workspace-id');
-  if (workspaceId) {
-    if (!WORKSPACE_ID.test(workspaceId)) return json({ error: 'Invalid workspace' }, 400);
-    headers['x-workspace-id'] = workspaceId;
-  }
 
   const init: RequestInit = {
     cache: 'no-store',

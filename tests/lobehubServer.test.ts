@@ -63,19 +63,14 @@ describe('tRPC proxy', () => {
     expect(res.headers.getSetCookie()).toEqual(['session=renewed; Path=/']);
     expect(res.headers.get('cache-control')).toBe('no-store');
   });
-  it('carries the workspace the page works in, and refuses a malformed one', async () => {
+  it('never forwards a workspace: the studio is personal', async () => {
     let sent: Record<string, string> = {};
     const ok = (async (_u: URL, init: RequestInit) => { sent = init.headers as Record<string, string>; return new Response('{}'); }) as never;
     await proxyTrpc(req('https://x/a?batch=1', { headers: { cookie: 'c', 'x-workspace-id': 'ws_12-ab' } }), 'generation.getGenerationStatus', ok);
-    expect(sent['x-workspace-id']).toBe('ws_12-ab');
-    sent = {};
-    await proxyTrpc(req('https://x/a?batch=1', { headers: { cookie: 'c' } }), 'generation.getGenerationStatus', ok);
     expect(sent['x-workspace-id']).toBeUndefined();
-    const bad = await proxyTrpc(req('https://x/a', { headers: { cookie: 'c', 'x-workspace-id': 'a/../b' } }), 'generation.getGenerationStatus', (() => { throw new Error('must not call'); }) as never);
-    expect(bad.status).toBe(400);
   });
-  it('allows the account\'s workspace list', () => {
-    expect(parseProcedures('workspace.list')).toEqual(['workspace.list']);
+  it('does not allow listing workspaces', () => {
+    expect(parseProcedures('workspace.list')).toBeNull();
   });
 });
 
@@ -179,7 +174,7 @@ describe('upload to LobeHub files', () => {
     expect(created.size).toBe(3);
     expect(created.url).toMatch(/^files\/\d{4}-\d{2}-\d{2}\/[0-9a-f]{64}\.png$/);
   });
-  it('files the picture in the workspace it was sent from', async () => {
+  it('files the picture in the personal account, with no workspace', async () => {
     const spaces: (string | undefined)[] = [];
     const fetchImpl = (async (url: URL | string, init: RequestInit) => {
       const u = String(url);
@@ -189,8 +184,8 @@ describe('upload to LobeHub files', () => {
       if (u.includes('createS3PreSignedUrl')) return trpcOk('https://bucket.r2.cloudflarestorage.com/f?sig=1');
       return trpcOk({ id: 'file_ws' });
     }) as never;
-    await uploadToLobehub({ bytes: new Uint8Array([7]).buffer, contentType: 'image/png', cookie: 'c', fileName: 'a.png', workspaceId: 'ws_9' }, fetchImpl, 'https://app.lobehub.com');
-    expect(spaces).toEqual(['ws_9', 'ws_9', 'ws_9']);
+    await uploadToLobehub({ bytes: new Uint8Array([7]).buffer, contentType: 'image/png', cookie: 'c', fileName: 'a.png' }, fetchImpl, 'https://app.lobehub.com');
+    expect(spaces).toEqual([undefined, undefined, undefined]);
   });
   it('skips the storage upload when LobeHub already holds the same bytes', async () => {
     const paths: string[] = [];

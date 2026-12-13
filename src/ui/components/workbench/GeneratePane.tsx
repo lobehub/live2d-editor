@@ -22,7 +22,7 @@ const proxied = (url: string) => `/api/image?${new URLSearchParams({ url })}`;
  */
 export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => void; wb: Workbench }) {
   const [picking, setPicking] = useState(false);
-  const { busy, creditsPerImage, readOnly, description, error, image, phase, quality, ratio, status } = wb;
+  const { busy, creditsPerImage, description, error, image, phase, quality, ratio, status } = wb;
   const frame = ratio.replace(':', ' / ');
   return (
     <Gate wb={wb}>
@@ -30,7 +30,7 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
         <Flexbox gap={14} style={{ flex: '0 0 340px', minWidth: 0 }}>
           <Flexbox gap={6}>
             <Text weight={600}>{t('wb.prompt')}</Text>
-            {!readOnly && <IdeaChips onPick={(prompt) => wb.setDescription(prompt)} />}
+            <IdeaChips onPick={(prompt) => wb.setDescription(prompt)} />
             <TextArea autoSize={{ maxRows: 9, minRows: 5 }} id="wb-prompt" onChange={(e) => wb.setDescription(e.target.value)} value={description} />
             <Text fontSize={12} type={'secondary'}>{t('wb.promptHint')}</Text>
           </Flexbox>
@@ -69,7 +69,7 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
             <Tag data-model={DEFAULT_MODEL.model} icon={<Sparkles size={12} />}>Nano Banana 3</Tag>
           </Flexbox>
           <Flexbox gap={6} style={{ marginTop: 'auto' }}>
-            <Button block disabled={!description.trim() || busy || !!readOnly} icon={image ? RefreshCw : Sparkles} id="wb-generate" loading={phase === 'generating'} onClick={() => void wb.run()} size={'large'} variant={'primary'}>
+            <Button block disabled={!description.trim() || busy} icon={image ? RefreshCw : Sparkles} id="wb-generate" loading={phase === 'generating'} onClick={() => void wb.run()} size={'large'} variant={'primary'}>
               {phase === 'generating' ? t('wb.generating') : image ? t('wb.regenerate') : t('wb.generate')}
             </Button>
             <Text data-testid="wb-credit" fontSize={12} style={{ textAlign: 'center' }} type={'secondary'}>{creditsPerImage === undefined ? t('wb.credit') : t('wb.creditEstimate').replace('{usd}', formatUsd(creditsPerImage)).replace('{n}', formatCredits(creditsPerImage))}</Text>
@@ -117,7 +117,7 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
           </div>
           {image && (
             <Flexbox gap={8}>
-              <Button block disabled={busy || !!readOnly} icon={Wand2} id="wb-ai-split" onClick={() => onAiSplit(image.url)} size={'large'} variant={'primary'}>
+              <Button block disabled={busy} icon={Wand2} id="wb-ai-split" onClick={() => onAiSplit(image.url)} size={'large'} variant={'primary'}>
                 {t('split.open')}
               </Button>
               <Flexbox gap={8} horizontal>

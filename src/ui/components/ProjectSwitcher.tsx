@@ -64,7 +64,7 @@ export function WorksPane({ cards = false, onEdit, onNew, onPicked, wb }: { card
   const [picked, setPicked] = useState<string | null>(null);
   const [details, setDetails] = useState<Record<string, ProjectDetail>>({});
   const live = usePack(studio.pack);
-  const usable = !!wb.user && wb.ready;
+  const usable = !!wb.user;
 
   useEffect(() => { void fetchSamples().then(setSamples, () => setSamples([])); }, []);
   const load = useCallback(() => {

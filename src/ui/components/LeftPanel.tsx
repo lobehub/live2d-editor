@@ -75,7 +75,7 @@ export function LeftPanel() {
   }, []);
   const account = useAccount();
   // autosave needs an account that may write in this space
-  useEffect(() => { studio.setDraftsEnabled(!!account.user && account.ready && !account.readOnly); }, [studio, account.user, account.ready, account.readOnly]);
+  useEffect(() => { studio.setDraftsEnabled(!!account.user); }, [studio, account.user]);
   const aiRef = useRef<HTMLInputElement>(null);
   // the split in progress: kept while the page is open, so it can be looked at and changed
   const [session, setSession] = useState<SplitSessionType | null>(null);
