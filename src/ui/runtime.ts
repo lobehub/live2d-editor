@@ -1,4 +1,6 @@
 import { type Framing, framedView } from '../core/framing.ts';
+import { STREAK_MS, hitZone, reactionFor } from '../core/touchReact.ts';
+import { autoZones } from '../core/touchZones.ts';
 import { Controller, type ExpressionId, type MotionId } from '../core/controller.ts';
 import { PhysicsSimulator } from '../core/physics.ts';
 import { detectLayout } from '../core/segmentation.ts';
@@ -13,7 +15,7 @@ import { blobToRaw, downloadBytes } from './imageio.ts';
 import { canvasToPngBytes } from './imageio.ts';
 import { deleteDraft, deleteProject, fetchProjectFile, getDraft, listDrafts, listProjects, getProject, newProjectId, saveDraft, saveProject, type SplitMeta } from '../lib/projects.ts';
 import { fetchSamples, layoutHintOf, readSampleSplit, type SplitLayoutHint } from '../lib/samples.ts';
-import { PackDraft } from './packDraft.ts';
+import { PackDraft, type Tier } from './packDraft.ts';
 import { makeModel, exportPartsZip, projectManifest, projectThumbnail, exportRigJson, importLayered, layeredModel, loadLayeredFromUrl, rebuildFromLayout, splitLocal, type Model } from './model.ts';
 
 export type { Theme } from './themeMode.ts';
@@ -33,6 +35,12 @@ export interface Snapshot {
   mesh: boolean;
   /** 取景 of the stage: 全身 or 半身 (head to waist), as LobePet frames her */
   framing: Framing;
+  /** 试触摸: a click on her is a touch (her reaction and line), not just a hop */
+  touch: boolean;
+  /** which favour tier the touch lines are tried at */
+  touchTier: Tier;
+  /** what she just said to a touch */
+  bubble: { key: number; text: string } | null;
   /** the stage background: grid lines on the theme colour, a transparency checkerboard, a green screen, or plain dark */
   stageBg: StageBg;
   expression: ExpressionId;
@@ -116,7 +124,7 @@ export class Studio {
     if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && this.draftTimer) void this.flushDraft(); });
     const mode = readThemeMode();
     this.snap = {
-      lang: getLang(), theme: resolveTheme(mode), themeMode: mode, model: null, modelId: 0, toggles: { ...this.controller.toggles }, mesh: false, framing: 'full', stageBg: 'grid',
+      lang: getLang(), theme: resolveTheme(mode), themeMode: mode, model: null, modelId: 0, toggles: { ...this.controller.toggles }, mesh: false, framing: 'full', touch: true, touchTier: 'mid', bubble: null, stageBg: 'grid',
       expression: 'normal', playing: [], fps: 0, triangles: 0, loading: false, message: null, inspector: false, unsaved: false, loadRev: 0, projectId: null, projectName: '', draftId: null, draftAt: null, saving: null, projectsRev: 0, confirmLoad: false,
       hidden: this.hidden, opacity: this.opacity, solo: null, rev: 0,
     };
@@ -293,7 +301,7 @@ export class Studio {
     this.panning = false;
     const wasGesture = this.gesture;
     if (this.touches.delete(e.pointerId) && this.touches.size === 0) this.gesture = false;
-    if (e.button === 0 && !wasGesture && Math.hypot(e.clientX - this.downAt.x, e.clientY - this.downAt.y) < 4) this.controller.triggerMotion('jump');
+    if (e.button === 0 && !wasGesture && Math.hypot(e.clientX - this.downAt.x, e.clientY - this.downAt.y) < 4 && !this.touchAt(e.clientX, e.clientY)) this.controller.triggerMotion('jump');
   };
   onWheel = (e: WheelEvent): void => {
     const r = this.canvas!.getBoundingClientRect();
@@ -703,6 +711,44 @@ export class Studio {
     this.set({ expression: 'normal' });
   };
   setMesh = (on: boolean): void => this.set({ mesh: on });
+  setTouch = (touch: boolean): void => this.set({ touch });
+  setTouchTier = (touchTier: Tier): void => this.set({ touchTier });
+  private taps: number[] = [];
+  private exprTimer: ReturnType<typeof setTimeout> | null = null;
+  private bubbleTimer: ReturnType<typeof setTimeout> | null = null;
+  /** a click at client (x, y): the part she was touched on, her reaction and what she says; false when it was not on a touch zone */
+  private touchAt = (clientX: number, clientY: number): boolean => {
+    const m = this.snap.model;
+    const c = this.canvas;
+    if (!m || !c || !this.snap.touch) return false;
+    const r = c.getBoundingClientRect();
+    const boxes = m.parts.map((p) => ({ h: p.image.height, id: p.id, w: p.image.width, x: p.x, y: p.y }));
+    const x0 = Math.min(...boxes.map((b) => b.x));
+    const y0 = Math.min(...boxes.map((b) => b.y));
+    const W = Math.max(...boxes.map((b) => b.x + b.w)) - x0;
+    const H = Math.max(...boxes.map((b) => b.y + b.h)) - y0;
+    if (W <= 0 || H <= 0) return false;
+    const nx = ((clientX - r.left - this.view.tx) / this.view.scale - x0) / W;
+    const ny = ((clientY - r.top - this.view.ty) / this.view.scale - y0) / H;
+    const zone = hitZone({ ...autoZones(boxes), ...this.pack.zones() }, nx, ny);
+    if (!zone) return false;
+    const now = performance.now();
+    this.taps = [...this.taps.filter((t0) => now - t0 < STREAK_MS), now];
+    const re = reactionFor(zone, this.taps.length);
+    this.controller.setExpression(re.expression);
+    this.controller.triggerMotion(re.motion);
+    this.set({ expression: re.expression });
+    if (this.exprTimer) clearTimeout(this.exprTimer);
+    this.exprTimer = setTimeout(() => { if (this.snap.expression === re.expression) this.setExpression('normal'); }, 2600);
+    const text = this.pack.touchLine(zone, this.snap.touchTier, re.kind);
+    if (text) {
+      this.set({ bubble: { key: now, text } });
+      this.pack.playText(text);
+      if (this.bubbleTimer) clearTimeout(this.bubbleTimer);
+      this.bubbleTimer = setTimeout(() => this.set({ bubble: null }), 3500);
+    }
+    return true;
+  };
   setFraming = (framing: Framing): void => { this.set({ framing }); this.fitView(); };
   /** the next stage background in the cycle Grid, Alpha, Green, Dark */
   cycleStageBg = (): void => this.set({ stageBg: STAGE_BGS[(STAGE_BGS.indexOf(this.snap.stageBg) + 1) % STAGE_BGS.length] });

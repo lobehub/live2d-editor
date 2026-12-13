@@ -222,6 +222,21 @@ export class PackDraft {
     this.set({ touchLines: { ...this.state.touchLines, [zone]: { ...this.state.touchLines[zone], [tier]: lines } } });
   setStreak = (kind: StreakKind, lines: string[]): void => this.set({ streak: { ...this.state.streak, [kind]: lines } });
 
+  /** the zones she drew (the parts she did not draw one for are recognised from her parts) */
+  zones = (): PackState['zones'] => this.state.zones;
+  /** a line she says when touched on `zone` (at the favour `tier`, or a streak line), picked at random; '' when none is written */
+  touchLine = (zone: TouchZoneId, tier: Tier, streak: 'angry' | 'annoyed' | null): string => {
+    const have = this.state.touchLines[zone] ?? {};
+    const pool = streak ? this.state.streak[streak] : have[tier]?.length ? have[tier]! : have[TOUCH_TIERS.find((x) => have[x]?.length)!] ?? [];
+    const ok = pool.map((l) => l.trim()).filter(Boolean);
+    return ok.length ? ok[Math.floor(Math.random() * ok.length)] : '';
+  };
+  /** plays the recording of a line when there is one */
+  playText = (text: string): void => {
+    const l = this.state.lines.find((x) => x.text.trim() === text.trim());
+    if (l) void this.play(l.id);
+  };
+
   /** the touch part of the pack: zones with their lines (a missing tier borrows the nearest one that has lines), none when nothing was drawn */
   touch(m?: Model | null): PackTouch | undefined {
     const { touchLines, streak } = this.state;
