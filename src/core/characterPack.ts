@@ -36,6 +36,8 @@ export interface CharacterPackInput {
   license?: string;
   description?: string;
   gender?: 'female' | 'male';
+  /** how she shows in LobePet by default (the user's own choice there comes first) */
+  framing?: 'full' | 'half';
   /** which LobePet character's persona she inherits; "generic" makes her an independent companion */
   species?: string;
   rig: Rig;
@@ -56,6 +58,7 @@ export function validateCharacterPack(p: CharacterPackInput): string[] {
   const errs: string[] = [];
   if (!ID_RE.test(p.id) || p.id.endsWith('-clips') || p.id.endsWith('-adult')) errs.push('id must be 3-40 chars of a-z, 0-9, "-" and not end in -clips / -adult');
   if (!p.name.trim() || p.name.length > 40) errs.push('name must be 1-40 characters');
+  if (p.framing !== undefined && p.framing !== 'full' && p.framing !== 'half') errs.push('framing must be full or half');
   if ((p.description?.length ?? 0) > 200) errs.push('description is at most 200 characters');
   for (const part of p.rig.parts) if (!p.partPngs[part.id]) errs.push(`part picture missing: ${part.id}`);
   const t = p.touch;
@@ -96,6 +99,7 @@ export function packJson(p: CharacterPackInput): Record<string, unknown> {
     ...(p.description ? { description: p.description } : {}),
     species: p.species ?? 'generic',
     ...(p.gender ? { gender: p.gender } : {}),
+    ...(p.framing ? { framing: p.framing } : {}),
     kind: 'studio',
     studio: { rig: 'rig.json', parts: 'parts/', format: p.rig.format },
     outfits: { daily: 'preview.png' },

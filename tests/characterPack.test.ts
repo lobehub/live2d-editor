@@ -1,6 +1,7 @@
 import { strFromU8, unzipSync } from 'fflate';
 import { describe, expect, it } from 'vitest';
 import { buildCharacterPack, validateCharacterPack, type CharacterPackInput } from '../src/core/characterPack.ts';
+import { framedView, waistShare } from '../src/core/framing.ts';
 import { buildRig } from '../src/core/rig.ts';
 import { autoSplit } from '../src/core/segmentation.ts';
 import { syntheticCharacter } from './fixtures.ts';
@@ -34,5 +35,31 @@ describe('character pack', () => {
     expect(validateCharacterPack(input({ touch: { lines: { head: { low: ['a'], mid: [], high: ['c'] } } } }))[0]).toMatch(/mid needs/);
     expect(validateCharacterPack(input({ voice: { lines: [{ text: 'a', file: '../x.ogg', bytes: new Uint8Array() }] } }))[0]).toMatch(/file name/);
     expect(() => buildCharacterPack(input({ id: 'ab' }))).toThrow(/invalid/);
+  });
+});
+
+describe('framing', () => {
+  it('writes the default framing into pack.json and rejects an unknown one', () => {
+    const z = unzipSync(buildCharacterPack(input({ framing: 'half' })));
+    expect(JSON.parse(strFromU8(z['pack.json'])).framing).toBe('half');
+    expect(JSON.parse(strFromU8(unzipSync(buildCharacterPack(input()))['pack.json'])).framing).toBeUndefined();
+    expect(validateCharacterPack(input({ framing: 'quarter' as never }))).toEqual(['framing must be full or half']);
+  });
+
+  it('cuts 半身 at a waist inside her body and fills the canvas with the band above it', () => {
+    const img = syntheticCharacter();
+    const { parts, layout } = autoSplit(img)!;
+    const rig = buildRig(parts, layout, { width: img.width, height: img.height });
+    const cut = waistShare(rig);
+    expect(cut).toBeGreaterThan(0.25);
+    expect(cut).toBeLessThan(0.9);
+    const full = framedView(rig, 332, 452, 'full');
+    const half = framedView(rig, 332, 452, 'half');
+    expect(half.scale).toBeGreaterThanOrEqual(full.scale);
+    const b = rig.layout.bounds;
+    // the cut sits on the bottom edge of the canvas, the top of her head near its top
+    expect(half.ty + (b.y + b.h * cut) * half.scale).toBeCloseTo(452, 3);
+    expect(half.ty + b.y * half.scale).toBeGreaterThanOrEqual(0);
+    expect(framedView(rig, 332, 452, 'full', 0.5).scale).toBeLessThan(full.scale);
   });
 });

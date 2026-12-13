@@ -1,6 +1,6 @@
 import { Button, Flexbox } from '@lobehub/ui';
 import { ToggleButton } from './ToggleButton.tsx';
-import { Camera, Images, Layers, Store, RotateCcw, Save } from 'lucide-react';
+import { Camera, Crop, Images, Scan, Layers, Store, RotateCcw, Save } from 'lucide-react';
 import { useState } from 'react';
 
 import { useAccount } from '../account.tsx';
@@ -54,6 +54,9 @@ export function TopBar() {
       <WorkshopModal onClose={() => setWorkshop(false)} open={workshop} />
       <Button data-testid="snapshot" disabled={!s.model} icon={Camera} onClick={() => void studio.takeSnapshot()} shape={'round'} size={'small'} variant={'outline'}>
         {t('snapshot')}
+      </Button>
+      <Button data-testid="framing" disabled={!s.model} icon={s.framing === 'half' ? Crop : Scan} onClick={() => studio.setFraming(s.framing === 'half' ? 'full' : 'half')} shape={'round'} size={'small'} title={t('framing.hint')} variant={'outline'}>
+        {t(`framing.${s.framing}`)}
       </Button>
       <Button data-toggle="view" icon={RotateCcw} onClick={studio.fitView} shape={'round'} size={'small'} variant={'outline'}>
         {t('resetView')}

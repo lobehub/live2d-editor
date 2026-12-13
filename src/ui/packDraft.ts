@@ -33,7 +33,7 @@ export interface PackState {
   profile: Profile;
 }
 
-export interface Profile { author: string; description: string; gender: '' | 'female' | 'male'; name: string }
+export interface Profile { author: string; description: string; framing: '' | 'full' | 'half'; gender: '' | 'female' | 'male'; name: string }
 
 /** what is kept with a work so she comes back as she was left (the recordings are not: the work store holds pictures only) */
 export interface CharacterConfig {
@@ -48,7 +48,7 @@ export interface CharacterConfig {
 
 /** LobePet's own touch lines to start from: every zone and tier is filled, so nothing is missing and the user edits what she says */
 const presetTouch = (): PackState['touchLines'] => Object.fromEntries(Object.entries(PRESET_TOUCH).map(([z, tiers]) => [z, { high: [...tiers.high], low: [...tiers.low], mid: [...tiers.mid] }]));
-const emptyProfile = (): Profile => ({ author: '', description: '', gender: '', name: '' });
+const emptyProfile = (): Profile => ({ author: '', description: '', framing: '', gender: '', name: '' });
 const empty = (): PackState => ({ generating: false, id: '', lines: [], persona: '', playing: null, profile: emptyProfile(), speech: {}, streak: { angry: [...PRESET_STREAK.angry], annoyed: [...PRESET_STREAK.annoyed] }, touchLines: presetTouch(), zones: {} });
 
 export const slugId = (name: string): string => {
@@ -107,7 +107,7 @@ export class PackDraft {
       ...base,
       id: str(c.id),
       persona: str(c.persona),
-      profile: { author: str(pr.author), description: str(pr.description), gender: pr.gender === 'female' || pr.gender === 'male' ? pr.gender : '', name: str(pr.name) },
+      profile: { author: str(pr.author), description: str(pr.description), framing: pr.framing === 'full' || pr.framing === 'half' ? pr.framing : '', gender: pr.gender === 'female' || pr.gender === 'male' ? pr.gender : '', name: str(pr.name) },
       speech: { ...(typeof sp.model === 'string' ? { model: sp.model } : {}), ...(typeof sp.voice === 'string' ? { voice: sp.voice } : {}) },
       streak: { angry: lines(c.streak?.angry) ?? base.streak.angry, annoyed: lines(c.streak?.annoyed) ?? base.streak.annoyed },
       touchLines,
@@ -255,6 +255,7 @@ export class PackDraft {
       ...(meta.author ? { author: meta.author } : {}),
       ...(this.state.profile.description.trim() ? { description: this.state.profile.description.trim().slice(0, 200) } : {}),
       ...(this.state.profile.gender ? { gender: this.state.profile.gender } : {}),
+      ...(this.state.profile.framing ? { framing: this.state.profile.framing } : {}),
       id: meta.id,
       name: meta.name,
       partPngs,
