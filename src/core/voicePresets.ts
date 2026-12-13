@@ -1,3 +1,4 @@
+import { assetsBase } from '../config.ts';
 /**
  * The two voices LobePet ships (src/voicepacks/generic-female, generic-male): their recordings are bundled in public/voices, and the same
  * voices can record new lines with LobeHub's text-to-speech. `credit` goes into the exported pack's voice manifest.
@@ -12,4 +13,4 @@ export const VOICE_PRESETS: Record<VoicePresetId, VoicePreset> = {
 };
 
 /** where a preset's bundled recordings are served from */
-export const presetBase = (id: VoicePresetId): string => `${import.meta.env.BASE_URL}voices/generic-${id}/`;
+export const presetBase = (id: VoicePresetId): string => `${assetsBase()}voices/generic-${id}/`;
