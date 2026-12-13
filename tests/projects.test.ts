@@ -249,6 +249,21 @@ describe('drafts (automatic saves of unsaved work)', () => {
   const listIds = async (f: F, actor: Actor = A) => ((await (await handleProjectDrafts(req('/api/project-drafts'), deps(f, actor))).json()) as { drafts: { id: string }[] }).drafts.map((d) => d.id);
   const ID = (n: number) => `prj_draft${String(n).padStart(6, '0')}`;
 
+  it('keeps the other looks of a character: their pictures are stored and served with the project; malformed looks are dropped', async () => {
+    const f = fakes();
+    const hf = await upload(f, 1); const hl = await upload(f, 7); const ht = await upload(f, 8);
+    const looks = [{ canvas: { height: 10, width: 10 }, id: 'swim', name: '泳装', parts: [{ file: 'swim-face.png', hash: hl, id: 'face', x: 0, y: 0 }], thumb: ht }];
+    expect((await draft(f, { id: ID(7), manifest: { ...manifestOf({ face: hf }), looks }, name: 'wip', thumb: hf })).status).toBe(200);
+    const got = await (await handleProjectDrafts(req(`/api/project-drafts?id=${ID(7)}`), deps(f))).json() as { manifest: { looks?: { id: string }[] } };
+    expect(got.manifest.looks?.[0]?.id).toBe('swim');
+    expect((await handleProjectFile(req(`/api/project-file?id=${ID(7)}&name=swim-face.png&draft=1`), deps(f))).status).toBe(200);
+    // a part file not prefixed with the look id is refused as a whole look
+    const bad = [{ ...looks[0], parts: [{ file: 'face.png', hash: hl, id: 'face', x: 0, y: 0 }] }];
+    expect((await draft(f, { id: ID(8), manifest: { ...manifestOf({ face: hf }), looks: bad }, name: 'wip', thumb: hf })).status).toBe(200);
+    const none = await (await handleProjectDrafts(req(`/api/project-drafts?id=${ID(8)}`), deps(f))).json() as { manifest: { looks?: unknown } };
+    expect(none.manifest.looks).toBeUndefined();
+  });
+
   it('keeps the raw split beside the parts: its pictures are stored, served and released with the draft; a malformed one is dropped', async () => {
     const f = fakes();
     const hf = await upload(f, 1); const hs = await upload(f, 2); const hl = await upload(f, 3);
