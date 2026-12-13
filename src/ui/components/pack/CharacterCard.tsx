@@ -1,5 +1,5 @@
 import { Button, Flexbox, Tag, Text } from '@lobehub/ui';
-import { Pencil, Repeat2 } from 'lucide-react';
+import { Pencil, Plus, Repeat2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
 import { t } from '../../i18n.ts';
@@ -42,7 +42,8 @@ export function CharacterCard({ onEdit, onSwitch }: { onEdit: () => void; onSwit
       </Flexbox>
       <Flexbox gap={6} horizontal>
         <Button block data-testid="open-character-list" icon={Repeat2} onClick={onSwitch} size={'small'} title={t('chars.switch')}>{t('chars.switchShort')}</Button>
-        <Button block data-testid="open-character-panel" icon={Pencil} onClick={onEdit} size={'small'}>{t('pack.panelOpen')}</Button>
+        <Button block data-testid="new-character" icon={Plus} onClick={() => window.dispatchEvent(new CustomEvent('studio:create', { detail: 'character' }))} size={'small'}>{t('create.character')}</Button>
+        <Button block data-testid="open-character-panel" icon={Pencil} onClick={onEdit} size={'small'}>{t('pack.editShort')}</Button>
       </Flexbox>
     </PanelBlock>
   );
