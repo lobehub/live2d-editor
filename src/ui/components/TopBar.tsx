@@ -1,6 +1,6 @@
 import { Button, Flexbox } from '@lobehub/ui';
 import { ToggleButton } from './ToggleButton.tsx';
-import { Camera, Crop, Hand, Images, Scan, Layers, Store, RotateCcw, Save } from 'lucide-react';
+import { Camera, Crop, Hand, Volume2, Images, Scan, Layers, Store, RotateCcw, Save } from 'lucide-react';
 import { useState } from 'react';
 
 import { useAccount } from '../account.tsx';
@@ -60,6 +60,9 @@ export function TopBar() {
       </Button>
       <ToggleButton data-testid="touch-try" disabled={!s.model} onClick={() => studio.setTouch(!s.touch)} pressed={s.touch} shape={'round'} size={'small'} title={t('touch.tryHint')}>
         <Hand size={14} /> {t('touch.try')}
+      </ToggleButton>
+      <ToggleButton data-testid="touch-voice" disabled={!s.model || !s.touch} onClick={() => studio.setTouchVoice(!s.touchVoice)} pressed={s.touchVoice} shape={'round'} size={'small'} title={t('touch.voiceHint')}>
+        <Volume2 size={14} /> {t('touch.voice')}
       </ToggleButton>
       <Button data-toggle="view" icon={RotateCcw} onClick={studio.fitView} shape={'round'} size={'small'} variant={'outline'}>
         {t('resetView')}

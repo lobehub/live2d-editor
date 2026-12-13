@@ -37,6 +37,8 @@ export interface Snapshot {
   framing: Framing;
   /** 试触摸: a click on her is a touch (her reaction and line), not just a hop */
   touch: boolean;
+  /** a touch also plays the recording of the line she says; off until the user turns it on */
+  touchVoice: boolean;
   /** which favour tier the touch lines are tried at */
   touchTier: Tier;
   /** what she just said to a touch */
@@ -124,7 +126,7 @@ export class Studio {
     if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && this.draftTimer) void this.flushDraft(); });
     const mode = readThemeMode();
     this.snap = {
-      lang: getLang(), theme: resolveTheme(mode), themeMode: mode, model: null, modelId: 0, toggles: { ...this.controller.toggles }, mesh: false, framing: 'full', touch: true, touchTier: 'mid', bubble: null, stageBg: 'grid',
+      lang: getLang(), theme: resolveTheme(mode), themeMode: mode, model: null, modelId: 0, toggles: { ...this.controller.toggles }, mesh: false, framing: 'full', touch: true, touchVoice: false, touchTier: 'mid', bubble: null, stageBg: 'grid',
       expression: 'normal', playing: [], fps: 0, triangles: 0, loading: false, message: null, inspector: false, unsaved: false, loadRev: 0, projectId: null, projectName: '', draftId: null, draftAt: null, saving: null, projectsRev: 0, confirmLoad: false,
       hidden: this.hidden, opacity: this.opacity, solo: null, rev: 0,
     };
@@ -712,6 +714,7 @@ export class Studio {
   };
   setMesh = (on: boolean): void => this.set({ mesh: on });
   setTouch = (touch: boolean): void => this.set({ touch });
+  setTouchVoice = (touchVoice: boolean): void => { if (!touchVoice) this.pack.stop(); this.set({ touchVoice }); };
   setTouchTier = (touchTier: Tier): void => this.set({ touchTier });
   private taps: number[] = [];
   private exprTimer: ReturnType<typeof setTimeout> | null = null;
@@ -743,7 +746,7 @@ export class Studio {
     const text = this.pack.touchLine(zone, this.snap.touchTier, re.kind);
     if (text) {
       this.set({ bubble: { key: now, text } });
-      this.pack.playText(text);
+      if (this.snap.touchVoice) this.pack.playText(text);
       if (this.bubbleTimer) clearTimeout(this.bubbleTimer);
       this.bubbleTimer = setTimeout(() => this.set({ bubble: null }), 3500);
     }
