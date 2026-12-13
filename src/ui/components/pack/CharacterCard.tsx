@@ -23,7 +23,7 @@ export function CharacterCard({ onEdit, onSwitch }: { onEdit: () => void; onSwit
     return () => { gone = true; if (url) URL.revokeObjectURL(url); };
   }, [modelId]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!model) return null;
-  const who = packIdentity(p, model.name);
+  const who = packIdentity(p, studio.characterName());
   return (
     <PanelBlock data-testid="character-card" gap={8} padding={8}>
       <Flexbox align={'center'} gap={10} horizontal>

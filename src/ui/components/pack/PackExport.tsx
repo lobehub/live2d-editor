@@ -18,7 +18,7 @@ export function PackExport() {
   const s = useSnapshot();
   const p = usePack(studio.pack);
   const m = s.model;
-  const who = packIdentity(p, m?.name ?? '');
+  const who = packIdentity(p, studio.characterName());
   return (
     <PanelBlock gap={8} padding={12}>
       <Text fontSize={12} type={'secondary'} weight={600}>{t('pack.exportTitle')}</Text>

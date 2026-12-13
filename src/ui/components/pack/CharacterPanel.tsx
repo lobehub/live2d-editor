@@ -37,7 +37,7 @@ export function CharacterPanel({ onClose, open }: { onClose: () => void; open: b
     void projectThumbnail(model, 320).then((b) => { url = URL.createObjectURL(b); setThumb(url); });
     return () => { if (url) URL.revokeObjectURL(url); };
   }, [open, model]);
-  const who = packIdentity(p, model?.name ?? '');
+  const who = packIdentity(p, studio.characterName());
   return (
     <Modal destroyOnHidden footer={null} onCancel={onClose} open={open} styles={{ body: { padding: 0 } }} title={t('pack.panelTitle')} width={'min(960px, 94vw)'}>
       <Flexbox data-testid="character-panel" horizontal style={{ height: 'min(680px, 78vh)' }}>

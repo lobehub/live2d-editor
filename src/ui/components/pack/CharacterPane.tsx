@@ -22,8 +22,8 @@ export function InfoBlock() {
   const studio = useStudio();
   const pack = studio.pack;
   const p = usePack(pack);
-  const m = useSnapshot().model;
-  const who = packIdentity(p, m?.name ?? '');
+  useSnapshot();
+  const who = packIdentity(p, studio.characterName());
   return (
     <>
       <PanelBlock gap={10} padding={12}>
