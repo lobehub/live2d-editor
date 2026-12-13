@@ -1,6 +1,6 @@
 import { ActionIcon, Button, Flexbox, Modal, Tabs, Tag, Text } from '@lobehub/ui';
 import { PanelBlock } from './PanelBlock';
-import { Moon, ScanFace, Sun, UserRound } from 'lucide-react';
+import { Moon, ScanFace, Sun } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
 import { ToggleButton } from './ToggleButton.tsx';
@@ -11,6 +11,7 @@ import { ProjectSwitcher, WorksPane } from './ProjectSwitcher.tsx';
 import { AccountMenu } from './AccountMenu.tsx';
 import { NewWorkPane } from './workbench/NewWorkPane.tsx';
 import { SplitPane } from './workbench/SplitPane.tsx';
+import { CharacterCard } from './pack/CharacterCard.tsx';
 import { CharacterPanel } from './pack/CharacterPanel.tsx';
 import { useAccount } from '../account.tsx';
 import { type SplitSession as SplitSessionType, SplitSession } from '../splitSession.ts';
@@ -129,6 +130,7 @@ export function LeftPanel() {
         onAiSplit={(url) => void openAi(url)}
         wb={wb}
       />
+      <CharacterCard onEdit={() => setPanelOpen(true)} />
 
 
       <PanelBlock className={styles.sticky} padding={4}>
@@ -185,7 +187,6 @@ export function LeftPanel() {
           <Button block data-testid="open-inspector" disabled={!s.model} icon={ScanFace} onClick={studio.openInspector} size={'small'}>{t('inspector')}</Button>
         </Flexbox>
       )}
-      <Button block data-testid="open-character-panel" disabled={!s.model} icon={UserRound} onClick={() => setPanelOpen(true)} size={'small'}>{t('pack.panelOpen')}</Button>
       <CharacterPanel onClose={() => setPanelOpen(false)} open={panelOpen} />
       <Modal destroyOnHidden footer={null} onCancel={() => setGalleryOpen(false)} open={galleryOpen} title={t('tab.works')} width={720}>
         <CreationsPane onAiSplit={(blob, name) => { setGalleryOpen(false); void openAi(blob, name); }} wb={wb} />

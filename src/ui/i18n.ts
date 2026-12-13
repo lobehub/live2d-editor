@@ -24,7 +24,7 @@ const zh: Dict = {
   'pack.auto': '自动',
   
   'pack.panelTitle': '角色面板',
-  'pack.panelOpen': '角色面板',
+  'pack.panelOpen': '编辑角色',
   'pack.section.info': '信息',
   'pack.section.persona': '人设',
   'pack.section.voice': '语音',
@@ -1263,7 +1263,7 @@ const en: Dict = {
   'pack.auto': 'auto',
   
   'pack.panelTitle': 'Character panel',
-  'pack.panelOpen': 'Character panel',
+  'pack.panelOpen': 'Edit character',
   'pack.section.info': 'Info',
   'pack.section.persona': 'Persona',
   'pack.section.voice': 'Voice',
