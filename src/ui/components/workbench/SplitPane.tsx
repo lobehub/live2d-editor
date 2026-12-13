@@ -1,4 +1,4 @@
-import { Button, Flexbox, Segmented, Tag, Text, TextArea, Tooltip } from '@lobehub/ui';
+import { Button, Flexbox, Modal, Segmented, Tag, Text, TextArea, Tooltip } from '@lobehub/ui';
 import { AlertTriangle, Check, ChevronDown, ChevronRight, Clock, Loader2, Pencil, Plus, RefreshCw, Sparkles, Square, X } from 'lucide-react';
 import { useState, useSyncExternalStore } from 'react';
 
@@ -6,6 +6,7 @@ import { formatCredits, formatUsd, imageCredits } from '../../../lib/imageCost.t
 import { layerResolution, TIERS, tierImages } from '../../../lib/splitPlan.ts';
 import { t } from '../../i18n.ts';
 import type { SplitLayerState, SplitSession } from '../../splitSession.ts';
+import { useSnapshot } from '../../store.tsx';
 import { Gate } from './Gate.tsx';
 import type { Workbench } from './useWorkbench.ts';
 
@@ -60,6 +61,20 @@ function Row({ layer, perImage, readOnly, session }: { layer: SplitLayerState; p
   );
 }
 
+/** splits the source picture of the look on the stage again (it replaces what the split has made so far, so it asks first) */
+function Resplit() {
+  const hasModel = !!useSnapshot().model;
+  const [confirming, setConfirming] = useState(false);
+  return (
+    <>
+      <Button block data-testid="resplit" disabled={!hasModel} icon={RefreshCw} onClick={() => setConfirming(true)} size={'small'}>{t('looks.resplit')}</Button>
+      <Modal cancelText={t('art.cancel')} okText={t('resplit.ok')} onCancel={() => setConfirming(false)} onOk={() => { setConfirming(false); window.dispatchEvent(new CustomEvent('studio:resplit')); }} open={confirming} title={t('resplit.ask')} width={360}>
+        <Text fontSize={13} type={'secondary'}>{t('resplit.warn')}</Text>
+      </Modal>
+    </>
+  );
+}
+
 /**
  * A split in progress, kept open: every layer with its state, a preview that follows the stage, and a way to draw any of them again
  * with an edited prompt. Whatever is drawn is on the stage at once, so the result can be judged while it is being made.
@@ -71,7 +86,8 @@ export function SplitPane({ onPick, onClose, session, wb }: { onClose: () => voi
       {session ? <Body onClose={onClose} session={session} wb={wb} /> : (
         <Flexbox data-testid="split-empty" gap={10}>
           <Text fontSize={12} type={'secondary'}>{t('sp.emptyBody')}</Text>
-          <Button block data-testid="split-open-new" icon={Plus} onClick={() => window.dispatchEvent(new CustomEvent('studio:tab', { detail: 'new' }))} size={'small'}>{t('tab.new')}</Button>
+          <Button block data-testid="split-open-new" icon={Plus} onClick={() => window.dispatchEvent(new CustomEvent('studio:create', { detail: 'character' }))} size={'small'}>{t('create.character')}</Button>
+          <Resplit />
         </Flexbox>
       )}
     </Gate>
