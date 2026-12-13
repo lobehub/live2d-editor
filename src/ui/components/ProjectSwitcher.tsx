@@ -4,8 +4,10 @@ import { Check, MoreHorizontal, Pencil, Plus, Search, Trash2 } from 'lucide-reac
 import { type ReactNode, useCallback, useEffect, useState } from 'react';
 
 import { fetchSamples, type SampleEntry } from '../../lib/samples.ts';
-import { type DraftRow, listDrafts, listProjects, type ProjectRow, projectFileUrl, renameProject } from '../../lib/projects.ts';
+import { type DraftRow, getProject, type ProjectDetail, listDrafts, listProjects, type ProjectRow, projectFileUrl, renameProject } from '../../lib/projects.ts';
 import { t } from '../i18n.ts';
+import { usePack } from '../packDraft.ts';
+import { packIdentity } from './pack/PackExport.tsx';
 import { useSnapshot, useStudio } from '../store.tsx';
 import { NameModal } from './NameModal.tsx';
 import { PanelBlock } from './PanelBlock.tsx';
@@ -49,7 +51,7 @@ export function ProjectSwitcher({ actions, onAiSplit, wb }: { actions?: ReactNod
  * The works tab: every work on the account (and the built-in ones) as a list. Picking
  * a row opens it on the stage; every other tab edits that work.
  */
-export function WorksPane({ cards = false, onNew, onPicked, wb }: { cards?: boolean; onNew?: () => void; onPicked?: () => void; wb: Workbench }) {
+export function WorksPane({ cards = false, onEdit, onNew, onPicked, wb }: { cards?: boolean; onEdit?: () => void; onNew?: () => void; onPicked?: () => void; wb: Workbench }) {
   const studio = useStudio();
   const { draftId, lang, model, projectId, projectsRev, unsaved } = useSnapshot();
   const [items, setItems] = useState<ProjectRow[]>([]);
@@ -60,6 +62,8 @@ export function WorksPane({ cards = false, onNew, onPicked, wb }: { cards?: bool
   const [loaded, setLoaded] = useState(false);
   const [query, setQuery] = useState('');
   const [picked, setPicked] = useState<string | null>(null);
+  const [details, setDetails] = useState<Record<string, ProjectDetail>>({});
+  const live = usePack(studio.pack);
   const usable = !!wb.user && wb.ready;
 
   useEffect(() => { void fetchSamples().then(setSamples, () => setSamples([])); }, []);
@@ -167,6 +171,32 @@ export function WorksPane({ cards = false, onNew, onPicked, wb }: { cards?: bool
       </button>
     );
   };
+  // her details: the character on the stage from what is being edited, another work of the account from its saved manifest
+  useEffect(() => {
+    const id = sel?.value;
+    if (!id || !sel.own || id === currentValue || details[id] || !items.some((x) => x.id === id)) return;
+    void getProject(id).then((d) => setDetails((m) => ({ ...m, [id]: d })), () => {});
+  }, [sel?.value, currentValue, items]); // eslint-disable-line react-hooks/exhaustive-deps
+  const facts = (): [string, string][] => {
+    if (!sel) return [];
+    const out: [string, string][] = [];
+    const isCur = sel.value === currentValue;
+    type Cfg = { id?: string; profile?: { author?: string; description?: string; framing?: string; gender?: string; name?: string } };
+    const d = details[sel.value];
+    const cfg: Cfg = isCur ? { id: live.id, profile: live.profile } : ((d?.manifest as { character?: Cfg } | undefined)?.character ?? {});
+    const voice = isCur ? live.lines.length : ((d?.manifest as { voice?: unknown[] } | undefined)?.voice?.length ?? 0);
+    const partsN = isCur ? (model?.parts.length ?? 0) : (d?.parts ?? items.find((x) => x.id === sel.value)?.parts ?? 0);
+    const canvas = isCur && model ? model.canvas : d?.manifest.canvas;
+    const cid = isCur && model ? packIdentity(live, model.name).id : cfg.id;
+    if (cid) out.push([t('chars.f.id'), cid]);
+    if (cfg.profile?.gender) out.push([t('chars.f.gender'), t(`pack.gender.${cfg.profile.gender}`)]);
+    if (cfg.profile?.author) out.push([t('chars.f.author'), cfg.profile.author]);
+    if (partsN) out.push([t('chars.f.parts'), `${partsN}${canvas ? ` · ${canvas.width}×${canvas.height}` : ''}`]);
+    if (sel.own || isCur) out.push([t('chars.f.voice'), t('chars.f.voiceN').replace('{n}', String(voice))]);
+    if (sel.own || isCur) out.push([t('chars.f.framing'), cfg.profile?.framing ? t(`framing.${cfg.profile.framing}`) : t('chars.f.framingAuto')]);
+    return out;
+  };
+  const desc = sel ? (sel.value === currentValue ? live.profile.description : ((details[sel.value]?.manifest as { character?: { profile?: { description?: string } } } | undefined)?.character?.profile?.description ?? '')) : '';
   const panel = sel ? (
     <Flexbox data-testid="character-panel-detail" gap={14} style={{ flex: 'none', width: 280 }}>
       <div style={{ alignItems: 'center', aspectRatio: '1 / 1', background: 'var(--lobe-color-fill-quaternary, #8881)', borderRadius: 12, display: 'flex', justifyContent: 'center', overflow: 'hidden', width: '100%' }}>
@@ -178,19 +208,31 @@ export function WorksPane({ cards = false, onNew, onPicked, wb }: { cards?: bool
           {sel.value === currentValue && <Tag color={'success'} size={'small'}>{t('chars.currentTag')}</Tag>}
           <Tag size={'small'}>{sel.own ? t('sw.mine') : t('sw.sample')}</Tag>
         </Flexbox>
-        <Text fontSize={13} type={'secondary'}>{sel.own ? t('chars.updated').replace('{d}', sel.at.slice(0, 10)) : t('chars.sampleNote')}</Text>
+        {sel.own && <Text fontSize={12} type={'secondary'}>{t('chars.updated').replace('{d}', sel.at.slice(0, 10))}</Text>}
       </Flexbox>
+      {desc.trim() ? <Text fontSize={13} style={{ borderInlineStart: '3px solid var(--lobe-color-border, #8885)', lineHeight: 1.7, paddingInlineStart: 10 }}>{desc.trim()}</Text> : !sel.own && <Text fontSize={13} type={'secondary'}>{t('chars.sampleNote')}</Text>}
       {sel.value === currentValue ? (
-        <Button block data-testid="character-switch" disabled icon={Check}>{t('chars.editing')}</Button>
+        <>
+          <Button block data-testid="character-switch" disabled icon={Check}>{t('chars.editing')}</Button>
+          {onEdit && <Button block data-testid="character-edit" icon={Pencil} onClick={onEdit}>{t('pack.panelOpen')}</Button>}
+        </>
       ) : (
         <Button block data-testid="character-switch" onClick={() => choose(sel.value)} variant={'primary'}>{t('chars.switchTo')}</Button>
       )}
       {sel.own && (
         <Flexbox gap={6} horizontal>
-          {items.some((p) => p.id === sel.value) && <Button block icon={Pencil} onClick={() => setRenaming(items.find((p) => p.id === sel.value) ?? null)}>{t('proj.rename')}</Button>}
+          {items.some((x) => x.id === sel.value) && <Button block icon={Pencil} onClick={() => setRenaming(items.find((x) => x.id === sel.value) ?? null)}>{t('proj.rename')}</Button>}
           <Button block danger icon={Trash2} onClick={() => setDeleting({ id: sel.value, label: sel.label })}>{t('wb.delete')}</Button>
         </Flexbox>
       )}
+      <Flexbox data-testid="character-facts" gap={6}>
+        {facts().map(([k, v]) => (
+          <Flexbox gap={12} horizontal justify={'space-between'} key={k}>
+            <Text fontSize={13} type={'secondary'}>{k}</Text>
+            <Text ellipsis={{ tooltip: v }} fontSize={13} style={{ maxWidth: 170, textAlign: 'end' }}>{v}</Text>
+          </Flexbox>
+        ))}
+      </Flexbox>
     </Flexbox>
   ) : null;
   const cardsView = (

@@ -191,8 +191,8 @@ export function LeftPanel() {
         </Flexbox>
       )}
       <Modal destroyOnHidden footer={null} onCancel={() => setListOpen(false)} open={listOpen} title={t('chars.title')} width={'min(1040px, 94vw)'}>
-        <div data-testid="character-list" style={{ maxHeight: '70vh', overflowY: 'auto' }}>
-          <WorksPane cards onNew={() => { setListOpen(false); setTab('new'); }} onPicked={() => setListOpen(false)} wb={wb} />
+        <div data-testid="character-list" style={{ height: 'min(640px, 74vh)', overflowY: 'auto' }}>
+          <WorksPane cards onEdit={() => { setListOpen(false); setPanelOpen(true); }} onNew={() => { setListOpen(false); setTab('new'); }} onPicked={() => setListOpen(false)} wb={wb} />
         </div>
       </Modal>
       <CharacterPanel onClose={() => setPanelOpen(false)} open={panelOpen} />
