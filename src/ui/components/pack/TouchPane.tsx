@@ -1,6 +1,6 @@
 import { Button, Flexbox, Segmented, Text, TextArea } from '@lobehub/ui';
 import { Eraser, Sparkles } from 'lucide-react';
-import { NotSignedInError } from '../../../lib/lobehub.ts';
+import { NotSignedInError } from '../../../platform/index.ts';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { TOUCH_TIERS, TOUCH_ZONE_IDS, type Rect, type TouchZoneId } from '../../../core/characterPack.ts';

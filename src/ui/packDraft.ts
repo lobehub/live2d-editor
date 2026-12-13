@@ -6,7 +6,7 @@ import { buildLinesPrompt, LINES_SCHEMA, parseGeneratedLines } from '../core/lin
 import { VOICE_PRESETS, presetBase, type VoicePresetId } from '../core/voicePresets.ts';
 import { PRESET_STREAK, PRESET_TOUCH, PRESET_VOICE_LINES } from '../core/presetLines.ts';
 import { autoZones } from '../core/touchZones.ts';
-import { askAssistant, synthesizeSpeech, type SpeechOptions } from '../lib/lobehub.ts';
+import { askAssistant, synthesizeSpeech, type SpeechOptions } from '../platform/index.ts';
 import { getLang } from './i18n.ts';
 import { canvasToPngBytes } from './imageio.ts';
 import type { Model } from './model.ts';

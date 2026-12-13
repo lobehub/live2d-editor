@@ -2,7 +2,7 @@ import { Button, DropdownMenu, Flexbox, Segmented, Text } from '@lobehub/ui';
 import { Download, ImagePlus, MoreHorizontal, ScanFace, Trash2, Wand2 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { addToGallery, deleteGalleryItem, fetchGalleryBlob, type GalleryItem, galleryFileUrl, listGallery } from '../../../lib/gallery.ts';
+import { addToGallery, deleteGalleryItem, fetchGalleryBlob, type GalleryItem, galleryFileUrl, listGallery } from '../../../platform/index.ts';
 import { t } from '../../i18n.ts';
 import { useStudio } from '../../store.tsx';
 import { Gate } from './Gate.tsx';

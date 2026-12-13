@@ -2,7 +2,7 @@ import { Avatar, Flexbox, Popover, Text } from '@lobehub/ui';
 import { ChevronsUpDown, LogIn, LogOut, Settings } from 'lucide-react';
 import { useState } from 'react';
 
-import { signInUrl } from '../../lib/lobehub.ts';
+import { signInUrl } from '../../platform/index.ts';
 import { useAccount } from '../account.tsx';
 import { t } from '../i18n.ts';
 import { SettingsModal } from './SettingsModal.tsx';

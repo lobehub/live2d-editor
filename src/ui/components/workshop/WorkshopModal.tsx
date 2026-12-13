@@ -1,9 +1,9 @@
 import { Button, Flexbox, Input, Modal, Tabs, Tag, Text, TextArea } from '@lobehub/ui';
 import { useCallback, useEffect, useState } from 'react';
 
-import { signInUrl } from '../../../lib/lobehub.ts';
-import { listProjects, listVersions, type ProjectRow, type VersionRow } from '../../../lib/projects.ts';
-import { getTerms, listMine, listWorkshop, reportItem, submitItem, UploadBannedError, withdrawItem, workshopFileUrl, type WorkshopItem, type WorkshopTerms } from '../../../lib/workshop.ts';
+import { signInUrl } from '../../../platform/index.ts';
+import { listProjects, listVersions, type ProjectRow, type VersionRow } from '../../../platform/index.ts';
+import { getTerms, listMine, listWorkshop, reportItem, submitItem, UploadBannedError, withdrawItem, workshopFileUrl, type WorkshopItem, type WorkshopTerms } from '../../../platform/index.ts';
 import { useAccount } from '../../account.tsx';
 import { getLang, t } from '../../i18n.ts';
 import { canWithdraw, parseTags, showsReason, statusLabelKey, statusTone, validateReport, validateSubmission } from '../../workshop.ts';

@@ -1,7 +1,7 @@
 import { Flexbox, Modal, Text } from '@lobehub/ui';
 import { useEffect, useState } from 'react';
 
-import { type GalleryItem, galleryFileUrl, listGallery } from '../../../lib/gallery.ts';
+import { type GalleryItem, galleryFileUrl, listGallery } from '../../../platform/index.ts';
 import { t } from '../../i18n.ts';
 import { OriginBadge } from './CreationsPane.tsx';
 

@@ -1,6 +1,6 @@
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 
-import { fetchSession, type LobehubUser, type SessionInfo, signOut } from '../lib/lobehub.ts';
+import { fetchSession, type LobehubUser, type SessionInfo, signOut } from '../platform/index.ts';
 
 export type SessionState = SessionInfo | null | 'loading' | 'down';
 

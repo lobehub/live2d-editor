@@ -1,5 +1,5 @@
 /** Pure rules of the workshop screens: how states read, how tags are tidied, and what a form needs before it may be sent. */
-import type { WorkshopStatus } from '../lib/workshop.ts';
+import type { WorkshopStatus } from '../platform/index.ts';
 
 export const TAG_MAX = 8;
 export const TAG_LEN = 24;

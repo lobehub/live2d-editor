@@ -2,7 +2,7 @@ import { Button, DropdownMenu, Flexbox, Modal, Tag, Text } from '@lobehub/ui';
 import { MoreHorizontal, Pencil, Pin, PinOff, RotateCcw, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 
-import { listVersions, noteVersion, type ProjectRow, pinVersion, projectFileUrl, removeVersion, restoreVersion, type VersionRow } from '../../../lib/projects.ts';
+import { listVersions, noteVersion, type ProjectRow, pinVersion, projectFileUrl, removeVersion, restoreVersion, type VersionRow } from '../../../platform/index.ts';
 import { t } from '../../i18n.ts';
 import { useStudio } from '../../store.tsx';
 import { NameModal } from '../NameModal.tsx';
