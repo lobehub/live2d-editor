@@ -86,6 +86,21 @@ export interface SaveInput {
   thumb: Blob;
 }
 
+/** The manifest with the hash of every picture it names (by file) added; `byName` maps file name to hash. */
+export function withHashes(input: { parts: { file: string }[] } & Record<string, unknown>, byName: Map<string, string>): Record<string, unknown> {
+  const split = input.split as SplitMeta | undefined;
+  const manifest = {
+    ...input,
+    parts: input.parts.map((p) => ({ ...p, hash: byName.get(p.file) })),
+    ...(split ? { split: { layers: split.layers.map((l) => ({ ...l, hash: byName.get(l.file) })), source: { ...split.source, hash: byName.get(split.source.file) }, tier: split.tier } } : {}),
+  };
+  const looks = input.looks as { parts: { file: string }[]; thumb?: string }[] | undefined;
+  if (looks) (manifest as Record<string, unknown>).looks = looks.map((l) => ({ ...l, parts: l.parts.map((p) => ({ ...p, hash: byName.get(p.file) })), thumb: l.thumb ? byName.get(l.thumb) : undefined }));
+  const voice = input.voice as { file: string; text: string }[] | undefined;
+  if (voice) (manifest as Record<string, unknown>).voice = voice.map((l) => ({ ...l, hash: byName.get(l.file) }));
+  return manifest;
+}
+
 /**
  * Uploads the pictures that are not stored yet and returns the manifest with a hash on every part. Every picture is named by the hash of
  * its bytes, so what an earlier version or draft already has is not uploaded again.
@@ -99,16 +114,7 @@ async function storePictures(input: Pick<SaveInput, 'files' | 'manifest' | 'onPr
     }),
   );
   const byName = new Map(hashed.map((f) => [f.name, f.hash]));
-  const split = input.manifest.split as SplitMeta | undefined;
-  const manifest = {
-    ...input.manifest,
-    parts: input.manifest.parts.map((p) => ({ ...p, hash: byName.get(p.file) })),
-    ...(split ? { split: { layers: split.layers.map((l) => ({ ...l, hash: byName.get(l.file) })), source: { ...split.source, hash: byName.get(split.source.file) }, tier: split.tier } } : {}),
-  };
-  const looks = input.manifest.looks as { parts: { file: string }[]; thumb?: string }[] | undefined;
-  if (looks) (manifest as Record<string, unknown>).looks = looks.map((l) => ({ ...l, parts: l.parts.map((p) => ({ ...p, hash: byName.get(p.file) })), thumb: l.thumb ? byName.get(l.thumb) : undefined }));
-  const voice = input.manifest.voice as { file: string; text: string }[] | undefined;
-  if (voice) (manifest as Record<string, unknown>).voice = voice.map((l) => ({ ...l, hash: byName.get(l.file) }));
+  const manifest = withHashes(input.manifest, byName);
   const unique = [...new Set(hashed.map((f) => f.hash))];
   const { missing } = await apiSend<{ missing: string[] }>('/api/project-file', { hashes: unique });
   const todo = hashed.filter((f, i) => missing.includes(f.hash) && hashed.findIndex((g) => g.hash === f.hash) === i);

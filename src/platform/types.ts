@@ -15,8 +15,8 @@ export interface PlatformServices {
   /** Account and AI generation / understanding. */
   account: Fns<typeof lobehub, 'fetchSession' | 'signOut' | 'signInUrl'>;
   ai: Fns<typeof lobehub, 'askAssistant' | 'createImageTopic' | 'detectParts' | 'fetchImagePricing' | 'fetchGeneratedBlob' | 'generateImage' | 'synthesizeSpeech' | 'uploadReference'>;
-  gallery: typeof gallery;
-  projects: typeof projects;
+  gallery: Fns<typeof gallery, 'addToGallery' | 'deleteGalleryItem' | 'fetchGalleryBlob' | 'galleryFileUrl' | 'listGallery'>;
+  projects: Fns<typeof projects, 'deleteDraft' | 'deleteProject' | 'fetchProjectFile' | 'getDraft' | 'getProject' | 'listDrafts' | 'listProjects' | 'listVersions' | 'newProjectId' | 'noteVersion' | 'pinVersion' | 'projectFileUrl' | 'removeVersion' | 'renameProject' | 'restoreVersion' | 'saveDraft' | 'saveProject'>;
   /** Publishing to the workshop; leave out to hide the entry. */
-  workshop: typeof workshop;
+  workshop?: Fns<typeof workshop, 'getTerms' | 'listMine' | 'listWorkshop' | 'reportItem' | 'submitItem' | 'withdrawItem' | 'workshopFileUrl'>;
 }

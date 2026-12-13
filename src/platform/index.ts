@@ -11,6 +11,9 @@ export const setPlatform = (platform: PlatformServices): void => {
   current = platform;
 };
 
+/** Whether the platform can publish to the workshop; the entry is hidden when it cannot. */
+export const hasWorkshop = (): boolean => !!current.workshop;
+
 export const getPlatform = (): PlatformServices => current;
 
 // Types and error classes the editor shares with the platform. They still live next to the LobeHub
@@ -59,10 +62,10 @@ export const fetchGalleryBlob: PlatformServices['gallery']['fetchGalleryBlob'] =
 export const galleryFileUrl: PlatformServices['gallery']['galleryFileUrl'] = ((...args: never[]) => (current.gallery.galleryFileUrl as (...a: never[]) => unknown)(...args)) as never;
 export const listGallery: PlatformServices['gallery']['listGallery'] = ((...args: never[]) => (current.gallery.listGallery as (...a: never[]) => unknown)(...args)) as never;
 // workshop
-export const getTerms: PlatformServices['workshop']['getTerms'] = ((...args: never[]) => (current.workshop.getTerms as (...a: never[]) => unknown)(...args)) as never;
-export const listMine: PlatformServices['workshop']['listMine'] = ((...args: never[]) => (current.workshop.listMine as (...a: never[]) => unknown)(...args)) as never;
-export const listWorkshop: PlatformServices['workshop']['listWorkshop'] = ((...args: never[]) => (current.workshop.listWorkshop as (...a: never[]) => unknown)(...args)) as never;
-export const reportItem: PlatformServices['workshop']['reportItem'] = ((...args: never[]) => (current.workshop.reportItem as (...a: never[]) => unknown)(...args)) as never;
-export const submitItem: PlatformServices['workshop']['submitItem'] = ((...args: never[]) => (current.workshop.submitItem as (...a: never[]) => unknown)(...args)) as never;
-export const withdrawItem: PlatformServices['workshop']['withdrawItem'] = ((...args: never[]) => (current.workshop.withdrawItem as (...a: never[]) => unknown)(...args)) as never;
-export const workshopFileUrl: PlatformServices['workshop']['workshopFileUrl'] = ((...args: never[]) => (current.workshop.workshopFileUrl as (...a: never[]) => unknown)(...args)) as never;
+export const getTerms: NonNullable<PlatformServices['workshop']>['getTerms'] = ((...args: never[]) => (current.workshop!.getTerms as (...a: never[]) => unknown)(...args)) as never;
+export const listMine: NonNullable<PlatformServices['workshop']>['listMine'] = ((...args: never[]) => (current.workshop!.listMine as (...a: never[]) => unknown)(...args)) as never;
+export const listWorkshop: NonNullable<PlatformServices['workshop']>['listWorkshop'] = ((...args: never[]) => (current.workshop!.listWorkshop as (...a: never[]) => unknown)(...args)) as never;
+export const reportItem: NonNullable<PlatformServices['workshop']>['reportItem'] = ((...args: never[]) => (current.workshop!.reportItem as (...a: never[]) => unknown)(...args)) as never;
+export const submitItem: NonNullable<PlatformServices['workshop']>['submitItem'] = ((...args: never[]) => (current.workshop!.submitItem as (...a: never[]) => unknown)(...args)) as never;
+export const withdrawItem: NonNullable<PlatformServices['workshop']>['withdrawItem'] = ((...args: never[]) => (current.workshop!.withdrawItem as (...a: never[]) => unknown)(...args)) as never;
+export const workshopFileUrl: NonNullable<PlatformServices['workshop']>['workshopFileUrl'] = ((...args: never[]) => (current.workshop!.workshopFileUrl as (...a: never[]) => unknown)(...args)) as never;
