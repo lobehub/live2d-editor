@@ -1,5 +1,5 @@
 import { createImageTopic, detectParts, fetchGeneratedBlob, generateImage, uploadReference } from '../platform/index.ts';
-import { refinePlacedLayer, splitLeftRightCC } from '../core/splitRefine.ts';
+import { refinePlacedLayer, restoreVisibleSourceRgb, splitLeftRightCC } from '../core/splitRefine.ts';
 import type { PartManifest } from '../core/zip.ts';
 import {
   CLOSEUPS,
@@ -289,6 +289,7 @@ export async function assembleSplit(ctx: SplitCtx, name: string, ids: SplitLayer
       canvas: c,
       h,
       id: part.id,
+      local: true,
       meta: { depth: part.depth, group: part.group ?? 'body', head: part.head, name: part.name, nameZh: part.nameZh ?? part.name, pivot: part.pivot ? [part.pivot.x * k, part.pivot.y * k] : undefined, z: part.z },
       w,
       x: Math.round(part.x * k),
@@ -310,6 +311,19 @@ export async function assembleSplit(ctx: SplitCtx, name: string, ids: SplitLayer
   };
   // pixels go straight to the assembler: no PNG is written and read back
   const entries = parts.map((p) => ({ image: canvasToRaw(p.canvas), name: `${p.id}.png` }));
+  if (drawnIds.size > 0) {
+    restoreVisibleSourceRgb(
+      parts.map((p, i) => ({
+        id: p.id,
+        image: entries[i].image,
+        restore: !p.local,
+        x: p.x,
+        y: p.y,
+        z: (p.meta ?? metaOf(p.id)).z,
+      })),
+      getScaledSource(),
+    );
+  }
   return { entries, manifest, warnings };
 }
 
@@ -335,7 +349,7 @@ const canvasToRaw = (c: HTMLCanvasElement): RawImage => {
   return { data: d.data, height: c.height, width: c.width };
 };
 
-interface PlacedLayer { canvas: HTMLCanvasElement; h: number; id: string; meta?: Meta & { depth?: number; head?: boolean; pivot?: [number, number] }; w: number; x: number; y: number }
+interface PlacedLayer { canvas: HTMLCanvasElement; h: number; id: string; local?: boolean; meta?: Meta & { depth?: number; head?: boolean; pivot?: [number, number] }; w: number; x: number; y: number }
 
 type Meta = { depth?: number; group: string; head?: boolean; name: string; nameZh: string; z: number };
 

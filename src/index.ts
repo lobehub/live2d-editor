@@ -21,6 +21,19 @@ export { sniffAudioType, sniffFileType, sniffImageType, withRealType } from './l
 export type { ModelPricing } from './lib/imageCost.ts';
 export * from './lib/splitPlan.ts';
 export { assemblePsdLayers, readPsd, type PsdDocument, type PsdLayer, type SeeThroughSidecar } from './core/psd.ts';
-export { dropStrayNoise, padAlphaEdges, refinePlacedLayer, shrinkBackHairCrown, splitLeftRightCC, transferSourceRgb } from './core/splitRefine.ts';
+export {
+  alignLayerToSource,
+  dropStrayNoise,
+  isDynamicVariantId,
+  padAlphaEdges,
+  refinePlacedLayer,
+  restoreVisibleSourceRgb,
+  shrinkBackHairCrown,
+  splitLeftRightCC,
+  transferSourceRgb,
+  type AlignOptions,
+  type RestoreLayerInput,
+  type RestoreOptions,
+} from './core/splitRefine.ts';
 export { createLocalPlatform, type LocalPlatformOptions } from './platform/local.ts';
 export { indexedDb, type LocalDb, memoryDb } from './platform/localDb.ts';
