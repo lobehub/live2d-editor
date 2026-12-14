@@ -25,6 +25,7 @@ export {
   alignLayerToSource,
   dropStrayNoise,
   isDynamicVariantId,
+  matchLayerToneToSource,
   padAlphaEdges,
   refinePlacedLayer,
   restoreVisibleSourceRgb,
@@ -34,6 +35,7 @@ export {
   type AlignOptions,
   type RestoreLayerInput,
   type RestoreOptions,
+  type ToneMatchOptions,
 } from './core/splitRefine.ts';
 export { createLocalPlatform, type LocalPlatformOptions } from './platform/local.ts';
 export { indexedDb, type LocalDb, memoryDb } from './platform/localDb.ts';

@@ -4,9 +4,9 @@ import {
   alignLayerToSource,
   dropStrayNoise,
   isDynamicVariantId,
+  matchLayerToneToSource,
   padAlphaEdges,
   refinePlacedLayer,
-  restoreVisibleSourceRgb,
   shrinkBackHairCrown,
   splitLeftRightCC,
   transferSourceRgb,
@@ -182,71 +182,57 @@ describe('splitRefine (See-through post-processing)', () => {
     expect(isDynamicVariantId('front_hair')).toBe(false);
   });
 
-  it('restoreVisibleSourceRgb restores unoccluded matching pixels while protecting occluded/inpainted and blush-covered regions', () => {
+  it('matchLayerToneToSource smoothly matches global skin tone without stamping bangs/finger ghosts or washing out dark lineart', () => {
     const source = createImage(80, 80);
     // White background
     fillRect(source, 0, 0, 80, 80, [255, 255, 255, 255]);
-    // Original visible skin at (10..69, 10..69)
-    fillRect(source, 10, 10, 60, 60, [250, 220, 200, 255]);
+    // Original cool porcelain skin at (10..69, 10..69)
+    fillRect(source, 10, 10, 60, 60, [226, 210, 216, 255]);
     // Original purple bangs covering top of face (10..69, 10..29)
     fillRect(source, 10, 10, 60, 20, [65, 45, 125, 255]);
-    // Original pink blush patch on right cheek (45..59, 45..54)
-    fillRect(source, 45, 45, 15, 10, [248, 175, 180, 255]);
+    // Original fingers touching lower chin (35..44, 55..69) — different warm color
+    fillRect(source, 35, 55, 10, 15, [245, 195, 185, 255]);
 
-    // Front hair layer (z=11): slightly shifted AI purple, plus a 4px mask overflow onto white background at y=6..9
-    // and a semi-transparent anti-aliased bottom edge pixel at y=23 (alpha=100) that must NOT absorb blended source color.
-    const frontHair = createImage(60, 24);
-    fillRect(frontHair, 0, 0, 60, 23, [75, 55, 135, 255]);
-    fillRect(frontHair, 0, 23, 60, 1, [75, 55, 135, 100]);
+    // Front hair layer (z=11)
+    const frontHair = createImage(60, 20);
+    fillRect(frontHair, 0, 0, 60, 20, [65, 45, 125, 255]);
 
-    // Blush layer (z=7.5): semi-transparent pink on cheek
-    const blush = createImage(15, 10);
-    fillRect(blush, 0, 0, 15, 10, [245, 140, 155, 90]);
-
-    // Bare face layer (z=7): slightly duller AI skin everywhere including under bangs & blush
+    // AI face layer (z=7): uniform warmer/brighter skin [246, 230, 224] + dark outline [20, 15, 20] on left edge
     const face = createImage(60, 60);
-    fillRect(face, 0, 0, 60, 60, [240, 210, 190, 255]);
+    fillRect(face, 0, 0, 60, 60, [246, 230, 224, 255]);
+    fillRect(face, 0, 0, 2, 60, [20, 15, 20, 255]);
 
-    // Dynamic closed eye (z=10): sits at (20..35, 40..44) — must NOT be restored and must NOT block face underneath
+    // Dynamic closed eye (z=10) — must stay untouched
     const closedEye = createImage(16, 5);
     fillRect(closedEye, 0, 0, 16, 5, [30, 25, 40, 255]);
 
-    restoreVisibleSourceRgb(
+    matchLayerToneToSource(
       [
-        { id: 'front_hair', image: frontHair, x: 10, y: 6, z: 11 },
+        { id: 'front_hair', image: frontHair, x: 10, y: 10, z: 11 },
         { id: 'eye_l_closed', image: closedEye, x: 20, y: 40, z: 10 },
-        { id: 'blush', image: blush, x: 45, y: 45, z: 7.5 },
         { id: 'face', image: face, x: 10, y: 10, z: 7 },
       ],
       source,
-      { maxBlend: 1 },
+      { strength: 1 },
     );
 
-    // 1. Visible front_hair pixel at canvas (20, 15) -> local (10, 9): restored to crisp original purple [65, 45, 125]
-    const hairVis = (9 * 60 + 10) * 4;
-    expect([frontHair.data[hairVis], frontHair.data[hairVis + 1], frontHair.data[hairVis + 2]]).toEqual([65, 45, 125]);
+    // 1. Exposed face skin shifts uniformly to exact cool porcelain tone [226, 210, 216]
+    const faceVis = (35 * 60 + 15) * 4;
+    expect([face.data[faceVis], face.data[faceVis + 1], face.data[faceVis + 2]]).toEqual([226, 210, 216]);
 
-    // 2. Overflowed front_hair pixel on white background at canvas (20, 7) -> local (10, 1): color gate rejects white, keeps AI purple
-    const hairOverflow = (1 * 60 + 10) * 4;
-    expect([frontHair.data[hairOverflow], frontHair.data[hairOverflow + 1], frontHair.data[hairOverflow + 2]]).toEqual([75, 55, 135]);
-
-    // 3. Exposed face skin at canvas (25, 42) (even under dynamic closedEye!) -> local (15, 32): restored to original skin [250, 220, 200]
-    const faceVis = (32 * 60 + 15) * 4;
-    expect([face.data[faceVis], face.data[faceVis + 1], face.data[faceVis + 2]]).toEqual([250, 220, 200]);
-
-    // 4. Face skin occluded by bangs at canvas (25, 15) -> local (15, 5): kept as clean AI skin [240, 210, 190]
+    // 2. Forehead under bangs receives the EXACT same smooth tone shift — zero hard bangs cutout!
     const faceUnderHair = (5 * 60 + 15) * 4;
-    expect([face.data[faceUnderHair], face.data[faceUnderHair + 1], face.data[faceUnderHair + 2]]).toEqual([240, 210, 190]);
+    expect([face.data[faceUnderHair], face.data[faceUnderHair + 1], face.data[faceUnderHair + 2]]).toEqual([226, 210, 216]);
 
-    // 5. Face skin occluded by translucent blush at canvas (50, 50) -> local (40, 40): kept as clean bare skin (no double blush!)
-    const faceUnderBlush = (40 * 60 + 40) * 4;
-    expect([face.data[faceUnderBlush], face.data[faceUnderBlush + 1], face.data[faceUnderBlush + 2]]).toEqual([240, 210, 190]);
+    // 3. Lower chin where fingers touched in source receives the EXACT same smooth tone — zero finger ghost!
+    const faceUnderFinger = (50 * 60 + 30) * 4;
+    expect([face.data[faceUnderFinger], face.data[faceUnderFinger + 1], face.data[faceUnderFinger + 2]]).toEqual([226, 210, 216]);
 
-    // 6. Semi-transparent anti-aliased edge pixel on front_hair stays pure foreground RGB (never contaminated by source)
-    const hairAa = (23 * 60 + 10) * 4;
-    expect([frontHair.data[hairAa], frontHair.data[hairAa + 1], frontHair.data[hairAa + 2], frontHair.data[hairAa + 3]]).toEqual([75, 55, 135, 100]);
+    // 4. Deep dark lineart (lum < 30) stays crisp and unshifted
+    const outline = (35 * 60 + 0) * 4;
+    expect([face.data[outline], face.data[outline + 1], face.data[outline + 2]]).toEqual([20, 15, 20]);
 
-    // 7. Dynamic closedEye stays completely untouched
+    // 5. Dynamic closedEye stays completely untouched
     expect([closedEye.data[0], closedEye.data[1], closedEye.data[2]]).toEqual([30, 25, 40]);
   });
 });

@@ -1,5 +1,5 @@
 import { createImageTopic, detectParts, fetchGeneratedBlob, generateImage, uploadReference } from '../platform/index.ts';
-import { refinePlacedLayer, restoreVisibleSourceRgb, splitLeftRightCC } from '../core/splitRefine.ts';
+import { matchLayerToneToSource, refinePlacedLayer, splitLeftRightCC } from '../core/splitRefine.ts';
 import type { PartManifest } from '../core/zip.ts';
 import {
   CLOSEUPS,
@@ -312,7 +312,7 @@ export async function assembleSplit(ctx: SplitCtx, name: string, ids: SplitLayer
   // pixels go straight to the assembler: no PNG is written and read back
   const entries = parts.map((p) => ({ image: canvasToRaw(p.canvas), name: `${p.id}.png` }));
   if (drawnIds.size > 0) {
-    restoreVisibleSourceRgb(
+    matchLayerToneToSource(
       parts.map((p, i) => ({
         id: p.id,
         image: entries[i].image,

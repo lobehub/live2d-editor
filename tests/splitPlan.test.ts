@@ -91,10 +91,11 @@ import { LAYER_PREFIX, layerIdOfPrompt, tierForLayers } from '../src/lib/splitPl
 
 describe('finding a split again', () => {
   it('recognises the standard and hair-block layer prompts and nothing else', async () => {
-    const { HAIR_BLOCKS } = await import('../src/lib/splitPlan.ts');
+    const { HAIR_BLOCKS, STANDARD_FACE_PROMPT } = await import('../src/lib/splitPlan.ts');
     expect(layerIdOfPrompt(LAYER_PREFIX + LAYERS.front_hair)).toBe('front_hair');
     expect(layerIdOfPrompt(LAYER_PREFIX + HAIR_BLOCKS[0].prompt)).toBe('back_hair');
     expect(layerIdOfPrompt(LAYER_PREFIX + HAIR_BLOCKS[1].prompt)).toBe('front_hair');
+    expect(layerIdOfPrompt(LAYER_PREFIX + STANDARD_FACE_PROMPT)).toBe('face');
     expect(layerIdOfPrompt(LAYER_PREFIX + CLOSEUPS.eye_iris.prompt)).toBe('eye_iris');
     expect(layerIdOfPrompt(LAYER_PREFIX + CLOSEUPS.face.prompt)).toBe('face');
     expect(
@@ -144,6 +145,9 @@ describe('ultra tier', () => {
     expect(ultra.layers).toEqual(expect.arrayContaining([...ULTRA_DEFAULT, 'body', 'hair_side_l']));
     expect(tierPrompt('body', 'ultra')).toContain('nothing below the hips');
     expect(tierPrompt('body', 'fine')).toBeUndefined();
+    expect(tierPrompt('face', 'standard')).toContain('eyebrows, nose, cheek blush');
+    expect(tierPrompt('face', 'standard')).not.toMatch(/\bbare\b|\bskin\b|\bclothes\b/i);
+    expect(tierPrompt('face', 'fine')).toBeUndefined();
     expect(tierPrompt('front_hair', 'fine')).toContain('WITHOUT the long side locks');
     expect(tierPrompt('back_hair', 'fine')).toContain('WITHOUT the side locks');
     expect(tierPrompt('back_hair', 'ultra')).toContain('WITHOUT the side locks');

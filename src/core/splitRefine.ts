@@ -35,16 +35,22 @@ export interface RestoreLayerInput {
   restore?: boolean;
 }
 
-export interface RestoreOptions {
-  /** Minimum layer alpha to begin restoring source RGB (default 180, ramping smoothly to full weight at 240 so anti-aliased fringe never absorbs composited background). */
+export interface ToneMatchOptions {
+  /** Minimum layer alpha to sample for global tone delta estimation (default 220). */
   alphaThreshold?: number;
-  /** Color difference below which full restoration weight is applied (default 24). */
-  lowColorTolerance?: number;
-  /** Color difference above which AI pixels are kept untouched (default 56). */
-  highColorTolerance?: number;
-  /** Maximum blend factor toward source RGB on unoccluded matching pixels (default 0.92). */
-  maxBlend?: number;
+  /** Maximum per-channel RGB difference to treat a pixel as unoccluded matching artwork (default 45). */
+  colorTolerance?: number;
+  /** Minimum matched interior samples required before applying a tone shift (default 60). */
+  minSamples?: number;
+  /** Blend factor applied to the estimated median delta (default 0.85). */
+  strength?: number;
+  /** Maximum per-channel shift in RGB units (default 24). */
+  maxShift?: number;
+  /** Upper bound on sampled pixels per layer for fast estimation (default 4000). */
+  maxSamples?: number;
 }
+
+export type RestoreOptions = ToneMatchOptions;
 
 export interface NoiseOptions {
   /** Pixels with alpha below this are zeroed out as background noise. */
@@ -610,23 +616,24 @@ export function alignLayerToSource(
 }
 
 /**
- * Restores crisp original-illustration RGB onto unoccluded, color-consistent pixels of static AI layers.
- * Walks front-to-back in z order, keeping an occlusion buffer (with a 1px 3x3 safety neighborhood and
- * color-similarity gate) so occluded/inpainted regions stay untouched and smoothly transition during motion.
- * Mutates eligible layers' RGB in place and refreshes their alpha-bleed edge padding.
+ * Smoothly matches each static AI layer's global RGB tone to the original source illustration.
+ * Walks front-to-back in z order and estimates a robust per-channel median shift from unoccluded,
+ * color-consistent opaque interior pixels — fixing warm/cool AI exposure drift (especially on face/skin)
+ * without stamping hard seams, bangs cutouts, or overlapping-hand ghosts onto clean inpainted regions.
+ * Protects dark lineart (luminance < 30..80) from washing out and refreshes alpha-edge RGB bleed.
  */
-export function restoreVisibleSourceRgb(
+export function matchLayerToneToSource(
   layers: RestoreLayerInput[],
   source: RawImage,
-  opts: RestoreOptions = {},
+  opts: ToneMatchOptions = {},
 ): void {
-  const restoreAlpha = opts.alphaThreshold ?? 180;
-  const fullAlpha = Math.min(255, restoreAlpha + 60);
-  const alphaSpan = Math.max(1, fullAlpha - restoreAlpha);
+  const sampleAlpha = opts.alphaThreshold ?? 220;
   const occAlphaThreshold = 16;
-  const lowTol = opts.lowColorTolerance ?? 24;
-  const highTol = Math.max(lowTol + 1, opts.highColorTolerance ?? 56);
-  const maxBlend = opts.maxBlend ?? 0.92;
+  const colorTol = opts.colorTolerance ?? 45;
+  const minSamples = opts.minSamples ?? 60;
+  const strength = opts.strength ?? 0.85;
+  const maxShift = Math.max(0, Math.round(opts.maxShift ?? 24));
+  const maxSamples = opts.maxSamples ?? 4000;
   const { width: sw, height: sh, data: sd } = source;
   const occ = new Uint8Array(sw * sh);
 
@@ -638,66 +645,66 @@ export function restoreVisibleSourceRgb(
     const { width: lw, height: lh, data: ld } = layer.image;
     const ox = Math.round(layer.x);
     const oy = Math.round(layer.y);
-    const shouldRestore = layer.restore !== false && !SKIP_RESTORE_PARTS.has(layer.id);
+    const shouldMatch = layer.restore !== false && !SKIP_RESTORE_PARTS.has(layer.id) && strength > 0 && maxShift > 0;
 
-    if (shouldRestore && maxBlend > 0) {
-      let modified = false;
-      for (let y = 0; y < lh; y++) {
+    if (shouldMatch) {
+      const step = Math.max(1, Math.floor(Math.sqrt((lw * lh) / maxSamples)));
+      const dR: number[] = [];
+      const dG: number[] = [];
+      const dB: number[] = [];
+
+      for (let y = 0; y < lh; y += step) {
         const sy = oy + y;
         if (sy < 0 || sy >= sh) continue;
-        const ny0 = sy > 0 ? sy - 1 : 0;
-        const ny1 = sy < sh - 1 ? sy + 1 : sh - 1;
         const lRow = y * lw;
         const sRow = sy * sw;
-        for (let x = 0; x < lw; x++) {
+        for (let x = 0; x < lw; x += step) {
           const sx = ox + x;
           if (sx < 0 || sx >= sw) continue;
           const lo = (lRow + x) * 4;
-          const la = ld[lo + 3];
-          if (la < restoreAlpha) continue;
+          if (ld[lo + 3] < sampleAlpha) continue;
+          if (occ[sRow + sx] > occAlphaThreshold) continue;
           const so = (sRow + sx) * 4;
           if (sd[so + 3] < 200) continue;
 
-          // Sample 3x3 max occlusion so edge pixels adjacent to higher layers stay smoothly AI-inpainted.
-          const nx0 = sx > 0 ? sx - 1 : 0;
-          const nx1 = sx < sw - 1 ? sx + 1 : sw - 1;
-          let maxOcc = 0;
-          for (let ny = ny0; ny <= ny1; ny++) {
-            const oRow = ny * sw;
-            for (let nx = nx0; nx <= nx1; nx++) {
-              const v = occ[oRow + nx];
-              if (v > maxOcc) maxOcc = v;
-            }
-          }
-          if (maxOcc >= 160) continue;
-          const visWeight = maxOcc <= 16 ? 1 : (160 - maxOcc) / 144;
-
-          const dr = Math.abs(ld[lo] - sd[so]);
-          const dg = Math.abs(ld[lo + 1] - sd[so + 1]);
-          const db = Math.abs(ld[lo + 2] - sd[so + 2]);
-          const meanDiff = (dr + dg + db) / 3;
-          const maxDiff = dr > dg ? (dr > db ? dr : db) : dg > db ? dg : db;
-          const dist = meanDiff > maxDiff * 0.7 ? meanDiff : maxDiff * 0.7;
-          if (dist >= highTol) continue;
-          const colorWeight = dist <= lowTol ? 1 : (highTol - dist) / (highTol - lowTol);
-          const alphaWeight = la >= fullAlpha ? 1 : (la - restoreAlpha) / alphaSpan;
-
-          const w = visWeight * colorWeight * alphaWeight * maxBlend;
-          if (w <= 0) continue;
-          const inv = 1 - w;
-          ld[lo] = Math.round(ld[lo] * inv + sd[so] * w);
-          ld[lo + 1] = Math.round(ld[lo + 1] * inv + sd[so + 1] * w);
-          ld[lo + 2] = Math.round(ld[lo + 2] * inv + sd[so + 2] * w);
-          modified = true;
+          const dr = sd[so] - ld[lo];
+          const dg = sd[so + 1] - ld[lo + 1];
+          const db = sd[so + 2] - ld[lo + 2];
+          const diff = (Math.abs(dr) + Math.abs(dg) + Math.abs(db)) / 3;
+          if (diff > colorTol) continue;
+          dR.push(dr);
+          dG.push(dg);
+          dB.push(db);
         }
       }
-      if (modified) {
-        padAlphaEdges(layer.image, 4, TINY_PARTS.has(layer.id) ? 12 : DEFAULT_ALPHA);
+
+      if (dR.length >= minSamples) {
+        dR.sort((a, b) => a - b);
+        dG.sort((a, b) => a - b);
+        dB.sort((a, b) => a - b);
+        const mid = dR.length >> 1;
+        const clamp = (v: number) => Math.max(-maxShift, Math.min(maxShift, v));
+        const shiftR = clamp(Math.round(dR[mid] * strength));
+        const shiftG = clamp(Math.round(dG[mid] * strength));
+        const shiftB = clamp(Math.round(dB[mid] * strength));
+
+        if (Math.abs(shiftR) + Math.abs(shiftG) + Math.abs(shiftB) >= 3) {
+          for (let i = 0; i < ld.length; i += 4) {
+            if (ld[i + 3] === 0) continue;
+            // Keep deep dark linework crisp while applying full tone shift to midtones and highlights.
+            const lum = (ld[i] * 77 + ld[i + 1] * 150 + ld[i + 2] * 29) >> 8;
+            const k = lum < 30 ? 0 : lum > 80 ? 1 : (lum - 30) / 50;
+            if (k <= 0) continue;
+            ld[i] = Math.max(0, Math.min(255, Math.round(ld[i] + shiftR * k)));
+            ld[i + 1] = Math.max(0, Math.min(255, Math.round(ld[i + 1] + shiftG * k)));
+            ld[i + 2] = Math.max(0, Math.min(255, Math.round(ld[i + 2] + shiftB * k)));
+          }
+          padAlphaEdges(layer.image, 4, TINY_PARTS.has(layer.id) ? 12 : DEFAULT_ALPHA);
+        }
       }
     }
 
     // Mark this rest-pose layer into the occlusion buffer for lower-z layers.
-    // Blush is translucent over skin, so amplify its alpha coverage to prevent baking blush onto the bare face base.
     const isBlush = layer.id === 'blush';
     for (let y = 0; y < lh; y++) {
       const sy = oy + y;
@@ -716,6 +723,9 @@ export function restoreVisibleSourceRgb(
     }
   }
 }
+
+/** @deprecated Use `matchLayerToneToSource`. */
+export const restoreVisibleSourceRgb = matchLayerToneToSource;
 
 /**
  * Applies See-through-inspired post-processing to a single placed layer:

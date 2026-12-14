@@ -306,8 +306,19 @@ export const DETECT_SCHEMA = {
   strict: true,
 } as const;
 
-/** Layers whose prompt changes by tier: fine/ultra exclude side locks and tips from back/front hair; ultra also strips dedicated parts from body and front hair. */
+/**
+ * Standard tier has no separate brow, nose_shadow or blush layers, so keep those facial features on `face`
+ * instead of wiping the head to a flat blank oval.
+ */
+export const STANDARD_FACE_PROMPT =
+  'the face head shape as one complete round head, keeping the exact face outline, width, face tone, eyebrows, nose, cheek blush, natural facial shading, chin and ears from the picture. Do NOT widen or fatten the cheeks; where hair, fingers or hands covered the cheeks, jaw, forehead or temples, continue the visible head outline and a slim tapered chin cleanly. No hair, no eyes, no mouth, no hands or fingers, no neck accessories, no collar or outfit; fill where hair, eyes, mouth or fingers were evenly with the same smooth face tone.';
+
+/** Layers whose prompt changes by tier: standard keeps brows/nose/blush on face; fine/ultra exclude side locks and tips from back/front hair; ultra also strips dedicated parts from body and front hair. */
 export const tierPrompt = (id: string, tierId: Tier['id'], extras: DetectedPart[] = []): string | undefined => {
+  if (tierId === 'standard') {
+    if (id === 'face') return STANDARD_FACE_PROMPT;
+    return undefined;
+  }
   if (tierId === 'fine') {
     if (id === 'back_hair') return HAIR_BLOCK_BACK;
     if (id === 'front_hair') return HAIR_BLOCK_FRONT;
@@ -413,6 +424,7 @@ const LEGACY_PROMPTS: [string, string][] = [
 export const layerIdOfPrompt = (prompt: string): string | null => {
   if (!prompt.startsWith(LAYER_PREFIX)) return null;
   const rest = prompt.slice(LAYER_PREFIX.length);
+  if (rest === STANDARD_FACE_PROMPT) return 'face';
   for (const [id, text] of Object.entries(LAYERS)) if (text === rest) return id;
   for (const b of HAIR_BLOCKS) if (b.prompt === rest) return b.id;
   for (const [id, spec] of Object.entries(CLOSEUPS)) if (spec.prompt === rest) return id;
