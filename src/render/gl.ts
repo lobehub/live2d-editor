@@ -4,7 +4,7 @@ import { deformPart, makeCtx, transformPoint } from '../core/deform.ts';
 import type { Values } from '../core/params.ts';
 import type { Rig } from '../core/types.ts';
 import { planPasses, shadowOffset, type PassPlan } from './passes.ts';
-import { fitViewFor, makeBlushSprite, type DrawOptions, type Explode, type MeshRenderer, type View } from './types.ts';
+import { fitViewFor, makeBlushSprite, type DrawOptions, type MeshRenderer, type View } from './types.ts';
 
 const VS = `#version 300 es
 in vec2 aPos; in vec2 aUv;
@@ -55,13 +55,6 @@ interface PartGL {
   vao: WebGLVertexArrayObject;
   lineVao: WebGLVertexArrayObject;
   data: Float32Array;
-}
-
-/** column-major 3×3 for GLSL: pitch about X applied after yaw about Y */
-function rotation({ yaw, pitch }: Explode): Float32Array {
-  const [cy, sy, cp, sp] = [Math.cos(yaw), Math.sin(yaw), Math.cos(pitch), Math.sin(pitch)];
-  // R = Rx(pitch) * Ry(yaw), rows: [cy, 0, sy], [sp*sy, cp, -sp*cy], [-cp*sy, sp, cp*cy]
-  return new Float32Array([cy, sp * sy, -cp * sy, 0, cp, sp, sy, -sp * cy, cp * cy]);
 }
 
 export class GLRenderer implements MeshRenderer {
@@ -222,7 +215,7 @@ export class GLRenderer implements MeshRenderer {
       cam.cx = b.x + b.w / 2;
       cam.cy = b.y + b.h / 2;
       cam.d = Math.max(b.w, b.h) * 2.6;
-      cam.rot = rotation(ex);
+      // the planes keep facing the viewer; the stack leans along (yaw, pitch) — a 60° axis by default — and perspective scales each layer
       const n = rig.parts.length;
       const spread = b.h * 0.5 * ex.amount;
       // the face plane stays at z = 0 (the pivot of the orbit): the hair behind falls back, the bangs and accessories come forward
@@ -282,14 +275,13 @@ export class GLRenderer implements MeshRenderer {
     if (ex) {
       // 3D 拆层: every layer is a plain textured plane at its own depth, drawn back to front in the rotated view
       const depth = (p: (typeof rig.parts)[number]) => {
-        const r = cam.rot;
-        const x = p.bounds.x + p.bounds.w / 2 - cam.cx;
-        const y = p.bounds.y + p.bounds.h / 2 - cam.cy;
-        return r[2] * x + r[5] * y + r[8] * (zOf.get(p.id) ?? 0);
+        return zOf.get(p.id) ?? 0;
       };
       for (const part of [...rig.parts].sort((a, b) => depth(a) - depth(b))) {
         const alpha = alphaOf(part);
-        if (!skip(part, alpha)) drawPart(part, alpha, 'plain');
+        if (skip(part, alpha)) continue;
+        const z = zOf.get(part.id) ?? 0;
+        drawPart(part, alpha, 'plain', 0, [ex.yaw * z * 0.4, ex.pitch * z * 0.4]);
       }
     } else
     for (const part of rig.parts) {
@@ -335,7 +327,9 @@ export class GLRenderer implements MeshRenderer {
         if (!g || opt.hidden.has(part.id) || partAlpha(part.id, values) < 0.003 || (opt.solo && opt.solo !== part.id)) continue;
         if (part.id.startsWith('eye') || part.id === 'mouth') gl.uniform4f(color, 0.2, 0.9, 0.65, 0.8);
         else gl.uniform4f(color, 1, 0.35, 0.65, 0.6);
-        gl.uniform1f(gl.getUniformLocation(this.lineProg, 'uZ'), zOf.get(part.id) ?? 0);
+        const lz = zOf.get(part.id) ?? 0;
+        gl.uniform1f(gl.getUniformLocation(this.lineProg, 'uZ'), lz);
+        gl.uniform2f(gl.getUniformLocation(this.lineProg, 'uOff'), ex ? ex.yaw * lz * 0.4 : 0, ex ? ex.pitch * lz * 0.4 : 0);
         gl.bindVertexArray(g.lineVao);
         gl.drawElements(gl.LINES, g.nEdges, gl.UNSIGNED_SHORT, 0);
       }

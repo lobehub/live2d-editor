@@ -253,7 +253,7 @@ export class Studio {
 
   // pointer / wheel handlers for the stage
   /** the 3D 拆层 camera: dragging orbits it */
-  private orbit = { yaw: -0.52, pitch: 0.1 };
+  private orbit = { yaw: -0.5, pitch: 0.87 };
   private orbiting = false;
   private panning = false;
   private last = { x: 0, y: 0 };
@@ -284,8 +284,8 @@ export class Studio {
       }
     }
     if (this.orbiting) {
-      this.orbit.yaw += (e.clientX - this.last.x) * 0.008;
-      this.orbit.pitch = Math.max(-1.2, Math.min(1.2, this.orbit.pitch + (e.clientY - this.last.y) * 0.008));
+      this.orbit.yaw = Math.max(-1.5, Math.min(1.5, this.orbit.yaw + (e.clientX - this.last.x) * 0.004));
+      this.orbit.pitch = Math.max(-1.5, Math.min(1.5, this.orbit.pitch + (e.clientY - this.last.y) * 0.004));
       this.last = { x: e.clientX, y: e.clientY };
       return;
     }
@@ -904,7 +904,7 @@ export class Studio {
   setMesh = (on: boolean): void => this.set({ mesh: on });
   setExplode = (on: boolean): void => this.set({ explode: on });
   setExplodeAmount = (v: number): void => this.set({ explodeAmount: Math.max(0, Math.min(1, v)) });
-  resetOrbit = (): void => { this.orbit = { yaw: -0.52, pitch: 0.1 }; };
+  resetOrbit = (): void => { this.orbit = { yaw: -0.5, pitch: 0.87 }; };
   setTouch = (touch: boolean): void => this.set({ touch });
   setTouchVoice = (touchVoice: boolean): void => { if (!touchVoice) this.pack.stop(); this.set({ touchVoice }); };
   setTouchTier = (touchTier: Tier): void => this.set({ touchTier });
