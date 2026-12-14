@@ -121,6 +121,16 @@ function LayersTab() {
       <Flexbox align={'center'} horizontal justify={'space-between'} style={{ paddingInline: 4 }}>
         <Text weight={600}>{t('layers')} ({parts.length})</Text>
       </Flexbox>
+      {s.explode && (
+        <PanelBlock data-explode-panel gap={6} padding={'8px 12px'} variant={'outlined'}>
+          <Flexbox align={'center'} horizontal justify={'space-between'}>
+            <Text weight={600}>{t('explode.amount')}</Text>
+            <Button onClick={studio.resetOrbit} size={'small'} variant={'outline'}>{t('explode.reset')}</Button>
+          </Flexbox>
+          <Slider data-explode-amount max={100} min={0} onChange={(v) => studio.setExplodeAmount(v / 100)} step={1} unit={'%'} value={Math.round(s.explodeAmount * 100)} />
+          <Text fontSize={12} type={'secondary'}>{t('explode.tip')}</Text>
+        </PanelBlock>
+      )}
       <Segmented block data-filters onChange={(v) => setFilter(v as LayerGroup | 'all')} options={options} size={'small'} value={filter} />
       <Flexbox gap={8}>
         {parts.filter((rp) => filter === 'all' || layerGroup(rp.id, rp.group) === filter).map((rp) => {
