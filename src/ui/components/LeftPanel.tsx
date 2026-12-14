@@ -11,6 +11,7 @@ import { ProjectSwitcher, WorksPane } from './ProjectSwitcher.tsx';
 import { AccountMenu } from './AccountMenu.tsx';
 import { CreateModal, type CreateTarget } from './workbench/CreateModal.tsx';
 import { SplitPane } from './workbench/SplitPane.tsx';
+import { LeftSkeleton, useBooting } from './LoadingSkeleton.tsx';
 import { LooksPane } from './LooksPane.tsx';
 import { CharacterCard } from './pack/CharacterCard.tsx';
 import { CharacterPanel } from './pack/CharacterPanel.tsx';
@@ -73,6 +74,7 @@ export function LeftPanel() {
     window.addEventListener('studio:resplit', resplit);
     return () => { window.removeEventListener('studio:newwork', mark); window.removeEventListener('studio:create', create); window.removeEventListener('studio:local', local); window.removeEventListener('studio:resplit', resplit); window.removeEventListener('studio:tab', on); window.removeEventListener('studio:upload', upload); window.removeEventListener('studio:gallery', gallery); window.removeEventListener('studio:layered', layered); };
   }, []);
+  const booting = useBooting();
   const account = useAccount();
   // autosave needs an account that may write in this space
   useEffect(() => { studio.setDraftsEnabled(!!account.user); }, [studio, account.user]);
@@ -150,6 +152,9 @@ export function LeftPanel() {
       <CharacterCard onEdit={() => setPanelOpen(true)} onSwitch={() => setListOpen(true)} />
 
 
+      {booting && <LeftSkeleton />}
+      {!booting && (
+        <>
       <PanelBlock className={styles.sticky} padding={4}>
         <Tabs
           activeKey={tab}
@@ -201,6 +206,8 @@ export function LeftPanel() {
         <Flexbox gap={8}>
           <Button block data-testid="open-inspector" disabled={!s.model} icon={ScanFace} onClick={studio.openInspector} size={'small'}>{t('inspector')}</Button>
         </Flexbox>
+      )}
+        </>
       )}
       <Modal destroyOnHidden footer={null} onCancel={() => setListOpen(false)} open={listOpen} title={t('chars.title')} width={'min(1040px, 94vw)'}>
         <div data-testid="character-list" style={{ height: 'min(640px, 74vh)', overflowY: 'auto' }}>
