@@ -90,8 +90,11 @@ describe('split plan', () => {
 import { LAYER_PREFIX, layerIdOfPrompt, tierForLayers } from '../src/lib/splitPlan.ts';
 
 describe('finding a split again', () => {
-  it('recognises the standard layer prompts and nothing else', () => {
+  it('recognises the standard and hair-block layer prompts and nothing else', async () => {
+    const { HAIR_BLOCKS } = await import('../src/lib/splitPlan.ts');
     expect(layerIdOfPrompt(LAYER_PREFIX + LAYERS.front_hair)).toBe('front_hair');
+    expect(layerIdOfPrompt(LAYER_PREFIX + HAIR_BLOCKS[0].prompt)).toBe('back_hair');
+    expect(layerIdOfPrompt(LAYER_PREFIX + HAIR_BLOCKS[1].prompt)).toBe('front_hair');
     expect(layerIdOfPrompt(LAYER_PREFIX + CLOSEUPS.eye_iris.prompt)).toBe('eye_iris');
     expect(layerIdOfPrompt(LAYER_PREFIX + 'my edited prompt')).toBeNull();
     expect(layerIdOfPrompt('A single anime character, full body')).toBeNull();
@@ -131,6 +134,9 @@ describe('ultra tier', () => {
     expect(ultra.layers).toEqual(expect.arrayContaining([...ULTRA_DEFAULT, 'body', 'hair_side_l']));
     expect(tierPrompt('body', 'ultra')).toContain('nothing below the hips');
     expect(tierPrompt('body', 'fine')).toBeUndefined();
+    expect(tierPrompt('front_hair', 'fine')).toContain('WITHOUT the long side locks');
+    expect(tierPrompt('back_hair', 'fine')).toContain('WITHOUT the side locks');
+    expect(tierPrompt('back_hair', 'ultra')).toContain('WITHOUT the side locks');
     expect(layerResolution('hair_ornament')).toBe('1K');
     expect(layerResolution('skirt')).toBe('2K');
     expect(tierForLayers(['skirt'])).toBe('ultra');

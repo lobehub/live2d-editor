@@ -170,6 +170,7 @@ export const HAIR_BLOCKS: HairBlock[] = [
   { chain: 'hair_tip_l', completion: 'complete the part under the body, arm and other hair, with a clean root edge', id: 'hair_tip_l', name: 'Left hair tips', prompt: LAYERS.hair_tip_l },
   { chain: 'hair_tip_r', completion: 'complete the part under the body, arm and other hair, with a clean root edge', id: 'hair_tip_r', name: 'Right hair tips', prompt: LAYERS.hair_tip_r },
 ];
+const HAIR_BLOCK_BACK = HAIR_BLOCKS.find((b) => b.id === 'back_hair')!.prompt;
 const HAIR_BLOCK_FRONT = HAIR_BLOCKS.find((b) => b.id === 'front_hair')!.prompt;
 export const HAIR_LAYER_IDS: LayerId[] = HAIR_BLOCKS.map((b) => b.id);
 
@@ -305,9 +306,15 @@ export const DETECT_SCHEMA = {
   strict: true,
 } as const;
 
-/** Layers whose prompt changes in the ultra tier: the body and front hair are redrawn without the parts that have their own layer. */
+/** Layers whose prompt changes by tier: fine/ultra exclude side locks and tips from back/front hair; ultra also strips dedicated parts from body and front hair. */
 export const tierPrompt = (id: string, tierId: Tier['id'], extras: DetectedPart[] = []): string | undefined => {
+  if (tierId === 'fine') {
+    if (id === 'back_hair') return HAIR_BLOCK_BACK;
+    if (id === 'front_hair') return HAIR_BLOCK_FRONT;
+    return undefined;
+  }
   if (tierId !== 'ultra') return undefined;
+  if (id === 'back_hair') return HAIR_BLOCK_BACK;
   if (id === 'body') return ultraBodyPrompt(ULTRA_DEFAULT, extras);
   if (id === 'front_hair') return ultraFrontHairPrompt(ULTRA_DEFAULT, extras);
   const mine = extras.find((e) => e.id === id);
@@ -399,6 +406,7 @@ export const layerIdOfPrompt = (prompt: string): string | null => {
   if (!prompt.startsWith(LAYER_PREFIX)) return null;
   const rest = prompt.slice(LAYER_PREFIX.length);
   for (const [id, text] of Object.entries(LAYERS)) if (text === rest) return id;
+  for (const b of HAIR_BLOCKS) if (b.prompt === rest) return b.id;
   for (const [id, spec] of Object.entries(CLOSEUPS)) if (spec.prompt === rest) return id;
   return null;
 };
