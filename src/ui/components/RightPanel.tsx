@@ -1,4 +1,5 @@
 import { ActionIcon, Button, Flexbox, Input, Segmented, Slider, Switch, Tabs, Tag, Text, TextArea } from '@lobehub/ui';
+import { RightSkeleton, useBooting } from './LoadingSkeleton.tsx';
 import { PanelBlock } from './PanelBlock';
 import { Camera, ChevronDown, Eraser, Send, Square, Trash2, Eye, FileArchive, FileJson, EyeOff, RotateCcw, ScanSearch } from 'lucide-react';
 import { memo, useEffect, useRef, useState } from 'react';
@@ -357,6 +358,7 @@ function AssistantTab() {
 
 export function RightPanel() {
   const [tab, setTab] = useState('params');
+  const booting = useBooting();
   return (
     <Flexbox className={styles.right} data-panel="right" gap={8}>
       <PanelBlock className={styles.sticky} padding={4}>
@@ -376,7 +378,7 @@ export function RightPanel() {
       </PanelBlock>
       {/* the chat stays mounted so a conversation (and a redraw in flight) survives a visit to another tab */}
       <div hidden={tab !== 'assistant'}><AssistantTab /></div>
-      {tab === 'params' ? <ParamsTab /> : tab === 'layers' ? <LayersTab /> : tab === 'settings' ? <SettingsTab /> : tab === 'physics' ? <PhysicsTab /> : null}
+      {booting ? <RightSkeleton /> : tab === 'params' ? <ParamsTab /> : tab === 'layers' ? <LayersTab /> : tab === 'settings' ? <SettingsTab /> : tab === 'physics' ? <PhysicsTab /> : null}
     </Flexbox>
   );
 }

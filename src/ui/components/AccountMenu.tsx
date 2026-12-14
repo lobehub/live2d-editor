@@ -1,4 +1,4 @@
-import { Avatar, Flexbox, Popover, Text } from '@lobehub/ui';
+import { Avatar, Flexbox, Popover, Skeleton, Text } from '@lobehub/ui';
 import { ChevronsUpDown, LogIn, LogOut, Settings } from 'lucide-react';
 import { useState } from 'react';
 
@@ -26,6 +26,7 @@ export function AccountMenu() {
   const { user } = account;
   const [open, setOpen] = useState(false);
   const [settings, setSettings] = useState(false);
+  if (account.session === 'loading') return <Flexbox align={'center'} data-testid="account-skeleton" gap={8} horizontal style={{ padding: '5px 8px' }}><Skeleton.Avatar size={26} /><Skeleton.Text rows={1} width={'50%'} /></Flexbox>;
   const name = user?.name ?? user?.email ?? t('account.guest');
 
   const content = (
