@@ -253,7 +253,7 @@ export class Studio {
 
   // pointer / wheel handlers for the stage
   /** the 3D 拆层 camera: dragging orbits it */
-  private orbit = { yaw: -0.52, pitch: 0.1 };
+  private orbit = { yaw: 0.6, pitch: 0.08 };
   private orbiting = false;
   private panning = false;
   private last = { x: 0, y: 0 };
@@ -904,7 +904,7 @@ export class Studio {
   setMesh = (on: boolean): void => this.set({ mesh: on });
   setExplode = (on: boolean): void => this.set({ explode: on });
   setExplodeAmount = (v: number): void => this.set({ explodeAmount: Math.max(0, Math.min(1, v)) });
-  resetOrbit = (): void => { this.orbit = { yaw: -0.52, pitch: 0.1 }; };
+  resetOrbit = (): void => { this.orbit = { yaw: 0.6, pitch: 0.08 }; };
   setTouch = (touch: boolean): void => this.set({ touch });
   setTouchVoice = (touchVoice: boolean): void => { if (!touchVoice) this.pack.stop(); this.set({ touchVoice }); };
   setTouchTier = (touchTier: Tier): void => this.set({ touchTier });
