@@ -224,8 +224,11 @@ export class GLRenderer implements MeshRenderer {
       cam.d = Math.max(b.w, b.h) * 2.6;
       cam.rot = rotation(ex);
       const n = rig.parts.length;
-      const spread = b.h * 0.85 * ex.amount;
-      rig.parts.forEach((p, i) => zOf.set(p.id, (i / Math.max(1, n - 1) - 0.5) * spread));
+      const spread = b.h * 0.5 * ex.amount;
+      // the face plane stays at z = 0 (the pivot of the orbit): the hair behind falls back, the bangs and accessories come forward
+      const fi = rig.parts.findIndex((p) => p.id === this.plan!.face);
+      const pivot = fi >= 0 ? fi : Math.floor(n / 2);
+      rig.parts.forEach((p, i) => zOf.set(p.id, ((i - pivot) / Math.max(1, n - 1)) * spread));
     }
 
     setView(this.prog);
