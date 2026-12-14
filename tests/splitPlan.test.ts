@@ -93,8 +93,18 @@ describe('finding a split again', () => {
   it('recognises the standard layer prompts and nothing else', () => {
     expect(layerIdOfPrompt(LAYER_PREFIX + LAYERS.front_hair)).toBe('front_hair');
     expect(layerIdOfPrompt(LAYER_PREFIX + CLOSEUPS.eye_iris.prompt)).toBe('eye_iris');
+    expect(layerIdOfPrompt(LAYER_PREFIX + CLOSEUPS.face.prompt)).toBe('face');
+    expect(
+      layerIdOfPrompt(
+        LAYER_PREFIX +
+          'the bare face as one complete round head shape, keeping the exact face outline, width and proportions of the picture: plain skin, chin and ears. Do NOT widen or fatten the cheeks; where hair covered the cheeks, jaw, forehead or temples, continue the visible head outline and a slim tapered chin so the head is whole. No hair, no eyes, no eyebrows, no blush, no nose shadow, no mouth, no neck accessories, no clothes; paint plain smooth skin where those were (the face must be a clean base that blush, nose shadow, brows, eyes and mouth are laid over).',
+      ),
+    ).toBe('face');
     expect(layerIdOfPrompt(LAYER_PREFIX + 'my edited prompt')).toBeNull();
     expect(layerIdOfPrompt('A single anime character, full body')).toBeNull();
+  });
+  it('avoids content-policy trigger phrases in the face prompt', () => {
+    expect(CLOSEUPS.face.prompt).not.toMatch(/\bbare\b|no clothes/i);
   });
   it('picks the smallest tier that holds the drawn layers', () => {
     expect(tierForLayers(['back_hair', 'body'])).toBe('standard');

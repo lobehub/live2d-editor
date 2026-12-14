@@ -24,8 +24,13 @@ describe('foreground extraction', () => {
 describe('skin classifier', () => {
   it('accepts skin tones and rejects hair / pink fabric / white', () => {
     expect(isSkin(246, 217, 202)).toBe(true);
+    expect(isSkin(254, 245, 238)).toBe(true); // pale warm anime skin
+    expect(isSkin(194, 182, 188)).toBe(true); // pale cool/rosy anime skin
     expect(isSkin(35, 28, 43)).toBe(false);
     expect(isSkin(233, 169, 190)).toBe(false);
+    expect(isSkin(189, 178, 195)).toBe(false); // lavender background
+    expect(isSkin(172, 170, 175)).toBe(false); // cool grey fabric
+    expect(isSkin(233, 232, 230)).toBe(false); // off-white background
     expect(isSkin(255, 255, 255)).toBe(false);
   });
 });
@@ -50,6 +55,35 @@ describe('layout detection', () => {
     const f = fallbackFeatureBoxes({ x: 100, y: 100, w: 100, h: 120 }, 150);
     expect(f.eyeL.x).toBeLessThan(f.eyeR.x);
     expect(f.mouth.y).toBeGreaterThan(f.eyeL.y);
+  });
+  it('picks a pale cool-toned face over larger hands/chest below and stops at the chin pinch', () => {
+    // 200x500 character: cool-toned face (y=60..145) connected via two thin fingers (y=145..165) to wide hands+chest (y=165..245)
+    const w = 200;
+    const h = 500;
+    const data = new Uint8ClampedArray(w * h * 4);
+    const fillRect = (x0: number, y0: number, x1: number, y1: number, r: number, g: number, b: number) => {
+      for (let y = Math.max(0, y0); y < Math.min(h, y1); y++) {
+        for (let x = Math.max(0, x0); x < Math.min(w, x1); x++) {
+          const i = (y * w + x) * 4;
+          data[i] = r; data[i + 1] = g; data[i + 2] = b; data[i + 3] = 255;
+        }
+      }
+    };
+    // dark body silhouette
+    fillRect(40, 20, 160, 480, 30, 30, 35);
+    // cool/pale face
+    fillRect(68, 60, 132, 145, 194, 182, 188);
+    // two thin fingers bridging chin to hands/chest
+    fillRect(82, 145, 90, 170, 194, 182, 188);
+    fillRect(110, 145, 118, 170, 194, 182, 188);
+    // wide hands + chest below
+    fillRect(48, 170, 152, 245, 220, 188, 172);
+
+    const det = detectLayout({ data, height: h, width: w })!;
+    expect(det).not.toBeNull();
+    expect(det.face.y).toBeLessThan(70);
+    expect(det.face.y + det.face.h).toBeLessThan(165);
+    expect(det.face.y + det.face.h).toBeGreaterThan(130);
   });
 });
 
