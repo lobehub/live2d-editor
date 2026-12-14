@@ -196,7 +196,7 @@ const zh: Dict = {
   'explode.hint': '把图层沿 Z 轴拉开，用透视查看层叠关系',
   'explode.amount': '3D Z 轴拆层展开',
   'explode.reset': '重置视角',
-  'explode.tip': '在舞台上拖动改变拆层方向，右键拖动平移，滚轮缩放。',
+  'explode.tip': '在舞台上拖动旋转视角，右键拖动平移，滚轮缩放。',
   'stageBg': '舞台背景',
   'stageBg.grid': '格线',
   'stageBg.alpha': '透明',
