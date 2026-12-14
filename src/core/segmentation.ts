@@ -57,11 +57,20 @@ export const PART_COLORS: Record<PartId, [number, number, number]> = {
 
 export function isSkin(r: number, g: number, b: number): boolean {
   if (r < 130) return false;
-  if (!(r >= g && g > b)) return false;
-  const d = r - b;
-  if (d < 14 || d > 130) return false;
-  const gr = g / r;
-  return gr > 0.62 && gr < 0.96;
+  if (r >= g && g > b) {
+    const d = r - b;
+    if (d < 14 || d > 130) return false;
+    const gr = g / r;
+    return gr > 0.62 && gr < 0.975;
+  }
+  // pale cool/rosy anime skin under lavender or neutral lighting (red still strictly leads, low saturation)
+  if (r >= 150 && r > g && r > b && b >= g) {
+    const rg = r - g;
+    const rb = r - b;
+    const bg = b - g;
+    return rg >= 6 && rg <= 30 && rb >= 2 && bg <= 9;
+  }
+  return false;
 }
 
 function hsv(r: number, g: number, b: number): [number, number, number] {
@@ -161,6 +170,8 @@ interface Comp {
   box: Box;
   cx: number;
   cy: number;
+  /** a guaranteed pixel index inside this component (so re-flooding never grabs an unrelated speck in its bbox) */
+  seed: number;
 }
 
 /** connected components over `mask`; neighbourhood radius `r` (1 = 8-connected, 2 = bridges 1px gaps) */
@@ -208,7 +219,7 @@ function components(mask: Uint8Array, w: number, h: number, r: number, region?: 
           }
         }
       }
-      out.push({ area, box: { x: minX, y: minY, w: maxX - minX + 1, h: maxY - minY + 1 }, cx: sx / area, cy: sy / area });
+      out.push({ area, box: { x: minX, y: minY, w: maxX - minX + 1, h: maxY - minY + 1 }, cx: sx / area, cy: sy / area, seed: s });
     }
   }
   return out;
@@ -254,12 +265,22 @@ export function detectLayout(src: RawImage, fgFull?: Uint8Array): Layout | null 
   for (let i = 0; i < aw * ah; i++) {
     if (fg[i] && isSkin(a.data[i * 4], a.data[i * 4 + 1], a.data[i * 4 + 2])) skin[i] = 1;
   }
-  // restrict the face search to the upper 70% of the character
+  // restrict the face search to the upper 70% of the character, favouring upper-head central skin over lower hands/chest
   const searchBottom = bounds.y + bounds.h * 0.7;
   const search: Box = { x: 0, y: 0, w: aw, h: Math.ceil(searchBottom) };
+  const midX = bounds.x + bounds.w / 2;
+  const faceScore = (c: Comp) => {
+    const topRel = (c.box.y - bounds.y) / Math.max(1, bounds.h);
+    const cyRel = (c.cy - bounds.y) / Math.max(1, bounds.h);
+    const yWeight = topRel <= 0.35 ? 1 : Math.max(0.08, 1 - (topRel - 0.35) * 2.5);
+    const cyWeight = cyRel <= 0.45 ? 1 : Math.max(0.15, 1 - (cyRel - 0.45) * 2);
+    const xDist = Math.abs(c.cx - midX) / Math.max(1, bounds.w);
+    const xWeight = Math.max(0.3, 1 - xDist * 1.2);
+    return c.area ** 0.75 * yWeight * cyWeight * xWeight;
+  };
   const comps = components(skin, aw, ah, 1, search)
     .filter((c) => c.area > aw * ah * 0.002)
-    .sort((p, q) => q.area - p.area);
+    .sort((p, q) => faceScore(q) - faceScore(p));
   const best = comps[0];
   if (!best) {
     return fallbackLayout(boundsFull);
@@ -269,25 +290,9 @@ export function detectLayout(src: RawImage, fgFull?: Uint8Array): Layout | null 
   const cb = best.box;
   const inComp = new Uint8Array(aw * ah);
   {
-    // re-flood to get membership
-    const stack: number[] = [];
-    const start = Math.round(best.cy) * aw + Math.round(best.cx);
-    let s0 = -1;
-    if (skin[start]) s0 = start;
-    else {
-      for (let y = cb.y; y < cb.y + cb.h && s0 < 0; y++) {
-        for (let x = cb.x; x < cb.x + cb.w; x++) {
-          if (skin[y * aw + x]) {
-            s0 = y * aw + x;
-            break;
-          }
-        }
-      }
-    }
-    if (s0 >= 0) {
-      stack.push(s0);
-      inComp[s0] = 1;
-    }
+    // re-flood from the component's own seed so a hole at (cx, cy) never jumps to a stray speck in cb
+    const stack: number[] = [best.seed];
+    inComp[best.seed] = 1;
     while (stack.length) {
       const i = stack.pop()!;
       const x = i % aw;
@@ -307,32 +312,84 @@ export function detectLayout(src: RawImage, fgFull?: Uint8Array): Layout | null 
     }
   }
   const rowW: number[] = [];
-  let maxW = 0;
-  let maxRow = cb.y;
+  const rowCnt: number[] = [];
   for (let y = cb.y; y < cb.y + cb.h; y++) {
-    // span (not pixel count) so eyes/mouth holes inside the face do not look like a narrowing
+    // span keeps eyes/mouth holes from looking narrow; filled pixel count catches neck/finger pinches below the chin
     let lo = -1;
     let hi = -1;
+    let cnt = 0;
     for (let x = cb.x; x < cb.x + cb.w; x++) {
       if (inComp[y * aw + x]) {
         if (lo < 0) lo = x;
         hi = x;
+        cnt++;
       }
     }
-    const span = lo < 0 ? 0 : hi - lo + 1;
-    rowW[y - cb.y] = span;
-    if (span > maxW) {
-      maxW = span;
-      maxRow = y;
+    rowW[y - cb.y] = lo < 0 ? 0 : hi - lo + 1;
+    rowCnt[y - cb.y] = cnt;
+  }
+  const smoothCnt = rowCnt.map((_, r) => {
+    let sum = 0;
+    let n = 0;
+    for (let k = Math.max(0, r - 1); k <= Math.min(rowCnt.length - 1, r + 1); k++) {
+      sum += rowCnt[k];
+      n++;
+    }
+    return sum / n;
+  });
+  // look for the cheek peak only inside the upper head band, so hands/chest merged below the chin never outrank the face
+  const headWindow = Math.min(cb.h, Math.ceil(bounds.h * 0.16));
+  let maxW = 0;
+  let maxRow = 0;
+  let maxCnt = 0;
+  let cheekRow = 0;
+  for (let r = 0; r < headWindow; r++) {
+    if (rowW[r] > maxW) {
+      maxW = rowW[r];
+      maxRow = r;
+    }
+    if (smoothCnt[r] > maxCnt) {
+      maxCnt = smoothCnt[r];
+      cheekRow = r;
     }
   }
-  // chin = last row that is still at least half as wide as the widest row (the neck is narrower)
-  let bottom = maxRow + 1;
-  for (let y = cb.y + cb.h - 1; y > maxRow; y--) {
-    if (rowW[y - cb.y] >= maxW * 0.5) {
-      bottom = y + 1;
-      break;
+  let bottom: number;
+  const mergedLowerBody = cb.h > Math.max(bounds.h * 0.25, maxW * 1.45);
+  if (mergedLowerBody) {
+    // face skin connected into hands or chest: scan down from the cheek peak and stop at the first neck/chin pinch
+    const scanEnd = Math.min(cb.h, Math.ceil(bounds.h * 0.24));
+    let bottomRel = scanEnd;
+    let narrowRun = 0;
+    let pinchStart = -1;
+    for (let r = cheekRow + 1; r < scanEnd; r++) {
+      if (smoothCnt[r] < maxCnt * 0.5 || rowW[r] < maxW * 0.48) {
+        if (narrowRun === 0) pinchStart = r;
+        narrowRun++;
+        if (narrowRun >= 3) {
+          bottomRel = pinchStart;
+          break;
+        }
+      } else {
+        narrowRun = 0;
+      }
     }
+    bottom = cb.y + bottomRel;
+  } else {
+    // normal head (+ neck) component: scan the whole component for its widest row, then find the chin above the neck
+    for (let r = headWindow; r < cb.h; r++) {
+      if (rowW[r] > maxW) {
+        maxW = rowW[r];
+        maxRow = r;
+      }
+    }
+    let bottomRel = maxRow + 1;
+    for (let r = cb.h - 1; r > maxRow; r--) {
+      if (rowW[r] >= maxW * 0.5) {
+        bottomRel = r + 1;
+        break;
+      }
+    }
+    bottom = cb.y + bottomRel;
   }
   let minX = aw;
   let maxX = 0;

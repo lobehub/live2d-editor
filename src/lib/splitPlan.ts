@@ -113,7 +113,7 @@ export const CLOSEUPS = {
   },
   face: {
     crop: 'face',
-    prompt: 'the bare face as one complete round head shape, keeping the exact face outline, width and proportions of the picture: plain skin, chin and ears. Do NOT widen or fatten the cheeks; where hair covered the cheeks, jaw, forehead or temples, continue the visible head outline and a slim tapered chin so the head is whole. No hair, no eyes, no eyebrows, no blush, no nose shadow, no mouth, no neck accessories, no clothes; paint plain smooth skin where those were (the face must be a clean base that blush, nose shadow, brows, eyes and mouth are laid over).',
+    prompt: 'the clean face base as one complete round head shape, keeping the exact face outline, width and proportions of the picture: smooth face tone, chin and ears. Do NOT widen or fatten the cheeks; where hair covered the cheeks, jaw, forehead or temples, continue the visible head outline and a slim tapered chin so the head is whole. No hair, no eyes, no eyebrows, no blush, no nose shadow, no mouth, no neck accessories, no collar or outfit; fill those areas evenly with the same smooth face tone (the face must be a clean base that blush, nose shadow, brows, eyes and mouth are laid over).',
   },
   mouth: { crop: 'face', prompt: 'only the closed mouth line. Nothing else.' },
   mouth_cavity: { crop: 'face', prompt: same("only the inside of the open mouth, as a flat shape of dark red (deep crimson) filling the whole mouth opening when the mouth is opened wide as if saying 'ahh'. Just the plain dark red fill: NO teeth, NO tongue, NO lips, NO skin.") },
@@ -401,6 +401,14 @@ export const opaqueShare = (rgba: Uint8ClampedArray, width: number, height: numb
 /** A front-hair layer that paints this much of the face has swallowed it, and the face would not show. */
 export const FACE_COVER_LIMIT = 0.45;
 
+/** Previous prompt strings kept so existing splits in generation history still map back to their layer id. */
+const LEGACY_PROMPTS: [string, string][] = [
+  [
+    'face',
+    'the bare face as one complete round head shape, keeping the exact face outline, width and proportions of the picture: plain skin, chin and ears. Do NOT widen or fatten the cheeks; where hair covered the cheeks, jaw, forehead or temples, continue the visible head outline and a slim tapered chin so the head is whole. No hair, no eyes, no eyebrows, no blush, no nose shadow, no mouth, no neck accessories, no clothes; paint plain smooth skin where those were (the face must be a clean base that blush, nose shadow, brows, eyes and mouth are laid over).',
+  ],
+];
+
 /** Which layer a generation prompt drew, when it is one of the standard layer prompts (an edited prompt is not recognised). */
 export const layerIdOfPrompt = (prompt: string): string | null => {
   if (!prompt.startsWith(LAYER_PREFIX)) return null;
@@ -408,6 +416,7 @@ export const layerIdOfPrompt = (prompt: string): string | null => {
   for (const [id, text] of Object.entries(LAYERS)) if (text === rest) return id;
   for (const b of HAIR_BLOCKS) if (b.prompt === rest) return b.id;
   for (const [id, spec] of Object.entries(CLOSEUPS)) if (spec.prompt === rest) return id;
+  for (const [id, text] of LEGACY_PROMPTS) if (text === rest) return id;
   return null;
 };
 
