@@ -4,14 +4,20 @@ import { deformPart, makeCtx, transformPoint } from '../core/deform.ts';
 import type { Values } from '../core/params.ts';
 import type { Rig } from '../core/types.ts';
 import { planPasses, shadowOffset, type PassPlan } from './passes.ts';
-import { fitViewFor, makeBlushSprite, type DrawOptions, type MeshRenderer, type View } from './types.ts';
+import { fitViewFor, makeBlushSprite, type DrawOptions, type Explode, type MeshRenderer, type View } from './types.ts';
 
 const VS = `#version 300 es
 in vec2 aPos; in vec2 aUv;
 uniform vec2 uRes; uniform vec3 uView; uniform vec2 uOff;
+uniform vec3 uCenter; uniform mat3 uRot; uniform float uZ; // 3D 拆层: orbit centre + camera distance (z = 0 means flat), rotation, layer depth
 out vec2 vUv;
 void main(){
-  vec2 p = (aPos + uOff) * uView.x + uView.yz;
+  vec2 w2 = aPos + uOff;
+  if (uCenter.z > 0.0) {
+    vec3 q = uRot * vec3(w2 - uCenter.xy, uZ);
+    w2 = uCenter.xy + q.xy / max(1.0 - q.z / uCenter.z, 0.08);
+  }
+  vec2 p = w2 * uView.x + uView.yz;
   vec2 c = p / uRes * 2.0 - 1.0;
   gl_Position = vec4(c.x, -c.y, 0.0, 1.0);
   vUv = aUv;
@@ -49,6 +55,13 @@ interface PartGL {
   vao: WebGLVertexArrayObject;
   lineVao: WebGLVertexArrayObject;
   data: Float32Array;
+}
+
+/** column-major 3×3 for GLSL: pitch about X applied after yaw about Y */
+function rotation({ yaw, pitch }: Explode): Float32Array {
+  const [cy, sy, cp, sp] = [Math.cos(yaw), Math.sin(yaw), Math.cos(pitch), Math.sin(pitch)];
+  // R = Rx(pitch) * Ry(yaw), rows: [cy, 0, sy], [sp*sy, cp, -sp*cy], [-cp*sy, sp, cp*cy]
+  return new Float32Array([cy, sp * sy, -cp * sy, 0, cp, sp, sy, -sp * cy, cp * cy]);
 }
 
 export class GLRenderer implements MeshRenderer {
@@ -197,11 +210,28 @@ export class GLRenderer implements MeshRenderer {
       gl.useProgram(p);
       gl.uniform2f(gl.getUniformLocation(p, 'uRes'), this.canvas.width, this.canvas.height);
       gl.uniform3f(gl.getUniformLocation(p, 'uView'), k, opt.view.tx * dpr, opt.view.ty * dpr);
+      gl.uniform3f(gl.getUniformLocation(p, 'uCenter'), cam.cx, cam.cy, cam.d);
+      gl.uniformMatrix3fv(gl.getUniformLocation(p, 'uRot'), false, cam.rot);
+      gl.uniform1f(gl.getUniformLocation(p, 'uZ'), 0);
     };
+    const ex = opt.explode ?? null;
+    const zOf = new Map<string, number>();
+    const cam = { cx: 0, cy: 0, d: 0, rot: new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 1]) };
+    if (ex) {
+      const b = rig.layout.bounds;
+      cam.cx = b.x + b.w / 2;
+      cam.cy = b.y + b.h / 2;
+      cam.d = Math.max(b.w, b.h) * 2.6;
+      cam.rot = rotation(ex);
+      const n = rig.parts.length;
+      const spread = b.h * 0.85 * ex.amount;
+      rig.parts.forEach((p, i) => zOf.set(p.id, (i / Math.max(1, n - 1) - 0.5) * spread));
+    }
 
     setView(this.prog);
     gl.uniform1i(gl.getUniformLocation(this.prog, 'uTex'), 0);
     const u = (n: string) => gl.getUniformLocation(this.prog, n);
+    const uZLoc = u('uZ');
     const uAlpha = u('uAlpha'), uLed = u('uLed'), uSpark = u('uSpark'), uCut = u('uCut'), uShadow = u('uShadow'), uOff = u('uOff');
     const vis = visibility(values, new Set(rig.parts.map((p) => p.id)));
     const plan = this.plan!;
@@ -213,6 +243,7 @@ export class GLRenderer implements MeshRenderer {
     /** draw one part with the given stencil mode */
     const drawPart = (part: (typeof rig.parts)[number], alpha: number, mode: 'plain' | 'write' | 'clip' | 'shadow', ref = 0, offset: [number, number] = [0, 0]) => {
       const g = this.gpu.get(part.id)!;
+      gl.uniform1f(uZLoc, zOf.get(part.id) ?? 0);
       deformPart(fctx, part, g.data);
       gl.bindBuffer(gl.ARRAY_BUFFER, g.pos);
       gl.bufferSubData(gl.ARRAY_BUFFER, 0, g.data);
@@ -245,6 +276,19 @@ export class GLRenderer implements MeshRenderer {
     const alphaOf = (part: (typeof rig.parts)[number]) => partAlpha(part.id, values, vis) * (opt.opacity?.get(part.id) ?? 1);
     const skip = (part: (typeof rig.parts)[number], alpha: number) => alpha < 0.003 || !!(opt.solo && opt.solo !== part.id) || opt.hidden.has(part.id) || !this.gpu.has(part.id);
 
+    if (ex) {
+      // 3D 拆层: every layer is a plain textured plane at its own depth, drawn back to front in the rotated view
+      const depth = (p: (typeof rig.parts)[number]) => {
+        const r = cam.rot;
+        const x = p.bounds.x + p.bounds.w / 2 - cam.cx;
+        const y = p.bounds.y + p.bounds.h / 2 - cam.cy;
+        return r[2] * x + r[5] * y + r[8] * (zOf.get(p.id) ?? 0);
+      };
+      for (const part of [...rig.parts].sort((a, b) => depth(a) - depth(b))) {
+        const alpha = alphaOf(part);
+        if (!skip(part, alpha)) drawPart(part, alpha, 'plain');
+      }
+    } else
     for (const part of rig.parts) {
       if (!this.gpu.has(part.id)) continue;
       const alpha = alphaOf(part);
@@ -274,7 +318,7 @@ export class GLRenderer implements MeshRenderer {
       }
     }
     // see-through pass: upper lashes and brows once more over the hair so the expression reads through the bangs
-    for (const [id, a] of plan.overlay) {
+    if (!ex) for (const [id, a] of plan.overlay) {
       const part = byId.get(id)!;
       const alpha = alphaOf(part) * a;
       if (!skip(part, alpha)) drawPart(part, alpha, 'plain');
@@ -288,6 +332,7 @@ export class GLRenderer implements MeshRenderer {
         if (!g || opt.hidden.has(part.id) || partAlpha(part.id, values) < 0.003 || (opt.solo && opt.solo !== part.id)) continue;
         if (part.id.startsWith('eye') || part.id === 'mouth') gl.uniform4f(color, 0.2, 0.9, 0.65, 0.8);
         else gl.uniform4f(color, 1, 0.35, 0.65, 0.6);
+        gl.uniform1f(gl.getUniformLocation(this.lineProg, 'uZ'), zOf.get(part.id) ?? 0);
         gl.bindVertexArray(g.lineVao);
         gl.drawElements(gl.LINES, g.nEdges, gl.UNSIGNED_SHORT, 0);
       }

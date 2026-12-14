@@ -33,6 +33,10 @@ export interface Snapshot {
   modelId: number;
   toggles: Controller['toggles'];
   mesh: boolean;
+  /** 3D 拆层: pull the layers apart along Z and orbit them in perspective */
+  explode: boolean;
+  /** 0..1, how far apart */
+  explodeAmount: number;
   /** 取景 of the stage: 全身 or 半身 (head to waist), as LobePet frames her */
   framing: Framing;
   /** 试触摸: a click on her is a touch (her reaction and line), not just a hop */
@@ -129,7 +133,7 @@ export class Studio {
     if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && this.draftTimer) void this.flushDraft(); });
     const mode = readThemeMode();
     this.snap = {
-      lang: getLang(), theme: resolveTheme(mode), themeMode: mode, model: null, modelId: 0, toggles: { ...this.controller.toggles }, mesh: false, framing: 'full', touch: true, touchVoice: false, touchTier: 'mid', bubble: null, stageBg: 'grid',
+      lang: getLang(), theme: resolveTheme(mode), themeMode: mode, model: null, modelId: 0, toggles: { ...this.controller.toggles }, mesh: false, explode: false, explodeAmount: 0.6, framing: 'full', touch: true, touchVoice: false, touchTier: 'mid', bubble: null, stageBg: 'grid',
       expression: 'normal', playing: [], fps: 0, triangles: 0, loading: false, message: null, inspector: false, unsaved: false, loadRev: 0, projectId: null, projectName: '', draftId: null, draftAt: null, saving: null, projectsRev: 0, confirmLoad: false,
       hidden: this.hidden, opacity: this.opacity, solo: null, rev: 0, looks: [], lookId: 'main',
     };
@@ -181,7 +185,7 @@ export class Studio {
       const m = this.snap.model;
       if (m && this.renderer) {
         const ph = this.physics.step(dt, m.rig.physics, v, this.controller.toggles.physics, this.controller.settings);
-        this.renderer.render(v, ph, { view: this.view, mesh: this.snap.mesh, hidden: this.hidden, opacity: this.opacity, solo: this.solo });
+        this.renderer.render(v, ph, { view: this.view, mesh: this.snap.mesh, hidden: this.hidden, opacity: this.opacity, solo: this.solo, explode: this.snap.explode ? { amount: this.snap.explodeAmount, yaw: this.orbit.yaw, pitch: this.orbit.pitch } : null });
       } else if (this.renderer && this.blank) {
         // the work on the stage was deleted: one empty frame wipes the last picture
         this.blank = false;
@@ -248,6 +252,9 @@ export class Studio {
   };
 
   // pointer / wheel handlers for the stage
+  /** the 3D 拆层 camera: dragging orbits it */
+  private orbit = { yaw: -0.55, pitch: 0.14 };
+  private orbiting = false;
   private panning = false;
   private last = { x: 0, y: 0 };
   private downAt = { x: 0, y: 0 };
@@ -276,6 +283,12 @@ export class Studio {
         return;
       }
     }
+    if (this.orbiting) {
+      this.orbit.yaw += (e.clientX - this.last.x) * 0.008;
+      this.orbit.pitch = Math.max(-1.2, Math.min(1.2, this.orbit.pitch + (e.clientY - this.last.y) * 0.008));
+      this.last = { x: e.clientX, y: e.clientY };
+      return;
+    }
     if (this.panning) {
       this.view.tx += e.clientX - this.last.x;
       this.view.ty += e.clientY - this.last.y;
@@ -297,6 +310,10 @@ export class Studio {
       this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (this.touches.size >= 2) this.gesture = true;
     }
+    if (e.button === 0 && e.pointerType !== 'touch' && this.snap.explode) {
+      this.orbiting = true;
+      this.last = { x: e.clientX, y: e.clientY };
+    }
     if (e.button === 2) {
       this.panning = true;
       this.last = { x: e.clientX, y: e.clientY };
@@ -304,9 +321,11 @@ export class Studio {
   };
   onPointerUp = (e: PointerEvent): void => {
     this.panning = false;
+    const wasOrbit = this.orbiting && Math.hypot(e.clientX - this.downAt.x, e.clientY - this.downAt.y) >= 4;
+    this.orbiting = false;
     const wasGesture = this.gesture;
     if (this.touches.delete(e.pointerId) && this.touches.size === 0) this.gesture = false;
-    if (e.button === 0 && !wasGesture && Math.hypot(e.clientX - this.downAt.x, e.clientY - this.downAt.y) < 4 && !this.touchAt(e.clientX, e.clientY)) this.controller.triggerMotion('jump');
+    if (e.button === 0 && !wasGesture && !wasOrbit && !this.snap.explode && Math.hypot(e.clientX - this.downAt.x, e.clientY - this.downAt.y) < 4 && !this.touchAt(e.clientX, e.clientY)) this.controller.triggerMotion('jump');
   };
   onWheel = (e: WheelEvent): void => {
     const r = this.canvas!.getBoundingClientRect();
@@ -883,6 +902,9 @@ export class Studio {
     this.set({ expression: 'normal' });
   };
   setMesh = (on: boolean): void => this.set({ mesh: on });
+  setExplode = (on: boolean): void => this.set({ explode: on });
+  setExplodeAmount = (v: number): void => this.set({ explodeAmount: Math.max(0, Math.min(1, v)) });
+  resetOrbit = (): void => { this.orbit = { yaw: -0.55, pitch: 0.14 }; };
   setTouch = (touch: boolean): void => this.set({ touch });
   setTouchVoice = (touchVoice: boolean): void => { if (!touchVoice) this.pack.stop(); this.set({ touchVoice }); };
   setTouchTier = (touchTier: Tier): void => this.set({ touchTier });
