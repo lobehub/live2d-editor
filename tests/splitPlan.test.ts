@@ -153,3 +153,22 @@ describe('the hair tier', () => {
     expect(tierForLayers(['back_hair', 'body'])).toBe('basic');
   });
 });
+
+import { BODY_BLOCKS, BODY_LAYER_IDS } from '../src/lib/splitPlan.ts';
+
+describe('the body blocks (full tier)', () => {
+  it('splits clothes, limbs and accessories into blocks that each complete what other layers cover', () => {
+    expect(new Set(BODY_BLOCKS.map((b) => b.group))).toEqual(new Set(['clothes', 'limbs', 'accessories']));
+    expect(new Set(BODY_LAYER_IDS).size).toBe(BODY_BLOCKS.length);
+    for (const b of BODY_BLOCKS) {
+      expect(b.completion.length).toBeGreaterThan(15);
+      expect(LAYERS[b.id].length).toBeGreaterThan(60);
+    }
+  });
+  it('is not offered until it has been tried on a picture, and is recognised from its layers', () => {
+    const full = TIERS.find((t) => t.id === 'full')!;
+    expect(full.available).toBe(false);
+    for (const id of BODY_LAYER_IDS) expect(full.layers).toContain(id);
+    expect(tierForLayers(['back_hair', 'top', 'leg_l'])).toBe('full');
+  });
+});

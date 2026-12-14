@@ -42,6 +42,21 @@ export const LAYERS = {
   hair_side_r: HAIR_SIDE_PROMPT('RIGHT'),
   hair_tip_l: HAIR_TIP_PROMPT('LEFT'),
   hair_tip_r: HAIR_TIP_PROMPT('RIGHT'),
+  top: 'only the garment on the torso (blouse, shirt, dress bodice, collar), WITHOUT the outer jacket, the skirt, the bow, the sleeves and the arms. Complete the part that the arms, the bow, the jacket and the hair covered. No head, no hair, no legs, no accessories.',
+  outer: 'only the outer garment worn over the torso (jacket, cardigan, coat, cape or vest), WITHOUT its sleeves and without any inner garment. Complete the hem and the opening that the arms and hair covered. If the character wears none, leave the layer completely transparent.',
+  skirt: 'only the skirt or the lower part of the dress, from the waist to the hem, every frill and layer of it. Complete the waist line that the jacket, the bow and the arms covered. No legs, no stockings, no shoes, no upper body.',
+  ribbon_bow: 'only the bow, tie or ribbon at the chest or collar, complete as one piece with its tails. Complete what the collar, the hair and the hands covered. Nothing else.',
+  arm_upper_l: 'only the upper arm on the LEFT side of the image, from the shoulder to the elbow, with its sleeve. Complete the shoulder end that the body covered and end the elbow with a clean cut. No forearm, no hand.',
+  arm_upper_r: 'only the upper arm on the RIGHT side of the image, from the shoulder to the elbow, with its sleeve. Complete the shoulder end that the body covered and end the elbow with a clean cut. No forearm, no hand.',
+  arm_lower_l: 'only the forearm and the hand on the LEFT side of the image, from the elbow to the fingertips, with the sleeve cuff. Complete the elbow end that the upper arm covered and the part of the hand behind other layers.',
+  arm_lower_r: 'only the forearm and the hand on the RIGHT side of the image, from the elbow to the fingertips, with the sleeve cuff. Complete the elbow end that the upper arm covered and the part of the hand behind other layers.',
+  leg_l: 'only the leg on the LEFT side of the image, from the hip to the shoe: thigh, knee, stocking and shoe. Complete the top end that the skirt covered. No skirt, no body, no other leg.',
+  leg_r: 'only the leg on the RIGHT side of the image, from the hip to the shoe: thigh, knee, stocking and shoe. Complete the top end that the skirt covered. No skirt, no body, no other leg.',
+  acc_head: 'only the accessories worn on the head: hair ribbons, clips, hairpins, horns, crown, ears or a hat band, each complete. No hair, no face, no skin. If there are none, leave the layer completely transparent.',
+  acc_ear_l: 'only the earring or ear ornament on the LEFT side of the image, complete with its hanging part. If there is none, leave the layer completely transparent.',
+  acc_ear_r: 'only the earring or ear ornament on the RIGHT side of the image, complete with its hanging part. If there is none, leave the layer completely transparent.',
+  acc_back: 'only the large accessory behind the body: wings, a tail, a cape or a backpack, complete as one piece, including the part the body and hair covered. If there is none, leave the layer completely transparent.',
+  acc_hang: 'only the loose hanging charms and pendants: necklace pendant, keychains, hanging chains and tassels, each complete. If there are none, leave the layer completely transparent.',
   front_hair:
     'the front hair together with any hat, hairband or other headwear worn on the head: the crown with its parting, the bangs and the locks of hair that frame the face. No ribbons or tails below the head, no hair below the shoulders, no face, no skin, no clothes.',
 } as const;
@@ -155,13 +170,49 @@ export const HAIR_BLOCKS: HairBlock[] = [
 ];
 export const HAIR_LAYER_IDS: LayerId[] = HAIR_BLOCKS.map((b) => b.id);
 
+/**
+ * The clothes, the limbs and the accessories drawn as separate blocks (the same one-level split the hair tier does for the hair):
+ * each block gets its own depth in the 3D layer view and, where it hangs loose, its own spring (SWAY in core/rig.ts).
+ * Written for any character; a block the character does not have is drawn fully transparent and dropped.
+ */
+export interface BodyBlock {
+  /** the spring chain (physics id in SWAY, core/rig.ts) that moves this block, if it hangs loose */
+  chain?: string;
+  /** how the part hidden under other layers is completed */
+  completion: string;
+  group: 'accessories' | 'clothes' | 'limbs';
+  id: LayerId;
+  name: string;
+  /** stacking order, the same scale as Z in the assemble script */
+  z: number;
+}
+
+export const BODY_BLOCKS: BodyBlock[] = [
+  { completion: 'paint the torso garment whole under the jacket, bow and arms', group: 'clothes', id: 'top', name: 'Top / torso', z: 3 },
+  { completion: 'close the hem and opening under the arms and hair', group: 'clothes', id: 'outer', name: 'Outer garment', z: 4.2 },
+  { chain: 'skirt', completion: 'complete the waist line under the jacket and bow, every frill whole', group: 'clothes', id: 'skirt', name: 'Skirt', z: 4 },
+  { chain: 'ribbon', completion: 'complete the bow behind the collar and hair, tails whole', group: 'clothes', id: 'ribbon_bow', name: 'Bow / tie', z: 5 },
+  { completion: 'complete the shoulder end under the body, clean cut at the elbow', group: 'limbs', id: 'arm_upper_l', name: 'Left upper arm', z: 4.5 },
+  { completion: 'complete the shoulder end under the body, clean cut at the elbow', group: 'limbs', id: 'arm_upper_r', name: 'Right upper arm', z: 4.5 },
+  { completion: 'complete the elbow end and the hand behind other layers', group: 'limbs', id: 'arm_lower_l', name: 'Left forearm & hand', z: 4.6 },
+  { completion: 'complete the elbow end and the hand behind other layers', group: 'limbs', id: 'arm_lower_r', name: 'Right forearm & hand', z: 4.6 },
+  { completion: 'complete the hip end under the skirt', group: 'limbs', id: 'leg_l', name: 'Left leg', z: 2.9 },
+  { completion: 'complete the hip end under the skirt', group: 'limbs', id: 'leg_r', name: 'Right leg', z: 2.9 },
+  { chain: 'acc_head', completion: 'draw each head accessory whole, also where hair covered it', group: 'accessories', id: 'acc_head', name: 'Head accessories', z: 11.5 },
+  { chain: 'acc_ear_l', completion: 'draw the earring whole with its hanging part', group: 'accessories', id: 'acc_ear_l', name: 'Left earring', z: 10.6 },
+  { chain: 'acc_ear_r', completion: 'draw the earring whole with its hanging part', group: 'accessories', id: 'acc_ear_r', name: 'Right earring', z: 10.6 },
+  { chain: 'acc_back', completion: 'complete the part behind the body and hair', group: 'accessories', id: 'acc_back', name: 'Back accessory', z: 2 },
+  { chain: 'acc_hang', completion: 'draw each hanging charm whole', group: 'accessories', id: 'acc_hang', name: 'Hanging charms', z: 5.5 },
+];
+export const BODY_LAYER_IDS: LayerId[] = BODY_BLOCKS.map((b) => b.id);
+
 export interface Tier {
   /** false while a tier is not built */
   available: boolean;
   /** layers cut from a close-up (one generation each) */
   closeups: CloseupId[];
   /** what the picture can do with it */
-  id: 'basic' | 'standard' | 'fine' | 'hair';
+  id: 'basic' | 'standard' | 'fine' | 'full' | 'hair';
   /** layers the image model draws on the full canvas (one generation each) */
   layers: LayerId[];
 }
@@ -170,6 +221,9 @@ const BASE_LAYERS: LayerId[] = ['back_hair', 'front_hair', 'body', 'arm_l', 'arm
 
 /** The hair redrawn as six blocks replaces back_hair / front_hair of the base set. */
 const HAIR_TIER_LAYERS: LayerId[] = [...HAIR_LAYER_IDS, 'body', 'arm_l', 'arm_r'];
+
+/** Hair, clothes, limbs and accessories all as blocks (replaces body / arm_l / arm_r of the hair tier). */
+const FULL_TIER_LAYERS: LayerId[] = [...HAIR_LAYER_IDS, ...BODY_LAYER_IDS];
 
 export const TIERS: Tier[] = [
   { available: true, closeups: [], id: 'basic', layers: BASE_LAYERS },
@@ -181,6 +235,8 @@ export const TIERS: Tier[] = [
     layers: BASE_LAYERS,
   },
   { available: true, closeups: ['face', 'eye_l', 'eye_r', 'mouth'], id: 'hair', layers: HAIR_TIER_LAYERS },
+  // not built yet: switched on once the body blocks are tried on a picture (only the hair blocks have been)
+  { available: false, closeups: ['face', 'eye_l', 'eye_r', 'mouth'], id: 'full', layers: FULL_TIER_LAYERS },
 ];
 
 /** The image generations a tier costs: one per layer drawn by the model. */
@@ -274,6 +330,7 @@ export const layerIdOfPrompt = (prompt: string): string | null => {
 
 /** The smallest tier that holds every one of these layers (a layer of the fine tier only needs the fine tier). */
 export const tierForLayers = (ids: string[]): Tier['id'] => {
+  if (ids.some((id) => (BODY_LAYER_IDS as string[]).includes(id))) return 'full';
   if (ids.some((id) => (HAIR_LAYER_IDS as string[]).includes(id) && id !== 'back_hair' && id !== 'front_hair')) return 'hair';
   const std = new Set(TIERS.find((t) => t.id === 'standard')!.closeups as readonly string[]);
   return ids.some((id) => id in CLOSEUPS && !std.has(id)) ? 'fine' : ids.some((id) => id in CLOSEUPS) ? 'standard' : 'basic';

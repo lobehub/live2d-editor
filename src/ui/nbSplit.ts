@@ -305,6 +305,22 @@ const BASE_META: Record<string, Meta> = {
   hair_tip_l: { group: 'hair', name: 'Left Hair Tips', nameZh: '左发梢', z: 10.4 },
   hair_tip_r: { group: 'hair', name: 'Right Hair Tips', nameZh: '右发梢', z: 10.4 },
   mouth: { group: 'face', name: 'Mouth', nameZh: '嘴', z: 9 },
+  // the body blocks of the full tier (BODY_BLOCKS in lib/splitPlan.ts)
+  top: { group: 'body', name: 'Top / Torso', nameZh: '上衣', z: 3 },
+  outer: { group: 'body', name: 'Outer Garment', nameZh: '外套', z: 4.2 },
+  skirt: { group: 'body', name: 'Skirt', nameZh: '裙子', z: 4 },
+  ribbon_bow: { group: 'body', name: 'Bow / Tie', nameZh: '蝴蝶结', z: 5 },
+  arm_upper_l: { group: 'body', name: 'Left Upper Arm', nameZh: '左上臂', z: 4.5 },
+  arm_upper_r: { group: 'body', name: 'Right Upper Arm', nameZh: '右上臂', z: 4.5 },
+  arm_lower_l: { group: 'body', name: 'Left Forearm & Hand', nameZh: '左前臂与手', z: 4.6 },
+  arm_lower_r: { group: 'body', name: 'Right Forearm & Hand', nameZh: '右前臂与手', z: 4.6 },
+  leg_l: { group: 'body', name: 'Left Leg', nameZh: '左腿', z: 2.9 },
+  leg_r: { group: 'body', name: 'Right Leg', nameZh: '右腿', z: 2.9 },
+  acc_head: { group: 'accessory', name: 'Head Accessories', nameZh: '头饰', z: 11.5 },
+  acc_ear_l: { group: 'accessory', name: 'Left Earring', nameZh: '左耳饰', z: 10.6 },
+  acc_ear_r: { group: 'accessory', name: 'Right Earring', nameZh: '右耳饰', z: 10.6 },
+  acc_back: { group: 'accessory', name: 'Back Accessory', nameZh: '背部配饰', z: 2 },
+  acc_hang: { group: 'accessory', name: 'Hanging Charms', nameZh: '垂坠挂饰', z: 5.5 },
 };
 const ROLE_ZH: Record<string, string> = { closed: '闭眼', highlight: '高光', iris: '虹膜', lashes: '睫毛', sclera: '眼白', smile: '笑眼', starry: '星星眼' };
 const MOUTH_ZH: Record<string, string> = { mouth_a: '嘴 啊', mouth_i: '嘴 咿', mouth_o: '嘴 哦', mouth_open: '嘴 张开', mouth_smile: '嘴 微笑' };

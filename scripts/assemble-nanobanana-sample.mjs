@@ -26,7 +26,10 @@ const [W, H] = cfg.canvas;
 const [cx0, cy0, cw, ch] = cfg.crop;
 const Z = { back_hair: 1, twintail_l: 11, twintail_r: 11, body: 3, skirt: 4, arm_l: 4.5, arm_r: 4.5, ribbon_bow: 5, face: 7, eye_l: 9, eye_r: 9, mouth: 9, front_hair: 11,
   // hair tier: side locks over the face edge, tips hanging over the shoulders (each block gets its own spring in core/rig.ts SWAY)
-  hair_side_l: 10.5, hair_side_r: 10.5, hair_tip_l: 10.4, hair_tip_r: 10.4 };
+  hair_side_l: 10.5, hair_side_r: 10.5, hair_tip_l: 10.4, hair_tip_r: 10.4,
+  // full tier (BODY_BLOCKS in src/lib/splitPlan.ts): clothes, limbs and accessories as blocks
+  top: 3, outer: 4.2, arm_upper_l: 4.5, arm_upper_r: 4.5, arm_lower_l: 4.6, arm_lower_r: 4.6, leg_l: 2.9, leg_r: 2.9,
+  acc_head: 11.5, acc_ear_l: 10.6, acc_ear_r: 10.6, acc_back: 2, acc_hang: 5.5 };
 Object.assign(Z, cfg.z ?? {});
 const native = !!cfg.native; // layers come with a real alpha channel (Nano Banana 3): no chroma keying
 const skip = new Set(cfg.skip ?? []);

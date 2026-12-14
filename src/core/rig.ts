@@ -60,6 +60,12 @@ const SWAY: SwayRule[] = [
   { re: /^hair_side_r$/i, physics: 'hair_side_r', name: 'Side hair R', gain: 'ParamPhysicsGain', stiffness: 40, damping: 3.2, inertia: 24, idle: 1.0, weightPower: 1.1, manual: 'ParamHairTailR' },
   { re: /^hair_tip_l$/i, physics: 'hair_tip_l', name: 'Hair tips L', gain: 'ParamPhysicsGain', stiffness: 24, damping: 2.2, inertia: 30, idle: 1.4, weightPower: 1.0, manual: '', parent: 'hair_side_l' },
   { re: /^hair_tip_r$/i, physics: 'hair_tip_r', name: 'Hair tips R', gain: 'ParamPhysicsGain', stiffness: 24, damping: 2.2, inertia: 30, idle: 1.4, weightPower: 1.0, manual: '', parent: 'hair_side_r' },
+  // accessories of the full tier (BODY_BLOCKS in lib/splitPlan.ts): loose ones swing a little, a back accessory (wings, cape) lags behind
+  { re: /^acc_head$/i, physics: 'acc_head', name: 'Head accessories', gain: 'ParamPhysicsGain', stiffness: 80, damping: 5, inertia: 14, idle: 0.5, weightPower: 1.2, manual: '' },
+  { re: /^acc_ear_l$/i, physics: 'acc_ear_l', name: 'Earring L', gain: 'ParamPhysicsGain', stiffness: 36, damping: 2.4, inertia: 26, idle: 1.1, weightPower: 1.0, manual: '' },
+  { re: /^acc_ear_r$/i, physics: 'acc_ear_r', name: 'Earring R', gain: 'ParamPhysicsGain', stiffness: 36, damping: 2.4, inertia: 26, idle: 1.1, weightPower: 1.0, manual: '' },
+  { re: /^acc_back$/i, physics: 'acc_back', name: 'Back accessory', gain: 'ParamPhysicsGain', stiffness: 38, damping: 3.2, inertia: 20, idle: 0.8, weightPower: 1.1, manual: '' },
+  { re: /^acc_hang$/i, physics: 'acc_hang', name: 'Hanging charms', gain: 'ParamSkirtSway', stiffness: 40, damping: 2.6, inertia: 14, idle: 0.6, weightPower: 1.2, manual: '' },
   { re: /^ahoge$/i, physics: 'ahoge', name: 'Ahoge', gain: 'ParamPhysicsGain', stiffness: 120, damping: 5, inertia: 22, idle: 0.9, weightPower: 1.0, manual: '' },
   { re: /^skirt/i, physics: 'skirt', name: 'Skirt', gain: 'ParamSkirtSway', stiffness: 60, damping: 4, inertia: 7, idle: 0.25, weightPower: 1.0, manual: '' },
   { re: /^(hip_pouch_ribbon_[lr]|ribbon_[lr]|ribbon_bow|strap_[lr])$/i, physics: 'ribbon', name: 'Ribbon / pouch', gain: 'ParamSkirtSway', stiffness: 55, damping: 3, inertia: 12, idle: 0.5, weightPower: 1.2, manual: '' },
