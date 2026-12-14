@@ -246,7 +246,7 @@ export function LeftPanel() {
           type="file"
         />
         <input
-          accept=".zip,image/png,application/json"
+          accept=".zip,.psd,image/png,application/json"
           hidden
           id="layered-input"
           multiple

@@ -1,4 +1,5 @@
 import { createImageTopic, detectParts, fetchGeneratedBlob, generateImage, uploadReference } from '../platform/index.ts';
+import { refinePlacedLayer, splitLeftRightCC } from '../core/splitRefine.ts';
 import type { PartManifest } from '../core/zip.ts';
 import {
   CLOSEUPS,
@@ -186,6 +187,30 @@ export async function assembleSplit(ctx: SplitCtx, name: string, ids: SplitLayer
   const k = aiW / raw.width;
   const axisX = local.layout.axisX * k;
   const faceRect: Rect = { h: local.layout.face.h * k, w: local.layout.face.w * k, x: local.layout.face.x * k, y: local.layout.face.y * k };
+  let scaledSource: RawImage | null = null;
+  const getScaledSource = (): RawImage => {
+    if (scaledSource) return scaledSource;
+    if (aiW === raw.width && aiH === raw.height) {
+      scaledSource = raw;
+      return raw;
+    }
+    const sc = document.createElement('canvas');
+    sc.width = aiW;
+    sc.height = aiH;
+    const sg = sc.getContext('2d', { willReadFrequently: true })!;
+    sg.imageSmoothingQuality = 'high';
+    sg.drawImage(rawToCanvas(raw), 0, 0, aiW, aiH);
+    scaledSource = canvasToRaw(sc);
+    return scaledSource;
+  };
+  const toPlaced = (id: string, piece: { image: RawImage; x: number; y: number }): PlacedLayer => ({
+    canvas: rawToCanvas(piece.image),
+    h: piece.image.height,
+    id,
+    w: piece.image.width,
+    x: piece.x,
+    y: piece.y,
+  });
 
   const placeLayer = async (id: SplitLayerId): Promise<Placed> => {
     const entry = done.get(id)!;
@@ -195,26 +220,36 @@ export async function assembleSplit(ctx: SplitCtx, name: string, ids: SplitLayer
     const bmp = await createImageBitmap(entry.file);
     const parts: PlacedLayer[] = [];
     let warn: string | undefined;
+    const refineCtx = { face: faceRect, source: getScaledSource() };
     if (id in LAYERS || isCustomLayer(id)) {
       const t = trimLayer(bmp);
       if (t) {
-        parts.push({ ...t, id });
-        if (id === 'front_hair') {
-          const g = t.canvas.getContext('2d', { willReadFrequently: true })!;
-          const data = g.getImageData(0, 0, t.w, t.h).data;
-          if (opaqueShare(data, t.w, t.h, { h: faceRect.h, w: faceRect.w, x: faceRect.x - t.x, y: faceRect.y - t.y }) > FACE_COVER_LIMIT) warn = 'faceCovered';
+        const refined = refinePlacedLayer(id, canvasToRaw(t.canvas), t.x, t.y, refineCtx);
+        if (refined) {
+          const placed = toPlaced(id, refined);
+          parts.push(placed);
+          if (id === 'front_hair') {
+            if (opaqueShare(refined.image.data, refined.image.width, refined.image.height, { h: faceRect.h, w: faceRect.w, x: faceRect.x - refined.x, y: faceRect.y - refined.y }) > FACE_COVER_LIMIT) warn = 'faceCovered';
+          }
         }
       }
     } else {
       const spec: CloseupSpec = CLOSEUPS[id as CloseupId];
       const placed = placeCloseup(bmp, ctx.crops.get(spec.crop)!.geom, k);
       if (placed && spec.split) {
-        const [left, right] = cutAt(placed, axisX);
+        const [left, right] = splitLeftRightCC(canvasToRaw(placed.canvas), placed.x, placed.y, axisX);
         const name = (side: 'l' | 'r') => (spec.split!.part === 'brow' ? `brow_${side}` : `eye_${side}_${spec.split!.role}`);
-        if (left) parts.push({ ...left, id: name('l') });
-        if (right) parts.push({ ...right, id: name('r') });
+        if (left) {
+          const r = refinePlacedLayer(name('l'), left.image, left.x, left.y, refineCtx);
+          if (r) parts.push(toPlaced(name('l'), r));
+        }
+        if (right) {
+          const r = refinePlacedLayer(name('r'), right.image, right.x, right.y, refineCtx);
+          if (r) parts.push(toPlaced(name('r'), r));
+        }
       } else if (placed) {
-        parts.push({ ...placed, id });
+        const refined = refinePlacedLayer(id, canvasToRaw(placed.canvas), placed.x, placed.y, refineCtx);
+        if (refined) parts.push(toPlaced(id, refined));
       }
     }
     bmp.close();
@@ -293,22 +328,6 @@ function placeCloseup(bmp: ImageBitmap, geom: CloseupGeom, k: number): Omit<Plac
   g.imageSmoothingQuality = 'high';
   g.drawImage(trimmed.canvas, 0, 0, w, h);
   return { canvas: c, h, w, x: Math.round(box.x), y: Math.round(box.y) };
-}
-
-/** Cuts a placed layer at a model-canvas column into the pieces on each side, each cropped to what it draws. */
-function cutAt(p: Omit<PlacedLayer, 'id'>, column: number): [Omit<PlacedLayer, 'id'> | null, Omit<PlacedLayer, 'id'> | null] {
-  const at = Math.min(p.w, Math.max(0, Math.round(column - p.x)));
-  const piece = (sx: number, sw: number): Omit<PlacedLayer, 'id'> | null => {
-    if (sw < 1) return null;
-    const c = document.createElement('canvas');
-    c.width = sw;
-    c.height = p.h;
-    c.getContext('2d', { willReadFrequently: true })!.drawImage(p.canvas, sx, 0, sw, p.h, 0, 0, sw, p.h);
-    const bmp = c;
-    const t = trimCanvas(bmp);
-    return t ? { canvas: t.canvas, h: t.h, w: t.w, x: p.x + sx + t.x, y: p.y + t.y } : null;
-  };
-  return [piece(0, at), piece(at, p.w - at)];
 }
 
 const canvasToRaw = (c: HTMLCanvasElement): RawImage => {

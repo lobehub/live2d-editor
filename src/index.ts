@@ -20,5 +20,7 @@ export type { PlatformServices } from './platform/types.ts';
 export { sniffAudioType, sniffFileType, sniffImageType, withRealType } from './lib/imageType.ts';
 export type { ModelPricing } from './lib/imageCost.ts';
 export * from './lib/splitPlan.ts';
+export { assemblePsdLayers, readPsd, type PsdDocument, type PsdLayer, type SeeThroughSidecar } from './core/psd.ts';
+export { dropStrayNoise, padAlphaEdges, refinePlacedLayer, shrinkBackHairCrown, splitLeftRightCC, transferSourceRgb } from './core/splitRefine.ts';
 export { createLocalPlatform, type LocalPlatformOptions } from './platform/local.ts';
 export { indexedDb, type LocalDb, memoryDb } from './platform/localDb.ts';
