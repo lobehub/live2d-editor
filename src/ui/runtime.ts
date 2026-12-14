@@ -828,7 +828,7 @@ export class Studio {
     this.ask(() => this.guard(split.manifest.name ?? 'split', () => layeredModel(split.manifest.name ?? 'split', split.entries, split.manifest), true));
   loadFiles = async (files: File[]): Promise<void> => {
     if (!files.length) return;
-    const layered = files.length > 1 || /\.zip$/i.test(files[0].name) || /^(.*[_-])?(face|body|front_hair|back_hair|eye_[lr]|mouth)\.png$/i.test(files[0].name);
+    const layered = files.length > 1 || /\.(zip|psd)$/i.test(files[0].name) || /^(.*[_-])?(face|body|front_hair|back_hair|eye_[lr]|mouth)\.png$/i.test(files[0].name);
     if (layered) await this.loadLayered(files);
     else await this.loadImageFile(files[0]);
   };

@@ -1,4 +1,5 @@
 import { splitWithImageModel } from '../core/aiSplit.ts';
+import { assemblePsdLayers, readPsd, type SeeThroughSidecar } from '../core/psd.ts';
 import { buildRig } from '../core/rig.ts';
 import { buildParts, detectLayout, extractForeground, PART_IDS } from '../core/segmentation.ts';
 import type { Layout, Part, RawImage, Rig } from '../core/types.ts';
@@ -68,6 +69,19 @@ export function rebuildFromLayout(m: Model, layout: Layout): Model {
 }
 
 export async function importLayered(files: File[]): Promise<Model> {
+  const psdFile = files.find((f) => /\.psd$/i.test(f.name));
+  if (psdFile) {
+    let sidecar: SeeThroughSidecar | null = null;
+    const jsonFile = files.find((f) => /\.json$/i.test(f.name));
+    if (jsonFile) {
+      try { sidecar = JSON.parse(await jsonFile.text()) as SeeThroughSidecar; } catch { sidecar = null; }
+    }
+    const doc = readPsd(new Uint8Array(await psdFile.arrayBuffer()));
+    const res = assemblePsdLayers(doc, sidecar);
+    const source = composite(res.parts, res.canvas);
+    const name = psdFile.name.replace(/\.psd$/i, '') || 'psd';
+    return makeModel(name, source, res.parts, res.layout, null, 'layered', res.warnings);
+  }
   const entries: { name: string; image: RawImage }[] = [];
   let manifest = null;
   for (const f of files) {
