@@ -113,9 +113,16 @@ export const CLOSEUPS = {
   },
   face: {
     crop: 'face',
-    prompt: 'the clean face base as one complete round head shape, keeping the exact face outline, width and proportions of the picture: smooth face tone, chin and ears. Do NOT widen or fatten the cheeks; where hair covered the cheeks, jaw, forehead or temples, continue the visible head outline and a slim tapered chin so the head is whole. No hair, no eyes, no eyebrows, no blush, no nose shadow, no mouth, no neck accessories, no collar or outfit; fill those areas evenly with the same smooth face tone (the face must be a clean base that blush, nose shadow, brows, eyes and mouth are laid over).',
+    prompt: same(
+      'only the clean face base, head and ears from this illustration, preserving the EXACT painting style, original colour temperature, directional lighting, soft ambient shadows, chin, and delicate soft jawline edge of the input (do NOT flatten the shading, do NOT shift the colour warmer, and do NOT draw a thick dark cartoon outline). Where hair, eyes, eyebrows, blush, nose shadow, mouth or fingers were, cleanly paint them out in the exact same luminous lighting and rendering style so the head is a complete clean base underneath. No hair, no eyes, no eyebrows, no blush, no nose shadow, no mouth, no hands or fingers, no neck accessories, no collar or outfit.',
+    ),
   },
-  mouth: { crop: 'face', prompt: 'only the closed mouth line. Nothing else.' },
+  mouth: {
+    crop: 'face',
+    prompt: same(
+      'only the mouth and lips from the picture, keeping their exact shape, lip colour, glossy highlights, shading and expression, fading softly at the outer lip edge (if fingers or hair touch the lips, complete the covered part of the lips naturally). No surrounding cheek or chin tone, no fingers, no nose, no eyes.',
+    ),
+  },
   mouth_cavity: { crop: 'face', prompt: same("only the inside of the open mouth, as a flat shape of dark red (deep crimson) filling the whole mouth opening when the mouth is opened wide as if saying 'ahh'. Just the plain dark red fill: NO teeth, NO tongue, NO lips, NO skin.") },
   mouth_lip: { crop: 'face', prompt: same("only the lips: the lip line or lips of the closed mouth, drawn so that they can lie on top of a mouth interior (the area between the lips stays empty and transparent). No teeth, no tongue, no skin.") },
   mouth_a: { crop: 'face', prompt: same("only the mouth, opened WIDE as if shouting 'ahh': a large open mouth with a visible pink tongue and upper teeth.") },
@@ -306,8 +313,20 @@ export const DETECT_SCHEMA = {
   strict: true,
 } as const;
 
-/** Layers whose prompt changes by tier: fine/ultra exclude side locks and tips from back/front hair; ultra also strips dedicated parts from body and front hair. */
+/**
+ * Standard tier has no separate brow, nose_shadow or blush layers, so keep those facial features on `face`
+ * instead of wiping the head to a flat blank oval.
+ */
+export const STANDARD_FACE_PROMPT = same(
+  'only the face, head and ears from this illustration, preserving the EXACT painting style, original colour temperature, directional lighting, soft ambient shadows, cheek blush, sculpted nose and nose highlights, eyebrows, chin, and delicate soft jawline edge of the input (do NOT flatten the shading, do NOT warm up or darken the colour tone, and do NOT draw a thick dark outline around the jaw). Where hair, eyes, mouth or fingers covered parts of the face, cleanly paint them out in the exact same luminous lighting and rendering style so the head forms a complete clean shape underneath. No hair, no eyes, no mouth, no hands or fingers, no neck accessories, no collar or outfit.',
+);
+
+/** Layers whose prompt changes by tier: standard keeps brows/nose/blush on face; fine/ultra exclude side locks and tips from back/front hair; ultra also strips dedicated parts from body and front hair. */
 export const tierPrompt = (id: string, tierId: Tier['id'], extras: DetectedPart[] = []): string | undefined => {
+  if (tierId === 'standard') {
+    if (id === 'face') return STANDARD_FACE_PROMPT;
+    return undefined;
+  }
   if (tierId === 'fine') {
     if (id === 'back_hair') return HAIR_BLOCK_BACK;
     if (id === 'front_hair') return HAIR_BLOCK_FRONT;
@@ -407,12 +426,18 @@ const LEGACY_PROMPTS: [string, string][] = [
     'face',
     'the bare face as one complete round head shape, keeping the exact face outline, width and proportions of the picture: plain skin, chin and ears. Do NOT widen or fatten the cheeks; where hair covered the cheeks, jaw, forehead or temples, continue the visible head outline and a slim tapered chin so the head is whole. No hair, no eyes, no eyebrows, no blush, no nose shadow, no mouth, no neck accessories, no clothes; paint plain smooth skin where those were (the face must be a clean base that blush, nose shadow, brows, eyes and mouth are laid over).',
   ],
+  [
+    'face',
+    'the clean face base as one complete round head shape, keeping the exact face outline, width and proportions of the picture: smooth face tone, chin and ears. Do NOT widen or fatten the cheeks; where hair covered the cheeks, jaw, forehead or temples, continue the visible head outline and a slim tapered chin so the head is whole. No hair, no eyes, no eyebrows, no blush, no nose shadow, no mouth, no neck accessories, no collar or outfit; fill those areas evenly with the same smooth face tone (the face must be a clean base that blush, nose shadow, brows, eyes and mouth are laid over).',
+  ],
+  ['mouth', 'only the closed mouth line. Nothing else.'],
 ];
 
 /** Which layer a generation prompt drew, when it is one of the standard layer prompts (an edited prompt is not recognised). */
 export const layerIdOfPrompt = (prompt: string): string | null => {
   if (!prompt.startsWith(LAYER_PREFIX)) return null;
   const rest = prompt.slice(LAYER_PREFIX.length);
+  if (rest === STANDARD_FACE_PROMPT) return 'face';
   for (const [id, text] of Object.entries(LAYERS)) if (text === rest) return id;
   for (const b of HAIR_BLOCKS) if (b.prompt === rest) return b.id;
   for (const [id, spec] of Object.entries(CLOSEUPS)) if (spec.prompt === rest) return id;

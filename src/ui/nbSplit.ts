@@ -1,5 +1,5 @@
 import { createImageTopic, detectParts, fetchGeneratedBlob, generateImage, uploadReference } from '../platform/index.ts';
-import { refinePlacedLayer, restoreVisibleSourceRgb, splitLeftRightCC } from '../core/splitRefine.ts';
+import { inferOcclusionZOrder, refinePlacedLayer, splitLeftRightCC } from '../core/splitRefine.ts';
 import type { PartManifest } from '../core/zip.ts';
 import {
   CLOSEUPS,
@@ -297,33 +297,31 @@ export async function assembleSplit(ctx: SplitCtx, name: string, ids: SplitLayer
     });
   }
 
+  // pixels go straight to the assembler: no PNG is written and read back
+  const entries = parts.map((p) => ({ image: canvasToRaw(p.canvas), name: `${p.id}.png` }));
+  const layerInputs = parts.map((p, i) => ({
+    id: p.id,
+    image: entries[i].image,
+    restore: !p.local,
+    x: p.x,
+    y: p.y,
+    z: (p.meta ?? metaOf(p.id)).z,
+  }));
+  if (drawnIds.size > 0) {
+    inferOcclusionZOrder(layerInputs, getScaledSource());
+  }
   const manifest: PartManifest = {
     canvas: { height: aiH, width: aiW },
     format: 'lobehub-live2d-studio/parts@1',
     name,
     // the positions found in the picture itself, scaled to this canvas: they do not depend on which layers happen to be drawn yet
     layout: scaleLayout(local.layout, k),
-    parts: parts.map((p) => {
+    parts: parts.map((p, i) => {
       const m = p.meta ?? metaOf(p.id);
       const pivot = p.meta?.pivot ?? (p.id === 'arm_l' || p.id === 'arm_r' ? shoulder(p) : undefined);
-      return { file: `${p.id}.png`, group: m.group, id: p.id, name: m.name, nameZh: m.nameZh, x: p.x, y: p.y, z: m.z, ...(m.depth !== undefined ? { depth: m.depth } : {}), ...(m.head !== undefined ? { head: m.head } : {}), ...(pivot ? { pivot } : {}) };
+      return { file: `${p.id}.png`, group: m.group, id: p.id, name: m.name, nameZh: m.nameZh, x: p.x, y: p.y, z: layerInputs[i].z, ...(m.depth !== undefined ? { depth: m.depth } : {}), ...(m.head !== undefined ? { head: m.head } : {}), ...(pivot ? { pivot } : {}) };
     }),
   };
-  // pixels go straight to the assembler: no PNG is written and read back
-  const entries = parts.map((p) => ({ image: canvasToRaw(p.canvas), name: `${p.id}.png` }));
-  if (drawnIds.size > 0) {
-    restoreVisibleSourceRgb(
-      parts.map((p, i) => ({
-        id: p.id,
-        image: entries[i].image,
-        restore: !p.local,
-        x: p.x,
-        y: p.y,
-        z: (p.meta ?? metaOf(p.id)).z,
-      })),
-      getScaledSource(),
-    );
-  }
   return { entries, manifest, warnings };
 }
 

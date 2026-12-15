@@ -35,15 +35,23 @@ export interface RestoreLayerInput {
   restore?: boolean;
 }
 
-export interface RestoreOptions {
-  /** Minimum layer alpha to begin restoring source RGB (default 180, ramping smoothly to full weight at 240 so anti-aliased fringe never absorbs composited background). */
+export interface OcclusionZOptions {
+  /** Layer IDs eligible to have their z-order promoted when they occlude higher-z parts in source. */
+  promotable?: (id: string) => boolean;
+  /** Minimum pixel alpha in both overlapping layers and source (default 200). */
   alphaThreshold?: number;
-  /** Color difference below which full restoration weight is applied (default 24). */
-  lowColorTolerance?: number;
-  /** Color difference above which AI pixels are kept untouched (default 56). */
-  highColorTolerance?: number;
-  /** Maximum blend factor toward source RGB on unoccluded matching pixels (default 0.92). */
-  maxBlend?: number;
+  /** Minimum RGB difference between the two layers to treat an overlap pixel as informative (default 18). */
+  minLayerDiff?: number;
+  /** Minimum error margin between the two layers against source to cast a vote (default 10). */
+  minErrorMargin?: number;
+  /** Minimum informative pixels required to promote a layer above another (default 30). */
+  minPromoteVotes?: number;
+  /** Minimum win rate required to promote (default 0.62). */
+  promoteWinRate?: number;
+  /** Minimum informative pixels required to record a higher-z layer as an upper bound (default 16). */
+  minBoundVotes?: number;
+  /** Maximum win rate at which the higher-z layer is confirmed to occlude the candidate (default 0.38). */
+  boundWinRate?: number;
 }
 
 export interface NoiseOptions {
@@ -459,21 +467,8 @@ export function shrinkBackHairCrown(
 
 const SINGLE_MASS_PARTS = new Set(['face', 'body', 'arm_l', 'arm_r', 'leg_l', 'leg_r']);
 const TINY_PARTS = new Set(['eye_highlight', 'eye_l_highlight', 'eye_r_highlight', 'nose_shadow', 'blush', 'mouth', 'mouth_lip', 'mouth_cavity', 'hair_ornament', 'waist_ornament']);
-const SOURCE_RGB_PARTS = new Set(['nose_shadow', 'mouth', 'mouth_lip']);
+const SOURCE_RGB_PARTS = new Set(['nose_shadow']);
 const SKIP_ALIGN_PARTS = new Set(['eye_sclera', 'eye_l_sclera', 'eye_r_sclera', 'eye_highlight', 'eye_l_highlight', 'eye_r_highlight', 'blush']);
-const SKIP_RESTORE_PARTS = new Set([
-  'blush',
-  'eye_sclera',
-  'eye_l_sclera',
-  'eye_r_sclera',
-  'eye_highlight',
-  'eye_l_highlight',
-  'eye_r_highlight',
-  'nose_shadow',
-  'mouth',
-  'mouth_lip',
-  'mouth_cavity',
-]);
 
 /** Dynamic expression variants that differ from the rest-pose source illustration. */
 export function isDynamicVariantId(id: string): boolean {
@@ -609,119 +604,124 @@ export function alignLayerToSource(
   return { dx: 0, dy: 0, improved: false };
 }
 
+const DEFAULT_PROMOTABLE = (id: string): boolean => id === 'arm_l' || id === 'arm_r' || id.startsWith('acc_');
+
+function compareLayerOverlap(
+  a: RestoreLayerInput,
+  b: RestoreLayerInput,
+  source: RawImage,
+  alphaThreshold: number,
+  minLayerDiff: number,
+  minErrorMargin: number,
+): { informative: number; aWins: number } {
+  const ax0 = Math.round(a.x);
+  const ay0 = Math.round(a.y);
+  const bx0 = Math.round(b.x);
+  const by0 = Math.round(b.y);
+  const x0 = Math.max(0, ax0, bx0);
+  const y0 = Math.max(0, ay0, by0);
+  const x1 = Math.min(source.width, ax0 + a.image.width, bx0 + b.image.width);
+  const y1 = Math.min(source.height, ay0 + a.image.height, by0 + b.image.height);
+  if (x1 <= x0 || y1 <= y0) return { informative: 0, aWins: 0 };
+
+  let informative = 0;
+  let aWins = 0;
+  const ad = a.image.data;
+  const bd = b.image.data;
+  const sd = source.data;
+  const aw = a.image.width;
+  const bw = b.image.width;
+  const sw = source.width;
+
+  for (let y = y0; y < y1; y++) {
+    const aRow = (y - ay0) * aw;
+    const bRow = (y - by0) * bw;
+    const sRow = y * sw;
+    for (let x = x0; x < x1; x++) {
+      const ao = (aRow + (x - ax0)) * 4;
+      if (ad[ao + 3] < alphaThreshold) continue;
+      const bo = (bRow + (x - bx0)) * 4;
+      if (bd[bo + 3] < alphaThreshold) continue;
+      const so = (sRow + x) * 4;
+      if (sd[so + 3] < alphaThreshold) continue;
+
+      const abDiff = (Math.abs(ad[ao] - bd[bo]) + Math.abs(ad[ao + 1] - bd[bo + 1]) + Math.abs(ad[ao + 2] - bd[bo + 2])) / 3;
+      if (abDiff < minLayerDiff) continue;
+      const errA = (Math.abs(ad[ao] - sd[so]) + Math.abs(ad[ao + 1] - sd[so + 1]) + Math.abs(ad[ao + 2] - sd[so + 2])) / 3;
+      const errB = (Math.abs(bd[bo] - sd[so]) + Math.abs(bd[bo + 1] - sd[so + 1]) + Math.abs(bd[bo + 2] - sd[so + 2])) / 3;
+      if (Math.abs(errA - errB) < minErrorMargin) continue;
+      informative++;
+      if (errA < errB) aWins++;
+    }
+  }
+  return { informative, aWins };
+}
+
 /**
- * Restores crisp original-illustration RGB onto unoccluded, color-consistent pixels of static AI layers.
- * Walks front-to-back in z order, keeping an occlusion buffer (with a 1px 3x3 safety neighborhood and
- * color-similarity gate) so occluded/inpainted regions stay untouched and smoothly transition during motion.
- * Mutates eligible layers' RGB in place and refreshes their alpha-bleed edge padding.
+ * Infers pose-dependent z-order promotions from the original illustration (e.g., arms/hands raised in front of
+ * the chin, cheek or mouth, or held accessories in front of hair/face). For each eligible layer, compares pixels
+ * where it overlaps higher-z rest-pose layers against `source`, promoting its `z` above occluded layers while
+ * keeping it strictly below any layer that still occludes it (such as front hair draping over a shoulder).
+ * Mutates `layer.z` in place and returns the map of promoted layer IDs to their new `z`.
  */
-export function restoreVisibleSourceRgb(
+export function inferOcclusionZOrder(
   layers: RestoreLayerInput[],
   source: RawImage,
-  opts: RestoreOptions = {},
-): void {
-  const restoreAlpha = opts.alphaThreshold ?? 180;
-  const fullAlpha = Math.min(255, restoreAlpha + 60);
-  const alphaSpan = Math.max(1, fullAlpha - restoreAlpha);
-  const occAlphaThreshold = 16;
-  const lowTol = opts.lowColorTolerance ?? 24;
-  const highTol = Math.max(lowTol + 1, opts.highColorTolerance ?? 56);
-  const maxBlend = opts.maxBlend ?? 0.92;
-  const { width: sw, height: sh, data: sd } = source;
-  const occ = new Uint8Array(sw * sh);
+  opts: OcclusionZOptions = {},
+): Record<string, number> {
+  const isPromotable = opts.promotable ?? DEFAULT_PROMOTABLE;
+  const alphaThreshold = opts.alphaThreshold ?? 200;
+  const minLayerDiff = opts.minLayerDiff ?? 18;
+  const minErrorMargin = opts.minErrorMargin ?? 10;
+  const minPromoteVotes = opts.minPromoteVotes ?? 30;
+  const promoteWinRate = opts.promoteWinRate ?? 0.62;
+  const minBoundVotes = opts.minBoundVotes ?? 16;
+  const boundWinRate = opts.boundWinRate ?? 0.38;
 
-  const ordered = [...layers].sort((a, b) => b.z - a.z);
+  const promoted: Record<string, number> = {};
+  const restLayers = layers.filter((l) => !isDynamicVariantId(l.id));
 
-  for (const layer of ordered) {
-    if (isDynamicVariantId(layer.id)) continue;
+  for (const cand of restLayers) {
+    if (cand.restore === false || !isPromotable(cand.id)) continue;
+    let maxOccludedZ = cand.z;
+    let occludesFaceFeature = false;
+    let minOccludingZ = Infinity;
 
-    const { width: lw, height: lh, data: ld } = layer.image;
-    const ox = Math.round(layer.x);
-    const oy = Math.round(layer.y);
-    const shouldRestore = layer.restore !== false && !SKIP_RESTORE_PARTS.has(layer.id);
-
-    if (shouldRestore && maxBlend > 0) {
-      let modified = false;
-      for (let y = 0; y < lh; y++) {
-        const sy = oy + y;
-        if (sy < 0 || sy >= sh) continue;
-        const ny0 = sy > 0 ? sy - 1 : 0;
-        const ny1 = sy < sh - 1 ? sy + 1 : sh - 1;
-        const lRow = y * lw;
-        const sRow = sy * sw;
-        for (let x = 0; x < lw; x++) {
-          const sx = ox + x;
-          if (sx < 0 || sx >= sw) continue;
-          const lo = (lRow + x) * 4;
-          const la = ld[lo + 3];
-          if (la < restoreAlpha) continue;
-          const so = (sRow + sx) * 4;
-          if (sd[so + 3] < 200) continue;
-
-          // Sample 3x3 max occlusion so edge pixels adjacent to higher layers stay smoothly AI-inpainted.
-          const nx0 = sx > 0 ? sx - 1 : 0;
-          const nx1 = sx < sw - 1 ? sx + 1 : sw - 1;
-          let maxOcc = 0;
-          for (let ny = ny0; ny <= ny1; ny++) {
-            const oRow = ny * sw;
-            for (let nx = nx0; nx <= nx1; nx++) {
-              const v = occ[oRow + nx];
-              if (v > maxOcc) maxOcc = v;
-            }
-          }
-          if (maxOcc >= 160) continue;
-          const visWeight = maxOcc <= 16 ? 1 : (160 - maxOcc) / 144;
-
-          const dr = Math.abs(ld[lo] - sd[so]);
-          const dg = Math.abs(ld[lo + 1] - sd[so + 1]);
-          const db = Math.abs(ld[lo + 2] - sd[so + 2]);
-          const meanDiff = (dr + dg + db) / 3;
-          const maxDiff = dr > dg ? (dr > db ? dr : db) : dg > db ? dg : db;
-          const dist = meanDiff > maxDiff * 0.7 ? meanDiff : maxDiff * 0.7;
-          if (dist >= highTol) continue;
-          const colorWeight = dist <= lowTol ? 1 : (highTol - dist) / (highTol - lowTol);
-          const alphaWeight = la >= fullAlpha ? 1 : (la - restoreAlpha) / alphaSpan;
-
-          const w = visWeight * colorWeight * alphaWeight * maxBlend;
-          if (w <= 0) continue;
-          const inv = 1 - w;
-          ld[lo] = Math.round(ld[lo] * inv + sd[so] * w);
-          ld[lo + 1] = Math.round(ld[lo + 1] * inv + sd[so + 1] * w);
-          ld[lo + 2] = Math.round(ld[lo + 2] * inv + sd[so + 2] * w);
-          modified = true;
-        }
-      }
-      if (modified) {
-        padAlphaEdges(layer.image, 4, TINY_PARTS.has(layer.id) ? 12 : DEFAULT_ALPHA);
+    for (const other of restLayers) {
+      if (other === cand || other.z <= cand.z) continue;
+      const { informative, aWins } = compareLayerOverlap(cand, other, source, alphaThreshold, minLayerDiff, minErrorMargin);
+      if (informative === 0) continue;
+      const winRate = aWins / informative;
+      if (informative >= minPromoteVotes && winRate >= promoteWinRate) {
+        if (other.z > maxOccludedZ) maxOccludedZ = other.z;
+        if (other.id.startsWith('mouth') || other.id.startsWith('eye_')) occludesFaceFeature = true;
+      } else if (informative >= minBoundVotes && winRate <= boundWinRate) {
+        if (other.z < minOccludingZ) minOccludingZ = other.z;
       }
     }
 
-    // Mark this rest-pose layer into the occlusion buffer for lower-z layers.
-    // Blush is translucent over skin, so amplify its alpha coverage to prevent baking blush onto the bare face base.
-    const isBlush = layer.id === 'blush';
-    for (let y = 0; y < lh; y++) {
-      const sy = oy + y;
-      if (sy < 0 || sy >= sh) continue;
-      const lRow = y * lw;
-      const oRow = sy * sw;
-      for (let x = 0; x < lw; x++) {
-        const sx = ox + x;
-        if (sx < 0 || sx >= sw) continue;
-        const a = ld[(lRow + x) * 4 + 3];
-        if (a < occAlphaThreshold) continue;
-        const cov = isBlush ? Math.min(255, a * 4) : a;
-        const oi = oRow + sx;
-        if (cov > occ[oi]) occ[oi] = cov;
+    if (maxOccludedZ > cand.z) {
+      // If a raised hand occludes the mouth or eyes, clear dynamic expression variants (z=10) when upper bound allows.
+      const floorZ = occludesFaceFeature && minOccludingZ > 10.15 ? Math.max(maxOccludedZ, 10.1) : maxOccludedZ;
+      const targetZ =
+        minOccludingZ > floorZ
+          ? Number((floorZ + Math.min(0.4, (minOccludingZ - floorZ) * 0.5)).toFixed(2))
+          : Number((floorZ + 0.3).toFixed(2));
+      if (targetZ > cand.z) {
+        cand.z = targetZ;
+        promoted[cand.id] = targetZ;
       }
     }
   }
+
+  return promoted;
 }
 
 /**
  * Applies See-through-inspired post-processing to a single placed layer:
  * 1. Stray connected-component noise removal
  * 2. Coarse-to-fine source alignment to cancel per-layer AI drift
- * 3. Crisp source-RGB transfer for tiny static facial marks (nose / closed mouth / lips)
+ * 3. Crisp source-RGB transfer for tiny static nose marks
  * 4. Back-hair crown shrink to prevent double-head silhouette on head turn
  * 5. Re-trim bounding box after noise/crown cleanup
  * 6. Multi-ring alpha-edge RGB padding to prevent WebGL2 mipmap halos
