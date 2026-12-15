@@ -5,10 +5,8 @@ import {
   dropStrayNoise,
   inferOcclusionZOrder,
   isDynamicVariantId,
-  matchLayerToneToSource,
   padAlphaEdges,
   refinePlacedLayer,
-  restoreFeatheredFaceShading,
   shrinkBackHairCrown,
   splitLeftRightCC,
   transferSourceRgb,
@@ -196,60 +194,6 @@ describe('splitRefine (See-through post-processing)', () => {
     expect(isDynamicVariantId('front_hair')).toBe(false);
   });
 
-  it('matchLayerToneToSource smoothly matches global skin tone without stamping bangs/finger ghosts or washing out dark lineart', () => {
-    const source = createImage(80, 80);
-    // White background
-    fillRect(source, 0, 0, 80, 80, [255, 255, 255, 255]);
-    // Original cool porcelain skin at (10..69, 10..69)
-    fillRect(source, 10, 10, 60, 60, [226, 210, 216, 255]);
-    // Original purple bangs covering top of face (10..69, 10..29)
-    fillRect(source, 10, 10, 60, 20, [65, 45, 125, 255]);
-    // Original fingers touching lower chin (35..44, 55..69) — different warm color
-    fillRect(source, 35, 55, 10, 15, [245, 195, 185, 255]);
-
-    // Front hair layer (z=11)
-    const frontHair = createImage(60, 20);
-    fillRect(frontHair, 0, 0, 60, 20, [65, 45, 125, 255]);
-
-    // AI face layer (z=7): uniform warmer/brighter skin [246, 230, 224] + dark outline [20, 15, 20] on left edge
-    const face = createImage(60, 60);
-    fillRect(face, 0, 0, 60, 60, [246, 230, 224, 255]);
-    fillRect(face, 0, 0, 2, 60, [20, 15, 20, 255]);
-
-    // Dynamic closed eye (z=10) — must stay untouched
-    const closedEye = createImage(16, 5);
-    fillRect(closedEye, 0, 0, 16, 5, [30, 25, 40, 255]);
-
-    matchLayerToneToSource(
-      [
-        { id: 'front_hair', image: frontHair, x: 10, y: 10, z: 11 },
-        { id: 'eye_l_closed', image: closedEye, x: 20, y: 40, z: 10 },
-        { id: 'face', image: face, x: 10, y: 10, z: 7 },
-      ],
-      source,
-      { strength: 1 },
-    );
-
-    // 1. Exposed face skin shifts uniformly to exact cool porcelain tone [226, 210, 216]
-    const faceVis = (35 * 60 + 15) * 4;
-    expect([face.data[faceVis], face.data[faceVis + 1], face.data[faceVis + 2]]).toEqual([226, 210, 216]);
-
-    // 2. Forehead under bangs receives the EXACT same smooth tone shift — zero hard bangs cutout!
-    const faceUnderHair = (5 * 60 + 15) * 4;
-    expect([face.data[faceUnderHair], face.data[faceUnderHair + 1], face.data[faceUnderHair + 2]]).toEqual([226, 210, 216]);
-
-    // 3. Lower chin where fingers touched in source receives the EXACT same smooth tone — zero finger ghost!
-    const faceUnderFinger = (50 * 60 + 30) * 4;
-    expect([face.data[faceUnderFinger], face.data[faceUnderFinger + 1], face.data[faceUnderFinger + 2]]).toEqual([226, 210, 216]);
-
-    // 4. Deep dark lineart (lum < 30) stays crisp and unshifted
-    const outline = (35 * 60 + 0) * 4;
-    expect([face.data[outline], face.data[outline + 1], face.data[outline + 2]]).toEqual([20, 15, 20]);
-
-    // 5. Dynamic closedEye stays completely untouched
-    expect([closedEye.data[0], closedEye.data[1], closedEye.data[2]]).toEqual([30, 25, 40]);
-  });
-
   it('inferOcclusionZOrder promotes arms raised over face/mouth while keeping them behind occluding front hair', () => {
     const source = createImage(100, 100);
     fillRect(source, 0, 0, 100, 100, [255, 255, 255, 255]);
@@ -311,56 +255,5 @@ describe('splitRefine (See-through post-processing)', () => {
     const promoted = inferOcclusionZOrder(layers, source);
     expect(promoted).toEqual({});
     expect(layers[1].z).toBe(4.5);
-  });
-
-  it('restoreFeatheredFaceShading brings back interior lighting/highlights with smooth Hermite falloff near occluders', () => {
-    const source = createImage(100, 100);
-    fillRect(source, 0, 0, 100, 100, [255, 255, 255, 255]);
-    // Exposed face with sculpted lighting: cool shaded right side [212, 200, 210], bright nose highlight [252, 245, 248]
-    fillRect(source, 10, 10, 80, 80, [212, 200, 210, 255]);
-    fillRect(source, 46, 46, 8, 8, [252, 245, 248, 255]);
-    // Dark bangs covering top 20px of face (y=10..29)
-    fillRect(source, 10, 10, 80, 20, [30, 22, 42, 255]);
-    // Raised finger covering lower center (x=45..54, y=70..89)
-    fillRect(source, 45, 70, 10, 20, [242, 196, 188, 255]);
-
-    const frontHair = createImage(80, 20);
-    fillRect(frontHair, 0, 0, 80, 20, [30, 22, 42, 255]);
-    const armL = createImage(10, 20);
-    fillRect(armL, 0, 0, 10, 20, [242, 196, 188, 255]);
-    // Tone-matched flat AI face [230, 218, 224]
-    const face = createImage(80, 80);
-    fillRect(face, 0, 0, 80, 80, [230, 218, 224, 255]);
-
-    restoreFeatheredFaceShading(
-      [
-        { id: 'front_hair', image: frontHair, x: 10, y: 10, z: 11 },
-        { id: 'arm_l', image: armL, x: 45, y: 70, z: 10.2 },
-        { id: 'face', image: face, x: 10, y: 10, z: 7 },
-      ],
-      source,
-      { featherPx: 10, marginPx: 3, maxBlend: 1 },
-    );
-
-    // 1. Deep exposed nose highlight at canvas (50, 50) -> local (40, 40): restored to crisp original [252, 245, 248]
-    const nose = (40 * 80 + 40) * 4;
-    expect([face.data[nose], face.data[nose + 1], face.data[nose + 2]]).toEqual([252, 245, 248]);
-
-    // 2. Deep exposed shaded cheek at canvas (30, 50) -> local (20, 40): restored to cool shadow [212, 200, 210]
-    const cheek = (40 * 80 + 20) * 4;
-    expect([face.data[cheek], face.data[cheek + 1], face.data[cheek + 2]]).toEqual([212, 200, 210]);
-
-    // 3. Under bangs at local (40, 10): stays completely clean AI tone [230, 218, 224]
-    const underBangs = (10 * 80 + 40) * 4;
-    expect([face.data[underBangs], face.data[underBangs + 1], face.data[underBangs + 2]]).toEqual([230, 218, 224]);
-
-    // 4. Under raised finger at local (40, 68): stays completely clean AI tone (zero finger ghost!)
-    const underFinger = (68 * 80 + 40) * 4;
-    expect([face.data[underFinger], face.data[underFinger + 1], face.data[underFinger + 2]]).toEqual([230, 218, 224]);
-
-    // 5. Midway inside feather band (local x=20, y=27 -> 8px below bangs): smoothly between 230 and 212
-    const midFeather = (27 * 80 + 20) * 4;
-    expect(face.data[midFeather]).toBeLessThan(230);
-    expect(face.data[midFeather]).toBeGreaterThan(212);
   });
 });

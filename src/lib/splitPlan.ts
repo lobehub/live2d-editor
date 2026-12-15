@@ -113,7 +113,9 @@ export const CLOSEUPS = {
   },
   face: {
     crop: 'face',
-    prompt: 'the clean face base as one complete round head shape, keeping the exact face outline, width and proportions of the picture: smooth face tone, chin and ears. Do NOT widen or fatten the cheeks; where hair covered the cheeks, jaw, forehead or temples, continue the visible head outline and a slim tapered chin so the head is whole. No hair, no eyes, no eyebrows, no blush, no nose shadow, no mouth, no neck accessories, no collar or outfit; fill those areas evenly with the same smooth face tone (the face must be a clean base that blush, nose shadow, brows, eyes and mouth are laid over).',
+    prompt: same(
+      'only the clean face base, head and ears from this illustration, preserving the EXACT painting style, original colour temperature, directional lighting, soft ambient shadows, chin, and delicate soft jawline edge of the input (do NOT flatten the shading, do NOT shift the colour warmer, and do NOT draw a thick dark cartoon outline). Where hair, eyes, eyebrows, blush, nose shadow, mouth or fingers were, cleanly paint them out in the exact same luminous lighting and rendering style so the head is a complete clean base underneath. No hair, no eyes, no eyebrows, no blush, no nose shadow, no mouth, no hands or fingers, no neck accessories, no collar or outfit.',
+    ),
   },
   mouth: {
     crop: 'face',
@@ -315,8 +317,9 @@ export const DETECT_SCHEMA = {
  * Standard tier has no separate brow, nose_shadow or blush layers, so keep those facial features on `face`
  * instead of wiping the head to a flat blank oval.
  */
-export const STANDARD_FACE_PROMPT =
-  'the face head shape as one complete round head, keeping the exact face outline, width, face tone, eyebrows, nose, nose highlights, cheek blush, lighting, cast shadows, facial shading, chin and ears from the picture. Do NOT widen or fatten the cheeks; where hair, fingers or hands covered the cheeks, jaw, forehead or temples, continue the visible head outline and a slim tapered chin cleanly. No hair, no eyes, no mouth, no hands or fingers, no neck accessories, no collar or outfit; fill where hair, eyes, mouth or fingers were evenly with the same smooth face tone.';
+export const STANDARD_FACE_PROMPT = same(
+  'only the face, head and ears from this illustration, preserving the EXACT painting style, original colour temperature, directional lighting, soft ambient shadows, cheek blush, sculpted nose and nose highlights, eyebrows, chin, and delicate soft jawline edge of the input (do NOT flatten the shading, do NOT warm up or darken the colour tone, and do NOT draw a thick dark outline around the jaw). Where hair, eyes, mouth or fingers covered parts of the face, cleanly paint them out in the exact same luminous lighting and rendering style so the head forms a complete clean shape underneath. No hair, no eyes, no mouth, no hands or fingers, no neck accessories, no collar or outfit.',
+);
 
 /** Layers whose prompt changes by tier: standard keeps brows/nose/blush on face; fine/ultra exclude side locks and tips from back/front hair; ultra also strips dedicated parts from body and front hair. */
 export const tierPrompt = (id: string, tierId: Tier['id'], extras: DetectedPart[] = []): string | undefined => {
@@ -422,6 +425,10 @@ const LEGACY_PROMPTS: [string, string][] = [
   [
     'face',
     'the bare face as one complete round head shape, keeping the exact face outline, width and proportions of the picture: plain skin, chin and ears. Do NOT widen or fatten the cheeks; where hair covered the cheeks, jaw, forehead or temples, continue the visible head outline and a slim tapered chin so the head is whole. No hair, no eyes, no eyebrows, no blush, no nose shadow, no mouth, no neck accessories, no clothes; paint plain smooth skin where those were (the face must be a clean base that blush, nose shadow, brows, eyes and mouth are laid over).',
+  ],
+  [
+    'face',
+    'the clean face base as one complete round head shape, keeping the exact face outline, width and proportions of the picture: smooth face tone, chin and ears. Do NOT widen or fatten the cheeks; where hair covered the cheeks, jaw, forehead or temples, continue the visible head outline and a slim tapered chin so the head is whole. No hair, no eyes, no eyebrows, no blush, no nose shadow, no mouth, no neck accessories, no collar or outfit; fill those areas evenly with the same smooth face tone (the face must be a clean base that blush, nose shadow, brows, eyes and mouth are laid over).',
   ],
   ['mouth', 'only the closed mouth line. Nothing else.'],
 ];

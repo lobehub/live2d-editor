@@ -147,7 +147,7 @@ describe('ultra tier', () => {
     expect(ultra.layers).toEqual(expect.arrayContaining([...ULTRA_DEFAULT, 'body', 'hair_side_l']));
     expect(tierPrompt('body', 'ultra')).toContain('nothing below the hips');
     expect(tierPrompt('body', 'fine')).toBeUndefined();
-    expect(tierPrompt('face', 'standard')).toContain('eyebrows, nose, nose highlights, cheek blush, lighting, cast shadows');
+    expect(tierPrompt('face', 'standard')).toContain('directional lighting, soft ambient shadows, cheek blush, sculpted nose and nose highlights, eyebrows');
     expect(tierPrompt('face', 'standard')).not.toMatch(/\bbare\b|\bskin\b|\bclothes\b/i);
     expect(tierPrompt('face', 'fine')).toBeUndefined();
     expect(tierPrompt('front_hair', 'fine')).toContain('WITHOUT the long side locks');

@@ -26,20 +26,14 @@ export {
   dropStrayNoise,
   inferOcclusionZOrder,
   isDynamicVariantId,
-  matchLayerToneToSource,
   padAlphaEdges,
   refinePlacedLayer,
-  restoreFeatheredFaceShading,
-  restoreVisibleSourceRgb,
   shrinkBackHairCrown,
   splitLeftRightCC,
   transferSourceRgb,
   type AlignOptions,
-  type FaceShadingOptions,
   type OcclusionZOptions,
   type RestoreLayerInput,
-  type RestoreOptions,
-  type ToneMatchOptions,
 } from './core/splitRefine.ts';
 export { createLocalPlatform, type LocalPlatformOptions } from './platform/local.ts';
 export { indexedDb, type LocalDb, memoryDb } from './platform/localDb.ts';

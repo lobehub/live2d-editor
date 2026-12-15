@@ -1,5 +1,5 @@
 import { createImageTopic, detectParts, fetchGeneratedBlob, generateImage, uploadReference } from '../platform/index.ts';
-import { inferOcclusionZOrder, matchLayerToneToSource, refinePlacedLayer, restoreFeatheredFaceShading, splitLeftRightCC } from '../core/splitRefine.ts';
+import { inferOcclusionZOrder, refinePlacedLayer, splitLeftRightCC } from '../core/splitRefine.ts';
 import type { PartManifest } from '../core/zip.ts';
 import {
   CLOSEUPS,
@@ -308,10 +308,7 @@ export async function assembleSplit(ctx: SplitCtx, name: string, ids: SplitLayer
     z: (p.meta ?? metaOf(p.id)).z,
   }));
   if (drawnIds.size > 0) {
-    const source = getScaledSource();
-    inferOcclusionZOrder(layerInputs, source);
-    matchLayerToneToSource(layerInputs, source);
-    restoreFeatheredFaceShading(layerInputs, source);
+    inferOcclusionZOrder(layerInputs, getScaledSource());
   }
   const manifest: PartManifest = {
     canvas: { height: aiH, width: aiW },
