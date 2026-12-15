@@ -153,23 +153,35 @@ describe('splitRefine (See-through post-processing)', () => {
     expect(shift.dy).toBe(4);
   });
 
-  it('refinePlacedLayer aligns static layers before source RGB transfer and leaves dynamic variants unshifted', () => {
+  it('refinePlacedLayer aligns static layers before nose RGB transfer, preserves inpainted lip color, and leaves dynamic variants unshifted', () => {
     const source = createImage(80, 80);
     fillRect(source, 0, 0, 80, 80, [245, 215, 195, 255]);
-    // Crisp dark mouth at (30, 40, 12x4)
-    fillRect(source, 30, 40, 12, 4, [90, 40, 45, 255]);
+    // Crisp nose shadow at (36, 30, 8x4)
+    fillRect(source, 36, 30, 8, 4, [150, 105, 95, 255]);
+    // Mouth at (30, 40, 12x4) with a pale finger overlapping the middle (34..37)
+    fillRect(source, 30, 40, 12, 4, [195, 95, 95, 255]);
+    fillRect(source, 34, 40, 4, 4, [240, 210, 200, 255]);
 
-    // Drifted static mouth (+3, -2) with slightly shifted AI RGB
+    // Drifted static nose_shadow (+3, -2) -> aligns and copies crisp source RGB
+    const nose = createImage(8, 4);
+    fillRect(nose, 0, 0, 8, 4, [165, 118, 108, 240]);
+    const refinedNose = refinePlacedLayer('nose_shadow', nose, 39, 28, { source });
+    expect(refinedNose).not.toBeNull();
+    expect(refinedNose!.x).toBe(36);
+    expect(refinedNose!.y).toBe(30);
+    expect(refinedNose!.image.data[0]).toBe(150);
+    expect(refinedNose!.image.data[1]).toBe(105);
+    expect(refinedNose!.image.data[2]).toBe(95);
+
+    // Drifted static mouth (+2, -2) -> aligns cleanly while preserving AI-completed lip color over the finger area
     const mouth = createImage(12, 4);
-    fillRect(mouth, 0, 0, 12, 4, [105, 52, 55, 240]);
-    const refinedMouth = refinePlacedLayer('mouth', mouth, 33, 38, { source });
+    fillRect(mouth, 0, 0, 12, 4, [200, 100, 100, 240]);
+    const refinedMouth = refinePlacedLayer('mouth', mouth, 32, 38, { source });
     expect(refinedMouth).not.toBeNull();
     expect(refinedMouth!.x).toBe(30);
     expect(refinedMouth!.y).toBe(40);
-    // Source RGB copied from aligned coordinates
-    expect(refinedMouth!.image.data[0]).toBe(90);
-    expect(refinedMouth!.image.data[1]).toBe(40);
-    expect(refinedMouth!.image.data[2]).toBe(45);
+    const midLip = (1 * 12 + 5) * 4;
+    expect([refinedMouth!.image.data[midLip], refinedMouth!.image.data[midLip + 1], refinedMouth!.image.data[midLip + 2]]).toEqual([200, 100, 100]);
 
     // Dynamic expression variant should NOT be shifted even if colors differ
     const openMouth = createImage(12, 10);

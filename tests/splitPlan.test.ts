@@ -98,6 +98,8 @@ describe('finding a split again', () => {
     expect(layerIdOfPrompt(LAYER_PREFIX + STANDARD_FACE_PROMPT)).toBe('face');
     expect(layerIdOfPrompt(LAYER_PREFIX + CLOSEUPS.eye_iris.prompt)).toBe('eye_iris');
     expect(layerIdOfPrompt(LAYER_PREFIX + CLOSEUPS.face.prompt)).toBe('face');
+    expect(layerIdOfPrompt(LAYER_PREFIX + CLOSEUPS.mouth.prompt)).toBe('mouth');
+    expect(layerIdOfPrompt(LAYER_PREFIX + 'only the closed mouth line. Nothing else.')).toBe('mouth');
     expect(
       layerIdOfPrompt(
         LAYER_PREFIX +

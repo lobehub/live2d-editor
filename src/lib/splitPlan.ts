@@ -115,7 +115,12 @@ export const CLOSEUPS = {
     crop: 'face',
     prompt: 'the clean face base as one complete round head shape, keeping the exact face outline, width and proportions of the picture: smooth face tone, chin and ears. Do NOT widen or fatten the cheeks; where hair covered the cheeks, jaw, forehead or temples, continue the visible head outline and a slim tapered chin so the head is whole. No hair, no eyes, no eyebrows, no blush, no nose shadow, no mouth, no neck accessories, no collar or outfit; fill those areas evenly with the same smooth face tone (the face must be a clean base that blush, nose shadow, brows, eyes and mouth are laid over).',
   },
-  mouth: { crop: 'face', prompt: 'only the closed mouth line. Nothing else.' },
+  mouth: {
+    crop: 'face',
+    prompt: same(
+      'only the mouth and lips from the picture, keeping their exact shape, lip colour, glossy highlights, shading and expression, fading softly at the outer lip edge (if fingers or hair touch the lips, complete the covered part of the lips naturally). No surrounding cheek or chin tone, no fingers, no nose, no eyes.',
+    ),
+  },
   mouth_cavity: { crop: 'face', prompt: same("only the inside of the open mouth, as a flat shape of dark red (deep crimson) filling the whole mouth opening when the mouth is opened wide as if saying 'ahh'. Just the plain dark red fill: NO teeth, NO tongue, NO lips, NO skin.") },
   mouth_lip: { crop: 'face', prompt: same("only the lips: the lip line or lips of the closed mouth, drawn so that they can lie on top of a mouth interior (the area between the lips stays empty and transparent). No teeth, no tongue, no skin.") },
   mouth_a: { crop: 'face', prompt: same("only the mouth, opened WIDE as if shouting 'ahh': a large open mouth with a visible pink tongue and upper teeth.") },
@@ -418,6 +423,7 @@ const LEGACY_PROMPTS: [string, string][] = [
     'face',
     'the bare face as one complete round head shape, keeping the exact face outline, width and proportions of the picture: plain skin, chin and ears. Do NOT widen or fatten the cheeks; where hair covered the cheeks, jaw, forehead or temples, continue the visible head outline and a slim tapered chin so the head is whole. No hair, no eyes, no eyebrows, no blush, no nose shadow, no mouth, no neck accessories, no clothes; paint plain smooth skin where those were (the face must be a clean base that blush, nose shadow, brows, eyes and mouth are laid over).',
   ],
+  ['mouth', 'only the closed mouth line. Nothing else.'],
 ];
 
 /** Which layer a generation prompt drew, when it is one of the standard layer prompts (an edited prompt is not recognised). */
