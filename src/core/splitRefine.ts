@@ -69,6 +69,21 @@ export interface OcclusionZOptions {
   boundWinRate?: number;
 }
 
+export interface FaceShadingOptions {
+  /** Minimum face pixel alpha to consider for interior shading restoration (default 220). */
+  alphaThreshold?: number;
+  /** Maximum average per-channel RGB difference from tone-matched face before blocking as unmasked occluder (default 52). */
+  maxColorDiff?: number;
+  /** Maximum single-channel RGB difference before blocking (default 72). */
+  maxChannelDiff?: number;
+  /** Safe buffer distance in px from any occluder edge where weight stays 0 (default ~0.8% of face width). */
+  marginPx?: number;
+  /** Width in px of the smoothstep Hermite transition from 0 to maxBlend (default ~3.6% of face width). */
+  featherPx?: number;
+  /** Peak blend weight inside deep unoccluded face regions (default 0.92). */
+  maxBlend?: number;
+}
+
 export type RestoreOptions = ToneMatchOptions;
 
 export interface NoiseOptions {
@@ -858,6 +873,152 @@ export function matchLayerToneToSource(
 
 /** @deprecated Use `matchLayerToneToSource`. */
 export const restoreVisibleSourceRgb = matchLayerToneToSource;
+
+/**
+ * Restores original-illustration lighting, highlights, cheek contour and cast shadows onto exposed interior
+ * regions of `face` using a 2-pass Chamfer (3-4) distance transform from all higher-z rest-pose occluders
+ * (front hair, eyes, mouth, raised arms/hands, blush, nose shadow) plus high-contrast outliers.
+ * Runs AFTER `inferOcclusionZOrder` and `matchLayerToneToSource`, so the smoothstep Hermite feather
+ * blends seamlessly into the tone-matched inpainted forehead/chin with zero hard seams or ghosts.
+ */
+export function restoreFeatheredFaceShading(
+  layers: RestoreLayerInput[],
+  source: RawImage,
+  opts: FaceShadingOptions = {},
+): void {
+  const face = layers.find((l) => l.id === 'face' && l.restore !== false);
+  if (!face) return;
+
+  const alphaThreshold = opts.alphaThreshold ?? 220;
+  const maxColorDiff = opts.maxColorDiff ?? 52;
+  const maxChannelDiff = opts.maxChannelDiff ?? 72;
+  const maxBlend = opts.maxBlend ?? 0.92;
+  if (maxBlend <= 0) return;
+
+  const { width: lw, height: lh, data: ld } = face.image;
+  const { width: sw, height: sh, data: sd } = source;
+  const ox = Math.round(face.x);
+  const oy = Math.round(face.y);
+
+  const blocked = new Uint8Array(lw * lh);
+  for (let y = 0; y < lh; y++) {
+    const row = y * lw;
+    for (let x = 0; x < lw; x++) {
+      if (ld[(row + x) * 4 + 3] < alphaThreshold) blocked[row + x] = 1;
+    }
+  }
+
+  for (const other of layers) {
+    if (other === face || other.z <= face.z || isDynamicVariantId(other.id)) continue;
+    const { width: ow, height: oh, data: od } = other.image;
+    const dx = Math.round(other.x) - ox;
+    const dy = Math.round(other.y) - oy;
+    const x0 = Math.max(0, dx);
+    const y0 = Math.max(0, dy);
+    const x1 = Math.min(lw, dx + ow);
+    const y1 = Math.min(lh, dy + oh);
+    const thresh = other.id === 'blush' ? 10 : 24;
+    for (let y = y0; y < y1; y++) {
+      const fRow = y * lw;
+      const oRow = (y - dy) * ow;
+      for (let x = x0; x < x1; x++) {
+        if (od[(oRow + (x - dx)) * 4 + 3] >= thresh) blocked[fRow + x] = 1;
+      }
+    }
+  }
+
+  for (let y = 0; y < lh; y++) {
+    const sy = oy + y;
+    const fRow = y * lw;
+    if (sy < 0 || sy >= sh) {
+      blocked.fill(1, fRow, fRow + lw);
+      continue;
+    }
+    const sRow = sy * sw;
+    for (let x = 0; x < lw; x++) {
+      if (blocked[fRow + x]) continue;
+      const sx = ox + x;
+      if (sx < 0 || sx >= sw) {
+        blocked[fRow + x] = 1;
+        continue;
+      }
+      const lo = (fRow + x) * 4;
+      const so = (sRow + sx) * 4;
+      if (sd[so + 3] < 200) {
+        blocked[fRow + x] = 1;
+        continue;
+      }
+      const dr = Math.abs(ld[lo] - sd[so]);
+      const dg = Math.abs(ld[lo + 1] - sd[so + 1]);
+      const db = Math.abs(ld[lo + 2] - sd[so + 2]);
+      const diff = (dr + dg + db) / 3;
+      const maxCh = dr > dg ? (dr > db ? dr : db) : dg > db ? dg : db;
+      if (diff > maxColorDiff || maxCh > maxChannelDiff) blocked[fRow + x] = 1;
+    }
+  }
+
+  const margin = opts.marginPx ?? Math.max(2, Math.round(lw * 0.008));
+  const feather = Math.max(1, opts.featherPx ?? Math.max(10, Math.round(lw * 0.036)));
+  const maxDist3 = (margin + feather + 4) * 3;
+  const dist3 = new Int16Array(lw * lh);
+  for (let i = 0; i < lw * lh; i++) dist3[i] = blocked[i] ? 0 : maxDist3;
+
+  for (let y = 0; y < lh; y++) {
+    const row = y * lw;
+    for (let x = 0; x < lw; x++) {
+      const i = row + x;
+      let d = dist3[i];
+      if (d === 0) continue;
+      if (x > 0 && dist3[i - 1] + 3 < d) d = dist3[i - 1] + 3;
+      if (y > 0) {
+        if (dist3[i - lw] + 3 < d) d = dist3[i - lw] + 3;
+        if (x > 0 && dist3[i - lw - 1] + 4 < d) d = dist3[i - lw - 1] + 4;
+        if (x < lw - 1 && dist3[i - lw + 1] + 4 < d) d = dist3[i - lw + 1] + 4;
+      }
+      dist3[i] = d;
+    }
+  }
+  for (let y = lh - 1; y >= 0; y--) {
+    const row = y * lw;
+    for (let x = lw - 1; x >= 0; x--) {
+      const i = row + x;
+      let d = dist3[i];
+      if (d === 0) continue;
+      if (x < lw - 1 && dist3[i + 1] + 3 < d) d = dist3[i + 1] + 3;
+      if (y < lh - 1) {
+        if (dist3[i + lw] + 3 < d) d = dist3[i + lw] + 3;
+        if (x < lw - 1 && dist3[i + lw + 1] + 4 < d) d = dist3[i + lw + 1] + 4;
+        if (x > 0 && dist3[i + lw - 1] + 4 < d) d = dist3[i + lw - 1] + 4;
+      }
+      dist3[i] = d;
+    }
+  }
+
+  let modified = false;
+  for (let y = 0; y < lh; y++) {
+    const sy = oy + y;
+    if (sy < 0 || sy >= sh) continue;
+    const fRow = y * lw;
+    const sRow = sy * sw;
+    for (let x = 0; x < lw; x++) {
+      const d = dist3[fRow + x] / 3;
+      if (d <= margin) continue;
+      const sx = ox + x;
+      if (sx < 0 || sx >= sw) continue;
+      const t = Math.min(1, (d - margin) / feather);
+      const smooth = t * t * (3 - 2 * t);
+      const w = smooth * maxBlend;
+      const lo = (fRow + x) * 4;
+      const so = (sRow + sx) * 4;
+      const inv = 1 - w;
+      ld[lo] = Math.round(ld[lo] * inv + sd[so] * w);
+      ld[lo + 1] = Math.round(ld[lo + 1] * inv + sd[so + 1] * w);
+      ld[lo + 2] = Math.round(ld[lo + 2] * inv + sd[so + 2] * w);
+      modified = true;
+    }
+  }
+  if (modified) padAlphaEdges(face.image, 4, DEFAULT_ALPHA);
+}
 
 /**
  * Applies See-through-inspired post-processing to a single placed layer:

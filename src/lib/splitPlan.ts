@@ -316,7 +316,7 @@ export const DETECT_SCHEMA = {
  * instead of wiping the head to a flat blank oval.
  */
 export const STANDARD_FACE_PROMPT =
-  'the face head shape as one complete round head, keeping the exact face outline, width, face tone, eyebrows, nose, cheek blush, natural facial shading, chin and ears from the picture. Do NOT widen or fatten the cheeks; where hair, fingers or hands covered the cheeks, jaw, forehead or temples, continue the visible head outline and a slim tapered chin cleanly. No hair, no eyes, no mouth, no hands or fingers, no neck accessories, no collar or outfit; fill where hair, eyes, mouth or fingers were evenly with the same smooth face tone.';
+  'the face head shape as one complete round head, keeping the exact face outline, width, face tone, eyebrows, nose, nose highlights, cheek blush, lighting, cast shadows, facial shading, chin and ears from the picture. Do NOT widen or fatten the cheeks; where hair, fingers or hands covered the cheeks, jaw, forehead or temples, continue the visible head outline and a slim tapered chin cleanly. No hair, no eyes, no mouth, no hands or fingers, no neck accessories, no collar or outfit; fill where hair, eyes, mouth or fingers were evenly with the same smooth face tone.';
 
 /** Layers whose prompt changes by tier: standard keeps brows/nose/blush on face; fine/ultra exclude side locks and tips from back/front hair; ultra also strips dedicated parts from body and front hair. */
 export const tierPrompt = (id: string, tierId: Tier['id'], extras: DetectedPart[] = []): string | undefined => {
