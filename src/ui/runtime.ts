@@ -16,7 +16,7 @@ import { canvasToPngBytes } from './imageio.ts';
 import { deleteDraft, deleteProject, fetchProjectFile, getDraft, listDrafts, listProjects, getProject, newProjectId, saveDraft, saveProject, type SplitMeta } from '../platform/index.ts';
 import { fetchSamples, layoutHintOf, readSampleSplit, type SplitLayoutHint } from '../lib/samples.ts';
 import { PackDraft, type Tier } from './packDraft.ts';
-import { makeModel, exportPartsZip, projectManifest, projectThumbnail, exportRigJson, importLayered, layeredModel, loadLayeredFromUrl, rebuildFromLayout, splitLocal, type Model } from './model.ts';
+import { makeModel, exportPartsPsd, exportPartsZip, projectManifest, projectThumbnail, exportRigJson, importLayered, layeredModel, loadLayeredFromUrl, rebuildFromLayout, splitLocal, type Model } from './model.ts';
 
 export type { Theme } from './themeMode.ts';
 export type StageBg = 'grid' | 'alpha' | 'green' | 'dark';
@@ -852,6 +852,20 @@ export class Studio {
       const z = await this.pack.build(base.model, meta, more, base.name);
       downloadBytes(z, `${meta.id}.lobepet.zip`, 'application/zip');
       this.say(`${t('saved')}: ${meta.id}.lobepet.zip (${(z.length / 1024).toFixed(0)} KB)`);
+    } catch (e) {
+      this.say(`${t('failed')}: ${(e as Error).message}`);
+    }
+  };
+  exportPsd = (): void => {
+    const m = this.snap.model;
+    if (!m) return;
+    try {
+      const name = `${m.name}.psd`;
+      const psd = exportPartsPsd(m, { hidden: this.snap.hidden, opacity: this.snap.opacity });
+      downloadBytes(psd, name, 'image/vnd.adobe.photoshop');
+      this.set({ unsaved: false });
+      const size = psd.length >= 1024 * 1024 ? `${(psd.length / (1024 * 1024)).toFixed(1)} MB` : `${(psd.length / 1024).toFixed(0)} KB`;
+      this.say(`${t('saved')}: ${name} (${size})`);
     } catch (e) {
       this.say(`${t('failed')}: ${(e as Error).message}`);
     }
