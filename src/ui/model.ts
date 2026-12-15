@@ -1,5 +1,5 @@
 import { splitWithImageModel } from '../core/aiSplit.ts';
-import { assemblePsdLayers, readPsd, type SeeThroughSidecar } from '../core/psd.ts';
+import { assemblePsdLayers, buildPartsPsd, readPsd, type BuildPartsPsdOptions, type SeeThroughSidecar } from '../core/psd.ts';
 import { buildRig } from '../core/rig.ts';
 import { buildParts, detectLayout, extractForeground, PART_IDS } from '../core/segmentation.ts';
 import type { Layout, Part, RawImage, Rig } from '../core/types.ts';
@@ -145,6 +145,10 @@ export async function splitAi(m: Model, apiKey: string | undefined, modelName: s
   });
   if (res.mode === 'local') return { model: m, notes: res.notes };
   return { model: makeModel(m.name, m.source, res.parts, m.layout, m.owner, 'ai', res.notes), notes: res.notes };
+}
+
+export function exportPartsPsd(m: Model, options?: BuildPartsPsdOptions): Uint8Array {
+  return buildPartsPsd(m.parts, m.canvas, options);
 }
 
 export async function exportPartsZip(m: Model): Promise<Uint8Array> {

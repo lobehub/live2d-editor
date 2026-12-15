@@ -1,9 +1,9 @@
 import { deflateSync } from 'fflate';
 import { describe, expect, it } from 'vitest';
 import { createImage } from '../src/core/image.ts';
-import { assemblePsdLayers, readPsd } from '../src/core/psd.ts';
+import { assemblePsdLayers, buildPartsPsd, buildSeeThroughSidecar, readPsd, writePsd } from '../src/core/psd.ts';
 import { buildRig } from '../src/core/rig.ts';
-import type { RawImage } from '../src/core/types.ts';
+import type { Part, RawImage } from '../src/core/types.ts';
 
 interface SyntheticLayer {
   name: string;
@@ -264,5 +264,140 @@ describe('PSD reader and See-through V3 layer assembler', () => {
     const armR = res.parts.find((p) => p.id === 'arm_r')!;
     expect(armL.x).toBe(20);
     expect(armR.x).toBe(150);
+  });
+});
+
+describe('PSD writer and See-through / Live2D Studio PSD export', () => {
+  it('writes spec-compliant PSDs (Raw, PackBits RLE, ZIP) with Unicode names, opacity, visibility, and merged preview', () => {
+    for (const compression of [0, 1, 2] as const) {
+      const psd = writePsd({
+        width: 120,
+        height: 100,
+        compression,
+        layers: [
+          { name: 'back_hair', left: 10, top: 8, image: solid(40, 50, [60, 40, 120, 255]) },
+          { name: '前髪・ハイライト', left: 20, top: 12, image: solid(30, 24, [240, 180, 90, 200]), opacity: 204 },
+          { name: 'eye_l_closed', left: 30, top: 30, image: solid(16, 6, [30, 20, 40, 255]), visible: false },
+        ],
+      });
+
+      // Verify PSD header & negative layer count (signals channel 4 transparency in merged composite)
+      const view = new DataView(psd.buffer, psd.byteOffset, psd.byteLength);
+      expect(String.fromCharCode(...psd.subarray(0, 4))).toBe('8BPS');
+      expect(view.getUint16(4, false)).toBe(1);
+      expect(view.getUint16(12, false)).toBe(4); // RGBA
+      expect(view.getUint32(14, false)).toBe(100); // height
+      expect(view.getUint32(18, false)).toBe(120); // width
+      expect(view.getUint16(22, false)).toBe(8);
+      expect(view.getUint16(24, false)).toBe(3); // RGB
+
+      // Verify ResolutionInfo (0x03ED) resource block & non-empty merged Image Data section at end
+      const resLen = view.getUint32(30, false);
+      expect(resLen).toBe(28);
+      const layerMaskOff = 34 + resLen;
+      const layerMaskLen = view.getUint32(layerMaskOff, false);
+      const layerCountSigned = view.getInt16(layerMaskOff + 8, false);
+      expect(layerCountSigned).toBe(-3);
+      const mergedOff = layerMaskOff + 4 + layerMaskLen;
+      expect(psd.length).toBeGreaterThan(mergedOff + 2);
+
+      // Lossless read-back
+      const doc = readPsd(psd);
+      expect(doc.width).toBe(120);
+      expect(doc.height).toBe(100);
+      expect(doc.layers.map((l) => l.name)).toEqual(['back_hair', '前髪・ハイライト', 'eye_l_closed']);
+      expect(doc.layers[0].visible).toBe(true);
+      expect(doc.layers[0].left).toBe(10);
+      expect(doc.layers[0].top).toBe(8);
+      expect([...doc.layers[0].image.data.slice(0, 4)]).toEqual([60, 40, 120, 255]);
+      expect(doc.layers[1].opacity).toBe(204);
+      expect(doc.layers[2].visible).toBe(false);
+    }
+  });
+
+  it('exports Live2D Studio parts sorted by z, hides dynamic expression variants by default, and round-trips into a full rig', () => {
+    const paddedFace = createImage(80, 90);
+    for (let y = 5; y < 85; y++) {
+      for (let x = 5; x < 75; x++) paddedFace.data.set([255, 224, 205, 255], (y * 80 + x) * 4);
+    }
+    const parts: Part[] = [
+      // Deliberately unsorted to verify z-sorting (including occlusion-promoted arm_l above mouth)
+      { id: 'front_hair', name: 'Front Hair', image: solid(100, 60, [70, 60, 130, 255]), x: 50, y: 20, z: 12 },
+      { id: 'arm_l', name: 'Left Arm', image: solid(30, 70, [210, 210, 225, 255]), x: 35, y: 95, z: 10.5 },
+      { id: 'mouth_open', name: 'Open Mouth', image: solid(16, 12, [190, 70, 90, 255]), x: 92, y: 98, z: 10 },
+      { id: 'eye_l_closed', name: 'Left Closed Eye', image: solid(18, 6, [30, 20, 35, 255]), x: 72, y: 74, z: 10 },
+      { id: 'mouth', name: 'Mouth', image: solid(16, 6, [200, 90, 100, 255]), x: 92, y: 100, z: 9 },
+      { id: 'eye_l', name: 'Left Eye', image: solid(18, 14, [60, 120, 230, 255]), x: 72, y: 68, z: 8 },
+      { id: 'eye_r', name: 'Right Eye', image: solid(18, 14, [60, 120, 230, 255]), x: 110, y: 68, z: 8 },
+      { id: 'face', name: 'Face Base', image: paddedFace, x: 60, y: 35, z: 7 },
+      { id: 'body', name: 'Body', image: solid(90, 110, [220, 220, 230, 255]), x: 55, y: 120, z: 4 },
+      { id: 'back_hair', name: 'Back Hair', image: solid(120, 140, [60, 50, 110, 255]), x: 40, y: 20, z: 1 },
+    ];
+
+    const psd = buildPartsPsd(parts, { width: 200, height: 300 }, {
+      opacity: new Map([['front_hair', 0.8]]),
+    });
+    const doc = readPsd(psd);
+
+    // Bottom-to-top stacking order strictly follows part.z ascending
+    expect(doc.layers.map((l) => l.name)).toEqual([
+      'back_hair', 'body', 'face', 'eye_l', 'eye_r', 'mouth', 'mouth_open', 'eye_l_closed', 'arm_l', 'front_hair',
+    ]);
+
+    // Trimmed face bounds tightened by 5px margin on all sides
+    const faceLayer = doc.layers.find((l) => l.name === 'face')!;
+    expect([faceLayer.left, faceLayer.top, faceLayer.width, faceLayer.height]).toEqual([65, 40, 70, 80]);
+
+    // Dynamic expression variants hidden by default so PSD opens cleanly as resting pose
+    expect(doc.layers.find((l) => l.name === 'eye_l_closed')!.visible).toBe(false);
+    expect(doc.layers.find((l) => l.name === 'mouth_open')!.visible).toBe(false);
+    expect(doc.layers.find((l) => l.name === 'eye_l')!.visible).toBe(true);
+    expect(doc.layers.find((l) => l.name === 'mouth')!.visible).toBe(true);
+    expect(doc.layers.find((l) => l.name === 'front_hair')!.opacity).toBe(204);
+
+    // Round-trip back into Live2D Studio preserves ALL parts including dynamic variants & occlusion z-order
+    const reassembled = assemblePsdLayers(doc);
+    expect(reassembled.parts.map((p) => p.id)).toEqual([
+      'back_hair', 'body', 'face', 'eye_l', 'eye_r', 'mouth', 'mouth_open', 'eye_l_closed', 'arm_l', 'front_hair',
+    ]);
+    const byId = new Map(reassembled.parts.map((p) => [p.id, p]));
+    expect(byId.get('arm_l')!.z).toBeGreaterThan(byId.get('mouth')!.z);
+    expect(byId.get('arm_l')!.z).toBeLessThan(byId.get('front_hair')!.z);
+
+    const rig = buildRig(reassembled.parts, reassembled.layout, reassembled.canvas);
+    expect(rig.parts.length).toBe(10);
+    expect(rig.deformers.some((d) => d.type === 'mouthVariant' && d.kind === 'open')).toBe(true);
+  });
+
+  it('supports See-through V3 naming, padToCanvas, and *.psd.json sidecar round-trip', () => {
+    const parts: Part[] = [
+      { id: 'back_hair', name: 'Back Hair', image: solid(120, 140, [60, 50, 110, 255]), x: 40, y: 20, z: 1, depth: 0.1 },
+      { id: 'body', name: 'Body', image: solid(90, 100, [220, 220, 230, 255]), x: 55, y: 120, z: 4, depth: 0.3 },
+      { id: 'arm_l', name: 'Left Arm', image: solid(30, 80, [210, 210, 225, 255]), x: 20, y: 125, z: 5, depth: 0.35 },
+      { id: 'arm_r', name: 'Right Arm', image: solid(30, 80, [210, 210, 225, 255]), x: 150, y: 125, z: 5, depth: 0.35 },
+      { id: 'face', name: 'Face', image: solid(70, 80, [255, 224, 205, 255]), x: 65, y: 40, z: 7, depth: 0.5 },
+      { id: 'mouth', name: 'Mouth', image: solid(16, 6, [200, 90, 100, 255]), x: 92, y: 100, z: 9, depth: 0.9 },
+      { id: 'front_hair', name: 'Front Hair', image: solid(100, 65, [70, 60, 130, 255]), x: 50, y: 20, z: 11, depth: 1.2 },
+    ];
+
+    const psd = buildPartsPsd(parts, { width: 200, height: 300 }, { naming: 'seethrough', padToCanvas: true });
+    const sidecar = buildSeeThroughSidecar(parts, { width: 200, height: 300 }, { naming: 'seethrough' });
+
+    expect(sidecar.frame_size).toEqual([300, 200]);
+    expect(sidecar.parts['back hair'].xyxy).toEqual([40, 20, 160, 160]);
+    expect(sidecar.parts['front hair'].depth_median!).toBeLessThan(sidecar.parts['back hair'].depth_median!);
+
+    const doc = readPsd(psd);
+    expect(doc.layers.map((l) => l.name)).toEqual([
+      'back hair', 'topwear', 'handwear-r', 'handwear-l', 'face', 'mouth', 'front hair',
+    ]);
+    // padToCanvas places every layer at full canvas dimensions (0, 0, 200, 300)
+    expect(doc.layers.every((l) => l.left === 0 && l.top === 0 && l.width === 200 && l.height === 300)).toBe(true);
+
+    const reassembled = assemblePsdLayers(doc, sidecar);
+    const byId = new Map(reassembled.parts.map((p) => [p.id, p]));
+    expect(byId.get('arm_l')!.x).toBe(20);
+    expect(byId.get('arm_r')!.x).toBe(150);
+    expect(byId.get('front_hair')!.depth!).toBeGreaterThan(byId.get('back_hair')!.depth!);
   });
 });
