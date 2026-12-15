@@ -3,6 +3,7 @@ import { createImage } from '../src/core/image.ts';
 import {
   alignLayerToSource,
   dropStrayNoise,
+  inferOcclusionZOrder,
   isDynamicVariantId,
   matchLayerToneToSource,
   padAlphaEdges,
@@ -246,5 +247,68 @@ describe('splitRefine (See-through post-processing)', () => {
 
     // 5. Dynamic closedEye stays completely untouched
     expect([closedEye.data[0], closedEye.data[1], closedEye.data[2]]).toEqual([30, 25, 40]);
+  });
+
+  it('inferOcclusionZOrder promotes arms raised over face/mouth while keeping them behind occluding front hair', () => {
+    const source = createImage(100, 100);
+    fillRect(source, 0, 0, 100, 100, [255, 255, 255, 255]);
+    // Face at (20..79, 10..69) in cool light tone with dark jawline at y=66..69
+    fillRect(source, 20, 10, 60, 60, [235, 220, 225, 255]);
+    fillRect(source, 20, 66, 60, 4, [60, 40, 45, 255]);
+    // Mouth at (40..59, 48..55) in coral pink
+    fillRect(source, 40, 48, 20, 8, [205, 95, 100, 255]);
+    // Raised arm_l finger covers chin + left half of mouth (42..50, 46..85) in warm beige
+    fillRect(source, 42, 46, 9, 40, [242, 205, 190, 255]);
+    // Arm_l shoulder at (10..29, 55..85) in white sleeve, occluded by black front_hair strand at (15..24, 20..80)
+    fillRect(source, 10, 55, 20, 30, [245, 245, 250, 255]);
+    fillRect(source, 15, 20, 10, 60, [25, 20, 35, 255]);
+
+    const face = createImage(60, 60);
+    fillRect(face, 0, 0, 60, 60, [235, 220, 225, 255]);
+    fillRect(face, 0, 56, 60, 4, [60, 40, 45, 255]);
+
+    const mouth = createImage(20, 8);
+    fillRect(mouth, 0, 0, 20, 8, [205, 95, 100, 255]);
+
+    const frontHair = createImage(10, 60);
+    fillRect(frontHair, 0, 0, 10, 60, [25, 20, 35, 255]);
+
+    const armL = createImage(45, 45);
+    fillRect(armL, 0, 9, 20, 30, [245, 245, 250, 255]); // sleeve overlapping front_hair at x=15..24
+    fillRect(armL, 32, 0, 9, 40, [242, 205, 190, 255]); // finger overlapping mouth & chin at x=42..50
+
+    const layers = [
+      { id: 'front_hair', image: frontHair, x: 15, y: 20, z: 11 },
+      { id: 'mouth', image: mouth, x: 40, y: 48, z: 9 },
+      { id: 'face', image: face, x: 20, y: 10, z: 7 },
+      { id: 'arm_l', image: armL, x: 10, y: 46, z: 4.5 },
+    ];
+
+    const promoted = inferOcclusionZOrder(layers, source);
+    const armZ = layers.find((l) => l.id === 'arm_l')!.z;
+    expect(promoted.arm_l).toBe(armZ);
+    expect(armZ).toBeGreaterThan(10); // clears mouth (z=9) and dynamic mouth variants (z=10)
+    expect(armZ).toBeLessThan(11); // stays behind occluding front_hair (z=11)
+  });
+
+  it('inferOcclusionZOrder leaves normal arms hanging behind front hair untouched', () => {
+    const source = createImage(80, 80);
+    fillRect(source, 0, 0, 80, 80, [255, 255, 255, 255]);
+    // Black front hair hangs in front of white arm sleeve
+    fillRect(source, 20, 20, 20, 40, [245, 245, 250, 255]);
+    fillRect(source, 25, 10, 12, 50, [25, 20, 35, 255]);
+
+    const frontHair = createImage(12, 50);
+    fillRect(frontHair, 0, 0, 12, 50, [25, 20, 35, 255]);
+    const armL = createImage(20, 40);
+    fillRect(armL, 0, 0, 20, 40, [245, 245, 250, 255]);
+
+    const layers = [
+      { id: 'front_hair', image: frontHair, x: 25, y: 10, z: 11 },
+      { id: 'arm_l', image: armL, x: 20, y: 20, z: 4.5 },
+    ];
+    const promoted = inferOcclusionZOrder(layers, source);
+    expect(promoted).toEqual({});
+    expect(layers[1].z).toBe(4.5);
   });
 });

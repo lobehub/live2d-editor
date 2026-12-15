@@ -24,6 +24,7 @@ export { assemblePsdLayers, readPsd, type PsdDocument, type PsdLayer, type SeeTh
 export {
   alignLayerToSource,
   dropStrayNoise,
+  inferOcclusionZOrder,
   isDynamicVariantId,
   matchLayerToneToSource,
   padAlphaEdges,
@@ -33,6 +34,7 @@ export {
   splitLeftRightCC,
   transferSourceRgb,
   type AlignOptions,
+  type OcclusionZOptions,
   type RestoreLayerInput,
   type RestoreOptions,
   type ToneMatchOptions,

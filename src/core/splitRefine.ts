@@ -50,6 +50,25 @@ export interface ToneMatchOptions {
   maxSamples?: number;
 }
 
+export interface OcclusionZOptions {
+  /** Layer IDs eligible to have their z-order promoted when they occlude higher-z parts in source. */
+  promotable?: (id: string) => boolean;
+  /** Minimum pixel alpha in both overlapping layers and source (default 200). */
+  alphaThreshold?: number;
+  /** Minimum RGB difference between the two layers to treat an overlap pixel as informative (default 18). */
+  minLayerDiff?: number;
+  /** Minimum error margin between the two layers against source to cast a vote (default 10). */
+  minErrorMargin?: number;
+  /** Minimum informative pixels required to promote a layer above another (default 30). */
+  minPromoteVotes?: number;
+  /** Minimum win rate required to promote (default 0.62). */
+  promoteWinRate?: number;
+  /** Minimum informative pixels required to record a higher-z layer as an upper bound (default 16). */
+  minBoundVotes?: number;
+  /** Maximum win rate at which the higher-z layer is confirmed to occlude the candidate (default 0.38). */
+  boundWinRate?: number;
+}
+
 export type RestoreOptions = ToneMatchOptions;
 
 export interface NoiseOptions {
@@ -613,6 +632,119 @@ export function alignLayerToSource(
     return { dx: bestDx, dy: bestDy, improved: true };
   }
   return { dx: 0, dy: 0, improved: false };
+}
+
+const DEFAULT_PROMOTABLE = (id: string): boolean => id === 'arm_l' || id === 'arm_r' || id.startsWith('acc_');
+
+function compareLayerOverlap(
+  a: RestoreLayerInput,
+  b: RestoreLayerInput,
+  source: RawImage,
+  alphaThreshold: number,
+  minLayerDiff: number,
+  minErrorMargin: number,
+): { informative: number; aWins: number } {
+  const ax0 = Math.round(a.x);
+  const ay0 = Math.round(a.y);
+  const bx0 = Math.round(b.x);
+  const by0 = Math.round(b.y);
+  const x0 = Math.max(0, ax0, bx0);
+  const y0 = Math.max(0, ay0, by0);
+  const x1 = Math.min(source.width, ax0 + a.image.width, bx0 + b.image.width);
+  const y1 = Math.min(source.height, ay0 + a.image.height, by0 + b.image.height);
+  if (x1 <= x0 || y1 <= y0) return { informative: 0, aWins: 0 };
+
+  let informative = 0;
+  let aWins = 0;
+  const ad = a.image.data;
+  const bd = b.image.data;
+  const sd = source.data;
+  const aw = a.image.width;
+  const bw = b.image.width;
+  const sw = source.width;
+
+  for (let y = y0; y < y1; y++) {
+    const aRow = (y - ay0) * aw;
+    const bRow = (y - by0) * bw;
+    const sRow = y * sw;
+    for (let x = x0; x < x1; x++) {
+      const ao = (aRow + (x - ax0)) * 4;
+      if (ad[ao + 3] < alphaThreshold) continue;
+      const bo = (bRow + (x - bx0)) * 4;
+      if (bd[bo + 3] < alphaThreshold) continue;
+      const so = (sRow + x) * 4;
+      if (sd[so + 3] < alphaThreshold) continue;
+
+      const abDiff = (Math.abs(ad[ao] - bd[bo]) + Math.abs(ad[ao + 1] - bd[bo + 1]) + Math.abs(ad[ao + 2] - bd[bo + 2])) / 3;
+      if (abDiff < minLayerDiff) continue;
+      const errA = (Math.abs(ad[ao] - sd[so]) + Math.abs(ad[ao + 1] - sd[so + 1]) + Math.abs(ad[ao + 2] - sd[so + 2])) / 3;
+      const errB = (Math.abs(bd[bo] - sd[so]) + Math.abs(bd[bo + 1] - sd[so + 1]) + Math.abs(bd[bo + 2] - sd[so + 2])) / 3;
+      if (Math.abs(errA - errB) < minErrorMargin) continue;
+      informative++;
+      if (errA < errB) aWins++;
+    }
+  }
+  return { informative, aWins };
+}
+
+/**
+ * Infers pose-dependent z-order promotions from the original illustration (e.g., arms/hands raised in front of
+ * the chin, cheek or mouth, or held accessories in front of hair/face). For each eligible layer, compares pixels
+ * where it overlaps higher-z rest-pose layers against `source`, promoting its `z` above occluded layers while
+ * keeping it strictly below any layer that still occludes it (such as front hair draping over a shoulder).
+ * Mutates `layer.z` in place and returns the map of promoted layer IDs to their new `z`.
+ */
+export function inferOcclusionZOrder(
+  layers: RestoreLayerInput[],
+  source: RawImage,
+  opts: OcclusionZOptions = {},
+): Record<string, number> {
+  const isPromotable = opts.promotable ?? DEFAULT_PROMOTABLE;
+  const alphaThreshold = opts.alphaThreshold ?? 200;
+  const minLayerDiff = opts.minLayerDiff ?? 18;
+  const minErrorMargin = opts.minErrorMargin ?? 10;
+  const minPromoteVotes = opts.minPromoteVotes ?? 30;
+  const promoteWinRate = opts.promoteWinRate ?? 0.62;
+  const minBoundVotes = opts.minBoundVotes ?? 16;
+  const boundWinRate = opts.boundWinRate ?? 0.38;
+
+  const promoted: Record<string, number> = {};
+  const restLayers = layers.filter((l) => !isDynamicVariantId(l.id));
+
+  for (const cand of restLayers) {
+    if (cand.restore === false || !isPromotable(cand.id)) continue;
+    let maxOccludedZ = cand.z;
+    let occludesFaceFeature = false;
+    let minOccludingZ = Infinity;
+
+    for (const other of restLayers) {
+      if (other === cand || other.z <= cand.z) continue;
+      const { informative, aWins } = compareLayerOverlap(cand, other, source, alphaThreshold, minLayerDiff, minErrorMargin);
+      if (informative === 0) continue;
+      const winRate = aWins / informative;
+      if (informative >= minPromoteVotes && winRate >= promoteWinRate) {
+        if (other.z > maxOccludedZ) maxOccludedZ = other.z;
+        if (other.id.startsWith('mouth') || other.id.startsWith('eye_')) occludesFaceFeature = true;
+      } else if (informative >= minBoundVotes && winRate <= boundWinRate) {
+        if (other.z < minOccludingZ) minOccludingZ = other.z;
+      }
+    }
+
+    if (maxOccludedZ > cand.z) {
+      // If a raised hand occludes the mouth or eyes, clear dynamic expression variants (z=10) when upper bound allows.
+      const floorZ = occludesFaceFeature && minOccludingZ > 10.15 ? Math.max(maxOccludedZ, 10.1) : maxOccludedZ;
+      const targetZ =
+        minOccludingZ > floorZ
+          ? Number((floorZ + Math.min(0.4, (minOccludingZ - floorZ) * 0.5)).toFixed(2))
+          : Number((floorZ + 0.3).toFixed(2));
+      if (targetZ > cand.z) {
+        cand.z = targetZ;
+        promoted[cand.id] = targetZ;
+      }
+    }
+  }
+
+  return promoted;
 }
 
 /**
