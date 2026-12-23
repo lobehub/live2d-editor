@@ -16,7 +16,7 @@ import { canvasToPngBytes } from './imageio.ts';
 import { deleteDraft, deleteProject, fetchProjectFile, getDraft, listDrafts, listProjects, getProject, newProjectId, saveDraft, saveProject, type SplitMeta } from '../platform/index.ts';
 import { fetchSamples, layoutHintOf, readSampleSplit, type SplitLayoutHint } from '../lib/samples.ts';
 import { PackDraft, type Tier } from './packDraft.ts';
-import { makeModel, exportPartsZip, projectManifest, projectThumbnail, exportRigJson, importLayered, layeredModel, loadLayeredFromUrl, rebuildFromLayout, splitLocal, type Model } from './model.ts';
+import { makeModel, exportPartsPsd, exportPartsZip, projectManifest, projectThumbnail, exportRigJson, importLayered, layeredModel, loadLayeredFromUrl, rebuildFromLayout, splitLocal, type Model } from './model.ts';
 
 export type { Theme } from './themeMode.ts';
 export type StageBg = 'grid' | 'alpha' | 'green' | 'dark';
@@ -117,6 +117,7 @@ export class Studio {
   private snap: Snapshot;
   private msgId = 0;
   private modelId = 0;
+  private editRev = 0;
   private frames = 0;
   private fpsAt = 0;
   private tick = 0;
@@ -152,6 +153,7 @@ export class Studio {
   };
 
   private set(patch: Partial<Snapshot>): void {
+    if (patch.unsaved) this.editRev++;
     this.snap = { ...this.snap, ...patch, rev: this.snap.rev + 1 };
     for (const l of this.listeners) l();
   }
@@ -563,7 +565,8 @@ export class Studio {
   /** Stores the model on the account (its part pictures and a record), as a new project or over the one it already is. */
   saveProject = async (name: string, note = ''): Promise<boolean> => {
     const m = this.snap.model;
-    if (!m) return false;
+    if (!m || this.snap.saving) return false;
+    const editRev = this.editRev;
     this.set({ saving: { done: 0, total: this.looksWithModels().reduce((n, l) => n + l.model.parts.length + 1, 0) } });
     try {
       const c = await this.compose(name);
@@ -575,7 +578,19 @@ export class Studio {
         onProgress: (done, total) => this.set({ saving: { done, total } }),
       });
       this.clearDraftTimer();
-      this.set({ draftAt: null, draftId: null, projectId: row.id, projectName: row.name, projectsRev: this.snap.projectsRev + 1, saving: null, unsaved: false });
+      if (!this.snap.model) {
+        this.set({ projectsRev: this.snap.projectsRev + 1, saving: null });
+        return false;
+      }
+      const changed = this.editRev !== editRev || this.snap.model !== m;
+      this.set({
+        projectId: row.id,
+        projectName: row.name,
+        projectsRev: this.snap.projectsRev + 1,
+        saving: null,
+        ...(changed ? {} : { draftAt: null, draftId: null, unsaved: false }),
+      });
+      if (changed) this.scheduleDraft();
       this.say(`${t('projectSaved')}: ${row.name}`);
       return true;
     } catch (e) {
@@ -665,6 +680,7 @@ export class Studio {
     if (!this.draftsOn || !m || !this.snap.unsaved || this.snap.saving || m.parts.length === 0) return;
     if (this.drafting) { this.scheduleDraft(); return; }
     this.drafting = true;
+    const editRev = this.editRev;
     const id = this.snap.projectId ?? this.snap.draftId ?? newProjectId();
     const name = this.snap.projectName || m.name;
     try {
@@ -675,19 +691,20 @@ export class Studio {
         // the work was deleted while this was saving: the autosave must not bring it back
         if (!this.snap.model) { await deleteProject(id).catch(() => undefined); this.set({ projectsRev: this.snap.projectsRev + 1 }); return; }
         // changed again while this ran: it stays unsaved and the next autosave follows
-        this.set({ projectId: row.id, projectName: row.name, projectsRev: this.snap.projectsRev + 1, ...(this.snap.model === m ? { draftAt: null, draftId: null, unsaved: false } : {}) });
+        const changed = this.editRev !== editRev || this.snap.model !== m;
+        this.set({ projectId: row.id, projectName: row.name, projectsRev: this.snap.projectsRev + 1, ...(changed ? {} : { draftAt: null, draftId: null, unsaved: false }) });
         return;
       }
       await saveDraft({ ...c, id, name });
       // the work was deleted while this was saving: the draft just stored must not bring it back
       if (!this.snap.model) { await deleteDraft(id).catch(() => undefined); this.set({ projectsRev: this.snap.projectsRev + 1 }); return; }
       // saved explicitly while this ran: the draft was just deleted by that save, so it must not be marked as stored
-      if (this.snap.unsaved) this.set({ draftAt: this.snap.model === m ? Date.now() : null, draftId: this.snap.projectId ?? id, projectsRev: this.snap.projectsRev + 1 });
+      if (this.snap.unsaved) this.set({ draftAt: this.editRev === editRev && this.snap.model === m ? Date.now() : null, draftId: this.snap.projectId ?? id, projectsRev: this.snap.projectsRev + 1 });
     } catch (e) {
       console.warn('[live2d-studio] autosave failed', e);
     } finally {
       this.drafting = false;
-      if (this.snap.model !== m && this.snap.unsaved) this.scheduleDraft();
+      if ((this.editRev !== editRev || this.snap.model !== m) && this.snap.unsaved) this.scheduleDraft();
     }
   };
 
@@ -828,7 +845,7 @@ export class Studio {
     this.ask(() => this.guard(split.manifest.name ?? 'split', () => layeredModel(split.manifest.name ?? 'split', split.entries, split.manifest), true));
   loadFiles = async (files: File[]): Promise<void> => {
     if (!files.length) return;
-    const layered = files.length > 1 || /\.zip$/i.test(files[0].name) || /^(.*[_-])?(face|body|front_hair|back_hair|eye_[lr]|mouth)\.png$/i.test(files[0].name);
+    const layered = files.length > 1 || /\.(zip|psd)$/i.test(files[0].name) || /^(.*[_-])?(face|body|front_hair|back_hair|eye_[lr]|mouth)\.png$/i.test(files[0].name);
     if (layered) await this.loadLayered(files);
     else await this.loadImageFile(files[0]);
   };
@@ -838,7 +855,7 @@ export class Studio {
     if (!m) return;
     const name = `${m.name}.rig.json`;
     downloadBytes(exportRigJson(m), name, 'application/json');
-    this.set({ unsaved: false });
+    if (!this.snap.projectId) this.set({ unsaved: false });
     this.say(`${t('saved')}: ${name}`);
   };
   /** Downloads her LobePet pack; with several looks, `lookIds` are the ones to include (the first of them is her default look). */
@@ -856,13 +873,27 @@ export class Studio {
       this.say(`${t('failed')}: ${(e as Error).message}`);
     }
   };
+  exportPsd = (): void => {
+    const m = this.snap.model;
+    if (!m) return;
+    try {
+      const name = `${m.name}.psd`;
+      const psd = exportPartsPsd(m, { hidden: this.snap.hidden, opacity: this.snap.opacity });
+      downloadBytes(psd, name, 'image/vnd.adobe.photoshop');
+      if (!this.snap.projectId) this.set({ unsaved: false });
+      const size = psd.length >= 1024 * 1024 ? `${(psd.length / (1024 * 1024)).toFixed(1)} MB` : `${(psd.length / 1024).toFixed(0)} KB`;
+      this.say(`${t('saved')}: ${name} (${size})`);
+    } catch (e) {
+      this.say(`${t('failed')}: ${(e as Error).message}`);
+    }
+  };
   exportZip = async (): Promise<void> => {
     const m = this.snap.model;
     if (!m) return;
     const name = `${m.name}.parts.zip`;
     const z = await exportPartsZip(m);
     downloadBytes(z, name, 'application/zip');
-    this.set({ unsaved: false });
+    if (!this.snap.projectId) this.set({ unsaved: false });
     this.say(`${t('saved')}: ${name} (${(z.length / 1024).toFixed(0)} KB)`);
   };
 
@@ -935,7 +966,7 @@ export class Studio {
     this.set({ expression: re.expression });
     if (this.exprTimer) clearTimeout(this.exprTimer);
     this.exprTimer = setTimeout(() => { if (this.snap.expression === re.expression) this.setExpression('normal'); }, 2600);
-    const text = this.pack.touchLine(zone, this.snap.touchTier, re.kind);
+    const text = this.pack.touchLine(zone, this.snap.touchTier, re.kind, this.snap.touchVoice);
     if (text) {
       this.set({ bubble: { key: now, text } });
       if (this.snap.touchVoice) this.pack.playText(text);

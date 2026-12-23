@@ -90,11 +90,27 @@ describe('split plan', () => {
 import { LAYER_PREFIX, layerIdOfPrompt, tierForLayers } from '../src/lib/splitPlan.ts';
 
 describe('finding a split again', () => {
-  it('recognises the standard layer prompts and nothing else', () => {
+  it('recognises the standard and hair-block layer prompts and nothing else', async () => {
+    const { HAIR_BLOCKS, STANDARD_FACE_PROMPT } = await import('../src/lib/splitPlan.ts');
     expect(layerIdOfPrompt(LAYER_PREFIX + LAYERS.front_hair)).toBe('front_hair');
+    expect(layerIdOfPrompt(LAYER_PREFIX + HAIR_BLOCKS[0].prompt)).toBe('back_hair');
+    expect(layerIdOfPrompt(LAYER_PREFIX + HAIR_BLOCKS[1].prompt)).toBe('front_hair');
+    expect(layerIdOfPrompt(LAYER_PREFIX + STANDARD_FACE_PROMPT)).toBe('face');
     expect(layerIdOfPrompt(LAYER_PREFIX + CLOSEUPS.eye_iris.prompt)).toBe('eye_iris');
+    expect(layerIdOfPrompt(LAYER_PREFIX + CLOSEUPS.face.prompt)).toBe('face');
+    expect(layerIdOfPrompt(LAYER_PREFIX + CLOSEUPS.mouth.prompt)).toBe('mouth');
+    expect(layerIdOfPrompt(LAYER_PREFIX + 'only the closed mouth line. Nothing else.')).toBe('mouth');
+    expect(
+      layerIdOfPrompt(
+        LAYER_PREFIX +
+          'the bare face as one complete round head shape, keeping the exact face outline, width and proportions of the picture: plain skin, chin and ears. Do NOT widen or fatten the cheeks; where hair covered the cheeks, jaw, forehead or temples, continue the visible head outline and a slim tapered chin so the head is whole. No hair, no eyes, no eyebrows, no blush, no nose shadow, no mouth, no neck accessories, no clothes; paint plain smooth skin where those were (the face must be a clean base that blush, nose shadow, brows, eyes and mouth are laid over).',
+      ),
+    ).toBe('face');
     expect(layerIdOfPrompt(LAYER_PREFIX + 'my edited prompt')).toBeNull();
     expect(layerIdOfPrompt('A single anime character, full body')).toBeNull();
+  });
+  it('avoids content-policy trigger phrases in the face prompt', () => {
+    expect(CLOSEUPS.face.prompt).not.toMatch(/\bbare\b|no clothes/i);
   });
   it('picks the smallest tier that holds the drawn layers', () => {
     expect(tierForLayers(['back_hair', 'body'])).toBe('standard');
@@ -131,6 +147,12 @@ describe('ultra tier', () => {
     expect(ultra.layers).toEqual(expect.arrayContaining([...ULTRA_DEFAULT, 'body', 'hair_side_l']));
     expect(tierPrompt('body', 'ultra')).toContain('nothing below the hips');
     expect(tierPrompt('body', 'fine')).toBeUndefined();
+    expect(tierPrompt('face', 'standard')).toContain('directional lighting, soft ambient shadows, cheek blush, sculpted nose and nose highlights, eyebrows');
+    expect(tierPrompt('face', 'standard')).not.toMatch(/\bbare\b|\bskin\b|\bclothes\b/i);
+    expect(tierPrompt('face', 'fine')).toBeUndefined();
+    expect(tierPrompt('front_hair', 'fine')).toContain('WITHOUT the long side locks');
+    expect(tierPrompt('back_hair', 'fine')).toContain('WITHOUT the side locks');
+    expect(tierPrompt('back_hair', 'ultra')).toContain('WITHOUT the side locks');
     expect(layerResolution('hair_ornament')).toBe('1K');
     expect(layerResolution('skirt')).toBe('2K');
     expect(tierForLayers(['skirt'])).toBe('ultra');
@@ -161,5 +183,60 @@ describe('pack extras', () => {
   it('names the parts a sample pack splits out beyond the accessory search', () => {
     expect(Object.keys(PACK_EXTRAS).sort()).toEqual(['ahoge', 'cat_ear_l', 'cat_ear_r', 'tail']);
     for (const [id, p] of Object.entries(PACK_EXTRAS)) expect(p.id).toBe(id);
+  });
+});
+
+describe('vision face layout parsing and mapping', () => {
+  it('parses valid [0..1000] boxes, normalises swapped left/right eyes, and maps to canvas coordinates', async () => {
+    const { detectedFaceToLayout, parseFaceLayout } = await import('../src/lib/splitPlan.ts');
+    const parsed = parseFaceLayout({
+      eyeL: { h: 40, w: 60, x: 540, y: 205 }, // deliberately swapped right/left
+      eyeR: { h: 40, w: 60, x: 400, y: 195 },
+      face: { h: 170, w: 260, x: 370, y: 135 },
+      mouth: { h: 25, w: 60, x: 470, y: 265 },
+    });
+    expect(parsed).not.toBeNull();
+    expect(parsed!.eyeL.x).toBe(400);
+    expect(parsed!.eyeR.x).toBe(540);
+
+    const mapped = detectedFaceToLayout(parsed!, 1280, 1920, { h: 1920, w: 1012, x: 134, y: 0 });
+    expect(mapped).not.toBeNull();
+    expect(mapped!.face.x).toBeCloseTo(1280 * 0.37, 1);
+    expect(mapped!.face.y).toBeCloseTo(1920 * 0.135, 1);
+    expect(mapped!.axisX).toBeCloseTo(1280 * 0.5, 1);
+    expect(mapped!.neckY).toBeCloseTo(1920 * 0.305, 1);
+  });
+
+  it('rejects malformed, out-of-face, or non-anatomical vision boxes', async () => {
+    const { detectedFaceToLayout, parseFaceLayout } = await import('../src/lib/splitPlan.ts');
+    expect(parseFaceLayout(null)).toBeNull();
+    // mouth above eyes
+    expect(
+      parseFaceLayout({
+        eyeL: { h: 40, w: 60, x: 400, y: 250 },
+        eyeR: { h: 40, w: 60, x: 540, y: 250 },
+        face: { h: 170, w: 260, x: 370, y: 135 },
+        mouth: { h: 20, w: 50, x: 470, y: 180 },
+      }),
+    ).toBeNull();
+    // face way down in the lower body
+    const low = parseFaceLayout({
+      eyeL: { h: 30, w: 40, x: 420, y: 760 },
+      eyeR: { h: 30, w: 40, x: 540, y: 760 },
+      face: { h: 140, w: 220, x: 390, y: 720 },
+      mouth: { h: 20, w: 40, x: 480, y: 820 },
+    });
+    expect(low).not.toBeNull();
+    expect(detectedFaceToLayout(low!, 1000, 1000, { h: 1000, w: 800, x: 100, y: 0 })).toBeNull();
+  });
+
+  it('recognises the legacy front_hair prompt as well as the updated prompt', () => {
+    expect(
+      layerIdOfPrompt(
+        LAYER_PREFIX +
+          'the front hair together with any hat, hairband or other headwear worn on the head: the crown with its parting, the bangs and the locks of hair that frame the face. No ribbons or tails below the head, no hair below the shoulders, no face, no skin, no clothes.',
+      ),
+    ).toBe('front_hair');
+    expect(LAYERS.front_hair).toContain('EMPTY and TRANSPARENT');
   });
 });

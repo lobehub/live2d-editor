@@ -57,11 +57,22 @@ export const PART_COLORS: Record<PartId, [number, number, number]> = {
 
 export function isSkin(r: number, g: number, b: number): boolean {
   if (r < 130) return false;
-  if (!(r >= g && g > b)) return false;
-  const d = r - b;
-  if (d < 14 || d > 130) return false;
-  const gr = g / r;
-  return gr > 0.62 && gr < 0.96;
+  if (r >= g && g > b) {
+    const d = r - b;
+    // very pale rosy/porcelain anime skin has subtle red-over-green warmth (r-g >= 6 and pinker than cream/beige fabric)
+    const porcelain = r >= 195 && r - g >= 6 && r - g > (g - b) * 1.5;
+    if (d < (porcelain ? 8 : 14) || d > 130) return false;
+    const gr = g / r;
+    return gr > 0.62 && gr < 0.975;
+  }
+  // pale cool/rosy anime skin under lavender or neutral lighting (red still strictly leads, low saturation)
+  if (r >= 150 && r > g && r > b && b >= g) {
+    const rg = r - g;
+    const rb = r - b;
+    const bg = b - g;
+    return rg >= 6 && rg <= 30 && rb >= 2 && bg <= 9;
+  }
+  return false;
 }
 
 function hsv(r: number, g: number, b: number): [number, number, number] {
@@ -161,6 +172,8 @@ interface Comp {
   box: Box;
   cx: number;
   cy: number;
+  /** a guaranteed pixel index inside this component (so re-flooding never grabs an unrelated speck in its bbox) */
+  seed: number;
 }
 
 /** connected components over `mask`; neighbourhood radius `r` (1 = 8-connected, 2 = bridges 1px gaps) */
@@ -208,7 +221,7 @@ function components(mask: Uint8Array, w: number, h: number, r: number, region?: 
           }
         }
       }
-      out.push({ area, box: { x: minX, y: minY, w: maxX - minX + 1, h: maxY - minY + 1 }, cx: sx / area, cy: sy / area });
+      out.push({ area, box: { x: minX, y: minY, w: maxX - minX + 1, h: maxY - minY + 1 }, cx: sx / area, cy: sy / area, seed: s });
     }
   }
   return out;
@@ -234,6 +247,60 @@ export function fallbackFeatureBoxes(face: Box, axisX: number): Pick<Layout, 'ey
   };
 }
 
+/** Locate eyes and mouth from non-skin blobs inside `face` (in analysis-image coordinates), falling back to proportions. */
+function detectFaceFeatures(
+  aw: number,
+  ah: number,
+  fg: Uint8Array,
+  skin: Uint8Array,
+  face: Box,
+): Pick<Layout, 'eyeL' | 'eyeR' | 'mouth'> {
+  const axisX = face.x + face.w / 2;
+  const nonSkin = new Uint8Array(aw * ah);
+  const y0 = Math.max(0, Math.floor(face.y));
+  const y1 = Math.min(ah, Math.ceil(face.y + face.h));
+  const x0 = Math.max(0, Math.floor(face.x));
+  const x1 = Math.min(aw, Math.ceil(face.x + face.w));
+  for (let y = y0; y < y1; y++) {
+    for (let x = x0; x < x1; x++) {
+      const i = y * aw + x;
+      if (fg[i] && !skin[i]) nonSkin[i] = 1;
+    }
+  }
+  const region: Box = { x: x0, y: y0, w: Math.max(1, x1 - x0), h: Math.max(1, y1 - y0) };
+  const blobs = components(nonSkin, aw, ah, 2, region).filter((c) => {
+    const b = c.box;
+    const touchesSide = b.x <= face.x + 1 || b.x + b.w >= face.x + face.w - 1;
+    const strand = touchesSide && b.h > face.h * 0.45;
+    return !strand && b.y > face.y + 1 && c.area >= Math.max(6, face.w * face.h * 0.0015);
+  });
+  const rel = (c: Comp) => (c.cy - face.y) / Math.max(1, face.h);
+  const eyeCands = blobs.filter((c) => rel(c) > 0.3 && rel(c) < 0.75);
+  const pick = (left: boolean) =>
+    eyeCands
+      .filter((c) => (left ? c.cx < axisX - face.w * 0.08 : c.cx > axisX + face.w * 0.08))
+      .sort((p, q) => q.area - p.area)[0];
+  const eL = pick(true);
+  const eR = pick(false);
+  const fb = fallbackFeatureBoxes(face, axisX);
+  const inFace = (b: Box): Box => {
+    const bx0 = Math.max(b.x, face.x);
+    const by0 = Math.max(b.y, face.y);
+    const bx1 = Math.min(b.x + b.w, face.x + face.w);
+    const by1 = Math.min(b.y + b.h, face.y + face.h);
+    return { x: bx0, y: by0, w: Math.max(1, bx1 - bx0), h: Math.max(1, by1 - by0) };
+  };
+  const eyeBox = (c: Comp | undefined, fallback: Box) => (c ? inFace(padBox(c.box, 0.12, 0.2)) : fallback);
+  const mouthC = blobs
+    .filter((c) => rel(c) > 0.7 && Math.abs(c.cx - axisX) < face.w * 0.25)
+    .sort((p, q) => q.area - p.area)[0];
+  return {
+    eyeL: eyeBox(eL, fb.eyeL),
+    eyeR: eyeBox(eR, fb.eyeR),
+    mouth: mouthC ? inFace(padBox(mouthC.box, 0.25, 0.6)) : fb.mouth,
+  };
+}
+
 /**
  * Detect face, eyes, mouth and the neck line from a single illustration.
  * Works on a <=512px analysis copy and maps the result back to full resolution.
@@ -254,40 +321,52 @@ export function detectLayout(src: RawImage, fgFull?: Uint8Array): Layout | null 
   for (let i = 0; i < aw * ah; i++) {
     if (fg[i] && isSkin(a.data[i * 4], a.data[i * 4 + 1], a.data[i * 4 + 2])) skin[i] = 1;
   }
-  // restrict the face search to the upper 70% of the character
+  // restrict the face search to the upper 70% of the character, favouring upper-head central skin over lower hands/chest
   const searchBottom = bounds.y + bounds.h * 0.7;
   const search: Box = { x: 0, y: 0, w: aw, h: Math.ceil(searchBottom) };
+  const midX = bounds.x + bounds.w / 2;
+  const faceScore = (c: Comp) => {
+    const topRel = (c.box.y - bounds.y) / Math.max(1, bounds.h);
+    const cyRel = (c.cy - bounds.y) / Math.max(1, bounds.h);
+    const yWeight = topRel <= 0.35 ? 1 : Math.max(0.08, 1 - (topRel - 0.35) * 2.5);
+    const cyWeight = cyRel <= 0.45 ? 1 : Math.max(0.15, 1 - (cyRel - 0.45) * 2);
+    const xDist = Math.abs(c.cx - midX) / Math.max(1, bounds.w);
+    const xWeight = Math.max(0.3, 1 - xDist * 1.2);
+    return c.area ** 0.75 * yWeight * cyWeight * xWeight;
+  };
   const comps = components(skin, aw, ah, 1, search)
     .filter((c) => c.area > aw * ah * 0.002)
-    .sort((p, q) => q.area - p.area);
-  const best = comps[0];
+    .sort((p, q) => faceScore(q) - faceScore(p));
+  let best = comps[0];
   if (!best) {
     return fallbackLayout(boundsFull);
+  }
+  // Raised hands + exposed chest can have 2-4x more skin area than a bangs-shaded face while still sitting inside the upper 45%.
+  // When a substantial, horizontally centred skin component sits clearly above `best` (and below the crown/hat top edge), prefer it.
+  {
+    const bestTopRel = (best.box.y - bounds.y) / Math.max(1, bounds.h);
+    const bestCyRel = (best.cy - bounds.y) / Math.max(1, bounds.h);
+    const upperFace = comps
+      .filter((c) => {
+        if (c === best) return false;
+        const topRel = (c.box.y - bounds.y) / Math.max(1, bounds.h);
+        const cyRel = (c.cy - bounds.y) / Math.max(1, bounds.h);
+        const xDist = Math.abs(c.cx - midX) / Math.max(1, bounds.w);
+        const clearlyAbove = c.box.y + c.box.h <= best.cy && bestCyRel - cyRel >= 0.12;
+        const substantial = c.area >= Math.max(aw * ah * 0.004, best.area * 0.18);
+        return topRel >= 0.06 && topRel < bestTopRel && cyRel <= 0.34 && xDist <= 0.18 && clearlyAbove && substantial;
+      })
+      .sort((p, q) => faceScore(q) - faceScore(p))[0];
+    if (upperFace) best = upperFace;
   }
 
   // row widths of that component → widest row, chin cut-off
   const cb = best.box;
   const inComp = new Uint8Array(aw * ah);
   {
-    // re-flood to get membership
-    const stack: number[] = [];
-    const start = Math.round(best.cy) * aw + Math.round(best.cx);
-    let s0 = -1;
-    if (skin[start]) s0 = start;
-    else {
-      for (let y = cb.y; y < cb.y + cb.h && s0 < 0; y++) {
-        for (let x = cb.x; x < cb.x + cb.w; x++) {
-          if (skin[y * aw + x]) {
-            s0 = y * aw + x;
-            break;
-          }
-        }
-      }
-    }
-    if (s0 >= 0) {
-      stack.push(s0);
-      inComp[s0] = 1;
-    }
+    // re-flood from the component's own seed so a hole at (cx, cy) never jumps to a stray speck in cb
+    const stack: number[] = [best.seed];
+    inComp[best.seed] = 1;
     while (stack.length) {
       const i = stack.pop()!;
       const x = i % aw;
@@ -307,32 +386,84 @@ export function detectLayout(src: RawImage, fgFull?: Uint8Array): Layout | null 
     }
   }
   const rowW: number[] = [];
-  let maxW = 0;
-  let maxRow = cb.y;
+  const rowCnt: number[] = [];
   for (let y = cb.y; y < cb.y + cb.h; y++) {
-    // span (not pixel count) so eyes/mouth holes inside the face do not look like a narrowing
+    // span keeps eyes/mouth holes from looking narrow; filled pixel count catches neck/finger pinches below the chin
     let lo = -1;
     let hi = -1;
+    let cnt = 0;
     for (let x = cb.x; x < cb.x + cb.w; x++) {
       if (inComp[y * aw + x]) {
         if (lo < 0) lo = x;
         hi = x;
+        cnt++;
       }
     }
-    const span = lo < 0 ? 0 : hi - lo + 1;
-    rowW[y - cb.y] = span;
-    if (span > maxW) {
-      maxW = span;
-      maxRow = y;
+    rowW[y - cb.y] = lo < 0 ? 0 : hi - lo + 1;
+    rowCnt[y - cb.y] = cnt;
+  }
+  const smoothCnt = rowCnt.map((_, r) => {
+    let sum = 0;
+    let n = 0;
+    for (let k = Math.max(0, r - 1); k <= Math.min(rowCnt.length - 1, r + 1); k++) {
+      sum += rowCnt[k];
+      n++;
+    }
+    return sum / n;
+  });
+  // look for the cheek peak only inside the upper head band, so hands/chest merged below the chin never outrank the face
+  const headWindow = Math.min(cb.h, Math.ceil(bounds.h * 0.16));
+  let maxW = 0;
+  let maxRow = 0;
+  let maxCnt = 0;
+  let cheekRow = 0;
+  for (let r = 0; r < headWindow; r++) {
+    if (rowW[r] > maxW) {
+      maxW = rowW[r];
+      maxRow = r;
+    }
+    if (smoothCnt[r] > maxCnt) {
+      maxCnt = smoothCnt[r];
+      cheekRow = r;
     }
   }
-  // chin = last row that is still at least half as wide as the widest row (the neck is narrower)
-  let bottom = maxRow + 1;
-  for (let y = cb.y + cb.h - 1; y > maxRow; y--) {
-    if (rowW[y - cb.y] >= maxW * 0.5) {
-      bottom = y + 1;
-      break;
+  let bottom: number;
+  const mergedLowerBody = cb.h > Math.max(bounds.h * 0.25, maxW * 1.45);
+  if (mergedLowerBody) {
+    // face skin connected into hands or chest: scan down from the cheek peak and stop at the first neck/chin pinch
+    const scanEnd = Math.min(cb.h, Math.ceil(bounds.h * 0.24));
+    let bottomRel = scanEnd;
+    let narrowRun = 0;
+    let pinchStart = -1;
+    for (let r = cheekRow + 1; r < scanEnd; r++) {
+      if (smoothCnt[r] < maxCnt * 0.5 || rowW[r] < maxW * 0.48) {
+        if (narrowRun === 0) pinchStart = r;
+        narrowRun++;
+        if (narrowRun >= 3) {
+          bottomRel = pinchStart;
+          break;
+        }
+      } else {
+        narrowRun = 0;
+      }
     }
+    bottom = cb.y + bottomRel;
+  } else {
+    // normal head (+ neck) component: scan the whole component for its widest row, then find the chin above the neck
+    for (let r = headWindow; r < cb.h; r++) {
+      if (rowW[r] > maxW) {
+        maxW = rowW[r];
+        maxRow = r;
+      }
+    }
+    let bottomRel = maxRow + 1;
+    for (let r = cb.h - 1; r > maxRow; r--) {
+      if (rowW[r] >= maxW * 0.5) {
+        bottomRel = r + 1;
+        break;
+      }
+    }
+    bottom = cb.y + bottomRel;
   }
   let minX = aw;
   let maxX = 0;
@@ -346,51 +477,237 @@ export function detectLayout(src: RawImage, fgFull?: Uint8Array): Layout | null 
   }
   const face: Box = { x: minX, y: cb.y, w: maxX - minX + 1, h: bottom - cb.y };
   const axisX = face.x + face.w / 2;
-
-  // non-skin blobs inside the face box → eyes and mouth
-  const nonSkin = new Uint8Array(aw * ah);
-  for (let y = face.y; y < face.y + face.h; y++) {
-    for (let x = face.x; x < face.x + face.w; x++) {
-      const i = y * aw + x;
-      if (fg[i] && !skin[i]) nonSkin[i] = 1;
-    }
-  }
-  const blobs = components(nonSkin, aw, ah, 2, face).filter((c) => {
-    const b = c.box;
-    const touchesSide = b.x <= face.x + 1 || b.x + b.w >= face.x + face.w - 1;
-    const strand = touchesSide && b.h > face.h * 0.45;
-    return !strand && b.y > face.y + 1 && c.area >= Math.max(6, face.w * face.h * 0.0015);
-  });
-  const rel = (c: Comp) => (c.cy - face.y) / face.h;
-  const eyeCands = blobs.filter((c) => rel(c) > 0.3 && rel(c) < 0.75);
-  const pick = (left: boolean) =>
-    eyeCands
-      .filter((c) => (left ? c.cx < axisX - face.w * 0.08 : c.cx > axisX + face.w * 0.08))
-      .sort((p, q) => q.area - p.area)[0];
-  const eL = pick(true);
-  const eR = pick(false);
-  const fb = fallbackFeatureBoxes(face, axisX);
-  const inFace = (b: Box): Box => {
-    const x0 = Math.max(b.x, face.x);
-    const y0 = Math.max(b.y, face.y);
-    const x1 = Math.min(b.x + b.w, face.x + face.w);
-    const y1 = Math.min(b.y + b.h, face.y + face.h);
-    return { x: x0, y: y0, w: Math.max(1, x1 - x0), h: Math.max(1, y1 - y0) };
-  };
-  const eyeBox = (c: Comp | undefined, fallback: Box) => (c ? inFace(padBox(c.box, 0.12, 0.2)) : fallback);
-  const mouthC = blobs
-    .filter((c) => rel(c) > 0.7 && Math.abs(c.cx - axisX) < face.w * 0.25)
-    .sort((p, q) => q.area - p.area)[0];
-  const eyeLb = eyeBox(eL, fb.eyeL);
-  const eyeRb = eyeBox(eR, fb.eyeR);
-  // keep the pair level: if only one side was found, mirror its size
+  const feats = detectFaceFeatures(aw, ah, fg, skin, face);
   const layout: Layout = {
     bounds: scaleBox(bounds, 1 / scale),
     axisX: axisX / scale,
     face: scaleBox(face, 1 / scale),
-    eyeL: scaleBox(eyeLb, 1 / scale),
-    eyeR: scaleBox(eyeRb, 1 / scale),
-    mouth: scaleBox(mouthC ? inFace(padBox(mouthC.box, 0.25, 0.6)) : fb.mouth, 1 / scale),
+    eyeL: scaleBox(feats.eyeL, 1 / scale),
+    eyeR: scaleBox(feats.eyeR, 1 / scale),
+    mouth: scaleBox(feats.mouth, 1 / scale),
+    neckY: (face.y + face.h) / scale,
+  };
+  return sanitizeLayout(layout, src.width, src.height);
+}
+
+export interface FullLayerSample {
+  id: string;
+  image: RawImage;
+  /** When set, `image` is a trimmed part positioned at `(x, y)` in `src` pixels; otherwise `image` spans the full canvas of `src`. */
+  x?: number;
+  y?: number;
+}
+
+/**
+ * Localizes the face from the residual foreground pixels left uncovered by already-generated full-canvas layers
+ * (`front_hair`, `body`, `arm_l`, `arm_r`, `back_hair`, etc.). Unlike colour-only `detectLayout`, this works even when
+ * the face has very pale/cool/shadowed or non-human skin or when raised hands/chest have far larger skin area than the face.
+ * Returns `null` when both `front_hair` and `body` are not available or no plausible face pocket is found.
+ */
+export function localizeFaceFromLayers(src: RawImage, layers: FullLayerSample[], fgFull?: Uint8Array): Layout | null {
+  const hasFront = layers.some((l) => l.id === 'front_hair');
+  const hasBody = layers.some((l) => l.id === 'body');
+  if (!hasFront || !hasBody) return null;
+
+  const fullFg = fgFull ?? extractForeground(src);
+  if (!bboxOfMask(fullFg, src.width, src.height)) return null;
+
+  const { image: a, scale } = downscale(src, 512);
+  const aw = a.width;
+  const ah = a.height;
+  const fg = scale === 1 ? fullFg : extractForeground(a);
+  const bounds = bboxOfMask(fg, aw, ah);
+  if (!bounds) return null;
+
+  const covered = new Uint8Array(aw * ah);
+  const alphaThr = 128;
+  const backHairTol = 28;
+  const fgLayerTol = 46;
+  const HAIR_FRAME_IDS = new Set(['front_hair', 'hair_side_l', 'hair_side_r']);
+
+  const fhRowCnt = new Int32Array(ah);
+  const fhColCnt = new Int32Array(aw);
+  const hfColCnt = new Int32Array(aw);
+  const bodyRowCnt = new Int32Array(ah);
+  let bodyTotal = 0;
+  let fhTotal = 0;
+
+  for (const layer of layers) {
+    const { id, image } = layer;
+    const lw = image.width;
+    const lh = image.height;
+    const ld = image.data;
+    const trimmed = layer.x !== undefined && layer.y !== undefined;
+    const lx0 = layer.x ?? 0;
+    const ly0 = layer.y ?? 0;
+    const isBackHair = id === 'back_hair';
+    const isFrontHair = id === 'front_hair';
+    const isHairFrame = HAIR_FRAME_IDS.has(id);
+    const isBody = id === 'body';
+    const tol = isBackHair ? backHairTol : fgLayerTol;
+
+    for (let y = 0; y < ah; y++) {
+      let ly: number;
+      if (trimmed) {
+        ly = Math.floor(y / scale - ly0);
+        if (ly < 0 || ly >= lh) continue;
+      } else {
+        ly = Math.min(lh - 1, Math.floor((y * lh) / ah));
+      }
+      const lRow = ly * lw;
+      const aRow = y * aw;
+      for (let x = 0; x < aw; x++) {
+        let lx: number;
+        if (trimmed) {
+          lx = Math.floor(x / scale - lx0);
+          if (lx < 0 || lx >= lw) continue;
+        } else {
+          lx = Math.min(lw - 1, Math.floor((x * lw) / aw));
+        }
+        const lo = (lRow + lx) * 4;
+        if (ld[lo + 3] < alphaThr) continue;
+
+        const idx = aRow + x;
+        const ao = idx * 4;
+        // A layer only truly explains/covers a source pixel when its RGB agrees with `src`;
+        // hallucinated dark cavity fills (e.g. solid-black `front_hair` painted over a pale face)
+        // or inpainted `back_hair` behind the head must NOT erase the real face from the residual mask.
+        const diff = (Math.abs(ld[lo] - a.data[ao]) + Math.abs(ld[lo + 1] - a.data[ao + 1]) + Math.abs(ld[lo + 2] - a.data[ao + 2])) / 3;
+        if (diff >= tol) continue;
+
+        covered[idx] = 1;
+        if (isFrontHair) {
+          fhRowCnt[y]++;
+          fhColCnt[x]++;
+          fhTotal++;
+        }
+        if (isHairFrame) {
+          hfColCnt[x]++;
+        }
+        if (isBody) {
+          bodyRowCnt[y]++;
+          bodyTotal++;
+        }
+      }
+    }
+  }
+
+  if (fhTotal < 12 || bodyTotal < 12) return null;
+
+  // Compute robust row/column bounds ignoring isolated 1-2px AI stray specks
+  const minBandPx = Math.max(2, Math.round(bounds.w * 0.025));
+  const robustSpan = (counts: Int32Array, thr: number): [number, number] | null => {
+    let lo = counts.length;
+    let hi = -1;
+    for (let i = 0; i < counts.length; i++) {
+      if (counts[i] >= thr) {
+        if (i < lo) lo = i;
+        if (i > hi) hi = i;
+      }
+    }
+    if (hi >= lo) return [lo, hi];
+    for (let i = 0; i < counts.length; i++) {
+      if (counts[i] > 0) {
+        if (i < lo) lo = i;
+        if (i > hi) hi = i;
+      }
+    }
+    return hi >= lo ? [lo, hi] : null;
+  };
+
+  const fhX = robustSpan(fhColCnt, minBandPx);
+  const fhY = robustSpan(fhRowCnt, minBandPx);
+  const bodyY = robustSpan(bodyRowCnt, Math.max(3, Math.round(bounds.w * 0.035)));
+  if (!fhX || !fhY || !bodyY) return null;
+
+  const fhBox: Box = { x: fhX[0], y: fhY[0], w: fhX[1] - fhX[0] + 1, h: fhY[1] - fhY[0] + 1 };
+  const hfX = robustSpan(hfColCnt, minBandPx);
+  const headX0 = hfX ? hfX[0] : fhBox.x;
+  const headX1 = hfX ? hfX[1] : fhBox.x + fhBox.w - 1;
+  const bodyMinY = bodyY[0];
+  const bodyMaxY = bodyY[1];
+
+  const headW = Math.max(1, headX1 - headX0 + 1);
+  const headCx = (headX0 + headX1) / 2;
+  const bodyH = Math.max(1, bodyMaxY - bodyMinY + 1);
+  // The face sits in the head above the torso (`bodyMinY`), never entirely below `bodyMinY` in a chest/hands gap.
+  const neckLimit = Math.min(bodyMinY + Math.max(bounds.h * 0.05, bodyH * 0.08), bounds.y + bounds.h * 0.42);
+  const headBandMid = fhBox.y + Math.min(fhBox.h * 0.55, bounds.h * 0.16);
+  const yAnchor = Math.max(fhBox.y + bounds.h * 0.04, Math.min(bodyMinY - bounds.h * 0.05, headBandMid));
+
+  const uncov = new Uint8Array(aw * ah);
+  for (let i = 0; i < aw * ah; i++) if (fg[i] && !covered[i]) uncov[i] = 1;
+
+  const minArea = Math.max(24, aw * ah * 0.0015);
+  const comps = components(uncov, aw, ah, 2).filter((c) => c.area >= minArea);
+  if (comps.length === 0) return null;
+
+  const score = (c: Comp): number => {
+    const xOff = Math.abs(c.cx - headCx) / headW;
+    if (xOff > 0.65) return 0;
+    // Reject any candidate whose top already starts at/below `bodyMinY` (between hands / on the chest)
+    if (c.box.y >= bodyMinY || c.cy < fhBox.y - fhBox.h * 0.1 || c.cy > neckLimit) return 0;
+    const xWeight = Math.max(0.1, 1 - xOff * 1.1);
+    const yDist = Math.abs(c.cy - yAnchor) / Math.max(1, bounds.h);
+    const yWeight = Math.max(0.15, 1 - yDist * 2.5);
+    return c.area ** 0.8 * xWeight * yWeight;
+  };
+
+  let best: Comp | null = null;
+  let bestScore = 0;
+  for (const c of comps) {
+    const s = score(c);
+    if (s > bestScore) {
+      bestScore = s;
+      best = c;
+    }
+  }
+  if (!best) return null;
+
+  // Merge sibling uncovered pieces in the same head pocket (e.g. a centre bang strand splitting the face in two)
+  let minX = best.box.x;
+  let maxX = best.box.x + best.box.w - 1;
+  let minY = best.box.y;
+  let maxY = best.box.y + best.box.h - 1;
+  const maxMergedW = Math.min(bounds.w * 0.55, best.box.w * 1.85);
+  for (const c of comps) {
+    if (c === best || c.area < best.area * 0.25) continue;
+    if (c.cy > neckLimit || c.cx < headX0 || c.cx > headX1) continue;
+    const horizGap = c.box.x > maxX ? c.box.x - maxX : c.box.x + c.box.w - 1 < minX ? minX - (c.box.x + c.box.w - 1) : 0;
+    const vertOverlap = c.box.y <= maxY && c.box.y + c.box.h - 1 >= minY;
+    const nextMinX = Math.min(minX, c.box.x);
+    const nextMaxX = Math.max(maxX, c.box.x + c.box.w - 1);
+    if (horizGap <= best.box.w * 0.22 && vertOverlap && nextMaxX - nextMinX + 1 <= maxMergedW) {
+      minX = nextMinX;
+      maxX = nextMaxX;
+      if (c.box.y < minY) minY = c.box.y;
+      if (c.box.y + c.box.h - 1 > maxY) maxY = c.box.y + c.box.h - 1;
+    }
+  }
+
+  let fw = maxX - minX + 1;
+  let fh = maxY - minY + 1;
+  if (fw < bounds.w * 0.08 || fh < bounds.h * 0.06 || fw > bounds.w * 0.85 || fh > bounds.h * 0.48) return null;
+
+  // Bangs hide the upper forehead, so extend the top edge modestly upward into the hair crown band
+  const foreheadPad = Math.round(fh * 0.14);
+  const topY = Math.max(fhBox.y, minY - foreheadPad);
+  const botY = minY < bodyMinY ? Math.min(maxY + 1, bodyMinY + Math.round(fh * 0.25)) : maxY + 1;
+  const face: Box = { x: minX, y: topY, w: fw, h: Math.max(1, botY - topY) };
+  const axisX = face.x + face.w / 2;
+
+  const skin = new Uint8Array(aw * ah);
+  for (let i = 0; i < aw * ah; i++) {
+    if (fg[i] && isSkin(a.data[i * 4], a.data[i * 4 + 1], a.data[i * 4 + 2])) skin[i] = 1;
+  }
+  const feats = detectFaceFeatures(aw, ah, fg, skin, face);
+  const layout: Layout = {
+    bounds: scaleBox(bounds, 1 / scale),
+    axisX: axisX / scale,
+    face: scaleBox(face, 1 / scale),
+    eyeL: scaleBox(feats.eyeL, 1 / scale),
+    eyeR: scaleBox(feats.eyeR, 1 / scale),
+    mouth: scaleBox(feats.mouth, 1 / scale),
     neckY: (face.y + face.h) / scale,
   };
   return sanitizeLayout(layout, src.width, src.height);

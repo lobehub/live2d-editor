@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { iou } from '../src/core/image.ts';
-import { PART_IDS, autoSplit, buildParts, detectLayout, extractForeground, fallbackFeatureBoxes, isSkin } from '../src/core/segmentation.ts';
+import { PART_IDS, autoSplit, buildParts, detectLayout, extractForeground, fallbackFeatureBoxes, isSkin, localizeFaceFromLayers } from '../src/core/segmentation.ts';
 import { SYN, syntheticCharacter } from './fixtures.ts';
 
 describe('foreground extraction', () => {
@@ -24,8 +24,15 @@ describe('foreground extraction', () => {
 describe('skin classifier', () => {
   it('accepts skin tones and rejects hair / pink fabric / white', () => {
     expect(isSkin(246, 217, 202)).toBe(true);
+    expect(isSkin(254, 245, 238)).toBe(true); // pale warm anime skin
+    expect(isSkin(238, 230, 229)).toBe(true); // very pale rosy/porcelain anime skin
+    expect(isSkin(194, 182, 188)).toBe(true); // pale cool/rosy anime skin
     expect(isSkin(35, 28, 43)).toBe(false);
     expect(isSkin(233, 169, 190)).toBe(false);
+    expect(isSkin(189, 178, 195)).toBe(false); // lavender background
+    expect(isSkin(172, 170, 175)).toBe(false); // cool grey fabric
+    expect(isSkin(235, 230, 222)).toBe(false); // warm cream/beige fabric
+    expect(isSkin(233, 232, 230)).toBe(false); // off-white background
     expect(isSkin(255, 255, 255)).toBe(false);
   });
 });
@@ -50,6 +57,165 @@ describe('layout detection', () => {
     const f = fallbackFeatureBoxes({ x: 100, y: 100, w: 100, h: 120 }, 150);
     expect(f.eyeL.x).toBeLessThan(f.eyeR.x);
     expect(f.mouth.y).toBeGreaterThan(f.eyeL.y);
+  });
+  it('picks a pale cool-toned face over larger hands/chest below and stops at the chin pinch', () => {
+    // 200x500 character: cool-toned face (y=60..145) connected via two thin fingers (y=145..165) to wide hands+chest (y=165..245)
+    const w = 200;
+    const h = 500;
+    const data = new Uint8ClampedArray(w * h * 4);
+    const fillRect = (x0: number, y0: number, x1: number, y1: number, r: number, g: number, b: number) => {
+      for (let y = Math.max(0, y0); y < Math.min(h, y1); y++) {
+        for (let x = Math.max(0, x0); x < Math.min(w, x1); x++) {
+          const i = (y * w + x) * 4;
+          data[i] = r; data[i + 1] = g; data[i + 2] = b; data[i + 3] = 255;
+        }
+      }
+    };
+    // dark body silhouette
+    fillRect(40, 20, 160, 480, 30, 30, 35);
+    // cool/pale face
+    fillRect(68, 60, 132, 145, 194, 182, 188);
+    // two thin fingers bridging chin to hands/chest
+    fillRect(82, 145, 90, 170, 194, 182, 188);
+    fillRect(110, 145, 118, 170, 194, 182, 188);
+    // wide hands + chest below
+    fillRect(48, 170, 152, 245, 220, 188, 172);
+
+    const det = detectLayout({ data, height: h, width: w })!;
+    expect(det).not.toBeNull();
+    expect(det.face.y).toBeLessThan(70);
+    expect(det.face.y + det.face.h).toBeLessThan(165);
+    expect(det.face.y + det.face.h).toBeGreaterThan(130);
+  });
+  it('picks a smaller disconnected upper face over much larger raised hands/chest directly below it', () => {
+    // Half/thigh-up character (300x400): bangs-shaded porcelain face (y=55..110, disconnected from hands)
+    // above much larger raised hands + exposed chest (y=118..220) whose topRel/cyRel sit inside 0.25..0.42.
+    const w = 300;
+    const h = 400;
+    const data = new Uint8ClampedArray(w * h * 4);
+    const fillRect = (x0: number, y0: number, x1: number, y1: number, r: number, g: number, b: number) => {
+      for (let y = Math.max(0, y0); y < Math.min(h, y1); y++) {
+        for (let x = Math.max(0, x0); x < Math.min(w, x1); x++) {
+          const i = (y * w + x) * 4;
+          data[i] = r; data[i + 1] = g; data[i + 2] = b; data[i + 3] = 255;
+        }
+      }
+    };
+    // dark hair + outfit silhouette
+    fillRect(45, 5, 255, 395, 28, 28, 34);
+    // smaller porcelain face under thick bangs (separated from hands by dark choker/shadow)
+    fillRect(118, 56, 182, 108, 238, 230, 229);
+    // much larger raised hands + exposed chest below the chin
+    fillRect(92, 118, 208, 212, 224, 196, 186);
+
+    const det = detectLayout({ data, height: h, width: w })!;
+    expect(det).not.toBeNull();
+    expect(det.face.y).toBeGreaterThanOrEqual(50);
+    expect(det.face.y).toBeLessThan(70);
+    expect(det.face.y + det.face.h).toBeLessThan(118);
+  });
+});
+
+describe('layer-guided face localization', () => {
+  const makeLayer = (w: number, h: number, rects: [number, number, number, number, number, number, number][]) => {
+    const data = new Uint8ClampedArray(w * h * 4);
+    for (const [x0, y0, x1, y1, r, g, b] of rects) {
+      for (let y = Math.max(0, y0); y < Math.min(h, y1); y++) {
+        for (let x = Math.max(0, x0); x < Math.min(w, x1); x++) {
+          const i = (y * w + x) * 4;
+          data[i] = r; data[i + 1] = g; data[i + 2] = b; data[i + 3] = 255;
+        }
+      }
+    }
+    return { data, height: h, width: w };
+  };
+
+  it('locates the real face from full-canvas layers even when face pixels fail isSkin and hands/chest are huge', () => {
+    const w = 300;
+    const h = 400;
+    // Source character with cool grey/blue fantasy face (isSkin = false!) and huge warm skin hands/chest below, plus an unmasked lower tail
+    const src = makeLayer(w, h, [
+      [50, 10, 250, 390, 25, 25, 32],       // dark hair + outfit
+      [115, 55, 185, 125, 175, 185, 205],   // grey-blue non-skin face (with a thin centre bang strand later covered by front_hair)
+      [85, 132, 215, 235, 232, 202, 188],   // huge warm hands + chest
+      [205, 260, 275, 360, 180, 140, 110],  // large unmasked tail in lower body
+    ]);
+    // front_hair covers crown + bangs + side hair, leaving face open (with a thin centre bang strand)
+    const frontHair = makeLayer(w, h, [
+      [80, 10, 220, 68, 25, 25, 32],
+      [80, 68, 115, 145, 25, 25, 32],
+      [185, 68, 220, 145, 25, 25, 32],
+      [148, 65, 152, 110, 25, 25, 32],
+    ]);
+    // back_hair is solid dark hair behind head & shoulders (matches source outside the face, differs from face pixels)
+    const backHair = makeLayer(w, h, [[50, 10, 250, 210, 25, 25, 32]]);
+    // body covers neck/chest/torso below chin
+    const body = makeLayer(w, h, [[60, 130, 240, 390, 25, 25, 32]]);
+    // raised arms/hands cover the huge hands area
+    const armL = makeLayer(w, h, [[85, 132, 150, 235, 232, 202, 188]]);
+    const armR = makeLayer(w, h, [[150, 132, 215, 235, 232, 202, 188]]);
+
+    const loc = localizeFaceFromLayers(src, [
+      { id: 'back_hair', image: backHair },
+      { id: 'front_hair', image: frontHair },
+      { id: 'body', image: body },
+      { id: 'arm_l', image: armL },
+      { id: 'arm_r', image: armR },
+    ]);
+    expect(loc).not.toBeNull();
+    expect(iou(loc!.face, { x: 115, y: 55, w: 70, h: 70 })).toBeGreaterThan(0.75);
+    expect(loc!.face.y + loc!.face.h).toBeLessThan(145);
+  });
+
+  it('returns null when front_hair or body is missing', () => {
+    const src = makeLayer(100, 120, [[10, 10, 90, 110, 40, 40, 40]]);
+    expect(localizeFaceFromLayers(src, [{ id: 'front_hair', image: src }])).toBeNull();
+    expect(localizeFaceFromLayers(src, [{ id: 'body', image: src }])).toBeNull();
+  });
+
+  it('ignores hallucinated dark fill in front_hair over a pale face and never picks a gap between raised hands below bodyMinY', () => {
+    const w = 300;
+    const h = 400;
+    const src = makeLayer(w, h, [
+      [50, 10, 250, 390, 20, 20, 24],       // dark hair + outfit
+      [115, 55, 185, 125, 207, 195, 201],   // pale cool porcelain face
+      [130, 150, 170, 210, 235, 230, 232],  // white collar / chest gap between hands
+    ]);
+    // Broken front_hair: accidentally fills the ENTIRE pale face cavity with solid pitch black (2,2,2)!
+    const frontHairFilled = makeLayer(w, h, [
+      [80, 10, 220, 145, 2, 2, 2],
+    ]);
+    // Body starts at neck (y=130) with an uncovered pocket between hands (y=150..210) AND a stray noise speck at y=5
+    const bodyWithGapAndSpeck = makeLayer(w, h, [
+      [150, 5, 152, 7, 20, 20, 24],         // stray noise speck near top of canvas
+      [60, 130, 240, 150, 20, 20, 24],
+      [60, 150, 130, 210, 20, 20, 24],
+      [170, 150, 240, 210, 20, 20, 24],
+      [60, 210, 240, 390, 20, 20, 24],
+    ]);
+    const backHair = makeLayer(w, h, [[50, 10, 250, 210, 2, 2, 2]]);
+
+    const loc = localizeFaceFromLayers(src, [
+      { id: 'back_hair', image: backHair },
+      { id: 'front_hair', image: frontHairFilled },
+      { id: 'body', image: bodyWithGapAndSpeck },
+    ]);
+    // Because solid-black front_hair contradicts the pale face RGB in src, the real face stays uncovered and is localised accurately
+    expect(loc).not.toBeNull();
+    expect(iou(loc!.face, { x: 115, y: 55, w: 70, h: 70 })).toBeGreaterThan(0.75);
+    expect(loc!.face.y + loc!.face.h).toBeLessThan(145);
+
+    // Even if the face region itself were completely covered by matching pixels, a pocket starting below bodyMinY (y=150 > 130) is strictly rejected
+    const srcNoFaceHole = makeLayer(w, h, [
+      [50, 10, 250, 390, 20, 20, 24],
+      [130, 150, 170, 210, 235, 230, 232],
+    ]);
+    const rejected = localizeFaceFromLayers(srcNoFaceHole, [
+      { id: 'back_hair', image: backHair },
+      { id: 'front_hair', image: frontHairFilled },
+      { id: 'body', image: bodyWithGapAndSpeck },
+    ]);
+    expect(rejected).toBeNull();
   });
 });
 

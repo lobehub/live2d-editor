@@ -1,7 +1,7 @@
 import { NotSignedInError } from '../platform/index.ts';
 import { scaleLayoutHint, type SplitLayoutHint } from '../lib/samples.ts';
-import { type DetectedPart, PACK_EXTRAS, TIERS, type Tier, tierForLayers } from '../lib/splitPlan.ts';
-import { type Assembled, assembleSplit, type DoneLayer, detectExtras, drawLayer, layerDefaultPrompt, type PlacedCache, prepareSplit, type SplitCtx, type SplitLayerId } from './nbSplit.ts';
+import { type DetectedPart, isCustomLayer, LAYERS, PACK_EXTRAS, TIERS, type Tier, tierForLayers } from '../lib/splitPlan.ts';
+import { type Assembled, assembleSplit, cropGeomOf, type DoneLayer, detectExtras, drawLayer, layerDefaultPrompt, type PlacedCache, prepareSplit, refineSplitCrops, type SplitCtx, type SplitLayerId, startVisionFaceLayout } from './nbSplit.ts';
 
 export type LayerStatus = 'idle' | 'queued' | 'running' | 'done' | 'error';
 
@@ -58,6 +58,10 @@ const PARALLEL = 5;
 /** A failed draw is tried once more (transient upstream errors, rate limits); a sign-in problem or a stop is not retried. */
 const RETRIES = 1;
 
+/** Full-canvas layers whose silhouettes locate the head opening cleanly before face/eye/mouth close-ups are cropped. */
+const FACE_ANCHOR_LAYERS = new Set<SplitLayerId>(['back_hair', 'front_hair', 'hair_side_l', 'hair_side_r', 'body', 'arm_l', 'arm_r']);
+const isCloseupLayer = (id: SplitLayerId): boolean => !(id in LAYERS) && !isCustomLayer(id);
+
 /**
  * One picture being split with Nano Banana 3, kept open so it can be looked at and changed: layers are drawn one at a time or
  * together, each can be redrawn (with an edited prompt), and after every change the layers drawn so far are assembled again so the
@@ -75,7 +79,10 @@ export class SplitSession {
   private readonly otherReading = new Map<SplitLayerId, { done?: DoneLayer; state?: Omit<SplitLayerState, 'id'> }>();
   private readonly listeners = new Set<() => void>();
   private active = 0;
-  private readonly queue: (() => Promise<void>)[] = [];
+  private readonly runningIds = new Set<SplitLayerId>();
+  private readonly queue: { id: SplitLayerId; run: () => Promise<void> }[] = [];
+  private refinedAnchorSig = '';
+  private refineInFlight: Promise<void> | null = null;
   private readonly states = new Map<SplitLayerId, Omit<SplitLayerState, 'id'>>();
   private snap: SplitSnapshot;
   private tier: Tier = TIERS[0];
@@ -242,7 +249,7 @@ export class SplitSession {
       const cur = this.state(id).status;
       if (cur === 'running' || cur === 'queued') continue;
       this.patch(id, { error: '', status: 'queued' });
-      this.queue.push(() => this.draw(id));
+      this.queue.push({ id, run: () => this.draw(id) });
     }
     this.pump();
   }
@@ -280,11 +287,48 @@ export class SplitSession {
     this.refresh();
   }
 
+  private hasPendingAnchors(): boolean {
+    for (const id of this.runningIds) if (FACE_ANCHOR_LAYERS.has(id)) return true;
+    return this.queue.some((q) => FACE_ANCHOR_LAYERS.has(q.id));
+  }
+
+  private anchorSig(): string {
+    return `${this.tier.id}|` + [...FACE_ANCHOR_LAYERS]
+      .sort()
+      .map((id) => `${id}:${this.done.get(id)?.version ?? 0}`)
+      .join(',');
+  }
+
+  /** Refines face/eye close-up crops once the full-canvas anchor layers are drawn, serialised across parallel close-up jobs. */
+  private async ensureRefinedCrops(): Promise<void> {
+    if (!this.ctx) return;
+    const sig = this.anchorSig();
+    if (sig === this.refinedAnchorSig) return;
+    if (!this.refineInFlight) {
+      this.refineInFlight = (async () => {
+        try {
+          if (typeof refineSplitCrops === 'function') await refineSplitCrops(this.ctx!, this.done);
+        } catch {
+          // keep the initial layout crops if refinement fails
+        } finally {
+          this.refinedAnchorSig = sig;
+          this.refineInFlight = null;
+        }
+      })();
+    }
+    await this.refineInFlight;
+  }
+
   private pump(): void {
     while (this.active < PARALLEL && this.queue.length) {
-      const job = this.queue.shift()!;
+      const anchorsPending = this.hasPendingAnchors();
+      const idx = anchorsPending ? this.queue.findIndex((q) => !isCloseupLayer(q.id)) : 0;
+      if (idx < 0) break;
+      const job = this.queue.splice(idx, 1)[0];
       this.active++;
-      void job().finally(() => {
+      this.runningIds.add(job.id);
+      void job.run().finally(() => {
+        this.runningIds.delete(job.id);
         this.active--;
         this.pump();
       });
@@ -294,6 +338,10 @@ export class SplitSession {
   private async draw(id: SplitLayerId): Promise<void> {
     try {
       const signal = this.abort.signal;
+      if (isCloseupLayer(id)) await this.ensureRefinedCrops();
+      else if (typeof startVisionFaceLayout === 'function') startVisionFaceLayout(this.ctx!);
+      if (signal.aborted) return;
+      const geom = typeof cropGeomOf === 'function' ? cropGeomOf(this.ctx!, id) : undefined;
       // our own slot is free: from here on LobeHub may still hold the image in its queue (pending) before it starts drawing
       this.patch(id, { status: 'running' });
       const onStatus = (s: string) => {
@@ -315,7 +363,7 @@ export class SplitSession {
       const prev = this.state(id);
       if (prev.thumb) URL.revokeObjectURL(prev.thumb);
       const version = prev.version + 1;
-      this.done.set(id, { file, version });
+      this.done.set(id, { file, ...(geom ? { geom } : {}), version });
       this.patch(id, { error: '', status: 'done', thumb: URL.createObjectURL(file), version, warn: '' });
       void this.assemble();
     } catch (e) {
