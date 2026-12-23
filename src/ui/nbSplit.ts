@@ -1,4 +1,5 @@
 import { createImageTopic, detectParts, fetchGeneratedBlob, generateImage, uploadReference } from '../platform/index.ts';
+import { localizeFaceFromLayers, type FullLayerSample } from '../core/segmentation.ts';
 import { inferOcclusionZOrder, refinePlacedLayer, splitLeftRightCC } from '../core/splitRefine.ts';
 import type { PartManifest } from '../core/zip.ts';
 import {
@@ -77,6 +78,8 @@ export type SplitLayerId = string;
 export interface SplitCtx {
   crops: Map<CropId, { blob: Blob; geom: CloseupGeom }>;
   local: Model;
+  /** True when the caller supplied a tuned layout (e.g. a saved work/sample), so auto-refinement must not override it. */
+  lockedLayout: boolean;
   raw: RawImage;
   ref: { blob: Blob; height: number; ratio: Ratio; width: number };
   /** reference pictures already uploaded (one upload each, shared by every layer that needs it) */
@@ -85,6 +88,16 @@ export interface SplitCtx {
 }
 
 const CROP_RATIO: Record<CropId, Ratio> = { eyes: '16:9', face: '3:4' };
+
+async function buildCrops(raw: RawImage, lay: Layout): Promise<Map<CropId, { blob: Blob; geom: CloseupGeom }>> {
+  const rects = {
+    eyes: expandRect(unionRect(lay.eyeL, lay.eyeR), 0.25, 1.2, raw.width, raw.height),
+    face: expandRect(lay.face, 0.3, 0.3, raw.width, raw.height),
+  };
+  const crops = new Map<CropId, { blob: Blob; geom: CloseupGeom }>();
+  for (const id of ['face', 'eyes'] as CropId[]) crops.set(id, await cropCloseup(raw, rects[id], CROP_RATIO[id]));
+  return crops;
+}
 
 /** Everything that can fail without costing anything: decode the picture, find the face, cut the close-ups. */
 export async function prepareSplit(source: Blob, layout?: Partial<Layout>): Promise<SplitCtx> {
@@ -106,14 +119,49 @@ export async function prepareSplit(source: Blob, layout?: Partial<Layout>): Prom
     l.axisX = layout.axisX !== undefined ? layout.axisX * k : l.face.x + l.face.w / 2;
     l.neckY = layout.neckY !== undefined ? layout.neckY * k : l.face.y + l.face.h;
   }
-  const lay = local.layout;
-  const rects = {
-    eyes: expandRect(unionRect(lay.eyeL, lay.eyeR), 0.25, 1.2, raw.width, raw.height),
-    face: expandRect(lay.face, 0.3, 0.3, raw.width, raw.height),
-  };
-  const crops = new Map<CropId, { blob: Blob; geom: CloseupGeom }>();
-  for (const id of ['face', 'eyes'] as CropId[]) crops.set(id, await cropCloseup(raw, rects[id], CROP_RATIO[id]));
-  return { crops, local, raw, ref, uploads: new Map() };
+  const crops = await buildCrops(raw, local.layout);
+  return { crops, local, lockedLayout: !!layout, raw, ref, uploads: new Map() };
+}
+
+/** Returns the close-up geometry that will be used to draw `id`, or undefined for full-canvas layers. */
+export const cropGeomOf = (ctx: SplitCtx, id: SplitLayerId): CloseupGeom | undefined => {
+  if (id in LAYERS || isCustomLayer(id)) return undefined;
+  return ctx.crops.get(CLOSEUPS[id as CloseupId].crop)?.geom;
+};
+
+/**
+ * Refines `ctx.local.layout` and re-cuts the `face` / `eyes` close-up crops from the residual head opening left
+ * uncovered by the full-canvas layers (`front_hair`, `body`, `arm_l`, `arm_r`, `back_hair`, etc.).
+ * Prevents colour-heuristic drift on pale/cool/shadowed faces or poses with large hands/chest below the head.
+ */
+export async function refineSplitCrops(ctx: SplitCtx, done: Map<SplitLayerId, DoneLayer>): Promise<boolean> {
+  if (ctx.lockedLayout) return false;
+  if (!done.has('front_hair') || !done.has('body')) return false;
+  const maxSide = 512;
+  const s = Math.min(1, maxSide / Math.max(ctx.raw.width, ctx.raw.height));
+  const aw = Math.max(1, Math.round(ctx.raw.width * s));
+  const ah = Math.max(1, Math.round(ctx.raw.height * s));
+  const canvas = document.createElement('canvas');
+  canvas.width = aw;
+  canvas.height = ah;
+  const g = canvas.getContext('2d', { willReadFrequently: true })!;
+  const samples: FullLayerSample[] = [];
+  for (const [id, entry] of done) {
+    if (!(id in LAYERS) && !isCustomLayer(id)) continue;
+    const bmp = await createImageBitmap(entry.file);
+    g.clearRect(0, 0, aw, ah);
+    g.drawImage(bmp, 0, 0, aw, ah);
+    bmp.close();
+    const img = g.getImageData(0, 0, aw, ah);
+    samples.push({ id, image: { data: new Uint8ClampedArray(img.data), height: ah, width: aw } });
+  }
+  const refined = localizeFaceFromLayers(ctx.raw, samples);
+  if (!refined) return false;
+  ctx.local.layout = refined;
+  ctx.crops = await buildCrops(ctx.raw, refined);
+  ctx.uploads.delete('face');
+  ctx.uploads.delete('eyes');
+  return true;
 }
 
 /** What a layer is, in words: the part of its prompt a person can edit. */
@@ -142,7 +190,7 @@ export async function drawLayer(ctx: SplitCtx, id: SplitLayerId, prompt: string,
   return new File([await fetchGeneratedBlob(img.url)], `${id}.png`, { type: 'image/png' });
 }
 
-export interface DoneLayer { file: File; version: number }
+export interface DoneLayer { file: File; /** Close-up geometry active when this layer was drawn, so later crop refinements never shift already-drawn close-ups. */ geom?: CloseupGeom; version: number }
 
 /** A number for each drawn file, so a placed layer is found again only for the very drawing it was made from (two tiers can both have a version 1 of the body). */
 const fileIds = new WeakMap<File, number>();
@@ -214,14 +262,17 @@ export async function assembleSplit(ctx: SplitCtx, name: string, ids: SplitLayer
 
   const placeLayer = async (id: SplitLayerId): Promise<Placed> => {
     const entry = done.get(id)!;
-    const key = `${id}:${fileKey(entry.file)}:${aiW}`;
+    const isFull = id in LAYERS || isCustomLayer(id);
+    const cropGeom = isFull ? undefined : (entry.geom ?? ctx.crops.get(CLOSEUPS[id as CloseupId].crop)!.geom);
+    const geomKey = cropGeom ? `:${Math.round(cropGeom.cx)},${Math.round(cropGeom.cy)},${Math.round(cropGeom.cw)},${Math.round(cropGeom.ch)}` : '';
+    const key = `${id}:${fileKey(entry.file)}:${aiW}${geomKey}`;
     const hit = cache.get(key);
     if (hit) return hit;
     const bmp = await createImageBitmap(entry.file);
     const parts: PlacedLayer[] = [];
     let warn: string | undefined;
     const refineCtx = { face: faceRect, source: getScaledSource() };
-    if (id in LAYERS || isCustomLayer(id)) {
+    if (isFull) {
       const t = trimLayer(bmp);
       if (t) {
         const refined = refinePlacedLayer(id, canvasToRaw(t.canvas), t.x, t.y, refineCtx);
@@ -235,7 +286,7 @@ export async function assembleSplit(ctx: SplitCtx, name: string, ids: SplitLayer
       }
     } else {
       const spec: CloseupSpec = CLOSEUPS[id as CloseupId];
-      const placed = placeCloseup(bmp, ctx.crops.get(spec.crop)!.geom, k);
+      const placed = placeCloseup(bmp, cropGeom!, k);
       if (placed && spec.split) {
         const [left, right] = splitLeftRightCC(canvasToRaw(placed.canvas), placed.x, placed.y, axisX);
         const name = (side: 'l' | 'r') => (spec.split!.part === 'brow' ? `brow_${side}` : `eye_${side}_${spec.split!.role}`);
