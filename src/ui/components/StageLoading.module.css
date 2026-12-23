@@ -1,0 +1,33 @@
+.stage {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  background: radial-gradient(ellipse closest-side, #514783 0%, #211e43ee 55%, transparent 100%);
+}
+.scene {
+  position: relative;
+  width: min(45vw, 54vh, 492px);
+  aspect-ratio: 4 / 5;
+  background: radial-gradient(ellipse 42% 5% at 50% 91%, #b7adff88, transparent);
+}
+.scene svg, .scene img {
+  position: absolute;
+  width: 100%;
+}
+.scene img {
+  top: 4%;
+  height: 90%;
+  object-fit: contain;
+  filter: drop-shadow(0 0 16px #b4a1ff77);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .scene img { animation: float 2.8s ease-in-out infinite alternate; }
+  .scene use { animation: glow 1.5s ease-in-out infinite alternate; }
+  .scene use:nth-child(even) { animation-delay: -1.5s; }
+}
+@keyframes float { to { transform: translateY(-1.6%); } }
+@keyframes glow { to { opacity: .25; } }
