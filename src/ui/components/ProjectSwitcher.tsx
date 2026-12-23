@@ -14,6 +14,30 @@ import { PanelBlock } from './PanelBlock.tsx';
 import { GeneratePane } from './workbench/GeneratePane.tsx';
 import type { Workbench } from './workbench/useWorkbench.ts';
 
+import girlBack from './girl-back.svg';
+
+const galleryGrid = { display: 'grid', gap: '16px 12px', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))' };
+
+function CharacterCover({ label, src }: { label: string; src?: string }) {
+  const [state, setState] = useState<'pending' | 'ready' | 'failed'>('pending');
+  if (!src || state === 'failed') {
+    return <span aria-hidden style={{ background: 'currentColor', height: '80%', mask: `url(${girlBack}) center / contain no-repeat`, opacity: 0.22, width: '100%' }} />;
+  }
+  return (
+    <span style={{ display: 'block', height: '100%', position: 'relative', width: '100%' }}>
+      {state === 'pending' && <Skeleton height="100%" />}
+      <img
+        alt={label}
+        draggable={false}
+        onError={() => setState('failed')}
+        onLoad={() => setState('ready')}
+        src={src}
+        style={{ background: '#fff', height: '100%', inset: 0, objectFit: 'contain', opacity: state === 'ready' ? 1 : 0, position: 'absolute', width: '100%' }}
+      />
+    </span>
+  );
+}
+
 const BUILTIN = 'builtin:';
 
 /** “AI generate”: the form and the picture side by side. */
@@ -56,7 +80,7 @@ export function WorksPane({ cards = false, onEdit, onNew, onPicked, wb }: { card
   const { draftId, lang, model, projectId, projectsRev, unsaved } = useSnapshot();
   const [items, setItems] = useState<ProjectRow[]>([]);
   const [drafts, setDrafts] = useState<DraftRow[]>([]);
-  const [samples, setSamples] = useState<SampleEntry[]>([]);
+  const [samples, setSamples] = useState<SampleEntry[] | null>(null);
   const [renaming, setRenaming] = useState<ProjectRow | null>(null);
   const [deleting, setDeleting] = useState<{ id: string; label: string } | null>(null);
   const [loaded, setLoaded] = useState(false);
@@ -79,12 +103,12 @@ export function WorksPane({ cards = false, onEdit, onNew, onPicked, wb }: { card
   const loose = drafts.filter((d) => !ids.has(d.id));
   const currentId = projectId ?? draftId ?? undefined;
   // a sample on the stage is only a preview until it is edited: it is neither a work nor a draft
-  const isSample = !projectId && !draftId && !unsaved && samples.some((x) => x.id === model?.name);
+  const isSample = !projectId && !draftId && !unsaved && !!samples?.some((x) => x.id === model?.name);
   const mine = [
     ...items.map((p) => ({ at: pending.has(p.id) ? (drafts.find((d) => d.id === p.id)?.updatedAt ?? p.updatedAt) : p.updatedAt, label: p.name, thumb: p.thumb ? projectFileUrl(p.id, 'thumb.png') : undefined, value: p.id })),
     ...loose.map((d) => ({ at: d.updatedAt, label: d.name, thumb: undefined as string | undefined, value: d.id })),
   ].sort((x, y) => (x.at < y.at ? 1 : -1));
-  const builtin = samples.map((x) => ({ label: lang === 'zh' && x.nameZh ? x.nameZh : x.name, tag: t('sw.sample'), thumb: x.thumb, value: `${BUILTIN}${x.id}` }));
+  const builtin = (samples ?? []).map((x) => ({ label: lang === 'zh' && x.nameZh ? x.nameZh : x.name, tag: t('sw.sample'), thumb: x.thumb, value: `${BUILTIN}${x.id}` }));
   const currentValue = currentId && mine.some((o) => o.value === currentId) ? currentId : isSample ? `${BUILTIN}${model?.name}` : undefined;
 
   const choose = (id: string) => {
@@ -161,7 +185,7 @@ export function WorksPane({ cards = false, onEdit, onNew, onPicked, wb }: { card
         type="button"
       >
         <span style={{ alignItems: 'center', aspectRatio: '1 / 1', background: 'var(--lobe-color-fill-tertiary, #8882)', border: `3px solid ${current ? 'var(--lobe-color-info, #1677ff)' : on ? 'var(--lobe-color-primary-border, #888)' : 'transparent'}`, borderRadius: 12, boxShadow: 'inset 0 0 0 1px var(--lobe-color-border-secondary, #8883)', display: 'flex', justifyContent: 'center', overflow: 'hidden', position: 'relative', width: '100%' }}>
-          {o.thumb ? <img alt={o.label} draggable={false} src={o.thumb} style={{ background: '#fff', display: 'block', height: '100%', objectFit: 'contain', width: '100%' }} /> : <Text fontSize={28} type={'secondary'}>{o.label.slice(0, 1).toUpperCase()}</Text>}
+          <CharacterCover key={o.thumb} label={o.label} src={o.thumb} />
           {current && <span style={{ background: 'var(--lobe-color-info, #1677ff)', borderRadius: 999, color: '#fff', fontSize: 12, fontWeight: 600, left: 8, lineHeight: '20px', padding: '0 8px', position: 'absolute', top: 8 }}>{t('chars.currentTag')}</span>}
         </span>
         <span style={{ display: 'flex', flexDirection: 'column', minWidth: 0, paddingInline: 2 }}>
@@ -200,7 +224,7 @@ export function WorksPane({ cards = false, onEdit, onNew, onPicked, wb }: { card
   const panel = sel ? (
     <Flexbox data-testid="character-panel-detail" gap={14} style={{ flex: 'none', width: 280 }}>
       <div style={{ alignItems: 'center', aspectRatio: '1 / 1', background: 'var(--lobe-color-fill-quaternary, #8881)', borderRadius: 12, display: 'flex', justifyContent: 'center', overflow: 'hidden', width: '100%' }}>
-        {sel.thumb ? <img alt={sel.label} draggable={false} src={sel.thumb} style={{ background: '#fff', height: '100%', objectFit: 'contain', width: '100%' }} /> : <Text fontSize={48} type={'secondary'}>{sel.label.slice(0, 1).toUpperCase()}</Text>}
+        <CharacterCover key={sel.thumb} label={sel.label} src={sel.thumb} />
       </div>
       <Flexbox gap={6}>
         <Text fontSize={18} style={{ margin: 0 }} weight={600}>{sel.label}</Text>
@@ -235,6 +259,7 @@ export function WorksPane({ cards = false, onEdit, onNew, onPicked, wb }: { card
       </Flexbox>
     </Flexbox>
   ) : null;
+  const waiting = samples === null || (usable && !loaded);
   const cardsView = (
     <Flexbox gap={16} horizontal style={{ alignItems: 'flex-start' }}>
       <Flexbox gap={12} style={{ flex: 1, minWidth: 0 }}>
@@ -242,16 +267,33 @@ export function WorksPane({ cards = false, onEdit, onNew, onPicked, wb }: { card
           <Input allowClear onChange={(e) => setQuery(e.target.value)} placeholder={t('sw.search')} prefix={<Search size={14} />} style={{ flex: 1 }} value={query} />
           {onNew && <Button data-testid="character-new" icon={Plus} onClick={onNew}>{t('sw.new')}</Button>}
         </Flexbox>
-        <Text fontSize={12} type={'secondary'}>{t('chars.hint').replace('{n}', String(mine.length + builtin.length))}</Text>
-        {usable && !loaded ? (
-          <Flexbox data-testid="works-skeleton" gap={8}><Skeleton.Avatar shape={'square'} size={96} /></Flexbox>
+        {waiting ? <Skeleton height={18} width="45%" /> : (
+          <Text fontSize={12} type={'secondary'}>{t('chars.hint').replace('{n}', String(mine.length + builtin.length))}</Text>
+        )}
+        {waiting ? (
+          <div aria-busy="true" data-testid="works-skeleton" style={galleryGrid}>
+            {Array.from({ length: 8 }, (_, i) => (
+              <Flexbox gap={6} key={i}>
+                <div style={{ aspectRatio: '1' }}><Skeleton height="100%" radius={12} /></div>
+                <Skeleton height={18} width="70%" />
+                <Skeleton height={14} width="45%" />
+              </Flexbox>
+            ))}
+          </div>
         ) : all.length ? (
-          <div style={{ display: 'grid', gap: '16px 12px', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))' }}>{all.map(tile)}</div>
+          <div style={galleryGrid}>{all.map(tile)}</div>
         ) : (
           <Text fontSize={12} type={'secondary'}>{t('sw.noMatch')}</Text>
         )}
       </Flexbox>
-      {panel}
+      {waiting ? (
+        <Flexbox gap={14} style={{ flex: 'none', width: 280 }}>
+          <Skeleton height={280} radius={12} />
+          <Skeleton height={24} width="50%" />
+          <Skeleton.Text rows={3} />
+          <Skeleton height={32} />
+        </Flexbox>
+      ) : panel}
     </Flexbox>
   );
 
