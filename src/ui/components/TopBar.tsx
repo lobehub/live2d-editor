@@ -1,4 +1,4 @@
-import { Button, Flexbox } from '@lobehub/ui';
+import { Button, Flexbox, Popover } from '@lobehub/ui';
 import { ToggleButton } from './ToggleButton.tsx';
 import { Box, Camera, Crop, Hand, Volume2, Images, Scan, Layers, RotateCcw, Save } from 'lucide-react';
 import { useState } from 'react';
@@ -58,12 +58,17 @@ export function TopBar() {
       <Button data-testid="framing" disabled={!s.model} icon={s.framing === 'half' ? Crop : Scan} onClick={() => studio.setFraming(s.framing === 'half' ? 'full' : 'half')} shape={'round'} size={'small'} title={t('framing.hint')} variant={'outline'}>
         {t(`framing.${s.framing}`)}
       </Button>
+      <Popover placement={'bottomLeft'} trigger={'click'} content={<Flexbox gap={8} style={{ minWidth: 200 }}>
       <ToggleButton data-testid="touch-try" disabled={!s.model} onClick={() => studio.setTouch(!s.touch)} pressed={s.touch} shape={'round'} size={'small'} title={t('touch.tryHint')}>
         <Hand size={14} /> {t('touch.try')}
       </ToggleButton>
       <ToggleButton data-testid="touch-voice" disabled={!s.model || !s.touch} onClick={() => studio.setTouchVoice(!s.touchVoice)} pressed={s.touchVoice} shape={'round'} size={'small'} title={t('touch.voiceHint')}>
         <Volume2 size={14} /> {t('touch.voice')}
       </ToggleButton>
+        {(['touch', 'voice'] as const).map((tab) => <Button key={tab} disabled={!s.model} size={'small'} onClick={() => window.dispatchEvent(new CustomEvent('studio:tab', { detail: tab }))}>{t(tab === 'touch' ? 'touch.edit' : 'touch.editVoice')}</Button>)}
+      </Flexbox>}>
+        <Button data-testid="touch-menu" disabled={!s.model} shape={'round'} size={'small'} variant={'outline'}><Hand size={14} /> {t('tab.touch')} ▾</Button>
+      </Popover>
       <Button data-toggle="view" icon={RotateCcw} onClick={studio.fitView} shape={'round'} size={'small'} variant={'outline'}>
         {t('resetView')}
       </Button>
