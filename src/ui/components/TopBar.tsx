@@ -1,7 +1,7 @@
-import { Button, Flexbox, Modal, Slider, Text } from '@lobehub/ui';
+import { Button, Flexbox, Modal, Popover, Slider, Text } from '@lobehub/ui';
 import { PanelBlock } from './PanelBlock';
 import { ToggleButton } from './ToggleButton.tsx';
-import { Box, Camera, Check, Crop, Hand, Mic, Volume2, Images, Scan, Layers, RotateCcw, Save } from 'lucide-react';
+import { Box, Camera, Check, Crop, Hand, Volume2, Images, Scan, Layers, RotateCcw, Save } from 'lucide-react';
 import { useState } from 'react';
 
 import { useAccount } from '../account.tsx';
@@ -118,13 +118,17 @@ export function TopBar() {
       <Button data-testid="framing" disabled={!s.model} icon={s.framing === 'half' ? Crop : Scan} onClick={() => studio.setFraming(s.framing === 'half' ? 'full' : 'half')} shape={'round'} size={'small'} title={t('framing.hint')} variant={'outline'}>
         {t(`framing.${s.framing}`)}
       </Button>
+      <Popover placement={'bottomLeft'} trigger={'click'} content={<Flexbox gap={8} style={{ minWidth: 200 }}>
       <ToggleButton data-testid="touch-try" disabled={!s.model} onClick={() => studio.setTouch(!s.touch)} pressed={s.touch} shape={'round'} size={'small'} title={t('touch.tryHint')}>
         <Hand size={14} /> {t('touch.try')}
       </ToggleButton>
       <ToggleButton data-testid="touch-voice" disabled={!s.model || !s.touch} onClick={() => audioReady ? studio.setTouchVoice(!s.touchVoice) : setSetup(true)} pressed={audioReady && s.touchVoice} shape={'round'} size={'small'} title={audioReady ? t('touch.voiceHint') : t('touch.noAudio')}>
         <Volume2 size={14} /> {t('touch.voice')}
       </ToggleButton>
-      <Button data-testid="edit-voice" disabled={!s.model} icon={Mic} onClick={() => window.dispatchEvent(new CustomEvent('studio:edit-voice'))} shape={'round'} size={'small'} variant={'outline'}>{t('touch.editVoice')}</Button>
+        {(['touch', 'voice'] as const).map((tab) => <Button key={tab} disabled={!s.model} size={'small'} onClick={() => window.dispatchEvent(tab === 'voice' ? new CustomEvent('studio:edit-voice') : new CustomEvent('studio:tab', { detail: tab }))}>{t(tab === 'touch' ? 'touch.edit' : 'touch.editVoice')}</Button>)}
+      </Flexbox>}>
+        <Button data-testid="touch-menu" disabled={!s.model} shape={'round'} size={'small'} variant={'outline'}><Hand size={14} /> {t('tab.touch')} ▾</Button>
+      </Popover>
       <Modal footer={null} open={setup} onCancel={() => { if (!progress) setSetup(false); }} closable={!progress} title={t('touch.setup')} width={400}>
         <Flexbox gap={14}>
           <Text>{t('touch.setupHint')}</Text>
@@ -136,6 +140,7 @@ export function TopBar() {
           {progress && <Text role="status">{progress}</Text>}
         </Flexbox>
       </Modal>
+
       <Button data-toggle="view" icon={RotateCcw} onClick={studio.fitView} shape={'round'} size={'small'} variant={'outline'}>
         {t('resetView')}
       </Button>
