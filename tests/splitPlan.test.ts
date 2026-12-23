@@ -185,3 +185,58 @@ describe('pack extras', () => {
     for (const [id, p] of Object.entries(PACK_EXTRAS)) expect(p.id).toBe(id);
   });
 });
+
+describe('vision face layout parsing and mapping', () => {
+  it('parses valid [0..1000] boxes, normalises swapped left/right eyes, and maps to canvas coordinates', async () => {
+    const { detectedFaceToLayout, parseFaceLayout } = await import('../src/lib/splitPlan.ts');
+    const parsed = parseFaceLayout({
+      eyeL: { h: 40, w: 60, x: 540, y: 205 }, // deliberately swapped right/left
+      eyeR: { h: 40, w: 60, x: 400, y: 195 },
+      face: { h: 170, w: 260, x: 370, y: 135 },
+      mouth: { h: 25, w: 60, x: 470, y: 265 },
+    });
+    expect(parsed).not.toBeNull();
+    expect(parsed!.eyeL.x).toBe(400);
+    expect(parsed!.eyeR.x).toBe(540);
+
+    const mapped = detectedFaceToLayout(parsed!, 1280, 1920, { h: 1920, w: 1012, x: 134, y: 0 });
+    expect(mapped).not.toBeNull();
+    expect(mapped!.face.x).toBeCloseTo(1280 * 0.37, 1);
+    expect(mapped!.face.y).toBeCloseTo(1920 * 0.135, 1);
+    expect(mapped!.axisX).toBeCloseTo(1280 * 0.5, 1);
+    expect(mapped!.neckY).toBeCloseTo(1920 * 0.305, 1);
+  });
+
+  it('rejects malformed, out-of-face, or non-anatomical vision boxes', async () => {
+    const { detectedFaceToLayout, parseFaceLayout } = await import('../src/lib/splitPlan.ts');
+    expect(parseFaceLayout(null)).toBeNull();
+    // mouth above eyes
+    expect(
+      parseFaceLayout({
+        eyeL: { h: 40, w: 60, x: 400, y: 250 },
+        eyeR: { h: 40, w: 60, x: 540, y: 250 },
+        face: { h: 170, w: 260, x: 370, y: 135 },
+        mouth: { h: 20, w: 50, x: 470, y: 180 },
+      }),
+    ).toBeNull();
+    // face way down in the lower body
+    const low = parseFaceLayout({
+      eyeL: { h: 30, w: 40, x: 420, y: 760 },
+      eyeR: { h: 30, w: 40, x: 540, y: 760 },
+      face: { h: 140, w: 220, x: 390, y: 720 },
+      mouth: { h: 20, w: 40, x: 480, y: 820 },
+    });
+    expect(low).not.toBeNull();
+    expect(detectedFaceToLayout(low!, 1000, 1000, { h: 1000, w: 800, x: 100, y: 0 })).toBeNull();
+  });
+
+  it('recognises the legacy front_hair prompt as well as the updated prompt', () => {
+    expect(
+      layerIdOfPrompt(
+        LAYER_PREFIX +
+          'the front hair together with any hat, hairband or other headwear worn on the head: the crown with its parting, the bangs and the locks of hair that frame the face. No ribbons or tails below the head, no hair below the shoulders, no face, no skin, no clothes.',
+      ),
+    ).toBe('front_hair');
+    expect(LAYERS.front_hair).toContain('EMPTY and TRANSPARENT');
+  });
+});

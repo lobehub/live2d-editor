@@ -172,6 +172,51 @@ describe('layer-guided face localization', () => {
     expect(localizeFaceFromLayers(src, [{ id: 'front_hair', image: src }])).toBeNull();
     expect(localizeFaceFromLayers(src, [{ id: 'body', image: src }])).toBeNull();
   });
+
+  it('ignores hallucinated dark fill in front_hair over a pale face and never picks a gap between raised hands below bodyMinY', () => {
+    const w = 300;
+    const h = 400;
+    const src = makeLayer(w, h, [
+      [50, 10, 250, 390, 20, 20, 24],       // dark hair + outfit
+      [115, 55, 185, 125, 207, 195, 201],   // pale cool porcelain face
+      [130, 150, 170, 210, 235, 230, 232],  // white collar / chest gap between hands
+    ]);
+    // Broken front_hair: accidentally fills the ENTIRE pale face cavity with solid pitch black (2,2,2)!
+    const frontHairFilled = makeLayer(w, h, [
+      [80, 10, 220, 145, 2, 2, 2],
+    ]);
+    // Body starts at neck (y=130) with an uncovered pocket between hands (y=150..210) AND a stray noise speck at y=5
+    const bodyWithGapAndSpeck = makeLayer(w, h, [
+      [150, 5, 152, 7, 20, 20, 24],         // stray noise speck near top of canvas
+      [60, 130, 240, 150, 20, 20, 24],
+      [60, 150, 130, 210, 20, 20, 24],
+      [170, 150, 240, 210, 20, 20, 24],
+      [60, 210, 240, 390, 20, 20, 24],
+    ]);
+    const backHair = makeLayer(w, h, [[50, 10, 250, 210, 2, 2, 2]]);
+
+    const loc = localizeFaceFromLayers(src, [
+      { id: 'back_hair', image: backHair },
+      { id: 'front_hair', image: frontHairFilled },
+      { id: 'body', image: bodyWithGapAndSpeck },
+    ]);
+    // Because solid-black front_hair contradicts the pale face RGB in src, the real face stays uncovered and is localised accurately
+    expect(loc).not.toBeNull();
+    expect(iou(loc!.face, { x: 115, y: 55, w: 70, h: 70 })).toBeGreaterThan(0.75);
+    expect(loc!.face.y + loc!.face.h).toBeLessThan(145);
+
+    // Even if the face region itself were completely covered by matching pixels, a pocket starting below bodyMinY (y=150 > 130) is strictly rejected
+    const srcNoFaceHole = makeLayer(w, h, [
+      [50, 10, 250, 390, 20, 20, 24],
+      [130, 150, 170, 210, 235, 230, 232],
+    ]);
+    const rejected = localizeFaceFromLayers(srcNoFaceHole, [
+      { id: 'back_hair', image: backHair },
+      { id: 'front_hair', image: frontHairFilled },
+      { id: 'body', image: bodyWithGapAndSpeck },
+    ]);
+    expect(rejected).toBeNull();
+  });
 });
 
 describe('part building', () => {

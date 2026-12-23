@@ -1,9 +1,10 @@
-import { createImageTopic, detectParts, fetchGeneratedBlob, generateImage, uploadReference } from '../platform/index.ts';
-import { localizeFaceFromLayers, type FullLayerSample } from '../core/segmentation.ts';
+import { createImageTopic, detectFaceLayout, detectParts, fetchGeneratedBlob, generateImage, uploadReference } from '../platform/index.ts';
+import { localizeFaceFromLayers, sanitizeLayout, type FullLayerSample } from '../core/segmentation.ts';
 import { inferOcclusionZOrder, refinePlacedLayer, splitLeftRightCC } from '../core/splitRefine.ts';
 import type { PartManifest } from '../core/zip.ts';
 import {
   CLOSEUPS,
+  detectedFaceToLayout,
   type DetectedPart,
   isCustomLayer,
   type CloseupGeom,
@@ -85,6 +86,8 @@ export interface SplitCtx {
   /** reference pictures already uploaded (one upload each, shared by every layer that needs it) */
   uploads: Map<string, Promise<string>>;
   topic?: Promise<string>;
+  /** optional vision-model face/eye/mouth layout detection started in parallel with full-canvas anchor layers */
+  visionLayout?: Promise<Layout | null>;
 }
 
 const CROP_RATIO: Record<CropId, Ratio> = { eyes: '16:9', face: '3:4' };
@@ -130,32 +133,68 @@ export const cropGeomOf = (ctx: SplitCtx, id: SplitLayerId): CloseupGeom | undef
 };
 
 /**
- * Refines `ctx.local.layout` and re-cuts the `face` / `eyes` close-up crops from the residual head opening left
- * uncovered by the full-canvas layers (`front_hair`, `body`, `arm_l`, `arm_r`, `back_hair`, etc.).
- * Prevents colour-heuristic drift on pale/cool/shadowed faces or poses with large hands/chest below the head.
+ * Kicks off vision-model face/eye/mouth localisation on the full reference picture in parallel with Wave 1
+ * full-canvas generations (reuses the same upload, adds zero extra wait, and silently resolves to null if unavailable).
+ */
+export function startVisionFaceLayout(ctx: SplitCtx): void {
+  if (ctx.lockedLayout || ctx.visionLayout) return;
+  ctx.visionLayout = (async () => {
+    try {
+      const url = await referenceUrl(ctx, 'full');
+      const det = await detectFaceLayout(url);
+      if (!det) return null;
+      const mapped = detectedFaceToLayout(det, ctx.raw.width, ctx.raw.height, ctx.local.layout.bounds);
+      return mapped ? sanitizeLayout(mapped, ctx.raw.width, ctx.raw.height) : null;
+    } catch {
+      return null;
+    }
+  })();
+}
+
+/**
+ * Refines `ctx.local.layout` and re-cuts the `face` / `eyes` close-up crops before drawing face/eye/mouth close-ups.
+ * Prefers a validated vision-model face layout when the platform provides one, and otherwise derives the face opening
+ * from the source-verified residual of the full-canvas layers (`front_hair`, `body`, `arm_l`, `arm_r`, `back_hair`),
+ * guarding against downward drift into the chest/hands when the existing layout already sits cleanly in the upper head.
  */
 export async function refineSplitCrops(ctx: SplitCtx, done: Map<SplitLayerId, DoneLayer>): Promise<boolean> {
   if (ctx.lockedLayout) return false;
-  if (!done.has('front_hair') || !done.has('body')) return false;
-  const maxSide = 512;
-  const s = Math.min(1, maxSide / Math.max(ctx.raw.width, ctx.raw.height));
-  const aw = Math.max(1, Math.round(ctx.raw.width * s));
-  const ah = Math.max(1, Math.round(ctx.raw.height * s));
-  const canvas = document.createElement('canvas');
-  canvas.width = aw;
-  canvas.height = ah;
-  const g = canvas.getContext('2d', { willReadFrequently: true })!;
-  const samples: FullLayerSample[] = [];
-  for (const [id, entry] of done) {
-    if (!(id in LAYERS) && !isCustomLayer(id)) continue;
-    const bmp = await createImageBitmap(entry.file);
-    g.clearRect(0, 0, aw, ah);
-    g.drawImage(bmp, 0, 0, aw, ah);
-    bmp.close();
-    const img = g.getImageData(0, 0, aw, ah);
-    samples.push({ id, image: { data: new Uint8ClampedArray(img.data), height: ah, width: aw } });
+  startVisionFaceLayout(ctx);
+  let refined: Layout | null = null;
+  if (ctx.visionLayout) {
+    refined = await ctx.visionLayout.catch(() => null);
   }
-  const refined = localizeFaceFromLayers(ctx.raw, samples);
+  if (!refined && done.has('front_hair') && done.has('body')) {
+    const maxSide = 512;
+    const s = Math.min(1, maxSide / Math.max(ctx.raw.width, ctx.raw.height));
+    const aw = Math.max(1, Math.round(ctx.raw.width * s));
+    const ah = Math.max(1, Math.round(ctx.raw.height * s));
+    const canvas = document.createElement('canvas');
+    canvas.width = aw;
+    canvas.height = ah;
+    const g = canvas.getContext('2d', { willReadFrequently: true })!;
+    const samples: FullLayerSample[] = [];
+    for (const [id, entry] of done) {
+      if (!(id in LAYERS) && !isCustomLayer(id)) continue;
+      const bmp = await createImageBitmap(entry.file);
+      g.clearRect(0, 0, aw, ah);
+      g.drawImage(bmp, 0, 0, aw, ah);
+      bmp.close();
+      const img = g.getImageData(0, 0, aw, ah);
+      samples.push({ id, image: { data: new Uint8ClampedArray(img.data), height: ah, width: aw } });
+    }
+    const layerRefined = localizeFaceFromLayers(ctx.raw, samples);
+    if (layerRefined) {
+      const existing = ctx.local.layout;
+      const bounds = existing.bounds;
+      const existingCyRel = (existing.face.y + existing.face.h / 2 - bounds.y) / Math.max(1, bounds.h);
+      const jumpedDown = layerRefined.face.y > existing.face.y + existing.face.h * 0.5;
+      // Never let layer-residual fallback drag an already valid upper-head face downward into the torso/hands
+      if (!(existingCyRel <= 0.34 && jumpedDown)) {
+        refined = layerRefined;
+      }
+    }
+  }
   if (!refined) return false;
   ctx.local.layout = refined;
   ctx.crops = await buildCrops(ctx.raw, refined);
@@ -265,7 +304,8 @@ export async function assembleSplit(ctx: SplitCtx, name: string, ids: SplitLayer
     const isFull = id in LAYERS || isCustomLayer(id);
     const cropGeom = isFull ? undefined : (entry.geom ?? ctx.crops.get(CLOSEUPS[id as CloseupId].crop)!.geom);
     const geomKey = cropGeom ? `:${Math.round(cropGeom.cx)},${Math.round(cropGeom.cy)},${Math.round(cropGeom.cw)},${Math.round(cropGeom.ch)}` : '';
-    const key = `${id}:${fileKey(entry.file)}:${aiW}${geomKey}`;
+    const faceKey = id === 'front_hair' || id === 'back_hair' ? `:f${Math.round(faceRect.x)},${Math.round(faceRect.y)},${Math.round(faceRect.w)},${Math.round(faceRect.h)}` : '';
+    const key = `${id}:${fileKey(entry.file)}:${aiW}${geomKey}${faceKey}`;
     const hit = cache.get(key);
     if (hit) return hit;
     const bmp = await createImageBitmap(entry.file);

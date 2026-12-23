@@ -522,16 +522,15 @@ export function localizeFaceFromLayers(src: RawImage, layers: FullLayerSample[],
   const covered = new Uint8Array(aw * ah);
   const alphaThr = 128;
   const backHairTol = 28;
+  const fgLayerTol = 46;
   const HAIR_FRAME_IDS = new Set(['front_hair', 'hair_side_l', 'hair_side_r']);
 
-  let fhMinX = aw;
-  let fhMaxX = -1;
-  let fhMinY = ah;
-  let fhMaxY = -1;
-  let hfMinX = aw;
-  let hfMaxX = -1;
-  let bodyMinY = ah;
-  let bodyMaxY = -1;
+  const fhRowCnt = new Int32Array(ah);
+  const fhColCnt = new Int32Array(aw);
+  const hfColCnt = new Int32Array(aw);
+  const bodyRowCnt = new Int32Array(ah);
+  let bodyTotal = 0;
+  let fhTotal = 0;
 
   for (const layer of layers) {
     const { id, image } = layer;
@@ -545,6 +544,7 @@ export function localizeFaceFromLayers(src: RawImage, layers: FullLayerSample[],
     const isFrontHair = id === 'front_hair';
     const isHairFrame = HAIR_FRAME_IDS.has(id);
     const isBody = id === 'body';
+    const tol = isBackHair ? backHairTol : fgLayerTol;
 
     for (let y = 0; y < ah; y++) {
       let ly: number;
@@ -567,43 +567,73 @@ export function localizeFaceFromLayers(src: RawImage, layers: FullLayerSample[],
         const lo = (lRow + lx) * 4;
         if (ld[lo + 3] < alphaThr) continue;
 
+        const idx = aRow + x;
+        const ao = idx * 4;
+        // A layer only truly explains/covers a source pixel when its RGB agrees with `src`;
+        // hallucinated dark cavity fills (e.g. solid-black `front_hair` painted over a pale face)
+        // or inpainted `back_hair` behind the head must NOT erase the real face from the residual mask.
+        const diff = (Math.abs(ld[lo] - a.data[ao]) + Math.abs(ld[lo + 1] - a.data[ao + 1]) + Math.abs(ld[lo + 2] - a.data[ao + 2])) / 3;
+        if (diff >= tol) continue;
+
+        covered[idx] = 1;
         if (isFrontHair) {
-          if (x < fhMinX) fhMinX = x;
-          if (x > fhMaxX) fhMaxX = x;
-          if (y < fhMinY) fhMinY = y;
-          if (y > fhMaxY) fhMaxY = y;
+          fhRowCnt[y]++;
+          fhColCnt[x]++;
+          fhTotal++;
         }
         if (isHairFrame) {
-          if (x < hfMinX) hfMinX = x;
-          if (x > hfMaxX) hfMaxX = x;
+          hfColCnt[x]++;
         }
         if (isBody) {
-          if (y < bodyMinY) bodyMinY = y;
-          if (y > bodyMaxY) bodyMaxY = y;
-        }
-
-        const idx = aRow + x;
-        if (isBackHair) {
-          const ao = idx * 4;
-          const diff = (Math.abs(ld[lo] - a.data[ao]) + Math.abs(ld[lo + 1] - a.data[ao + 1]) + Math.abs(ld[lo + 2] - a.data[ao + 2])) / 3;
-          if (diff < backHairTol) covered[idx] = 1;
-        } else {
-          covered[idx] = 1;
+          bodyRowCnt[y]++;
+          bodyTotal++;
         }
       }
     }
   }
 
-  if (fhMaxX < fhMinX || bodyMaxY < bodyMinY) return null;
-  const fhBox: Box = { x: fhMinX, y: fhMinY, w: fhMaxX - fhMinX + 1, h: fhMaxY - fhMinY + 1 };
-  const headX0 = hfMaxX >= hfMinX ? hfMinX : fhBox.x;
-  const headX1 = hfMaxX >= hfMinX ? hfMaxX : fhBox.x + fhBox.w - 1;
+  if (fhTotal < 12 || bodyTotal < 12) return null;
+
+  // Compute robust row/column bounds ignoring isolated 1-2px AI stray specks
+  const minBandPx = Math.max(2, Math.round(bounds.w * 0.025));
+  const robustSpan = (counts: Int32Array, thr: number): [number, number] | null => {
+    let lo = counts.length;
+    let hi = -1;
+    for (let i = 0; i < counts.length; i++) {
+      if (counts[i] >= thr) {
+        if (i < lo) lo = i;
+        if (i > hi) hi = i;
+      }
+    }
+    if (hi >= lo) return [lo, hi];
+    for (let i = 0; i < counts.length; i++) {
+      if (counts[i] > 0) {
+        if (i < lo) lo = i;
+        if (i > hi) hi = i;
+      }
+    }
+    return hi >= lo ? [lo, hi] : null;
+  };
+
+  const fhX = robustSpan(fhColCnt, minBandPx);
+  const fhY = robustSpan(fhRowCnt, minBandPx);
+  const bodyY = robustSpan(bodyRowCnt, Math.max(3, Math.round(bounds.w * 0.035)));
+  if (!fhX || !fhY || !bodyY) return null;
+
+  const fhBox: Box = { x: fhX[0], y: fhY[0], w: fhX[1] - fhX[0] + 1, h: fhY[1] - fhY[0] + 1 };
+  const hfX = robustSpan(hfColCnt, minBandPx);
+  const headX0 = hfX ? hfX[0] : fhBox.x;
+  const headX1 = hfX ? hfX[1] : fhBox.x + fhBox.w - 1;
+  const bodyMinY = bodyY[0];
+  const bodyMaxY = bodyY[1];
+
   const headW = Math.max(1, headX1 - headX0 + 1);
   const headCx = (headX0 + headX1) / 2;
   const bodyH = Math.max(1, bodyMaxY - bodyMinY + 1);
-  // The face sits above the torso (allowing modest overlap with collar/neck, never down at the waist/skirt/tail)
-  const neckLimit = bodyMinY + bodyH * 0.22;
-  const yAnchor = Math.min(bodyMinY, fhBox.y + fhBox.h * 0.85);
+  // The face sits in the head above the torso (`bodyMinY`), never entirely below `bodyMinY` in a chest/hands gap.
+  const neckLimit = Math.min(bodyMinY + Math.max(bounds.h * 0.05, bodyH * 0.08), bounds.y + bounds.h * 0.42);
+  const headBandMid = fhBox.y + Math.min(fhBox.h * 0.55, bounds.h * 0.16);
+  const yAnchor = Math.max(fhBox.y + bounds.h * 0.04, Math.min(bodyMinY - bounds.h * 0.05, headBandMid));
 
   const uncov = new Uint8Array(aw * ah);
   for (let i = 0; i < aw * ah; i++) if (fg[i] && !covered[i]) uncov[i] = 1;
@@ -615,7 +645,8 @@ export function localizeFaceFromLayers(src: RawImage, layers: FullLayerSample[],
   const score = (c: Comp): number => {
     const xOff = Math.abs(c.cx - headCx) / headW;
     if (xOff > 0.65) return 0;
-    if (c.cy < fhBox.y - fhBox.h * 0.1 || c.cy > neckLimit || c.box.y > bodyMinY + bodyH * 0.15) return 0;
+    // Reject any candidate whose top already starts at/below `bodyMinY` (between hands / on the chest)
+    if (c.box.y >= bodyMinY || c.cy < fhBox.y - fhBox.h * 0.1 || c.cy > neckLimit) return 0;
     const xWeight = Math.max(0.1, 1 - xOff * 1.1);
     const yDist = Math.abs(c.cy - yAnchor) / Math.max(1, bounds.h);
     const yWeight = Math.max(0.15, 1 - yDist * 2.5);

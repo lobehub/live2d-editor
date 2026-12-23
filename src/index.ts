@@ -36,6 +36,7 @@ export {
 } from './core/psd.ts';
 export {
   alignLayerToSource,
+  carveFrontHairFaceHole,
   dropStrayNoise,
   inferOcclusionZOrder,
   isDynamicVariantId,
