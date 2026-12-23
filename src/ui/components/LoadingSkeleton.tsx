@@ -1,4 +1,5 @@
-import girlBack from './girl-back.svg';
+import styles from './StageLoading.module.css';
+import portrait from './kimi-loading.webp';
 import { Flexbox, Skeleton } from '@lobehub/ui';
 
 import { useSnapshot } from '../store.tsx';
@@ -54,16 +55,28 @@ export function RightSkeleton() {
   );
 }
 
-/** the stage while loading: a character-shaped silhouette in the middle */
 export function StageSkeleton() {
   return (
-    <div data-testid="stage-skeleton" style={{ alignItems: 'center', display: 'flex', inset: 0, justifyContent: 'center', pointerEvents: 'none', position: 'absolute' }}>
-      <Flexbox align={'center'} gap={10}>
-        <div aria-hidden style={{ aspectRatio: "3 / 5", mask: `url("${girlBack}") center / contain no-repeat`, width: "min(34vw, 33.6vh, 276px)" }}>
-          <Skeleton height={"100%"} />
-        </div>
-        <Skeleton.Text rows={1} width={120} />
-      </Flexbox>
+    <div aria-hidden className={styles.stage} data-testid="stage-skeleton">
+      <div className={styles.scene}>
+        <svg viewBox="0 0 400 500">
+          <defs>
+            <path id="stage-star" d="M0 -12 Q1 -1 9 0 Q1 1 0 12 Q-1 1 -9 0 Q-1 -1 0 -12" />
+          </defs>
+          <g fill="none" stroke="#cbc4ff" strokeOpacity=".35">
+            <ellipse cx="200" cy="454" rx="162" ry="22" />
+            <ellipse cx="200" cy="454" rx="145" ry="17" />
+            <path d="M48 333V195a152 152 0 0 1 304 0v138" />
+          </g>
+          <g fill="#e5deff">
+            {[[48,191],[322,106],[375,269],[78,366],[310,396],[94,82],[25,291],[344,171]].map(([x,y], i) => (
+              <use href="#stage-star" key={x} transform={`translate(${x} ${y}) scale(${i % 2 ? 1 : .55})`} />
+            ))}
+          </g>
+        </svg>
+        <img alt="" src={portrait} />
+      </div>
+      <Skeleton height={5} radius={4} width={110} />
     </div>
   );
 }
