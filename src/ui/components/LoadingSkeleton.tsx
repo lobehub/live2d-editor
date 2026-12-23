@@ -58,10 +58,8 @@ export function StageSkeleton() {
   return (
     <div data-testid="stage-skeleton" style={{ alignItems: 'center', display: 'flex', inset: 0, justifyContent: 'center', pointerEvents: 'none', position: 'absolute' }}>
       <Flexbox align={'center'} gap={10}>
-        <svg aria-hidden="true" className="stage-loading-silhouette" viewBox="0 0 280 430" style={{ color: 'var(--ant-color-fill-tertiary, rgba(128,128,128,.14))', height: 'min(56vh, 460px)', maxWidth: '70vw', width: 'auto' }}>
-          <path fill="currentColor" d="M140 18 C92 18 73 53 73 100 C73 150 62 192 48 225 Q64 231 78 219 L76 241 Q94 240 104 224 L96 278 Q77 306 62 335 Q140 362 218 335 Q203 306 184 278 L176 224 Q186 240 204 241 L202 219 Q216 231 232 225 C218 192 207 150 207 100 C207 53 188 18 140 18 Z M117 348 L115 412 Q123 422 134 414 L138 352 Z M142 352 L146 414 Q157 422 165 412 L163 348 Z" />
-        </svg>
-        <style>{`@keyframes stage-silhouette-breathe { 50% { opacity: .55; } } .stage-loading-silhouette { animation: stage-silhouette-breathe 2.8s ease-in-out infinite; } @media (prefers-reduced-motion: reduce) { .stage-loading-silhouette { animation: none; } }`}</style>
+        <img alt="" aria-hidden="true" className="stage-loading-silhouette" src={import.meta.env.BASE_URL + 'stage-loading-girl.jpg'} style={{ filter: 'grayscale(1)', height: 'min(68vh, 560px)', maxWidth: '70vw', objectFit: 'contain', opacity: .18, width: 'auto', maskImage: 'linear-gradient(transparent, black 12%, black 85%, transparent)' }} />
+        <style>{`@keyframes stage-silhouette-breathe { 50% { opacity: .1; } } .stage-loading-silhouette { animation: stage-silhouette-breathe 2.8s ease-in-out infinite; } @media (prefers-reduced-motion: reduce) { .stage-loading-silhouette { animation: none; } }`}</style>
         <Skeleton.Text rows={1} width={120} />
       </Flexbox>
     </div>
