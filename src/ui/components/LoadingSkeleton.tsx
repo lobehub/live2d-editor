@@ -1,3 +1,4 @@
+import girlBack from './girl-back.svg';
 import { Flexbox, Skeleton } from '@lobehub/ui';
 
 import { useSnapshot } from '../store.tsx';
@@ -58,7 +59,9 @@ export function StageSkeleton() {
   return (
     <div data-testid="stage-skeleton" style={{ alignItems: 'center', display: 'flex', inset: 0, justifyContent: 'center', pointerEvents: 'none', position: 'absolute' }}>
       <Flexbox align={'center'} gap={10}>
-        <Skeleton height={'min(56vh, 460px)'} radius={24} width={'min(34vw, 280px)'} />
+        <div aria-hidden style={{ aspectRatio: "3 / 5", mask: `url(${girlBack}) center / contain no-repeat`, width: "min(34vw, 33.6vh, 276px)" }}>
+          <Skeleton height={"100%"} />
+        </div>
         <Skeleton.Text rows={1} width={120} />
       </Flexbox>
     </div>
