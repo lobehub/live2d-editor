@@ -1,6 +1,6 @@
 import { Button, Flexbox } from '@lobehub/ui';
 import { ToggleButton } from './ToggleButton.tsx';
-import { Box, Camera, Crop, Hand, Volume2, Images, Scan, Layers, RotateCcw, Save } from 'lucide-react';
+import { Box, Camera, Check, Crop, Hand, Volume2, Images, Scan, Layers, RotateCcw, Save } from 'lucide-react';
 import { useState } from 'react';
 
 import { useAccount } from '../account.tsx';
@@ -8,8 +8,31 @@ import { NameModal } from './NameModal.tsx';
 import { useSlots } from '../slots.tsx';
 
 import { t } from '../i18n.ts';
+import type { Snapshot } from '../runtime.ts';
 import { useSnapshot, useStudio } from '../store.tsx';
 import { styles } from '../styles.ts';
+
+export interface SaveButtonState {
+  disabled: boolean;
+  labelKey: 'proj.saving' | 'proj.savedShort' | 'proj.updateShort' | 'proj.saveShort';
+  loading: boolean;
+  primary: boolean;
+  saved: boolean;
+  titleKey: 'proj.saved' | 'proj.update' | 'proj.save';
+}
+
+export function saveButtonState(s: Pick<Snapshot, 'projectId' | 'saving' | 'unsaved'>): SaveButtonState {
+  const loading = !!s.saving;
+  const saved = !loading && !!s.projectId && !s.unsaved;
+  return {
+    disabled: loading || saved,
+    labelKey: loading ? 'proj.saving' : saved ? 'proj.savedShort' : s.projectId ? 'proj.updateShort' : 'proj.saveShort',
+    loading,
+    primary: s.unsaved,
+    saved,
+    titleKey: saved ? 'proj.saved' : s.projectId ? 'proj.update' : 'proj.save',
+  };
+}
 
 export function TopBar() {
   const studio = useStudio();
@@ -18,6 +41,7 @@ export function TopBar() {
   const [naming, setNaming] = useState(false);
   const slots = useSlots();
   const canSave = !!s.model && !!account.user;
+  const saveState = saveButtonState(s);
   return (
     <Flexbox className={styles.top} data-top="" horizontal>
       <ToggleButton data-toggle="mesh" onClick={() => studio.setMesh(!s.mesh)} pressed={s.mesh} shape={'round'} size={'small'}>
@@ -32,18 +56,22 @@ export function TopBar() {
       {canSave && (
         <>
           <Button
-            data-primary={s.unsaved ? '' : undefined}
+            data-primary={saveState.primary ? '' : undefined}
             data-testid="save-project"
-            disabled={!!s.saving}
-            icon={Save}
-            loading={!!s.saving}
-            onClick={() => (s.projectId ? void studio.saveProject(s.projectName || s.model!.name) : setNaming(true))}
+            disabled={saveState.disabled}
+            icon={saveState.saved ? Check : Save}
+            loading={saveState.loading}
+            onClick={() => {
+              if (saveState.disabled) return;
+              if (s.projectId) void studio.saveProject(s.projectName || s.model!.name);
+              else setNaming(true);
+            }}
             shape={'round'}
             size={'small'}
-            title={s.projectId ? t('proj.update') : t('proj.save')}
-            variant={s.unsaved ? 'primary' : 'outline'}
+            title={t(saveState.titleKey)}
+            variant={saveState.primary ? 'primary' : 'outline'}
           >
-            {s.saving ? t('proj.saving').replace('{done}', String(s.saving.done)).replace('{total}', String(s.saving.total)) : s.projectId ? t('proj.updateShort') : t('proj.saveShort')}
+            {s.saving ? t('proj.saving').replace('{done}', String(s.saving.done)).replace('{total}', String(s.saving.total)) : t(saveState.labelKey)}
           </Button>
           <NameModal busy={!!s.saving} initial={s.model!.name} note onClose={() => setNaming(false)} onOk={(name, note) => { void studio.saveProject(name, note).then((ok) => ok && setNaming(false)); }} open={naming} title={t('proj.save')} />
         </>
