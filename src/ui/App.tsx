@@ -5,7 +5,7 @@ import * as m from 'motion/react-m';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { AccountProvider } from './account.tsx';
-import { StageSkeleton, useBooting } from './components/LoadingSkeleton.tsx';
+import { StageSkeleton } from './components/LoadingSkeleton.tsx';
 import { LeftPanel } from './components/LeftPanel.tsx';
 import { RightPanel } from './components/RightPanel.tsx';
 import { SplitInspector } from './components/SplitInspector.tsx';
@@ -21,7 +21,6 @@ function Shell({ studio }: { studio: Studio }) {
   const s = useSnapshot();
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [dragging, setDragging] = useState(false);
-  const booting = useBooting();
   // phones: the stage is full screen and one panel at a time slides up from the bottom
   const [sheet, setSheet] = useState<'left' | 'right' | null>(null);
   const toggle = (k: 'left' | 'right') => setSheet((cur) => (cur === k ? null : k));
@@ -85,6 +84,7 @@ function Shell({ studio }: { studio: Studio }) {
     <div className={styles.root} data-lang={s.lang} data-sheet={sheet ?? ''} data-stage={s.stageBg} data-theme={s.theme}>
       <canvas
         className={styles.stage}
+        style={{ visibility: s.loading ? "hidden" : "visible" }}
         id="stage"
         onContextMenu={(e) => e.preventDefault()}
         onPointerDown={(e) => studio.onPointerDown(e.nativeEvent)}
@@ -94,7 +94,7 @@ function Shell({ studio }: { studio: Studio }) {
         onPointerUp={(e) => studio.onPointerUp(e.nativeEvent)}
         ref={canvasRef}
       />
-      {booting && <StageSkeleton />}
+      {s.loading && <StageSkeleton />}
       {s.bubble && (
         <div data-testid="touch-bubble" key={s.bubble.key} style={{ background: 'var(--lobe-color-bg-elevated, #fffe)', border: '1px solid var(--lobe-color-border-secondary, #8884)', borderRadius: 14, bottom: '12%', boxShadow: '0 4px 16px #0003', fontSize: 14, left: '50%', maxWidth: 'min(320px, 70vw)', padding: '8px 14px', pointerEvents: 'none', position: 'absolute', transform: 'translateX(-50%)', zIndex: 5 }}>
           {s.bubble.text}

@@ -1,6 +1,6 @@
 import { ActionIcon, Button, Flexbox, Modal, Tabs, Tag, Text } from '@lobehub/ui';
 import { PanelBlock } from './PanelBlock';
-import { Moon, ScanFace, Sun } from 'lucide-react';
+import { Layers, Moon, ScanFace, Sun } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
 import { ToggleButton } from './ToggleButton.tsx';
@@ -54,6 +54,12 @@ export function LeftPanel() {
   // the character list is a dialog opened from the character card (switch to another character)
   const [listOpen, setListOpen] = useState(false);
   const [panelOpen, setPanelOpen] = useState(false);
+  const [panelSection, setPanelSection] = useState<'info' | 'voice'>('info');
+  useEffect(() => {
+    const open = () => { setPanelSection('voice'); setPanelOpen(true); };
+    window.addEventListener('studio:edit-voice', open);
+    return () => window.removeEventListener('studio:edit-voice', open);
+  }, []);
   // the new-work dialog picks where creating begins; uploading goes straight to the file picker
   useEffect(() => {
     const on = (e: Event) => setTab((e as CustomEvent<string>).detail);
@@ -149,7 +155,7 @@ export function LeftPanel() {
         onAiSplit={(url) => void openAi(url)}
         wb={wb}
       />
-      <CharacterCard onEdit={() => setPanelOpen(true)} onSwitch={() => setListOpen(true)} />
+      <CharacterCard onEdit={() => { setPanelSection('info'); setPanelOpen(true); }} onSwitch={() => setListOpen(true)} />
 
 
       {booting && <LeftSkeleton />}
@@ -203,8 +209,9 @@ export function LeftPanel() {
       )}
       {tab === 'split' && <SplitPane onClose={() => setSession(null)} onPick={() => aiRef.current?.click()} session={session} wb={wb} />}
       {tab === 'split' && (
-        <Flexbox gap={8}>
+        <Flexbox gap={8} horizontal>
           <Button block data-testid="open-inspector" disabled={!s.model} icon={ScanFace} onClick={studio.openInspector} size={'small'}>{t('inspector')}</Button>
+          <Button data-testid="split-export-psd" disabled={!s.model} icon={Layers} onClick={studio.exportPsd} size={'small'}>{t('exportPsdShort')}</Button>
         </Flexbox>
       )}
         </>
@@ -215,7 +222,7 @@ export function LeftPanel() {
         </div>
       </Modal>
       <CreateModal onClose={() => setCreateOpen(null)} open={createOpen !== null} target={createOpen ?? 'character'} wb={wb} />
-      <CharacterPanel onClose={() => setPanelOpen(false)} open={panelOpen} />
+      <CharacterPanel initialSection={panelSection} onClose={() => setPanelOpen(false)} open={panelOpen} />
       <Modal destroyOnHidden footer={null} onCancel={() => setGalleryOpen(false)} open={galleryOpen} title={t('tab.works')} width={720}>
         <CreationsPane onAiSplit={(blob, name) => { setGalleryOpen(false); void openAi(blob, name); }} wb={wb} />
       </Modal>
@@ -246,7 +253,7 @@ export function LeftPanel() {
           type="file"
         />
         <input
-          accept=".zip,image/png,application/json"
+          accept=".zip,.psd,image/png,application/json"
           hidden
           id="layered-input"
           multiple

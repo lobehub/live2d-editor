@@ -144,3 +144,13 @@ describe('starry eyes never ghost over a smiling or closed eye', () => {
     expect(a('eye_l_starry', { ParamEyeStarry: 0.35 })).toBeCloseTo(0.35);
   });
 });
+
+it('uses cavity fill for layered lips but never behind complete mouth drawings', () => {
+  const v = vals({ ParamMouthOpenY: 0.9 });
+  const layers = new Set(['mouth_lip', 'mouth_cavity']);
+  expect(visibility(v, layers).cavity).toBe(1);
+  layers.add('mouth_open');
+  expect(visibility(v, layers).cavity).toBe(0);
+  layers.add('mouth_a');
+  expect(visibility(v, layers).cavity).toBe(0);
+});

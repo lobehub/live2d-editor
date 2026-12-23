@@ -120,10 +120,10 @@ export const styles = createStaticStyles(({ css, cssVar }) => ({
     inset-block-start: 12px;
     inset-inline: 324px 352px;
     display: flex;
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
     gap: 6px;
     justify-content: safe center;
-    overflow-x: auto;
+    overflow: visible;
     padding-block: 2px;
     /* buttons keep a solid backing so they stay readable on the Alpha, Green and Dark stage backgrounds */
     button:not([data-primary]) {

@@ -53,7 +53,6 @@ export function RightSkeleton() {
   );
 }
 
-/** the stage while loading: a character-shaped silhouette in the middle */
 export function StageSkeleton() {
   return (
     <div data-testid="stage-skeleton" style={{ alignItems: 'center', display: 'flex', inset: 0, justifyContent: 'center', pointerEvents: 'none', position: 'absolute' }}>

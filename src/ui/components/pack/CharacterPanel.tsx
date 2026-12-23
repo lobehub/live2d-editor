@@ -25,11 +25,12 @@ type Key = (typeof SECTIONS)[number]['key'];
  * the sections as a vertical nav on the left, the section on the right. Changes are kept with the work as they are made, so there is
  * no apply / cancel; 导出 is the only thing that leaves Studio.
  */
-export function CharacterPanel({ onClose, open }: { onClose: () => void; open: boolean }) {
+export function CharacterPanel({ onClose, open, initialSection = 'info' }: { onClose: () => void; open: boolean; initialSection?: Key }) {
   const studio = useStudio();
   const model = useSnapshot().model;
   const p = usePack(studio.pack);
   const [section, setSection] = useState<Key>('info');
+  useEffect(() => { if (open) setSection(initialSection); }, [open, initialSection]);
   const [thumb, setThumb] = useState('');
   useEffect(() => {
     if (!open || !model) return;

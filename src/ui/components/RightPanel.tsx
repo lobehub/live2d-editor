@@ -1,7 +1,7 @@
 import { ActionIcon, Button, Flexbox, Input, Segmented, Slider, Switch, Tabs, Tag, Text, TextArea } from '@lobehub/ui';
 import { RightSkeleton, useBooting } from './LoadingSkeleton.tsx';
 import { PanelBlock } from './PanelBlock';
-import { Camera, ChevronDown, Eraser, Send, Square, Trash2, Eye, FileArchive, FileJson, EyeOff, RotateCcw, ScanSearch } from 'lucide-react';
+import { Camera, ChevronDown, Eraser, Layers, Send, Square, Trash2, Eye, FileArchive, FileJson, EyeOff, RotateCcw, ScanSearch } from 'lucide-react';
 import { memo, useEffect, useRef, useState } from 'react';
 
 import type { Controller } from '../../core/controller.ts';
@@ -121,17 +121,8 @@ function LayersTab() {
     <Flexbox gap={8}>
       <Flexbox align={'center'} horizontal justify={'space-between'} style={{ paddingInline: 4 }}>
         <Text weight={600}>{t('layers')} ({parts.length})</Text>
+        <Button data-testid="layers-export-psd" disabled={!s.model} icon={Layers} onClick={studio.exportPsd} size={'small'} variant={'outline'}>{t('exportPsdShort')}</Button>
       </Flexbox>
-      {s.explode && (
-        <PanelBlock data-explode-panel gap={6} padding={'8px 12px'} variant={'outlined'}>
-          <Flexbox align={'center'} horizontal justify={'space-between'}>
-            <Text weight={600}>{t('explode.amount')}</Text>
-            <Button onClick={studio.resetOrbit} size={'small'} variant={'outline'}>{t('explode.reset')}</Button>
-          </Flexbox>
-          <Slider data-explode-amount max={100} min={0} onChange={(v) => studio.setExplodeAmount(v / 100)} step={1} unit={'%'} value={Math.round(s.explodeAmount * 100)} />
-          <Text fontSize={12} type={'secondary'}>{t('explode.tip')}</Text>
-        </PanelBlock>
-      )}
       <Segmented block data-filters onChange={(v) => setFilter(v as LayerGroup | 'all')} options={options} size={'small'} value={filter} />
       <Flexbox gap={8}>
         {parts.filter((rp) => filter === 'all' || layerGroup(rp.id, rp.group) === filter).map((rp) => {
@@ -231,6 +222,7 @@ function SettingsTab() {
   const currentId = s.projectId ?? s.draftId ?? undefined;
   const rows = [
     { icon: Camera, id: 'btn-export-png', label: t('snapshot'), run: () => void studio.takeSnapshot() },
+    { icon: Layers, id: 'btn-export-psd', label: t('exportPsd'), run: () => studio.exportPsd() },
     { icon: FileArchive, id: 'btn-export-zip', label: t('exportZip'), run: () => void studio.exportZip() },
     { icon: FileJson, id: 'btn-export-json', label: t('exportJson'), run: () => studio.exportJson() },
   ];
