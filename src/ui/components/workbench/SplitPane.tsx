@@ -181,14 +181,18 @@ function Body({ onClose, session, wb }: { onClose: () => void; session: SplitSes
                   ? t('sp.pendingNoPrice').replace('{n}', String(todo))
                   : t('sp.pending').replace('{n}', String(todo)).replace('{usd}', formatUsd(cost)).replace('{credits}', formatCredits(cost))}
             </Text>
-            <Flexbox gap={6} horizontal>
-              {running > 0 && (
-                <Button data-testid="split-stop" icon={Square} onClick={() => session.stop()} size={'small'}>{t('sp.stop')}</Button>
-              )}
-              <Button block disabled={pending === 0} icon={Sparkles} id="split-run" loading={running > 0} onClick={() => session.run()} size={'small'} variant={'primary'}>
-                {running > 0 ? t('sp.running').replace('{done}', String(doneCount)).replace('{total}', String(snap.layers.length)) : t('sp.run').replace('{n}', String(pending))}
+            {running > 0 ? (
+              <>
+                <Button block data-testid="split-stop" icon={Square} id="split-run" onClick={() => session.stop()} size={'small'}>
+                  {t('sp.stopProgress').replace('{done}', String(doneCount)).replace('{total}', String(snap.layers.length))}
+                </Button>
+                <Text data-testid="split-stop-note" fontSize={12} type={'secondary'}>{t('sp.stopNote')}</Text>
+              </>
+            ) : (
+              <Button block disabled={pending === 0} icon={Sparkles} id="split-run" onClick={() => session.run()} size={'small'} variant={'primary'}>
+                {t('sp.run').replace('{n}', String(pending))}
               </Button>
-            </Flexbox>
+            )}
           </Flexbox>
 
           {GROUPS.map((g) => {
