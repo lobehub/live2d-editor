@@ -21,7 +21,7 @@ const galleryGrid = { display: 'grid', gap: '16px 12px', gridTemplateColumns: 'r
 function CharacterCover({ label, src }: { label: string; src?: string }) {
   const [state, setState] = useState<'pending' | 'ready' | 'failed'>('pending');
   if (!src || state === 'failed') {
-    return <span aria-hidden style={{ background: 'currentColor', height: '80%', mask: `url(${girlBack}) center / contain no-repeat`, opacity: 0.22, width: '100%' }} />;
+    return <span aria-hidden style={{ background: 'currentColor', height: '80%', mask: `url("${girlBack}") center / contain no-repeat`, opacity: 0.22, width: '100%' }} />;
   }
   return (
     <span style={{ display: 'block', height: '100%', position: 'relative', width: '100%' }}>
