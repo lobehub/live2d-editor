@@ -1,5 +1,3 @@
-import styles from './StageLoading.module.css';
-import portrait from './kimi-loading.webp';
 import { Flexbox, Skeleton } from '@lobehub/ui';
 
 import { useSnapshot } from '../store.tsx';
@@ -57,26 +55,12 @@ export function RightSkeleton() {
 
 export function StageSkeleton() {
   return (
-    <div aria-hidden className={styles.stage} data-testid="stage-skeleton">
-      <div className={styles.scene}>
-        <svg viewBox="0 0 400 500">
-          <defs>
-            <path id="stage-star" d="M0 -12 Q1 -1 9 0 Q1 1 0 12 Q-1 1 -9 0 Q-1 -1 0 -12" />
-          </defs>
-          <g fill="none" stroke="#cbc4ff" strokeOpacity=".35">
-            <ellipse cx="200" cy="454" rx="162" ry="22" />
-            <ellipse cx="200" cy="454" rx="145" ry="17" />
-            <path d="M48 333V195a152 152 0 0 1 304 0v138" />
-          </g>
-          <g fill="#e5deff">
-            {[[48,191],[322,106],[375,269],[78,366],[310,396],[94,82],[25,291],[344,171]].map(([x,y], i) => (
-              <use href="#stage-star" key={x} transform={`translate(${x} ${y}) scale(${i % 2 ? 1 : .55})`} />
-            ))}
-          </g>
-        </svg>
-        <img alt="" src={portrait} />
-      </div>
-      <Skeleton height={5} radius={4} width={110} />
+    <div data-testid="stage-skeleton" style={{ alignItems: 'center', display: 'flex', inset: 0, justifyContent: 'center', pointerEvents: 'none', position: 'absolute' }}>
+      <Flexbox align={'center'} gap={10}>
+        <img alt="" aria-hidden="true" className="stage-loading-silhouette" src={import.meta.env.BASE_URL + 'stage-loading-girl.png'} style={{ filter: 'grayscale(1)', height: 'min(68vh, 560px)', maxWidth: '70vw', objectFit: 'contain', opacity: .18, width: 'auto', maskImage: 'linear-gradient(transparent, black 12%, black 85%, transparent)' }} />
+        <style>{`@keyframes stage-silhouette-breathe { 50% { opacity: .1; } } .stage-loading-silhouette { animation: stage-silhouette-breathe 2.8s ease-in-out infinite; } @media (prefers-reduced-motion: reduce) { .stage-loading-silhouette { animation: none; } }`}</style>
+        <Skeleton.Text rows={1} width={120} />
+      </Flexbox>
     </div>
   );
 }
