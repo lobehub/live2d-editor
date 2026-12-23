@@ -254,10 +254,14 @@ export class PackDraft {
   /** the zones she drew (the parts she did not draw one for are recognised from her parts) */
   zones = (): PackState['zones'] => this.state.zones;
   /** a line she says when touched on `zone` (at the favour `tier`, or a streak line), picked at random; '' when none is written */
-  touchLine = (zone: TouchZoneId, tier: Tier, streak: 'angry' | 'annoyed' | null): string => {
+  touchLine = (zone: TouchZoneId, tier: Tier, streak: 'angry' | 'annoyed' | null, preferAudio = false): string => {
     const have = this.state.touchLines[zone] ?? {};
     const pool = streak ? this.state.streak[streak] : have[tier]?.length ? have[tier]! : have[TOUCH_TIERS.find((x) => have[x]?.length)!] ?? [];
     const ok = pool.map((l) => l.trim()).filter(Boolean);
+    if (preferAudio) {
+      const recorded = ok.filter((text) => this.state.lines.some((line) => line.text.trim() === text));
+      if (recorded.length) return recorded[Math.floor(Math.random() * recorded.length)];
+    }
     return ok.length ? ok[Math.floor(Math.random() * ok.length)] : '';
   };
   /** plays the recording of a line when there is one */
@@ -320,6 +324,13 @@ export class PackDraft {
   async build(m: Model, meta: { author?: string; id: string; name: string }, more: { id: string; model: Model; name: string }[] = [], baseName = ''): Promise<Uint8Array> {
     return buildCharacterPack(await this.input(m, meta, more, baseName));
   }
+}
+
+export function hasTouchAudio(state: PackState): boolean {
+  const recorded = new Set(state.lines.map((line) => line.text.trim()).filter(Boolean));
+  const matches = (lines: string[]) => lines.some((text) => recorded.has(text.trim()));
+  return Object.values(state.streak).some(matches) ||
+    Object.values(state.touchLines).some((tiers) => Object.values(tiers).some(matches));
 }
 
 export const usePack = (pack: PackDraft): PackState => useSyncExternalStore(pack.subscribe, pack.get);

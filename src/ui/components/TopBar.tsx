@@ -7,6 +7,7 @@ import { useAccount } from '../account.tsx';
 import { NameModal } from './NameModal.tsx';
 import { useSlots } from '../slots.tsx';
 
+import { hasTouchAudio, usePack } from '../packDraft.ts';
 import { t } from '../i18n.ts';
 import type { Snapshot } from '../runtime.ts';
 import { useSnapshot, useStudio } from '../store.tsx';
@@ -37,6 +38,7 @@ export function saveButtonState(s: Pick<Snapshot, 'projectId' | 'saving' | 'unsa
 export function TopBar() {
   const studio = useStudio();
   const s = useSnapshot();
+  const audioReady = hasTouchAudio(usePack(studio.pack));
   const account = useAccount();
   const [naming, setNaming] = useState(false);
   const slots = useSlots();
@@ -89,7 +91,7 @@ export function TopBar() {
       <ToggleButton data-testid="touch-try" disabled={!s.model} onClick={() => studio.setTouch(!s.touch)} pressed={s.touch} shape={'round'} size={'small'} title={t('touch.tryHint')}>
         <Hand size={14} /> {t('touch.try')}
       </ToggleButton>
-      <ToggleButton data-testid="touch-voice" disabled={!s.model || !s.touch} onClick={() => studio.setTouchVoice(!s.touchVoice)} pressed={s.touchVoice} shape={'round'} size={'small'} title={t('touch.voiceHint')}>
+      <ToggleButton data-testid="touch-voice" disabled={!s.model || !s.touch || !audioReady} onClick={() => studio.setTouchVoice(!s.touchVoice)} pressed={audioReady && s.touchVoice} shape={'round'} size={'small'} title={audioReady ? t('touch.voiceHint') : t('touch.noAudio')}>
         <Volume2 size={14} /> {t('touch.voice')}
       </ToggleButton>
       <Button data-toggle="view" icon={RotateCcw} onClick={studio.fitView} shape={'round'} size={'small'} variant={'outline'}>
