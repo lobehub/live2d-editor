@@ -100,14 +100,14 @@ export interface RigPart {
 }
 
 export type Deformer =
-  | { id: string; type: 'eyeOpen'; param: string; gazeX: string; gazeY: string; brow: string; part: string; smile?: string; pivot?: { x: number; y: number }; eyeW?: number; gazeGain?: number; masked?: boolean; jelly?: boolean }
-  | { id: string; type: 'brow'; y: string; angle: string; sign: 1 | -1 }
+  | { id: string; type: 'eyeOpen'; param: string; gazeX: string; gazeY: string; brow: string; part: string; smile?: string; pivot?: { x: number; y: number }; eyeW?: number; gazeGain?: number; masked?: boolean; jelly?: boolean; /** rest-pose eye-line roll angle in radians (clockwise positive in canvas coords) */ tilt?: number }
+  | { id: string; type: 'brow'; y: string; angle: string; sign: 1 | -1; tilt?: number }
   | { id: string; type: 'neck' }
   | { id: string; type: 'armSwing'; param: string; sign: 1 | -1; physics: string }
   | { id: string; type: 'legSwing'; param: string; sign: 1 | -1 }
   | { id: string; type: 'catEar'; physics: string; sign: 1 | -1 }
-  | { id: string; type: 'mouthOpen'; param: string; form?: string; part: PartId }
-  | { id: string; type: 'mouthVariant'; param: string; form?: string; kind: 'open' | 'o' | 'smile' | 'cavity' }
+  | { id: string; type: 'mouthOpen'; param: string; form?: string; part: PartId; pivot?: { x: number; y: number }; w?: number; h?: number; tilt?: number }
+  | { id: string; type: 'mouthVariant'; param: string; form?: string; kind: 'open' | 'o' | 'smile' | 'cavity'; pivot?: { x: number; y: number }; w?: number; h?: number; tilt?: number }
   | { id: string; type: 'hairSway'; physics: string; manual: string; part: string; weightPower: number }
   | { id: string; type: 'bust'; physics: string; part: string }
   | { id: string; type: 'headTurn'; paramX: string; paramY: string; paramZ: string }

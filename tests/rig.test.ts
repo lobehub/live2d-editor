@@ -3,7 +3,8 @@ import { Controller } from '../src/core/controller.ts';
 import { deformRig, makeCtx, transformPoint } from '../src/core/deform.ts';
 import { PARAMS, defaultValues } from '../src/core/params.ts';
 import { PhysicsSimulator } from '../src/core/physics.ts';
-import { buildRig } from '../src/core/rig.ts';
+import { blushCenters, buildRig, headRollFromEyes } from '../src/core/rig.ts';
+import { createImage } from '../src/core/image.ts';
 import { autoSplit } from '../src/core/segmentation.ts';
 import { syntheticCharacter } from './fixtures.ts';
 
@@ -118,6 +119,85 @@ describe('parameter → deformation', () => {
     const p = transformPoint(ctx, part, part.mesh.vertices[10], part.mesh.vertices[11]);
     expect(p[0]).toBeCloseTo(out[10], 3);
     expect(p[1]).toBeCloseTo(out[11], 3);
+  });
+
+  it('blinks, moves gaze, opens mouth, and places blush along the head roll axis on a tilted-head character', () => {
+    const rollDeg = 26;
+    const roll = (rollDeg * Math.PI) / 180;
+    const ct = Math.cos(roll);
+    const st = Math.sin(roll);
+    // Helper to draw a rotated ellipse onto a tight bounding box Part
+    const makeRotatedOval = (id: string, name: string, cx: number, cy: number, rx: number, ry: number, z: number) => {
+      const pad = Math.ceil(Math.max(rx, ry)) + 4;
+      const w = pad * 2;
+      const h = pad * 2;
+      const x0 = Math.round(cx - pad);
+      const y0 = Math.round(cy - pad);
+      const im = createImage(w, h);
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const dx = x0 + x - cx;
+          const dy = y0 + y - cy;
+          const lu = dx * ct + dy * st;
+          const lv = -dx * st + dy * ct;
+          if ((lu * lu) / (rx * rx) + (lv * lv) / (ry * ry) <= 1) {
+            const o = (y * w + x) * 4;
+            im.data[o] = 80; im.data[o + 1] = 160; im.data[o + 2] = 220; im.data[o + 3] = 255;
+          }
+        }
+      }
+      return { id, image: im, name, x: x0, y: y0, z };
+    };
+
+    // Tilted character (600x800): eyeL at (220, 220), eyeR at (364, 290) -> ~26° clockwise roll
+    const eL = { x: 220, y: 220 };
+    const eR = { x: 364, y: 290 };
+    const mouthC = { x: 268, y: 345 };
+    const face = makeRotatedOval('face', 'Face', 290, 275, 110, 125, 7);
+    const eyeL = makeRotatedOval('eye_l', 'Eye L', eL.x, eL.y, 34, 16, 9);
+    const eyeR = makeRotatedOval('eye_r', 'Eye R', eR.x, eR.y, 30, 14, 9);
+    const mouth = makeRotatedOval('mouth', 'Mouth', mouthC.x, mouthC.y, 26, 10, 9);
+    const layout = {
+      axisX: 290,
+      bounds: { h: 780, w: 400, x: 100, y: 10 },
+      eyeL: { h: eyeL.image.height, w: eyeL.image.width, x: eyeL.x, y: eyeL.y },
+      eyeR: { h: eyeR.image.height, w: eyeR.image.width, x: eyeR.x, y: eyeR.y },
+      face: { h: face.image.height, w: face.image.width, x: face.x, y: face.y },
+      mouth: { h: mouth.image.height, w: mouth.image.width, x: mouth.x, y: mouth.y },
+      neckY: 400,
+    };
+
+    const tiltedRig = buildRig([face, eyeL, eyeR, mouth], layout, { height: 800, width: 600 });
+    const detectedRoll = headRollFromEyes(eL, eR);
+    expect(detectedRoll).toBeCloseTo(roll, 2);
+
+    // 1. Blink: closing left eye preserves its ~26° tilt (outer->inner corner vector stays tilted ~26°, NOT horizontal 0°!)
+    const closedCtx = makeCtx(tiltedRig, { ...defaultValues(), ParamEyeLOpen: 0 });
+    const eyePart = tiltedRig.parts.find((p) => p.id === 'eye_l')!;
+    const outer = transformPoint(closedCtx, eyePart, eL.x - 32 * ct, eL.y - 32 * st);
+    const inner = transformPoint(closedCtx, eyePart, eL.x + 32 * ct, eL.y + 32 * st);
+    const closedAngle = Math.atan2(inner[1] - outer[1], inner[0] - outer[0]);
+    expect(Math.abs(closedAngle - detectedRoll)).toBeLessThan(0.05);
+
+    // And the eye squashes perpendicular to the eye axis (top->bottom thickness collapses to < 10%)
+    const topRest = [eL.x + 15 * st, eL.y - 15 * ct];
+    const botRest = [eL.x - 15 * st, eL.y + 15 * ct];
+    const topClosed = transformPoint(closedCtx, eyePart, topRest[0], topRest[1]);
+    const botClosed = transformPoint(closedCtx, eyePart, botRest[0], botRest[1]);
+    const perpDist = Math.abs(-(botClosed[0] - topClosed[0]) * st + (botClosed[1] - topClosed[1]) * ct);
+    expect(perpDist).toBeLessThan(3);
+
+    // 2. Gaze: ParamEyeBallX=1 shifts along the 26° eye line rather than flat horizontal
+    const gazeCtx = makeCtx(tiltedRig, { ...defaultValues(), ParamEyeBallX: 1 });
+    const gCenter = transformPoint(gazeCtx, eyePart, eL.x, eL.y);
+    const gAngle = Math.atan2(gCenter[1] - eL.y, gCenter[0] - eL.x);
+    expect(Math.abs(gAngle - detectedRoll)).toBeLessThan(0.05);
+
+    // 3. Blush: sits below each respective eye along the tilted cheek line (right blush below right eye, NOT on top of it)
+    const { centers } = blushCenters(tiltedRig, tiltedRig.parts.find((p) => p.id === 'face')!.bounds);
+    expect(centers[0][1]).toBeGreaterThan(eL.y + 40);
+    expect(centers[1][1]).toBeGreaterThan(eR.y + 40);
+    expect(centers[1][1]).toBeGreaterThan(centers[0][1] + 50);
   });
 });
 

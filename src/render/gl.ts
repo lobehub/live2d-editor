@@ -1,6 +1,7 @@
 import { partEffects } from '../core/effects.ts';
 import { partAlpha, visibility } from '../core/variants.ts';
 import { deformPart, makeCtx, transformPoint } from '../core/deform.ts';
+import { blushCenters } from '../core/rig.ts';
 import type { Values } from '../core/params.ts';
 import type { Rig } from '../core/types.ts';
 import { planPasses, shadowOffset, type PassPlan } from './passes.ts';
@@ -349,13 +350,12 @@ export class GLRenderer implements MeshRenderer {
     const face = rig.parts.find((p) => p.id === 'face' || p.id === 'face_base');
     if (!face || extra <= 0.01) return;
     const gl = this.gl;
-    const b = face.bounds;
-    const r = b.w * 0.17;
+    const { centers, radius: r } = blushCenters(rig, face.bounds);
     gl.bindVertexArray(this.quadVao);
     gl.bindTexture(gl.TEXTURE_2D, this.blushTex);
     gl.uniform1f(uAlpha, Math.min(0.75, extra * 1.4));
-    for (const side of [-1, 1]) {
-      const p = transformPoint(fctx, face, rig.layout.axisX + side * b.w * 0.27, b.y + b.h * 0.72);
+    for (const [cx, cy] of centers) {
+      const p = transformPoint(fctx, face, cx, cy);
       const q = new Float32Array([p[0] - r, p[1] - r, p[0] + r, p[1] - r, p[0] - r, p[1] + r, p[0] + r, p[1] + r]);
       gl.bindBuffer(gl.ARRAY_BUFFER, this.quadBuf);
       gl.bufferData(gl.ARRAY_BUFFER, q, gl.DYNAMIC_DRAW);
