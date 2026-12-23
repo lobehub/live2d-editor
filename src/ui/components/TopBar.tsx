@@ -1,4 +1,4 @@
-import { Button, Flexbox } from '@lobehub/ui';
+import { Button, Flexbox, Modal, Text } from '@lobehub/ui';
 import { ToggleButton } from './ToggleButton.tsx';
 import { Box, Camera, Check, Crop, Hand, Volume2, Images, Scan, Layers, RotateCcw, Save } from 'lucide-react';
 import { useState } from 'react';
@@ -39,6 +39,23 @@ export function TopBar() {
   const studio = useStudio();
   const s = useSnapshot();
   const audioReady = hasTouchAudio(usePack(studio.pack));
+  const [setup, setSetup] = useState(false);
+  const [progress, setProgress] = useState('');
+  const applyVoice = async (id: 'female' | 'male') => {
+    setProgress('…');
+    try {
+      await studio.pack.applyGeneric(id, (done, total) => setProgress(`${done} / ${total}`), () => studio.getSnapshot().modelId === s.modelId);
+      if (hasTouchAudio(studio.pack.get())) {
+        studio.setTouchVoice(true);
+        studio.say(t('touch.ready'));
+      } else studio.say(t('touch.unmatched'));
+      setSetup(false);
+    } catch (error) {
+      studio.say(`${t('failed')}: ${(error as Error).message}`);
+    } finally {
+      setProgress('');
+    }
+  };
   const account = useAccount();
   const [naming, setNaming] = useState(false);
   const slots = useSlots();
@@ -91,9 +108,19 @@ export function TopBar() {
       <ToggleButton data-testid="touch-try" disabled={!s.model} onClick={() => studio.setTouch(!s.touch)} pressed={s.touch} shape={'round'} size={'small'} title={t('touch.tryHint')}>
         <Hand size={14} /> {t('touch.try')}
       </ToggleButton>
-      <ToggleButton data-testid="touch-voice" disabled={!s.model || !s.touch || !audioReady} onClick={() => studio.setTouchVoice(!s.touchVoice)} pressed={audioReady && s.touchVoice} shape={'round'} size={'small'} title={audioReady ? t('touch.voiceHint') : t('touch.noAudio')}>
+      <ToggleButton data-testid="touch-voice" disabled={!s.model || !s.touch} onClick={() => audioReady ? studio.setTouchVoice(!s.touchVoice) : setSetup(true)} pressed={audioReady && s.touchVoice} shape={'round'} size={'small'} title={audioReady ? t('touch.voiceHint') : t('touch.noAudio')}>
         <Volume2 size={14} /> {t('touch.voice')}
       </ToggleButton>
+      <Modal footer={null} open={setup} onCancel={() => { if (!progress) setSetup(false); }} closable={!progress} title={t('touch.setup')} width={400}>
+        <Flexbox gap={14}>
+          <Text>{t('touch.setupHint')}</Text>
+          <Flexbox horizontal gap={8}>
+            <Button block disabled={!!progress} onClick={() => void applyVoice('female')}>{t('pack.applyFemale')}</Button>
+            <Button block disabled={!!progress} onClick={() => void applyVoice('male')}>{t('pack.applyMale')}</Button>
+          </Flexbox>
+          {progress && <Text role="status">{progress}</Text>}
+        </Flexbox>
+      </Modal>
       <Button data-toggle="view" icon={RotateCcw} onClick={studio.fitView} shape={'round'} size={'small'} variant={'outline'}>
         {t('resetView')}
       </Button>
