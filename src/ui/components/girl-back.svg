@@ -1,0 +1,21 @@
+<svg xmlns:xlink="http://www.w3.org/1999/xlink" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 400">
+  <defs>
+    <g id="half">
+      <!-- Flowing hair and curled side locks -->
+      <path d="M121 26C62 23 37 62 45 122S9 188 38 232Q23 199 52 173C19 249 83 234 51 272C101 246 39 231 78 163C60 224 80 239 70 262Q94 248 90 208Q100 170 121 152Z"/>
+      <!-- Sleeve, skirt and stocking -->
+      <path d="M87 199Q75 235 44 260L55 272L79 249L35 312Q47 326 61 320Q77 335 92 325Q106 337 121 331V208Z"/>
+      <path d="M84 334L91 373Q72 395 113 390L114 338Z"/>
+      <!-- Waist bow -->
+      <path d="M117 195Q78 169 89 213L109 207L89 244L102 239L108 249L119 207Z"/>
+    </g>
+    <mask id="ribbon"><rect width="240" height="400" fill="white"/>
+  <path fill-opacity=".52" d="M71 83Q81 101 107 109L83 143L104 134L112 157L120 119L135 157L140 134L161 140L132 110Q158 103 170 84Q137 93 120 106Q98 90 71 83Z"/>
+    </mask>
+  </defs>
+  <g mask="url(#ribbon)">
+  <use xlink:href="#half"/><use xlink:href="#half" transform="translate(240) scale(-1 1)"/>
+  <path d="M119 30C98 -9 64 18 88 35C51 15 101 -20 126 29Z"/>
+  <path d="M64 98Q61 169 120 190Q179 169 176 98Z"/>
+  </g>
+</svg>

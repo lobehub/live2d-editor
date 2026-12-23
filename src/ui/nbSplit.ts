@@ -1,7 +1,10 @@
-import { createImageTopic, detectParts, fetchGeneratedBlob, generateImage, uploadReference } from '../platform/index.ts';
+import { createImageTopic, detectFaceLayout, detectParts, fetchGeneratedBlob, generateImage, uploadReference } from '../platform/index.ts';
+import { localizeFaceFromLayers, sanitizeLayout, type FullLayerSample } from '../core/segmentation.ts';
+import { inferOcclusionZOrder, refinePlacedLayer, splitLeftRightCC } from '../core/splitRefine.ts';
 import type { PartManifest } from '../core/zip.ts';
 import {
   CLOSEUPS,
+  detectedFaceToLayout,
   type DetectedPart,
   isCustomLayer,
   type CloseupGeom,
@@ -76,14 +79,28 @@ export type SplitLayerId = string;
 export interface SplitCtx {
   crops: Map<CropId, { blob: Blob; geom: CloseupGeom }>;
   local: Model;
+  /** True when the caller supplied a tuned layout (e.g. a saved work/sample), so auto-refinement must not override it. */
+  lockedLayout: boolean;
   raw: RawImage;
   ref: { blob: Blob; height: number; ratio: Ratio; width: number };
   /** reference pictures already uploaded (one upload each, shared by every layer that needs it) */
   uploads: Map<string, Promise<string>>;
   topic?: Promise<string>;
+  /** optional vision-model face/eye/mouth layout detection started in parallel with full-canvas anchor layers */
+  visionLayout?: Promise<Layout | null>;
 }
 
 const CROP_RATIO: Record<CropId, Ratio> = { eyes: '16:9', face: '3:4' };
+
+async function buildCrops(raw: RawImage, lay: Layout): Promise<Map<CropId, { blob: Blob; geom: CloseupGeom }>> {
+  const rects = {
+    eyes: expandRect(unionRect(lay.eyeL, lay.eyeR), 0.25, 1.2, raw.width, raw.height),
+    face: expandRect(lay.face, 0.3, 0.3, raw.width, raw.height),
+  };
+  const crops = new Map<CropId, { blob: Blob; geom: CloseupGeom }>();
+  for (const id of ['face', 'eyes'] as CropId[]) crops.set(id, await cropCloseup(raw, rects[id], CROP_RATIO[id]));
+  return crops;
+}
 
 /** Everything that can fail without costing anything: decode the picture, find the face, cut the close-ups. */
 export async function prepareSplit(source: Blob, layout?: Partial<Layout>): Promise<SplitCtx> {
@@ -105,14 +122,85 @@ export async function prepareSplit(source: Blob, layout?: Partial<Layout>): Prom
     l.axisX = layout.axisX !== undefined ? layout.axisX * k : l.face.x + l.face.w / 2;
     l.neckY = layout.neckY !== undefined ? layout.neckY * k : l.face.y + l.face.h;
   }
-  const lay = local.layout;
-  const rects = {
-    eyes: expandRect(unionRect(lay.eyeL, lay.eyeR), 0.25, 1.2, raw.width, raw.height),
-    face: expandRect(lay.face, 0.3, 0.3, raw.width, raw.height),
-  };
-  const crops = new Map<CropId, { blob: Blob; geom: CloseupGeom }>();
-  for (const id of ['face', 'eyes'] as CropId[]) crops.set(id, await cropCloseup(raw, rects[id], CROP_RATIO[id]));
-  return { crops, local, raw, ref, uploads: new Map() };
+  const crops = await buildCrops(raw, local.layout);
+  return { crops, local, lockedLayout: !!layout, raw, ref, uploads: new Map() };
+}
+
+/** Returns the close-up geometry that will be used to draw `id`, or undefined for full-canvas layers. */
+export const cropGeomOf = (ctx: SplitCtx, id: SplitLayerId): CloseupGeom | undefined => {
+  if (id in LAYERS || isCustomLayer(id)) return undefined;
+  return ctx.crops.get(CLOSEUPS[id as CloseupId].crop)?.geom;
+};
+
+/**
+ * Kicks off vision-model face/eye/mouth localisation on the full reference picture in parallel with Wave 1
+ * full-canvas generations (reuses the same upload, adds zero extra wait, and silently resolves to null if unavailable).
+ */
+export function startVisionFaceLayout(ctx: SplitCtx): void {
+  if (ctx.lockedLayout || ctx.visionLayout) return;
+  ctx.visionLayout = (async () => {
+    try {
+      const url = await referenceUrl(ctx, 'full');
+      const det = await detectFaceLayout(url);
+      if (!det) return null;
+      const mapped = detectedFaceToLayout(det, ctx.raw.width, ctx.raw.height, ctx.local.layout.bounds);
+      return mapped ? sanitizeLayout(mapped, ctx.raw.width, ctx.raw.height) : null;
+    } catch {
+      return null;
+    }
+  })();
+}
+
+/**
+ * Refines `ctx.local.layout` and re-cuts the `face` / `eyes` close-up crops before drawing face/eye/mouth close-ups.
+ * Prefers a validated vision-model face layout when the platform provides one, and otherwise derives the face opening
+ * from the source-verified residual of the full-canvas layers (`front_hair`, `body`, `arm_l`, `arm_r`, `back_hair`),
+ * guarding against downward drift into the chest/hands when the existing layout already sits cleanly in the upper head.
+ */
+export async function refineSplitCrops(ctx: SplitCtx, done: Map<SplitLayerId, DoneLayer>): Promise<boolean> {
+  if (ctx.lockedLayout) return false;
+  startVisionFaceLayout(ctx);
+  let refined: Layout | null = null;
+  if (ctx.visionLayout) {
+    refined = await ctx.visionLayout.catch(() => null);
+  }
+  if (!refined && done.has('front_hair') && done.has('body')) {
+    const maxSide = 512;
+    const s = Math.min(1, maxSide / Math.max(ctx.raw.width, ctx.raw.height));
+    const aw = Math.max(1, Math.round(ctx.raw.width * s));
+    const ah = Math.max(1, Math.round(ctx.raw.height * s));
+    const canvas = document.createElement('canvas');
+    canvas.width = aw;
+    canvas.height = ah;
+    const g = canvas.getContext('2d', { willReadFrequently: true })!;
+    const samples: FullLayerSample[] = [];
+    for (const [id, entry] of done) {
+      if (!(id in LAYERS) && !isCustomLayer(id)) continue;
+      const bmp = await createImageBitmap(entry.file);
+      g.clearRect(0, 0, aw, ah);
+      g.drawImage(bmp, 0, 0, aw, ah);
+      bmp.close();
+      const img = g.getImageData(0, 0, aw, ah);
+      samples.push({ id, image: { data: new Uint8ClampedArray(img.data), height: ah, width: aw } });
+    }
+    const layerRefined = localizeFaceFromLayers(ctx.raw, samples);
+    if (layerRefined) {
+      const existing = ctx.local.layout;
+      const bounds = existing.bounds;
+      const existingCyRel = (existing.face.y + existing.face.h / 2 - bounds.y) / Math.max(1, bounds.h);
+      const jumpedDown = layerRefined.face.y > existing.face.y + existing.face.h * 0.5;
+      // Never let layer-residual fallback drag an already valid upper-head face downward into the torso/hands
+      if (!(existingCyRel <= 0.34 && jumpedDown)) {
+        refined = layerRefined;
+      }
+    }
+  }
+  if (!refined) return false;
+  ctx.local.layout = refined;
+  ctx.crops = await buildCrops(ctx.raw, refined);
+  ctx.uploads.delete('face');
+  ctx.uploads.delete('eyes');
+  return true;
 }
 
 /** What a layer is, in words: the part of its prompt a person can edit. */
@@ -141,7 +229,7 @@ export async function drawLayer(ctx: SplitCtx, id: SplitLayerId, prompt: string,
   return new File([await fetchGeneratedBlob(img.url)], `${id}.png`, { type: 'image/png' });
 }
 
-export interface DoneLayer { file: File; version: number }
+export interface DoneLayer { file: File; /** Close-up geometry active when this layer was drawn, so later crop refinements never shift already-drawn close-ups. */ geom?: CloseupGeom; version: number }
 
 /** A number for each drawn file, so a placed layer is found again only for the very drawing it was made from (two tiers can both have a version 1 of the body). */
 const fileIds = new WeakMap<File, number>();
@@ -186,35 +274,73 @@ export async function assembleSplit(ctx: SplitCtx, name: string, ids: SplitLayer
   const k = aiW / raw.width;
   const axisX = local.layout.axisX * k;
   const faceRect: Rect = { h: local.layout.face.h * k, w: local.layout.face.w * k, x: local.layout.face.x * k, y: local.layout.face.y * k };
+  let scaledSource: RawImage | null = null;
+  const getScaledSource = (): RawImage => {
+    if (scaledSource) return scaledSource;
+    if (aiW === raw.width && aiH === raw.height) {
+      scaledSource = raw;
+      return raw;
+    }
+    const sc = document.createElement('canvas');
+    sc.width = aiW;
+    sc.height = aiH;
+    const sg = sc.getContext('2d', { willReadFrequently: true })!;
+    sg.imageSmoothingQuality = 'high';
+    sg.drawImage(rawToCanvas(raw), 0, 0, aiW, aiH);
+    scaledSource = canvasToRaw(sc);
+    return scaledSource;
+  };
+  const toPlaced = (id: string, piece: { image: RawImage; x: number; y: number }): PlacedLayer => ({
+    canvas: rawToCanvas(piece.image),
+    h: piece.image.height,
+    id,
+    w: piece.image.width,
+    x: piece.x,
+    y: piece.y,
+  });
 
   const placeLayer = async (id: SplitLayerId): Promise<Placed> => {
     const entry = done.get(id)!;
-    const key = `${id}:${fileKey(entry.file)}:${aiW}`;
+    const isFull = id in LAYERS || isCustomLayer(id);
+    const cropGeom = isFull ? undefined : (entry.geom ?? ctx.crops.get(CLOSEUPS[id as CloseupId].crop)!.geom);
+    const geomKey = cropGeom ? `:${Math.round(cropGeom.cx)},${Math.round(cropGeom.cy)},${Math.round(cropGeom.cw)},${Math.round(cropGeom.ch)}` : '';
+    const faceKey = id === 'front_hair' || id === 'back_hair' ? `:f${Math.round(faceRect.x)},${Math.round(faceRect.y)},${Math.round(faceRect.w)},${Math.round(faceRect.h)}` : '';
+    const key = `${id}:${fileKey(entry.file)}:${aiW}${geomKey}${faceKey}`;
     const hit = cache.get(key);
     if (hit) return hit;
     const bmp = await createImageBitmap(entry.file);
     const parts: PlacedLayer[] = [];
     let warn: string | undefined;
-    if (id in LAYERS || isCustomLayer(id)) {
+    const refineCtx = { face: faceRect, source: getScaledSource() };
+    if (isFull) {
       const t = trimLayer(bmp);
       if (t) {
-        parts.push({ ...t, id });
-        if (id === 'front_hair') {
-          const g = t.canvas.getContext('2d', { willReadFrequently: true })!;
-          const data = g.getImageData(0, 0, t.w, t.h).data;
-          if (opaqueShare(data, t.w, t.h, { h: faceRect.h, w: faceRect.w, x: faceRect.x - t.x, y: faceRect.y - t.y }) > FACE_COVER_LIMIT) warn = 'faceCovered';
+        const refined = refinePlacedLayer(id, canvasToRaw(t.canvas), t.x, t.y, refineCtx);
+        if (refined) {
+          const placed = toPlaced(id, refined);
+          parts.push(placed);
+          if (id === 'front_hair') {
+            if (opaqueShare(refined.image.data, refined.image.width, refined.image.height, { h: faceRect.h, w: faceRect.w, x: faceRect.x - refined.x, y: faceRect.y - refined.y }) > FACE_COVER_LIMIT) warn = 'faceCovered';
+          }
         }
       }
     } else {
       const spec: CloseupSpec = CLOSEUPS[id as CloseupId];
-      const placed = placeCloseup(bmp, ctx.crops.get(spec.crop)!.geom, k);
+      const placed = placeCloseup(bmp, cropGeom!, k);
       if (placed && spec.split) {
-        const [left, right] = cutAt(placed, axisX);
+        const [left, right] = splitLeftRightCC(canvasToRaw(placed.canvas), placed.x, placed.y, axisX);
         const name = (side: 'l' | 'r') => (spec.split!.part === 'brow' ? `brow_${side}` : `eye_${side}_${spec.split!.role}`);
-        if (left) parts.push({ ...left, id: name('l') });
-        if (right) parts.push({ ...right, id: name('r') });
+        if (left) {
+          const r = refinePlacedLayer(name('l'), left.image, left.x, left.y, refineCtx);
+          if (r) parts.push(toPlaced(name('l'), r));
+        }
+        if (right) {
+          const r = refinePlacedLayer(name('r'), right.image, right.x, right.y, refineCtx);
+          if (r) parts.push(toPlaced(name('r'), r));
+        }
       } else if (placed) {
-        parts.push({ ...placed, id });
+        const refined = refinePlacedLayer(id, canvasToRaw(placed.canvas), placed.x, placed.y, refineCtx);
+        if (refined) parts.push(toPlaced(id, refined));
       }
     }
     bmp.close();
@@ -254,6 +380,7 @@ export async function assembleSplit(ctx: SplitCtx, name: string, ids: SplitLayer
       canvas: c,
       h,
       id: part.id,
+      local: true,
       meta: { depth: part.depth, group: part.group ?? 'body', head: part.head, name: part.name, nameZh: part.nameZh ?? part.name, pivot: part.pivot ? [part.pivot.x * k, part.pivot.y * k] : undefined, z: part.z },
       w,
       x: Math.round(part.x * k),
@@ -261,20 +388,31 @@ export async function assembleSplit(ctx: SplitCtx, name: string, ids: SplitLayer
     });
   }
 
+  // pixels go straight to the assembler: no PNG is written and read back
+  const entries = parts.map((p) => ({ image: canvasToRaw(p.canvas), name: `${p.id}.png` }));
+  const layerInputs = parts.map((p, i) => ({
+    id: p.id,
+    image: entries[i].image,
+    restore: !p.local,
+    x: p.x,
+    y: p.y,
+    z: (p.meta ?? metaOf(p.id)).z,
+  }));
+  if (drawnIds.size > 0) {
+    inferOcclusionZOrder(layerInputs, getScaledSource());
+  }
   const manifest: PartManifest = {
     canvas: { height: aiH, width: aiW },
     format: 'lobehub-live2d-studio/parts@1',
     name,
     // the positions found in the picture itself, scaled to this canvas: they do not depend on which layers happen to be drawn yet
     layout: scaleLayout(local.layout, k),
-    parts: parts.map((p) => {
+    parts: parts.map((p, i) => {
       const m = p.meta ?? metaOf(p.id);
       const pivot = p.meta?.pivot ?? (p.id === 'arm_l' || p.id === 'arm_r' ? shoulder(p) : undefined);
-      return { file: `${p.id}.png`, group: m.group, id: p.id, name: m.name, nameZh: m.nameZh, x: p.x, y: p.y, z: m.z, ...(m.depth !== undefined ? { depth: m.depth } : {}), ...(m.head !== undefined ? { head: m.head } : {}), ...(pivot ? { pivot } : {}) };
+      return { file: `${p.id}.png`, group: m.group, id: p.id, name: m.name, nameZh: m.nameZh, x: p.x, y: p.y, z: layerInputs[i].z, ...(m.depth !== undefined ? { depth: m.depth } : {}), ...(m.head !== undefined ? { head: m.head } : {}), ...(pivot ? { pivot } : {}) };
     }),
   };
-  // pixels go straight to the assembler: no PNG is written and read back
-  const entries = parts.map((p) => ({ image: canvasToRaw(p.canvas), name: `${p.id}.png` }));
   return { entries, manifest, warnings };
 }
 
@@ -295,28 +433,12 @@ function placeCloseup(bmp: ImageBitmap, geom: CloseupGeom, k: number): Omit<Plac
   return { canvas: c, h, w, x: Math.round(box.x), y: Math.round(box.y) };
 }
 
-/** Cuts a placed layer at a model-canvas column into the pieces on each side, each cropped to what it draws. */
-function cutAt(p: Omit<PlacedLayer, 'id'>, column: number): [Omit<PlacedLayer, 'id'> | null, Omit<PlacedLayer, 'id'> | null] {
-  const at = Math.min(p.w, Math.max(0, Math.round(column - p.x)));
-  const piece = (sx: number, sw: number): Omit<PlacedLayer, 'id'> | null => {
-    if (sw < 1) return null;
-    const c = document.createElement('canvas');
-    c.width = sw;
-    c.height = p.h;
-    c.getContext('2d', { willReadFrequently: true })!.drawImage(p.canvas, sx, 0, sw, p.h, 0, 0, sw, p.h);
-    const bmp = c;
-    const t = trimCanvas(bmp);
-    return t ? { canvas: t.canvas, h: t.h, w: t.w, x: p.x + sx + t.x, y: p.y + t.y } : null;
-  };
-  return [piece(0, at), piece(at, p.w - at)];
-}
-
 const canvasToRaw = (c: HTMLCanvasElement): RawImage => {
   const d = c.getContext('2d', { willReadFrequently: true })!.getImageData(0, 0, c.width, c.height);
   return { data: d.data, height: c.height, width: c.width };
 };
 
-interface PlacedLayer { canvas: HTMLCanvasElement; h: number; id: string; meta?: Meta & { depth?: number; head?: boolean; pivot?: [number, number] }; w: number; x: number; y: number }
+interface PlacedLayer { canvas: HTMLCanvasElement; h: number; id: string; local?: boolean; meta?: Meta & { depth?: number; head?: boolean; pivot?: [number, number] }; w: number; x: number; y: number }
 
 type Meta = { depth?: number; group: string; head?: boolean; name: string; nameZh: string; z: number };
 

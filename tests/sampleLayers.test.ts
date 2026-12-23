@@ -176,7 +176,7 @@ describe('face features are separate layers over a complete face base', () => {
   });
 
   it('the split plan draws the face as a clean complete head and the cavity as a dark-red fill without teeth or tongue', () => {
-    expect(CLOSEUPS.face.prompt).toMatch(/complete round head/);
+    expect(CLOSEUPS.face.prompt).toMatch(/complete clean base/);
     expect(CLOSEUPS.face.prompt).toMatch(/no blush, no nose shadow/);
     expect(CLOSEUPS.mouth_cavity.prompt).toMatch(/dark red/);
     expect(CLOSEUPS.mouth_cavity.prompt).toMatch(/NO teeth, NO tongue/);

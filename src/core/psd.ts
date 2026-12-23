@@ -1,0 +1,1107 @@
+import { deflateSync, inflateSync } from 'fflate';
+import { createImage } from './image.ts';
+import { depthOf } from './rig.ts';
+import { isDynamicVariantId, padAlphaEdges, splitLeftRightCC } from './splitRefine.ts';
+import type { Layout, Part, RawImage } from './types.ts';
+import { layoutFromParts, resolvePartId, trimTransparent } from './zip.ts';
+
+export interface PsdLayer {
+  name: string;
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+  opacity: number;
+  visible: boolean;
+  image: RawImage;
+}
+
+export interface PsdDocument {
+  width: number;
+  height: number;
+  layers: PsdLayer[];
+}
+
+export interface PsdWriteLayer {
+  name: string;
+  left: number;
+  top: number;
+  image: RawImage;
+  opacity?: number;
+  visible?: boolean;
+}
+
+export interface PsdWriteDocument {
+  width: number;
+  height: number;
+  layers: PsdWriteLayer[];
+  /** Channel compression: 0 = Raw, 1 = PackBits RLE (default, widest compatibility), 2 = ZIP */
+  compression?: 0 | 1 | 2;
+  /** Optional explicit merged composite preview (defaults to compositing all visible layers). */
+  composite?: RawImage;
+}
+
+export interface BuildPartsPsdOptions {
+  /** Layer ids currently hidden in the editor (stored as invisible layers in the PSD). */
+  hidden?: ReadonlySet<string>;
+  /** Per-layer opacity overrides in [0, 1] (defaults to 1). */
+  opacity?: ReadonlyMap<string, number>;
+  /** Naming scheme for PSD layers: 'id' (default, lossless Studio/Cubism ids), 'seethrough' (See-through V3 tags), or 'label' (display names). */
+  naming?: 'id' | 'seethrough' | 'label';
+  /** Pad every layer to full canvas dimensions instead of tight trimmed xyxy bounds (matches See-through's `pad_to_canvas`). */
+  padToCanvas?: boolean;
+  /** Hide dynamic expression variants (e.g. eye_l_closed, mouth_open) by default so the PSD opens as the clean resting character. Defaults to true. */
+  hideDynamicVariants?: boolean;
+  /** Channel compression: 0 = Raw, 1 = PackBits RLE (default), 2 = ZIP. */
+  compression?: 0 | 1 | 2;
+}
+
+export interface SeeThroughSidecar {
+  frame_size?: [number, number];
+  parts?: Record<string, { depth_median?: number; xyxy?: [number, number, number, number] }>;
+}
+
+interface RawChannelSpec {
+  id: number;
+  length: number;
+}
+
+interface RawLayerRecord {
+  top: number;
+  left: number;
+  bottom: number;
+  right: number;
+  channels: RawChannelSpec[];
+  opacity: number;
+  visible: boolean;
+  isDivider: boolean;
+  name: string;
+}
+
+function readU16(v: DataView, o: number): number { return v.getUint16(o, false); }
+function readI16(v: DataView, o: number): number { return v.getInt16(o, false); }
+function readU32(v: DataView, o: number): number { return v.getUint32(o, false); }
+function readI32(v: DataView, o: number): number { return v.getInt32(o, false); }
+function readAscii(bytes: Uint8Array, o: number, len: number): string {
+  let s = '';
+  for (let i = 0; i < len; i++) s += String.fromCharCode(bytes[o + i]);
+  return s;
+}
+
+function decodeUtf16BE(bytes: Uint8Array, o: number, charCount: number): string {
+  let s = '';
+  for (let i = 0; i < charCount; i++) {
+    const code = (bytes[o + i * 2] << 8) | bytes[o + i * 2 + 1];
+    if (code === 0) break;
+    s += String.fromCharCode(code);
+  }
+  return s;
+}
+
+function decodePackBits(src: Uint8Array, start: number, end: number, expectedLen: number): Uint8Array {
+  const out = new Uint8Array(expectedLen);
+  let i = start;
+  let o = 0;
+  while (i < end && o < expectedLen) {
+    const header = (src[i++] << 24) >> 24; // signed int8
+    if (header >= 0) {
+      const count = header + 1;
+      const n = Math.min(count, expectedLen - o, end - i);
+      out.set(src.subarray(i, i + n), o);
+      i += count;
+      o += n;
+    } else if (header !== -128) {
+      const count = 1 - header;
+      const val = i < end ? src[i++] : 0;
+      const n = Math.min(count, expectedLen - o);
+      out.fill(val, o, o + n);
+      o += n;
+    }
+  }
+  return out;
+}
+
+function decodeChannel(bytes: Uint8Array, offset: number, length: number, w: number, h: number, depth: number): Uint8Array | null {
+  if (w <= 0 || h <= 0 || length < 2) return null;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const compression = readU16(view, offset);
+  const bps = depth === 16 ? 2 : 1;
+  const rowBytes = w * bps;
+  const totalBytes = rowBytes * h;
+  let raw: Uint8Array;
+
+  if (compression === 0) {
+    const dataStart = offset + 2;
+    const avail = Math.min(totalBytes, Math.max(0, length - 2));
+    raw = new Uint8Array(totalBytes);
+    raw.set(bytes.subarray(dataStart, dataStart + avail));
+  } else if (compression === 1) {
+    const countsOffset = offset + 2;
+    let pos = countsOffset + h * 2;
+    raw = new Uint8Array(totalBytes);
+    for (let y = 0; y < h; y++) {
+      const rowLen = readU16(view, countsOffset + y * 2);
+      const row = decodePackBits(bytes, pos, Math.min(offset + length, pos + rowLen), rowBytes);
+      raw.set(row, y * rowBytes);
+      pos += rowLen;
+    }
+  } else if (compression === 2 || compression === 3) {
+    const compressed = bytes.subarray(offset + 2, offset + length);
+    raw = inflateSync(compressed);
+    if (compression === 3) {
+      for (let y = 0; y < h; y++) {
+        const base = y * rowBytes;
+        if (bps === 1) {
+          for (let x = 1; x < w; x++) raw[base + x] = (raw[base + x] + raw[base + x - 1]) & 0xff;
+        } else {
+          for (let x = 2; x < rowBytes; x++) raw[base + x] = (raw[base + x] + raw[base + x - 2]) & 0xff;
+        }
+      }
+    }
+  } else {
+    throw new Error(`Unsupported PSD channel compression: ${compression}`);
+  }
+
+  if (bps === 1) return raw.length >= w * h ? raw.subarray(0, w * h) : raw;
+  // 16-bit big-endian -> 8-bit high byte
+  const out = new Uint8Array(w * h);
+  for (let i = 0; i < w * h; i++) out[i] = raw[i * 2] ?? 0;
+  return out;
+}
+
+/**
+ * Pure-TypeScript PSD layer reader (8-bit / 16-bit RGB or Grayscale; Raw, PackBits RLE, and ZIP channels).
+ * Compatible with See-through (`psd_tools`), Photoshop, Clip Studio Paint, and Live2D Cubism PSD files.
+ * Layers are returned in PSD stacking order (bottom-most first, top-most last).
+ */
+export function readPsd(bytes: Uint8Array): PsdDocument {
+  if (bytes.length < 26) throw new Error('Invalid PSD: file too short');
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (readAscii(bytes, 0, 4) !== '8BPS') throw new Error('Invalid PSD: missing 8BPS header');
+  const version = readU16(view, 4);
+  if (version !== 1) throw new Error(`Unsupported PSD version ${version} (PSB large documents are not supported)`);
+  const height = readU32(view, 14);
+  const width = readU32(view, 18);
+  const depth = readU16(view, 22);
+  const colorMode = readU16(view, 24);
+  if (depth !== 8 && depth !== 16) throw new Error(`Unsupported PSD bit depth: ${depth}`);
+  if (colorMode !== 3 && colorMode !== 1) throw new Error(`Unsupported PSD color mode: ${colorMode} (expected RGB or Grayscale)`);
+
+  let pos = 26;
+  // Color mode data section
+  pos += 4 + readU32(view, pos);
+  // Image resources section
+  pos += 4 + readU32(view, pos);
+  // Layer and mask information section
+  if (pos + 4 > bytes.length) return { width, height, layers: [] };
+  const layerMaskLen = readU32(view, pos);
+  pos += 4;
+  if (layerMaskLen === 0) return { width, height, layers: [] };
+
+  const layerInfoLen = readU32(view, pos);
+  pos += 4;
+  if (layerInfoLen === 0) return { width, height, layers: [] };
+
+  const rawCount = readI16(view, pos);
+  pos += 2;
+  const layerCount = Math.abs(rawCount);
+  const records: RawLayerRecord[] = [];
+
+  for (let i = 0; i < layerCount; i++) {
+    const top = readI32(view, pos);
+    const left = readI32(view, pos + 4);
+    const bottom = readI32(view, pos + 8);
+    const right = readI32(view, pos + 12);
+    const numCh = readU16(view, pos + 16);
+    pos += 18;
+
+    const channels: RawChannelSpec[] = [];
+    for (let c = 0; c < numCh; c++) {
+      channels.push({ id: readI16(view, pos), length: readU32(view, pos + 2) });
+      pos += 6;
+    }
+
+    // blend sig (4) + blend key (4) + opacity (1) + clipping (1) + flags (1) + filler (1)
+    const opacity = bytes[pos + 8];
+    const flags = bytes[pos + 10];
+    const visible = (flags & 0x02) === 0;
+    pos += 12;
+
+    const extraLen = readU32(view, pos);
+    pos += 4;
+    const extraEnd = pos + extraLen;
+
+    // Layer mask data
+    pos += 4 + readU32(view, pos);
+    // Blending ranges
+    pos += 4 + readU32(view, pos);
+
+    // Pascal string layer name padded to multiple of 4
+    const nameLen = bytes[pos];
+    let name = readAscii(bytes, pos + 1, nameLen);
+    pos += (1 + nameLen + 3) & ~3;
+
+    // Additional layer info blocks (Unicode name `luni`, group divider `lsct` / `lsdk`)
+    let isDivider = false;
+    while (pos + 12 <= extraEnd) {
+      const sig = readAscii(bytes, pos, 4);
+      if (sig !== '8BIM' && sig !== '8B64') break;
+      const key = readAscii(bytes, pos + 4, 4);
+      const dataLen = readU32(view, pos + 8);
+      const dataStart = pos + 12;
+      if (key === 'luni' && dataLen >= 4 && dataStart + dataLen <= extraEnd) {
+        const charCount = readU32(view, dataStart);
+        if (charCount > 0 && dataStart + 4 + charCount * 2 <= extraEnd) {
+          name = decodeUtf16BE(bytes, dataStart + 4, charCount);
+        }
+      } else if ((key === 'lsct' || key === 'lsdk') && dataLen >= 4) {
+        const dividerType = readU32(view, dataStart);
+        if (dividerType >= 1 && dividerType <= 3) isDivider = true;
+      }
+      const nextEven = dataStart + ((dataLen + 1) & ~1);
+      const nextQuad = dataStart + ((dataLen + 3) & ~3);
+      if (nextEven + 4 <= extraEnd && (readAscii(bytes, nextEven, 4) === '8BIM' || readAscii(bytes, nextEven, 4) === '8B64')) {
+        pos = nextEven;
+      } else if (nextQuad + 4 <= extraEnd && (readAscii(bytes, nextQuad, 4) === '8BIM' || readAscii(bytes, nextQuad, 4) === '8B64')) {
+        pos = nextQuad;
+      } else {
+        pos = nextEven;
+      }
+    }
+
+    pos = extraEnd;
+    records.push({ top, left, bottom, right, channels, opacity, visible, isDivider, name });
+  }
+
+  const layers: PsdLayer[] = [];
+  for (const rec of records) {
+    const w = Math.max(0, rec.right - rec.left);
+    const h = Math.max(0, rec.bottom - rec.top);
+    let rCh: Uint8Array | null = null;
+    let gCh: Uint8Array | null = null;
+    let bCh: Uint8Array | null = null;
+    let aCh: Uint8Array | null = null;
+
+    for (const ch of rec.channels) {
+      const chEnd = pos + ch.length;
+      if (!rec.isDivider && w > 0 && h > 0 && (ch.id === 0 || ch.id === 1 || ch.id === 2 || ch.id === -1)) {
+        const decoded = decodeChannel(bytes, pos, ch.length, w, h, depth);
+        if (ch.id === 0) rCh = decoded;
+        else if (ch.id === 1) gCh = decoded;
+        else if (ch.id === 2) bCh = decoded;
+        else if (ch.id === -1) aCh = decoded;
+      }
+      pos = chEnd;
+    }
+
+    if (rec.isDivider || w === 0 || h === 0) continue;
+    const img = createImage(w, h);
+    const total = w * h;
+    const opScale = rec.opacity / 255;
+    for (let i = 0; i < total; i++) {
+      const o = i * 4;
+      const r = rCh ? rCh[i] : 0;
+      img.data[o] = r;
+      img.data[o + 1] = gCh ? gCh[i] : colorMode === 1 ? r : 0;
+      img.data[o + 2] = bCh ? bCh[i] : colorMode === 1 ? r : 0;
+      const a = aCh ? aCh[i] : 255;
+      img.data[o + 3] = rec.opacity < 255 ? Math.round(a * opScale) : a;
+    }
+
+    layers.push({
+      name: rec.name,
+      left: rec.left,
+      top: rec.top,
+      width: w,
+      height: h,
+      opacity: rec.opacity,
+      visible: rec.visible,
+      image: img,
+    });
+  }
+
+  return { width, height, layers };
+}
+
+interface SemanticMapping {
+  id: string;
+  name: string;
+  nameZh: string;
+  group: string;
+  head?: boolean;
+  /** If true, an unsplit layer is automatically split left/right via connected components into `${leftId}` / `${rightId}`. */
+  pair?: { leftId: string; rightId: string; leftName: string; rightName: string; leftZh: string; rightZh: string };
+}
+
+const SEETHROUGH_MAP: Record<string, SemanticMapping> = {
+  'front hair': { id: 'front_hair', name: 'Front Hair', nameZh: '前发', group: 'hair', head: true },
+  hairf: { id: 'front_hair', name: 'Front Hair', nameZh: '前发', group: 'hair', head: true },
+  'back hair': { id: 'back_hair', name: 'Back Hair', nameZh: '后发', group: 'hair', head: true },
+  hairb: { id: 'back_hair', name: 'Back Hair', nameZh: '后发', group: 'hair', head: true },
+  headwear: { id: 'headwear', name: 'Headwear', nameZh: '头饰', group: 'accessory', head: true },
+  face: { id: 'face', name: 'Face Base', nameZh: '脸底', group: 'head', head: true },
+  nose: { id: 'nose_shadow', name: 'Nose', nameZh: '鼻子', group: 'face', head: true },
+  mouth: { id: 'mouth', name: 'Mouth', nameZh: '嘴', group: 'face', head: true },
+  eyewhite: {
+    id: 'eye_sclera', name: 'Eyeball', nameZh: '眼白', group: 'face', head: true,
+    pair: { leftId: 'eye_l_sclera', rightId: 'eye_r_sclera', leftName: 'Left Eyeball', rightName: 'Right Eyeball', leftZh: '左眼 眼白', rightZh: '右眼 眼白' },
+  },
+  eyebg: {
+    id: 'eye_sclera', name: 'Eyeball', nameZh: '眼白', group: 'face', head: true,
+    pair: { leftId: 'eye_l_sclera', rightId: 'eye_r_sclera', leftName: 'Left Eyeball', rightName: 'Right Eyeball', leftZh: '左眼 眼白', rightZh: '右眼 眼白' },
+  },
+  irides: {
+    id: 'eye_iris', name: 'Iris', nameZh: '虹膜', group: 'face', head: true,
+    pair: { leftId: 'eye_l_iris', rightId: 'eye_r_iris', leftName: 'Left Iris', rightName: 'Right Iris', leftZh: '左眼 虹膜', rightZh: '右眼 虹膜' },
+  },
+  eyelash: {
+    id: 'eye_lashes', name: 'Lashes', nameZh: '睫毛', group: 'face', head: true,
+    pair: { leftId: 'eye_l_lashes', rightId: 'eye_r_lashes', leftName: 'Left Lashes', rightName: 'Right Lashes', leftZh: '左眼 睫毛', rightZh: '右眼 睫毛' },
+  },
+  eyebrow: {
+    id: 'brow', name: 'Eyebrow', nameZh: '眉毛', group: 'face', head: true,
+    pair: { leftId: 'brow_l', rightId: 'brow_r', leftName: 'Left Brow', rightName: 'Right Brow', leftZh: '左眉', rightZh: '右眉' },
+  },
+  eyes: {
+    id: 'eye', name: 'Eye', nameZh: '眼睛', group: 'face', head: true,
+    pair: { leftId: 'eye_l', rightId: 'eye_r', leftName: 'Left Eye', rightName: 'Right Eye', leftZh: '左眼', rightZh: '右眼' },
+  },
+  ears: {
+    id: 'ear', name: 'Ear', nameZh: '耳朵', group: 'face', head: true,
+    pair: { leftId: 'ear_l', rightId: 'ear_r', leftName: 'Left Ear', rightName: 'Right Ear', leftZh: '左耳', rightZh: '右耳' },
+  },
+  earwear: { id: 'hair_ornament', name: 'Ear Ornaments', nameZh: '耳饰', group: 'accessory', head: true },
+  eyewear: { id: 'acc_hard_head_eyewear', name: 'Eyewear', nameZh: '眼镜', group: 'accessory', head: true },
+  neck: { id: 'neck', name: 'Neck', nameZh: '颈部', group: 'body', head: false },
+  neckwear: { id: 'chest_bow', name: 'Neckwear', nameZh: '领饰', group: 'accessory', head: false },
+  topwear: { id: 'body', name: 'Topwear', nameZh: '上衣', group: 'body', head: false },
+  handwear: {
+    id: 'arm', name: 'Arm', nameZh: '手臂', group: 'body', head: false,
+    pair: { leftId: 'arm_l', rightId: 'arm_r', leftName: 'Left Arm', rightName: 'Right Arm', leftZh: '左臂', rightZh: '右臂' },
+  },
+  bottomwear: { id: 'skirt', name: 'Bottomwear', nameZh: '下装', group: 'body', head: false },
+  legwear: {
+    id: 'leg', name: 'Leg', nameZh: '腿部', group: 'body', head: false,
+    pair: { leftId: 'leg_l', rightId: 'leg_r', leftName: 'Left Leg', rightName: 'Right Leg', leftZh: '左腿', rightZh: '右腿' },
+  },
+  footwear: { id: 'footwear', name: 'Footwear', nameZh: '鞋袜', group: 'body', head: false },
+  tail: { id: 'tail', name: 'Tail', nameZh: '尾巴', group: 'body', head: false },
+  wings: { id: 'acc_soft_body_wings', name: 'Wings', nameZh: '翅膀', group: 'accessory', head: false },
+  objects: { id: 'acc_hard_body_objects', name: 'Objects', nameZh: '手持/小物', group: 'accessory', head: false },
+};
+
+const normalizeLayerName = (raw: string): string =>
+  raw.trim().toLowerCase().replace(/[_]+/g, ' ').replace(/\s+/g, ' ');
+
+/** Strips See-through's `-l` / `-r` or `-0` / `-1` suffix so we can recognize both base and post-split tags. */
+function parseSeeThroughTag(rawName: string): { base: string; side?: 'l' | 'r'; subIndex?: string } {
+  const norm = normalizeLayerName(rawName);
+  const sideMatch = /^(.+?)[-\s]([lr])$/.exec(norm);
+  if (sideMatch && sideMatch[1] in SEETHROUGH_MAP) {
+    return { base: sideMatch[1], side: sideMatch[2] as 'l' | 'r' };
+  }
+  const idxMatch = /^(.+?)-(\d+)$/.exec(norm);
+  if (idxMatch && idxMatch[1] in SEETHROUGH_MAP) {
+    return { base: idxMatch[1], subIndex: idxMatch[2] };
+  }
+  return { base: norm };
+}
+
+function sanitizeCustomId(raw: string, used: Set<string>): string {
+  const slug = raw.trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 64) || 'layer';
+  let id = slug;
+  for (let n = 2; used.has(id); n++) id = `${slug}_${n}`;
+  return id;
+}
+
+function armPivot(id: string, x: number, y: number, w: number, h: number): { x: number; y: number } | undefined {
+  if (id !== 'arm_l' && id !== 'arm_r') return undefined;
+  return { x: id === 'arm_l' ? x + w * 0.92 : x + w * 0.08, y: y + h * 0.08 };
+}
+
+export interface PsdAssembleResult {
+  parts: Part[];
+  canvas: { width: number; height: number };
+  layout: Layout;
+  warnings: string[];
+}
+
+/**
+ * Converts a parsed PSD (especially See-through V3 output with optional `*.psd.json` depth sidecar)
+ * into Live2D Studio parts:
+ * - Maps all 23 See-through V3 tags (and standard Live2D layer names) to Live2D Studio rig ids
+ * - Auto-splits unsplit paired layers (`eyewhite`, `irides`, `eyelash`, `eyebrow`, `handwear`, `legwear`, `ears`)
+ *   into left/right parts via connected-component clustering (`splitLeftRightCC`)
+ * - Resolves viewer-left vs viewer-right by actual pixel center (avoiding anatomical `-l`/`-r` inversion)
+ * - Preserves PSD bottom-to-top Z order (from See-through's Marigold depth) and maps `depth_median` when provided
+ * - Applies alpha-edge RGB padding (`padAlphaEdges`) to prevent WebGL2 mipmap halos
+ */
+export function assemblePsdLayers(doc: PsdDocument, sidecar?: SeeThroughSidecar | null): PsdAssembleResult {
+  const warnings: string[] = [];
+  const isKeptLayer = (l: PsdLayer) => {
+    if (l.width <= 0 || l.height <= 0) return false;
+    if (l.visible) return true;
+    // Keep hidden dynamic expression variants (e.g. eye_l_closed, mouth_open) so PSD round-trips
+    // exported from Live2D Studio preserve all blink/smile/mouth variants while still skipping guides/sketches.
+    const slug = l.name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+    return isDynamicVariantId(slug);
+  };
+  const visibleLayers = doc.layers.filter(isKeptLayer);
+  if (visibleLayers.length === 0) throw new Error('PSD contains no visible pixel layers');
+
+  // Determine character center X from the face layer (if present), else canvas center
+  let axisX = doc.width / 2;
+  for (const l of visibleLayers) {
+    const tag = parseSeeThroughTag(l.name);
+    if (tag.base === 'face' || resolvePartId(l.name) === 'face') {
+      const t = trimTransparent(l.image);
+      if (t) {
+        axisX = l.left + t.dx + t.image.width / 2;
+        break;
+      }
+    }
+  }
+
+  // Optional depth_median lookup from See-through's `*.psd.json` sidecar (smaller depth_median = closer to camera)
+  const sidecarDepths = new Map<string, number>();
+  let minDepth = Infinity;
+  let maxDepth = -Infinity;
+  if (sidecar?.parts) {
+    for (const [k, v] of Object.entries(sidecar.parts)) {
+      if (typeof v?.depth_median === 'number' && Number.isFinite(v.depth_median)) {
+        sidecarDepths.set(normalizeLayerName(k), v.depth_median);
+        if (v.depth_median < minDepth) minDepth = v.depth_median;
+        if (v.depth_median > maxDepth) maxDepth = v.depth_median;
+      }
+    }
+  }
+  const depthOverrideFor = (rawName: string): number | undefined => {
+    const d = sidecarDepths.get(normalizeLayerName(rawName));
+    if (d === undefined || maxDepth <= minDepth) return undefined;
+    // Map [minDepth (near), maxDepth (far)] -> parallax depth [1.25 (near), -0.15 (far)]
+    const near01 = 1 - (d - minDepth) / (maxDepth - minDepth);
+    return Number((-0.15 + near01 * 1.4).toFixed(3));
+  };
+
+  const parts: Part[] = [];
+  const usedIds = new Set<string>();
+
+  const pushPart = (p: Part) => {
+    let id = p.id;
+    if (usedIds.has(id)) {
+      let n = 2;
+      while (usedIds.has(`${id}_${n}`)) n++;
+      id = `${id}_${n}`;
+    }
+    usedIds.add(id);
+    padAlphaEdges(p.image, 4, 16);
+    const pivot = p.pivot ?? armPivot(id, p.x, p.y, p.image.width, p.image.height);
+    parts.push({ ...p, id, ...(pivot ? { pivot } : {}) });
+  };
+
+  for (let idx = 0; idx < visibleLayers.length; idx++) {
+    const layer = visibleLayers[idx];
+    const trimmed = trimTransparent(layer.image);
+    if (!trimmed) continue;
+    const x = layer.left + trimmed.dx;
+    const y = layer.top + trimmed.dy;
+    const img = trimmed.image;
+    // Preserve exact PSD stacking order (bottom-to-top) as z, spaced so sibling sub-parts stay ordered
+    const z = (idx + 1) * 2;
+    const depth = depthOverrideFor(layer.name);
+
+    const parsed = parseSeeThroughTag(layer.name);
+    const mapped = SEETHROUGH_MAP[parsed.base];
+
+    if (mapped) {
+      if (mapped.pair && !parsed.side && !parsed.subIndex) {
+        const [left, right] = splitLeftRightCC(img, x, y, axisX);
+        if (left) {
+          pushPart({
+            id: mapped.pair.leftId,
+            name: mapped.pair.leftName,
+            nameZh: mapped.pair.leftZh,
+            group: mapped.group,
+            head: mapped.head,
+            image: left.image,
+            x: left.x,
+            y: left.y,
+            z,
+            ...(depth !== undefined ? { depth } : {}),
+          });
+        }
+        if (right) {
+          pushPart({
+            id: mapped.pair.rightId,
+            name: mapped.pair.rightName,
+            nameZh: mapped.pair.rightZh,
+            group: mapped.group,
+            head: mapped.head,
+            image: right.image,
+            x: right.x,
+            y: right.y,
+            z: z + 0.01,
+            ...(depth !== undefined ? { depth } : {}),
+          });
+        }
+        continue;
+      }
+
+      if (mapped.pair && parsed.side) {
+        // Resolve viewer-left vs viewer-right by actual pixel center so See-through's anatomical `-r`/`-l`
+        // maps cleanly to Live2D Studio's viewer-side `_l`/`_r` convention.
+        const cx = x + img.width / 2;
+        const isViewerLeft = cx <= axisX;
+        const id = isViewerLeft ? mapped.pair.leftId : mapped.pair.rightId;
+        const name = isViewerLeft ? mapped.pair.leftName : mapped.pair.rightName;
+        const nameZh = isViewerLeft ? mapped.pair.leftZh : mapped.pair.rightZh;
+        pushPart({
+          id,
+          name,
+          nameZh,
+          group: mapped.group,
+          head: mapped.head,
+          image: img,
+          x,
+          y,
+          z,
+          ...(depth !== undefined ? { depth } : {}),
+        });
+        continue;
+      }
+
+      const id = parsed.subIndex ? `${mapped.id}_${parsed.subIndex}` : mapped.id;
+      pushPart({
+        id,
+        name: parsed.subIndex ? `${mapped.name} ${parsed.subIndex}` : mapped.name,
+        nameZh: parsed.subIndex ? `${mapped.nameZh} ${parsed.subIndex}` : mapped.nameZh,
+        group: mapped.group,
+        head: mapped.head,
+        image: img,
+        x,
+        y,
+        z,
+        ...(depth !== undefined ? { depth } : {}),
+      });
+      continue;
+    }
+
+    // Standard Live2D Studio alias or generic Photoshop layer
+    const knownId = resolvePartId(layer.name);
+    const id = knownId && !usedIds.has(knownId) ? knownId : sanitizeCustomId(layer.name, usedIds);
+    pushPart({
+      id,
+      name: layer.name.trim() || id,
+      nameZh: layer.name.trim() || id,
+      image: img,
+      x,
+      y,
+      z,
+      ...(depth !== undefined ? { depth } : {}),
+    });
+  }
+
+  if (parts.length === 0) throw new Error('PSD layers are all empty');
+
+  // Derive layout using split eyes (eye_l_sclera / eye_l_lashes) when whole eye_l/eye_r aren't present
+  const layout = layoutFromParts(parts, { width: doc.width, height: doc.height });
+  const unionParts = (re: RegExp) => {
+    const matched = parts.filter((p) => re.test(p.id));
+    if (!matched.length) return null;
+    let x0 = Infinity;
+    let y0 = Infinity;
+    let x1 = -Infinity;
+    let y1 = -Infinity;
+    for (const p of matched) {
+      if (p.x < x0) x0 = p.x;
+      if (p.y < y0) y0 = p.y;
+      if (p.x + p.image.width > x1) x1 = p.x + p.image.width;
+      if (p.y + p.image.height > y1) y1 = p.y + p.image.height;
+    }
+    return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+  };
+  const eyeL = unionParts(/^eye_l(?:_(sclera|iris|lashes))?$/);
+  const eyeR = unionParts(/^eye_r(?:_(sclera|iris|lashes))?$/);
+  if (eyeL) layout.eyeL = eyeL;
+  if (eyeR) layout.eyeR = eyeR;
+
+  return {
+    parts,
+    canvas: { width: doc.width, height: doc.height },
+    layout,
+    warnings,
+  };
+}
+
+// ---- PSD Writer & See-through / Live2D Exporter ------------------------------------------------
+
+const SEETHROUGH_EXPORT_NAMES: Record<string, string> = {
+  front_hair: 'front hair',
+  back_hair: 'back hair',
+  headwear: 'headwear',
+  face: 'face',
+  nose_shadow: 'nose',
+  mouth: 'mouth',
+  eye_l_sclera: 'eyewhite-r',
+  eye_r_sclera: 'eyewhite-l',
+  eye_l_iris: 'irides-r',
+  eye_r_iris: 'irides-l',
+  eye_l_lashes: 'eyelash-r',
+  eye_r_lashes: 'eyelash-l',
+  eye_l: 'eyes-r',
+  eye_r: 'eyes-l',
+  brow_l: 'eyebrow-r',
+  brow_r: 'eyebrow-l',
+  ear_l: 'ears-r',
+  ear_r: 'ears-l',
+  hair_ornament: 'earwear',
+  acc_hard_head_eyewear: 'eyewear',
+  neck: 'neck',
+  chest_bow: 'neckwear',
+  body: 'topwear',
+  arm_l: 'handwear-r',
+  arm_r: 'handwear-l',
+  skirt: 'bottomwear',
+  leg_l: 'legwear-r',
+  leg_r: 'legwear-l',
+  footwear: 'footwear',
+  tail: 'tail',
+  acc_soft_body_wings: 'wings',
+  acc_hard_body_objects: 'objects',
+};
+
+function concatBytes(parts: Uint8Array[]): Uint8Array {
+  let total = 0;
+  for (const p of parts) total += p.length;
+  const out = new Uint8Array(total);
+  let o = 0;
+  for (const p of parts) {
+    out.set(p, o);
+    o += p.length;
+  }
+  return out;
+}
+
+function u16be(v: number): Uint8Array {
+  return new Uint8Array([(v >>> 8) & 0xff, v & 0xff]);
+}
+
+function i16be(v: number): Uint8Array {
+  const b = new Uint8Array(2);
+  new DataView(b.buffer).setInt16(0, v, false);
+  return b;
+}
+
+function u32be(v: number): Uint8Array {
+  return new Uint8Array([(v >>> 24) & 0xff, (v >>> 16) & 0xff, (v >>> 8) & 0xff, v & 0xff]);
+}
+
+function i32be(v: number): Uint8Array {
+  const b = new Uint8Array(4);
+  new DataView(b.buffer).setInt32(0, v, false);
+  return b;
+}
+
+function asciiBytes(s: string): Uint8Array {
+  const b = new Uint8Array(s.length);
+  for (let i = 0; i < s.length; i++) b[i] = s.charCodeAt(i) & 0x7f;
+  return b;
+}
+
+/** Encodes a single scanline using Apple/Adobe PackBits RLE (PSD compression = 1). */
+export function encodePackBitsRow(row: Uint8Array): Uint8Array {
+  const out: number[] = [];
+  let i = 0;
+  const len = row.length;
+  while (i < len) {
+    let run = 1;
+    while (i + run < len && run < 128 && row[i + run] === row[i]) run++;
+    if (run >= 3) {
+      out.push((257 - run) & 0xff, row[i]);
+      i += run;
+    } else {
+      const start = i;
+      while (i < len && i - start < 128) {
+        let nextRun = 1;
+        while (i + nextRun < len && nextRun < 3 && row[i + nextRun] === row[i]) nextRun++;
+        if (nextRun >= 3) break;
+        i++;
+      }
+      out.push(i - start - 1);
+      for (let k = start; k < i; k++) out.push(row[k]);
+    }
+  }
+  return new Uint8Array(out);
+}
+
+function encodeChannelPlane(plane: Uint8Array, w: number, h: number, compression: 0 | 1 | 2): Uint8Array {
+  if (w === 0 || h === 0) return u16be(0);
+  if (compression === 0) {
+    return concatBytes([u16be(0), plane]);
+  }
+  if (compression === 2) {
+    return concatBytes([u16be(2), deflateSync(plane)]);
+  }
+  const counts = new Uint8Array(h * 2);
+  const rows: Uint8Array[] = [];
+  for (let y = 0; y < h; y++) {
+    const enc = encodePackBitsRow(plane.subarray(y * w, (y + 1) * w));
+    counts[y * 2] = (enc.length >>> 8) & 0xff;
+    counts[y * 2 + 1] = enc.length & 0xff;
+    rows.push(enc);
+  }
+  return concatBytes([u16be(1), counts, ...rows]);
+}
+
+function encodeUnicodeNameBlock(name: string): Uint8Array {
+  // 8BIM + 'luni' + dataLen(u32, padded to multiple of 4) + charCount(u32) + UTF-16BE chars + zero pad
+  const charCount = name.length;
+  const rawBodyLen = 4 + charCount * 2;
+  const paddedBodyLen = (rawBodyLen + 3) & ~3;
+  const buf = new Uint8Array(12 + paddedBodyLen);
+  buf.set([0x38, 0x42, 0x49, 0x4d, 0x6c, 0x75, 0x6e, 0x69], 0); // 8BIMluni
+  const dv = new DataView(buf.buffer);
+  dv.setUint32(8, paddedBodyLen, false);
+  dv.setUint32(12, charCount, false);
+  for (let i = 0; i < charCount; i++) dv.setUint16(16 + i * 2, name.charCodeAt(i), false);
+  return buf;
+}
+
+function encodeResolutionResource(): Uint8Array {
+  // Image Resource 0x03ED (ResolutionInfo): 72 PPI horizontal & vertical
+  const buf = new Uint8Array(28);
+  buf.set([0x38, 0x42, 0x49, 0x4d], 0); // 8BIM
+  const dv = new DataView(buf.buffer);
+  dv.setUint16(4, 0x03ed, false);
+  dv.setUint16(6, 0, false); // empty Pascal name (2 bytes)
+  dv.setUint32(8, 16, false); // payload size
+  dv.setUint32(12, 72 << 16, false); // hRes (72.0 fixed 16.16)
+  dv.setUint16(16, 1, false); // hResUnit = pixels/inch
+  dv.setUint16(18, 2, false); // widthUnit = cm
+  dv.setUint32(20, 72 << 16, false); // vRes (72.0 fixed 16.16)
+  dv.setUint16(24, 1, false); // vResUnit = pixels/inch
+  dv.setUint16(26, 2, false); // heightUnit = cm
+  return buf;
+}
+
+/** Alpha-composites visible layers bottom-to-top onto a canvas-sized straight-RGBA image. */
+function compositeLayers(width: number, height: number, layers: PsdWriteLayer[]): RawImage {
+  const out = createImage(width, height);
+  const dst = out.data;
+  for (const layer of layers) {
+    if (layer.visible === false) continue;
+    const opacity = Math.max(0, Math.min(255, Math.round(layer.opacity ?? 255))) / 255;
+    if (opacity <= 0) continue;
+    const lw = layer.image.width;
+    const lh = layer.image.height;
+    const src = layer.image.data;
+    const x0 = Math.max(0, -layer.left);
+    const y0 = Math.max(0, -layer.top);
+    const x1 = Math.min(lw, width - layer.left);
+    const y1 = Math.min(lh, height - layer.top);
+    for (let ly = y0; ly < y1; ly++) {
+      const dy = ly + layer.top;
+      for (let lx = x0; lx < x1; lx++) {
+        const si = (ly * lw + lx) * 4;
+        const sa = (src[si + 3] / 255) * opacity;
+        if (sa <= 0) continue;
+        const di = (dy * width + (lx + layer.left)) * 4;
+        const da = dst[di + 3] / 255;
+        const outA = sa + da * (1 - sa);
+        if (outA <= 0) continue;
+        const inv = 1 / outA;
+        dst[di] = Math.round((src[si] * sa + dst[di] * da * (1 - sa)) * inv);
+        dst[di + 1] = Math.round((src[si + 1] * sa + dst[di + 1] * da * (1 - sa)) * inv);
+        dst[di + 2] = Math.round((src[si + 2] * sa + dst[di + 2] * da * (1 - sa)) * inv);
+        dst[di + 3] = Math.round(outA * 255);
+      }
+    }
+  }
+  return out;
+}
+
+function encodeMergedImageData(img: RawImage, compression: 0 | 1 | 2): Uint8Array {
+  const { width: w, height: h, data } = img;
+  const total = w * h;
+  // Merged Image Data uses 4 planar channels (R, G, B, A); RGB is matted onto white per PSD spec
+  // when layerCount < 0 signals document transparency in channel 4.
+  const planes = [new Uint8Array(total), new Uint8Array(total), new Uint8Array(total), new Uint8Array(total)];
+  for (let i = 0; i < total; i++) {
+    const o = i * 4;
+    const a = data[o + 3];
+    planes[3][i] = a;
+    if (a === 255) {
+      planes[0][i] = data[o];
+      planes[1][i] = data[o + 1];
+      planes[2][i] = data[o + 2];
+    } else if (a === 0) {
+      planes[0][i] = 255;
+      planes[1][i] = 255;
+      planes[2][i] = 255;
+    } else {
+      const bg = 255 - a;
+      planes[0][i] = Math.round((data[o] * a + 255 * bg) / 255);
+      planes[1][i] = Math.round((data[o + 1] * a + 255 * bg) / 255);
+      planes[2][i] = Math.round((data[o + 2] * a + 255 * bg) / 255);
+    }
+  }
+
+  // Merged Image Data section supports Raw (0) and PackBits RLE (1) universally across Photoshop / Cubism / macOS.
+  if (compression === 0) {
+    return concatBytes([u16be(0), ...planes]);
+  }
+  const counts = new Uint8Array(4 * h * 2);
+  const rows: Uint8Array[] = [];
+  let rowIdx = 0;
+  for (let c = 0; c < 4; c++) {
+    const plane = planes[c];
+    for (let y = 0; y < h; y++) {
+      const enc = encodePackBitsRow(plane.subarray(y * w, (y + 1) * w));
+      counts[rowIdx * 2] = (enc.length >>> 8) & 0xff;
+      counts[rowIdx * 2 + 1] = enc.length & 0xff;
+      rows.push(enc);
+      rowIdx++;
+    }
+  }
+  return concatBytes([u16be(1), counts, ...rows]);
+}
+
+/**
+ * Pure-TypeScript PSD v1 writer (8-bit RGB + transparency, PackBits RLE by default, Unicode `luni` names,
+ * 72 PPI resolution info, and merged composite preview).
+ * Produces files compatible with Adobe Photoshop, Live2D Cubism Editor, Clip Studio Paint, Photopea,
+ * macOS Preview/CoreGraphics, and See-through (`psd_tools`).
+ * Layers are provided in PSD stacking order (bottom-most first, top-most last).
+ */
+export function writePsd(doc: PsdWriteDocument): Uint8Array {
+  const width = Math.round(doc.width);
+  const height = Math.round(doc.height);
+  if (width < 1 || height < 1 || width > 30000 || height > 30000) {
+    throw new Error(`Invalid PSD dimensions: ${width}x${height} (must be 1..30000)`);
+  }
+  const compression = doc.compression ?? 1;
+  const chIds = [-1, 0, 1, 2]; // Transparency, R, G, B
+
+  const encodedLayers = doc.layers.map((layer) => {
+    const left = Math.round(layer.left);
+    const top = Math.round(layer.top);
+    const w = layer.image.width;
+    const h = layer.image.height;
+    const total = w * h;
+    const src = layer.image.data;
+    const chPayloads = chIds.map((chId) => {
+      const plane = new Uint8Array(total);
+      const srcIdx = chId === -1 ? 3 : chId;
+      for (let i = 0; i < total; i++) plane[i] = src[i * 4 + srcIdx];
+      return encodeChannelPlane(plane, w, h, compression);
+    });
+    return { layer, left, top, w, h, chPayloads };
+  });
+
+  // Layer Info body
+  let layerInfoBytes: Uint8Array;
+  if (encodedLayers.length === 0) {
+    layerInfoBytes = new Uint8Array(0);
+  } else {
+    const infoParts: Uint8Array[] = [];
+    // Negative layer count tells Photoshop / Cubism / psd_tools that channel 4 of merged Image Data is alpha.
+    infoParts.push(i16be(-encodedLayers.length));
+
+    for (const el of encodedLayers) {
+      const { layer, left, top, w, h, chPayloads } = el;
+      infoParts.push(i32be(top), i32be(left), i32be(top + h), i32be(left + w));
+      infoParts.push(u16be(chIds.length));
+      for (let i = 0; i < chIds.length; i++) {
+        infoParts.push(i16be(chIds[i]), u32be(chPayloads[i].length));
+      }
+      infoParts.push(asciiBytes('8BIMnorm'));
+      const opacity = Math.max(0, Math.min(255, Math.round(layer.opacity ?? 255)));
+      const flags = layer.visible === false ? 0x02 : 0x00;
+      infoParts.push(new Uint8Array([opacity, 0, flags, 0]));
+
+      // Extra data: mask(4) + blending ranges(4) + Pascal ASCII name (4-byte padded) + 8BIMluni Unicode name
+      const rawName = layer.name || 'layer';
+      const asciiSafe = rawName.slice(0, 255).replace(/[^\x20-\x7e]/g, '?');
+      const paddedNameLen = (1 + asciiSafe.length + 3) & ~3;
+      const pascalName = new Uint8Array(paddedNameLen);
+      pascalName[0] = asciiSafe.length;
+      for (let i = 0; i < asciiSafe.length; i++) pascalName[1 + i] = asciiSafe.charCodeAt(i);
+
+      const extraBytes = concatBytes([
+        new Uint8Array(4), // layer mask data length = 0
+        new Uint8Array(4), // layer blending ranges length = 0
+        pascalName,
+        encodeUnicodeNameBlock(rawName),
+      ]);
+      infoParts.push(u32be(extraBytes.length), extraBytes);
+    }
+
+    for (const el of encodedLayers) {
+      for (const payload of el.chPayloads) infoParts.push(payload);
+    }
+
+    const rawInfo = concatBytes(infoParts);
+    const pad = (4 - (rawInfo.length % 4)) % 4;
+    layerInfoBytes = pad ? concatBytes([rawInfo, new Uint8Array(pad)]) : rawInfo;
+  }
+
+  // Layer and Mask Information section = LayerInfoLen(4) + LayerInfo + GlobalLayerMaskInfoLen(4, zero)
+  const layerAndMaskBody = concatBytes([u32be(layerInfoBytes.length), layerInfoBytes, u32be(0)]);
+  const resources = encodeResolutionResource();
+  const composite = doc.composite ?? compositeLayers(width, height, doc.layers);
+  const mergedImageData = encodeMergedImageData(composite, compression);
+
+  return concatBytes([
+    // File Header (26 bytes)
+    asciiBytes('8BPS'),
+    u16be(1), // PSD v1
+    new Uint8Array(6), // reserved
+    u16be(4), // 4 channels: R, G, B, Alpha
+    u32be(height),
+    u32be(width),
+    u16be(8), // 8 bits per channel
+    u16be(3), // RGB Color mode
+    // Color Mode Data (empty)
+    u32be(0),
+    // Image Resources (72 PPI)
+    u32be(resources.length),
+    resources,
+    // Layer and Mask Information
+    u32be(layerAndMaskBody.length),
+    layerAndMaskBody,
+    // Merged Image Data
+    mergedImageData,
+  ]);
+}
+
+function resolveExportLayerName(part: Part, naming: 'id' | 'seethrough' | 'label', used: Set<string>): string {
+  let base: string;
+  if (naming === 'seethrough') {
+    base = SEETHROUGH_EXPORT_NAMES[part.id] ?? part.id;
+  } else if (naming === 'label') {
+    base = part.nameZh || part.name || part.id;
+  } else {
+    base = part.id;
+  }
+  let name = base;
+  for (let n = 2; used.has(name); n++) name = `${base}_${n}`;
+  used.add(name);
+  return name;
+}
+
+function padImageToCanvas(img: RawImage, x: number, y: number, canvas: { width: number; height: number }): RawImage {
+  const out = createImage(canvas.width, canvas.height);
+  const x0 = Math.max(0, -x);
+  const y0 = Math.max(0, -y);
+  const x1 = Math.min(img.width, canvas.width - x);
+  const y1 = Math.min(img.height, canvas.height - y);
+  for (let ly = y0; ly < y1; ly++) {
+    const srcOff = (ly * img.width + x0) * 4;
+    const dstOff = ((ly + y) * canvas.width + (x0 + x)) * 4;
+    out.data.set(img.data.subarray(srcOff, srcOff + (x1 - x0) * 4), dstOff);
+  }
+  return out;
+}
+
+/**
+ * Exports Live2D Studio parts as a layered PSD following See-through's `save_psd` conventions:
+ * - Bottom-to-top stacking order sorted by `part.z` ascending (preserving occlusion-promoted arms/accessories)
+ * - Tight cropped `xyxy` layer bounds (or full-canvas when `padToCanvas: true`)
+ * - Dynamic expression variants (`eye_*_closed/smile`, `mouth_open/o/smile/cavity`) kept intact as hidden layers
+ *   so the PSD opens cleanly as the resting illustration in Photoshop / Live2D Cubism / CSP while retaining all expressions
+ * - Respects editor layer visibility and opacity overrides
+ */
+export function buildPartsPsd(
+  parts: Part[],
+  canvas: { width: number; height: number },
+  options: BuildPartsPsdOptions = {},
+): Uint8Array {
+  const naming = options.naming ?? 'id';
+  const hideDynamicVariants = options.hideDynamicVariants ?? true;
+  const sorted = parts
+    .map((part, idx) => ({ part, idx }))
+    .sort((a, b) => a.part.z - b.part.z || a.idx - b.idx)
+    .map((x) => x.part);
+
+  const usedNames = new Set<string>();
+  const layers: PsdWriteLayer[] = [];
+
+  for (const part of sorted) {
+    const trimmed = trimTransparent(part.image);
+    if (!trimmed) continue;
+    const left = Math.round(part.x + trimmed.dx);
+    const top = Math.round(part.y + trimmed.dy);
+    const name = resolveExportLayerName(part, naming, usedNames);
+    const opacity01 = options.opacity?.get(part.id) ?? 1;
+    const opacity = Math.max(0, Math.min(255, Math.round(opacity01 * 255)));
+    const hiddenByUser = options.hidden?.has(part.id) ?? false;
+    const hiddenAsVariant = hideDynamicVariants && isDynamicVariantId(part.id);
+    const visible = !hiddenByUser && !hiddenAsVariant;
+
+    if (options.padToCanvas) {
+      layers.push({
+        name,
+        left: 0,
+        top: 0,
+        image: padImageToCanvas(trimmed.image, left, top, canvas),
+        opacity,
+        visible,
+      });
+    } else {
+      layers.push({
+        name,
+        left,
+        top,
+        image: trimmed.image,
+        opacity,
+        visible,
+      });
+    }
+  }
+
+  return writePsd({
+    width: canvas.width,
+    height: canvas.height,
+    layers,
+    compression: options.compression ?? 1,
+  });
+}
+
+/**
+ * Generates a See-through compatible `*.psd.json` sidecar containing per-layer `xyxy` bounds,
+ * normalized `depth_median` (smaller = closer to camera), and `frame_size: [height, width]`.
+ */
+export function buildSeeThroughSidecar(
+  parts: Part[],
+  canvas: { width: number; height: number },
+  options: Pick<BuildPartsPsdOptions, 'naming'> = {},
+): Required<SeeThroughSidecar> {
+  const naming = options.naming ?? 'id';
+  const sorted = parts
+    .map((part, idx) => ({ part, idx }))
+    .sort((a, b) => a.part.z - b.part.z || a.idx - b.idx)
+    .map((x) => x.part);
+
+  const usedNames = new Set<string>();
+  const out: Record<string, { depth_median: number; xyxy: [number, number, number, number] }> = {};
+
+  for (const part of sorted) {
+    const trimmed = trimTransparent(part.image);
+    if (!trimmed) continue;
+    const x1 = Math.round(part.x + trimmed.dx);
+    const y1 = Math.round(part.y + trimmed.dy);
+    const x2 = x1 + trimmed.image.width;
+    const y2 = y1 + trimmed.image.height;
+    const name = resolveExportLayerName(part, naming, usedNames);
+    const parallax = part.depth ?? depthOf(part.id);
+    // Inverse of assemblePsdLayers mapping: parallax [-0.15 (far), 1.25 (near)] -> depth_median [1.0 (far), 0.0 (near)]
+    const near01 = Math.max(0, Math.min(1, (parallax + 0.15) / 1.4));
+    const depthMedian = Number((1 - near01).toFixed(4));
+    out[name] = { depth_median: depthMedian, xyxy: [x1, y1, x2, y2] };
+  }
+
+  return {
+    frame_size: [Math.round(canvas.height), Math.round(canvas.width)],
+    parts: out,
+  };
+}

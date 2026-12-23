@@ -1,7 +1,8 @@
 import { splitWithImageModel } from '../core/aiSplit.ts';
+import { assemblePsdLayers, buildPartsPsd, readPsd, type BuildPartsPsdOptions, type SeeThroughSidecar } from '../core/psd.ts';
 import { buildRig } from '../core/rig.ts';
 import { buildParts, detectLayout, extractForeground, PART_IDS } from '../core/segmentation.ts';
-import type { Layout, Part, RawImage, Rig } from '../core/types.ts';
+import type { Box, Layout, Part, RawImage, Rig } from '../core/types.ts';
 import { assembleLayered, buildPartsZip, layoutFromParts, makeManifest, type PartManifest, readZip, rigToJson } from '../core/zip.ts';
 import { createImage } from '../core/image.ts';
 import { blobToRaw, canvasToPngBytes, rawToCanvas, rawToPngBytes } from './imageio.ts';
@@ -68,6 +69,19 @@ export function rebuildFromLayout(m: Model, layout: Layout): Model {
 }
 
 export async function importLayered(files: File[]): Promise<Model> {
+  const psdFile = files.find((f) => /\.psd$/i.test(f.name));
+  if (psdFile) {
+    let sidecar: SeeThroughSidecar | null = null;
+    const jsonFile = files.find((f) => /\.json$/i.test(f.name));
+    if (jsonFile) {
+      try { sidecar = JSON.parse(await jsonFile.text()) as SeeThroughSidecar; } catch { sidecar = null; }
+    }
+    const doc = readPsd(new Uint8Array(await psdFile.arrayBuffer()));
+    const res = assemblePsdLayers(doc, sidecar);
+    const source = composite(res.parts, res.canvas);
+    const name = psdFile.name.replace(/\.psd$/i, '') || 'psd';
+    return makeModel(name, source, res.parts, res.layout, null, 'layered', res.warnings);
+  }
   const entries: { name: string; image: RawImage }[] = [];
   let manifest = null;
   for (const f of files) {
@@ -133,6 +147,10 @@ export async function splitAi(m: Model, apiKey: string | undefined, modelName: s
   return { model: makeModel(m.name, m.source, res.parts, m.layout, m.owner, 'ai', res.notes), notes: res.notes };
 }
 
+export function exportPartsPsd(m: Model, options?: BuildPartsPsdOptions): Uint8Array {
+  return buildPartsPsd(m.parts, m.canvas, options);
+}
+
 export async function exportPartsZip(m: Model): Promise<Uint8Array> {
   const pngs: Record<string, Uint8Array> = {};
   for (const p of m.parts) pngs[p.id] = await canvasToPngBytes(m.textures.get(p.id)!);
@@ -168,15 +186,110 @@ export function projectManifest(m: Model): PartManifest {
   };
 }
 
+const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+
+function drawDownsampled(src: HTMLCanvasElement, sx: number, sy: number, sw: number, sh: number, dstW: number, dstH: number): HTMLCanvasElement {
+  const tw = Math.max(1, Math.round(dstW));
+  const th = Math.max(1, Math.round(dstH));
+  let cur = src;
+  let cx = sx;
+  let cy = sy;
+  let cw = Math.max(1, sw);
+  let ch = Math.max(1, sh);
+  while (cw > tw * 2 || ch > th * 2) {
+    const nw = cw > tw * 2 ? Math.max(tw, Math.round(cw / 2)) : tw;
+    const nh = ch > th * 2 ? Math.max(th, Math.round(ch / 2)) : th;
+    const next = document.createElement('canvas');
+    next.width = nw;
+    next.height = nh;
+    const g = next.getContext('2d')!;
+    g.imageSmoothingEnabled = true;
+    g.imageSmoothingQuality = 'high';
+    g.drawImage(cur, cx, cy, cw, ch, 0, 0, nw, nh);
+    cur = next;
+    cx = 0;
+    cy = 0;
+    cw = nw;
+    ch = nh;
+  }
+  const out = document.createElement('canvas');
+  out.width = tw;
+  out.height = th;
+  const g = out.getContext('2d')!;
+  g.imageSmoothingEnabled = true;
+  g.imageSmoothingQuality = 'high';
+  g.drawImage(cur, cx, cy, cw, ch, 0, 0, tw, th);
+  return out;
+}
+
+/**
+ * Square portrait crop around the character's head/face in canvas pixels, used to render
+ * crisp circular avatars directly from the full-resolution source without CSS upscaling.
+ */
+export function characterAvatarCrop(
+  canvas: { width: number; height: number },
+  layout?: Pick<Layout, 'bounds' | 'face'> | null,
+): Box {
+  const w = Math.max(1, canvas.width);
+  const h = Math.max(1, canvas.height);
+  const maxSide = Math.min(w, h);
+  const clampSquare = (cx: number, cy: number, rawSide: number): Box => {
+    const side = clamp(rawSide, 1, maxSide);
+    return {
+      h: side,
+      w: side,
+      x: clamp(cx - side / 2, 0, w - side),
+      y: clamp(cy - side / 2, 0, h - side),
+    };
+  };
+
+  const face = layout?.face;
+  if (
+    face &&
+    Number.isFinite(face.x) &&
+    Number.isFinite(face.y) &&
+    Number.isFinite(face.w) &&
+    Number.isFinite(face.h) &&
+    face.w >= 4 &&
+    face.h >= 4 &&
+    Math.max(face.w, face.h) >= maxSide * 0.05
+  ) {
+    const cx = face.x + face.w / 2;
+    const cy = face.y + face.h * 0.4;
+    if (cx >= 0 && cx <= w && cy >= 0 && cy <= h) {
+      return clampSquare(cx, cy, Math.max(face.w, face.h) * 2.2);
+    }
+  }
+
+  const bounds = layout?.bounds;
+  if (
+    bounds &&
+    Number.isFinite(bounds.x) &&
+    Number.isFinite(bounds.y) &&
+    Number.isFinite(bounds.w) &&
+    Number.isFinite(bounds.h) &&
+    bounds.w >= 4 &&
+    bounds.h >= 4
+  ) {
+    const side = Math.min(bounds.w * 0.85, bounds.h * 0.55);
+    return clampSquare(bounds.x + bounds.w / 2, bounds.y + side * 0.45, side);
+  }
+
+  return clampSquare(w / 2, h * 0.24, maxSide / 1.9);
+}
+
+/** A crisp square head/face portrait of the model, for small circular avatars. */
+export async function projectAvatar(m: Model, size = 160): Promise<Blob> {
+  const src = rawToCanvas(m.source);
+  const crop = characterAvatarCrop({ width: src.width, height: src.height }, m.layout);
+  const c = drawDownsampled(src, crop.x, crop.y, crop.w, crop.h, size, size);
+  return new Promise((ok, bad) => c.toBlob((b) => (b ? ok(b) : bad(new Error('avatar failed'))), 'image/png'));
+}
+
 /** A small picture of the whole model, for its card in the list. */
 export async function projectThumbnail(m: Model, maxSide = 320): Promise<Blob> {
   const src = rawToCanvas(m.source);
   const k = Math.min(1, maxSide / Math.max(src.width, src.height));
-  const c = document.createElement('canvas');
-  c.width = Math.max(1, Math.round(src.width * k));
-  c.height = Math.max(1, Math.round(src.height * k));
-  const g = c.getContext('2d')!;
-  g.imageSmoothingQuality = 'high';
-  g.drawImage(src, 0, 0, c.width, c.height);
+  const c = drawDownsampled(src, 0, 0, src.width, src.height, src.width * k, src.height * k);
   return new Promise((ok, bad) => c.toBlob((b) => (b ? ok(b) : bad(new Error('thumbnail failed'))), 'image/png'));
 }

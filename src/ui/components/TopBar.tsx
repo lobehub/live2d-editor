@@ -1,23 +1,66 @@
-import { Button, Flexbox, Popover } from '@lobehub/ui';
+import { Button, Flexbox, Modal, Popover, Text } from '@lobehub/ui';
 import { ToggleButton } from './ToggleButton.tsx';
-import { Box, Camera, Crop, Hand, Volume2, Images, Scan, Layers, RotateCcw, Save } from 'lucide-react';
+import { Box, Camera, Check, Crop, Hand, Volume2, Images, Scan, Layers, RotateCcw, Save } from 'lucide-react';
 import { useState } from 'react';
 
 import { useAccount } from '../account.tsx';
 import { NameModal } from './NameModal.tsx';
 import { useSlots } from '../slots.tsx';
 
+import { hasTouchAudio, usePack } from '../packDraft.ts';
 import { t } from '../i18n.ts';
+import type { Snapshot } from '../runtime.ts';
 import { useSnapshot, useStudio } from '../store.tsx';
 import { styles } from '../styles.ts';
+
+export interface SaveButtonState {
+  disabled: boolean;
+  labelKey: 'proj.saving' | 'proj.savedShort' | 'proj.updateShort' | 'proj.saveShort';
+  loading: boolean;
+  primary: boolean;
+  saved: boolean;
+  titleKey: 'proj.saved' | 'proj.update' | 'proj.save';
+}
+
+export function saveButtonState(s: Pick<Snapshot, 'projectId' | 'saving' | 'unsaved'>): SaveButtonState {
+  const loading = !!s.saving;
+  const saved = !loading && !!s.projectId && !s.unsaved;
+  return {
+    disabled: loading || saved,
+    labelKey: loading ? 'proj.saving' : saved ? 'proj.savedShort' : s.projectId ? 'proj.updateShort' : 'proj.saveShort',
+    loading,
+    primary: s.unsaved,
+    saved,
+    titleKey: saved ? 'proj.saved' : s.projectId ? 'proj.update' : 'proj.save',
+  };
+}
 
 export function TopBar() {
   const studio = useStudio();
   const s = useSnapshot();
+  const audioReady = hasTouchAudio(usePack(studio.pack));
+  const [setup, setSetup] = useState(false);
+  const [progress, setProgress] = useState('');
+  const applyVoice = async (id: 'female' | 'male') => {
+    setProgress('…');
+    try {
+      await studio.pack.applyGeneric(id, (done, total) => setProgress(`${done} / ${total}`), () => studio.getSnapshot().modelId === s.modelId);
+      if (hasTouchAudio(studio.pack.get())) {
+        studio.setTouchVoice(true);
+        studio.say(t('touch.ready'));
+      } else studio.say(t('touch.unmatched'));
+      setSetup(false);
+    } catch (error) {
+      studio.say(`${t('failed')}: ${(error as Error).message}`);
+    } finally {
+      setProgress('');
+    }
+  };
   const account = useAccount();
   const [naming, setNaming] = useState(false);
   const slots = useSlots();
   const canSave = !!s.model && !!account.user;
+  const saveState = saveButtonState(s);
   return (
     <Flexbox className={styles.top} data-top="" horizontal>
       <ToggleButton data-toggle="mesh" onClick={() => studio.setMesh(!s.mesh)} pressed={s.mesh} shape={'round'} size={'small'}>
@@ -32,18 +75,22 @@ export function TopBar() {
       {canSave && (
         <>
           <Button
-            data-primary={s.unsaved ? '' : undefined}
+            data-primary={saveState.primary ? '' : undefined}
             data-testid="save-project"
-            disabled={!!s.saving}
-            icon={Save}
-            loading={!!s.saving}
-            onClick={() => (s.projectId ? void studio.saveProject(s.projectName || s.model!.name) : setNaming(true))}
+            disabled={saveState.disabled}
+            icon={saveState.saved ? Check : Save}
+            loading={saveState.loading}
+            onClick={() => {
+              if (saveState.disabled) return;
+              if (s.projectId) void studio.saveProject(s.projectName || s.model!.name);
+              else setNaming(true);
+            }}
             shape={'round'}
             size={'small'}
-            title={s.projectId ? t('proj.update') : t('proj.save')}
-            variant={s.unsaved ? 'primary' : 'outline'}
+            title={t(saveState.titleKey)}
+            variant={saveState.primary ? 'primary' : 'outline'}
           >
-            {s.saving ? t('proj.saving').replace('{done}', String(s.saving.done)).replace('{total}', String(s.saving.total)) : s.projectId ? t('proj.updateShort') : t('proj.saveShort')}
+            {s.saving ? t('proj.saving').replace('{done}', String(s.saving.done)).replace('{total}', String(s.saving.total)) : t(saveState.labelKey)}
           </Button>
           <NameModal busy={!!s.saving} initial={s.model!.name} note onClose={() => setNaming(false)} onOk={(name, note) => { void studio.saveProject(name, note).then((ok) => ok && setNaming(false)); }} open={naming} title={t('proj.save')} />
         </>
@@ -62,13 +109,25 @@ export function TopBar() {
       <ToggleButton data-testid="touch-try" disabled={!s.model} onClick={() => studio.setTouch(!s.touch)} pressed={s.touch} shape={'round'} size={'small'} title={t('touch.tryHint')}>
         <Hand size={14} /> {t('touch.try')}
       </ToggleButton>
-      <ToggleButton data-testid="touch-voice" disabled={!s.model || !s.touch} onClick={() => studio.setTouchVoice(!s.touchVoice)} pressed={s.touchVoice} shape={'round'} size={'small'} title={t('touch.voiceHint')}>
+      <ToggleButton data-testid="touch-voice" disabled={!s.model || !s.touch} onClick={() => audioReady ? studio.setTouchVoice(!s.touchVoice) : setSetup(true)} pressed={audioReady && s.touchVoice} shape={'round'} size={'small'} title={audioReady ? t('touch.voiceHint') : t('touch.noAudio')}>
         <Volume2 size={14} /> {t('touch.voice')}
       </ToggleButton>
-        {(['touch', 'voice'] as const).map((tab) => <Button key={tab} disabled={!s.model} size={'small'} onClick={() => window.dispatchEvent(new CustomEvent('studio:tab', { detail: tab }))}>{t(tab === 'touch' ? 'touch.edit' : 'touch.editVoice')}</Button>)}
+        {(['touch', 'voice'] as const).map((tab) => <Button key={tab} disabled={!s.model} size={'small'} onClick={() => window.dispatchEvent(tab === 'voice' ? new CustomEvent('studio:edit-voice') : new CustomEvent('studio:tab', { detail: tab }))}>{t(tab === 'touch' ? 'touch.edit' : 'touch.editVoice')}</Button>)}
       </Flexbox>}>
         <Button data-testid="touch-menu" disabled={!s.model} shape={'round'} size={'small'} variant={'outline'}><Hand size={14} /> {t('tab.touch')} ▾</Button>
       </Popover>
+      <Modal footer={null} open={setup} onCancel={() => { if (!progress) setSetup(false); }} closable={!progress} title={t('touch.setup')} width={400}>
+        <Flexbox gap={14}>
+          <Text>{t('touch.setupHint')}</Text>
+          <Flexbox horizontal gap={8}>
+            <Button block disabled={!!progress} onClick={() => void applyVoice('female')}>{t('pack.applyFemale')}</Button>
+            <Button block disabled={!!progress} onClick={() => void applyVoice('male')}>{t('pack.applyMale')}</Button>
+          </Flexbox>
+          <Button disabled={!!progress} onClick={() => { setSetup(false); window.dispatchEvent(new CustomEvent('studio:edit-voice')); }}>{t('touch.editVoice')}</Button>
+          {progress && <Text role="status">{progress}</Text>}
+        </Flexbox>
+      </Modal>
+
       <Button data-toggle="view" icon={RotateCcw} onClick={studio.fitView} shape={'round'} size={'small'} variant={'outline'}>
         {t('resetView')}
       </Button>
