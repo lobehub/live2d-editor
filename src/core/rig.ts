@@ -272,15 +272,14 @@ export function blushCenters(
   }
   const ct = Math.cos(roll);
   const st = Math.sin(roll);
-  // Drop along face-down (-st, ct) below each eye and nudge slightly outward along (±ct, ±st)
-  const drop = eyeDist * 0.44;
-  const outShift = eyeDist * 0.08;
+  // Drop along face-down (-st, ct) directly onto the upper cheekbone beneath each eye
+  const drop = eyeDist * 0.34;
   return {
     centers: [
-      [eyeL.x - outShift * ct - drop * st, eyeL.y - outShift * st + drop * ct],
-      [eyeR.x + outShift * ct - drop * st, eyeR.y + outShift * st + drop * ct],
+      [eyeL.x - drop * st, eyeL.y + drop * ct],
+      [eyeR.x - drop * st, eyeR.y + drop * ct],
     ],
-    radius: Math.min(faceBounds.w * 0.18, Math.max(faceBounds.w * 0.12, eyeDist * 0.34)),
+    radius: Math.min(faceBounds.w * 0.16, Math.max(faceBounds.w * 0.11, eyeDist * 0.3)),
   };
 }
 
