@@ -1,7 +1,7 @@
 import { Button, Flexbox, Modal, Popover, Slider, Text } from '@lobehub/ui';
 import { PanelBlock } from './PanelBlock';
 import { ToggleButton } from './ToggleButton.tsx';
-import { Box, Camera, Check, Crop, Hand, Volume2, Images, Scan, Layers, RotateCcw, Save } from 'lucide-react';
+import { Box, Camera, Check, Crop, Grid3x3, Hand, Volume2, Images, Scan, Layers, RotateCcw, Save } from 'lucide-react';
 import { useState } from 'react';
 
 import { useAccount } from '../account.tsx';
@@ -64,7 +64,7 @@ export function TopBar() {
   const saveState = saveButtonState(s);
   return (
     <Flexbox className={styles.top} data-top="" horizontal>
-      <ToggleButton data-toggle="mesh" onClick={() => studio.setMesh(!s.mesh)} pressed={s.mesh} shape={'round'} size={'small'}>
+      <ToggleButton data-toggle="mesh" icon={Grid3x3} onClick={() => studio.setMesh(!s.mesh)} pressed={s.mesh} shape={'round'} size={'small'}>
         {t('meshBtn')}
       </ToggleButton>
       <div style={{ position: 'relative', flexShrink: 0 }}>
