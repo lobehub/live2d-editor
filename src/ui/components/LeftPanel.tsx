@@ -54,6 +54,12 @@ export function LeftPanel() {
   // the character list is a dialog opened from the character card (switch to another character)
   const [listOpen, setListOpen] = useState(false);
   const [panelOpen, setPanelOpen] = useState(false);
+  const [panelSection, setPanelSection] = useState<'info' | 'voice'>('info');
+  useEffect(() => {
+    const open = () => { setPanelSection('voice'); setPanelOpen(true); };
+    window.addEventListener('studio:edit-voice', open);
+    return () => window.removeEventListener('studio:edit-voice', open);
+  }, []);
   // the new-work dialog picks where creating begins; uploading goes straight to the file picker
   useEffect(() => {
     const on = (e: Event) => setTab((e as CustomEvent<string>).detail);
@@ -149,7 +155,7 @@ export function LeftPanel() {
         onAiSplit={(url) => void openAi(url)}
         wb={wb}
       />
-      <CharacterCard onEdit={() => setPanelOpen(true)} onSwitch={() => setListOpen(true)} />
+      <CharacterCard onEdit={() => { setPanelSection('info'); setPanelOpen(true); }} onSwitch={() => setListOpen(true)} />
 
 
       {booting && <LeftSkeleton />}
@@ -216,7 +222,7 @@ export function LeftPanel() {
         </div>
       </Modal>
       <CreateModal onClose={() => setCreateOpen(null)} open={createOpen !== null} target={createOpen ?? 'character'} wb={wb} />
-      <CharacterPanel onClose={() => setPanelOpen(false)} open={panelOpen} />
+      <CharacterPanel initialSection={panelSection} onClose={() => setPanelOpen(false)} open={panelOpen} />
       <Modal destroyOnHidden footer={null} onCancel={() => setGalleryOpen(false)} open={galleryOpen} title={t('tab.works')} width={720}>
         <CreationsPane onAiSplit={(blob, name) => { setGalleryOpen(false); void openAi(blob, name); }} wb={wb} />
       </Modal>

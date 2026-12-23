@@ -129,7 +129,8 @@ export function visibility(v: Values, has?: ReadonlySet<string>): Visibility {
     smile: { L: L.smile, R: R.smile },
     starry: c01(v.ParamEyeStarry ?? 0),
     mouthOpen: openAmt,
-    cavity: da,
+    // Complete visemes already include the mouth interior. Keep the fill for layered lips only.
+    cavity: lc?.has('mouth_open') || aAmt > 0 || iAmt > 0 || (pout > 0 && lc?.has('mouth_o')) ? 0 : da,
     mouthA: aAmt,
     mouthI: iAmt,
     mouthPout: pout,

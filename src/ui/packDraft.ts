@@ -176,11 +176,12 @@ export class PackDraft {
   /** which voice preset the speech settings are, if any */
   presetOf = (): VoicePresetId | null => (Object.values(VOICE_PRESETS).find((v) => v.voice === this.state.speech.voice && v.provider === this.state.speech.provider)?.id ?? null);
   /** adds LobePet's bundled recordings of its everyday lines; lines she already has a recording for are kept; returns how many were added */
-  applyGeneric = async (id: VoicePresetId, onProgress?: (done: number, total: number) => void): Promise<number> => {
+  applyGeneric = async (id: VoicePresetId, onProgress?: (done: number, total: number) => void, isCurrent = () => true): Promise<number> => {
     const base = presetBase(id);
     const man = (await (await fetch(`${base}manifest.json`)).json()) as { lines: Record<string, string> };
     const have = new Set(this.state.lines.map((l) => l.text));
     const todo = Object.entries(man.lines).filter(([text]) => !have.has(text.trim()));
+    const pending: { blob: Blob; text: string }[] = [];
     let done = 0;
     for (let i = 0; i < todo.length; i += 8) {
       const got = await Promise.all(todo.slice(i, i + 8).map(async ([text, file]) => {
@@ -188,12 +189,20 @@ export class PackDraft {
         if (!r.ok) throw new Error(`${file}: HTTP ${r.status}`);
         return { blob: new Blob([await r.arrayBuffer()], { type: 'audio/ogg' }), text };
       }));
-      for (const g of got) this.addLine(g.text, g.blob, 'ogg');
+      if (!isCurrent()) throw new DOMException('Character changed', 'AbortError');
+      pending.push(...got);
       done += got.length;
       onProgress?.(done, todo.length);
     }
+    // Commit only after every download succeeds, preserving recordings added meanwhile.
+    const existing = new Set(this.state.lines.map((line) => line.text.trim()));
+    const added = pending.filter((g) => !existing.has(g.text.trim())).map((g) => ({
+      blob: g.blob, ext: 'ogg' as const, id: `v${++this.seq}`, text: g.text.trim(),
+    }));
+    if (!isCurrent()) throw new DOMException('Character changed', 'AbortError');
+    this.set({ lines: [...this.state.lines, ...added] });
     this.setVoicePreset(id);
-    return todo.length;
+    return added.length;
   };
   generateLine = async (text: string): Promise<void> => {
     const r = await synthesizeSpeech(text.trim(), this.state.speech);
@@ -254,10 +263,14 @@ export class PackDraft {
   /** the zones she drew (the parts she did not draw one for are recognised from her parts) */
   zones = (): PackState['zones'] => this.state.zones;
   /** a line she says when touched on `zone` (at the favour `tier`, or a streak line), picked at random; '' when none is written */
-  touchLine = (zone: TouchZoneId, tier: Tier, streak: 'angry' | 'annoyed' | null): string => {
+  touchLine = (zone: TouchZoneId, tier: Tier, streak: 'angry' | 'annoyed' | null, preferAudio = false): string => {
     const have = this.state.touchLines[zone] ?? {};
     const pool = streak ? this.state.streak[streak] : have[tier]?.length ? have[tier]! : have[TOUCH_TIERS.find((x) => have[x]?.length)!] ?? [];
     const ok = pool.map((l) => l.trim()).filter(Boolean);
+    if (preferAudio) {
+      const recorded = ok.filter((text) => this.state.lines.some((line) => line.text.trim() === text));
+      if (recorded.length) return recorded[Math.floor(Math.random() * recorded.length)];
+    }
     return ok.length ? ok[Math.floor(Math.random() * ok.length)] : '';
   };
   /** plays the recording of a line when there is one */
@@ -320,6 +333,13 @@ export class PackDraft {
   async build(m: Model, meta: { author?: string; id: string; name: string }, more: { id: string; model: Model; name: string }[] = [], baseName = ''): Promise<Uint8Array> {
     return buildCharacterPack(await this.input(m, meta, more, baseName));
   }
+}
+
+export function hasTouchAudio(state: PackState): boolean {
+  const recorded = new Set(state.lines.map((line) => line.text.trim()).filter(Boolean));
+  const matches = (lines: string[]) => lines.some((text) => recorded.has(text.trim()));
+  return Object.values(state.streak).some(matches) ||
+    Object.values(state.touchLines).some((tiers) => Object.values(tiers).some(matches));
 }
 
 export const usePack = (pack: PackDraft): PackState => useSyncExternalStore(pack.subscribe, pack.get);

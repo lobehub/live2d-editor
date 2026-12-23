@@ -966,7 +966,7 @@ export class Studio {
     this.set({ expression: re.expression });
     if (this.exprTimer) clearTimeout(this.exprTimer);
     this.exprTimer = setTimeout(() => { if (this.snap.expression === re.expression) this.setExpression('normal'); }, 2600);
-    const text = this.pack.touchLine(zone, this.snap.touchTier, re.kind);
+    const text = this.pack.touchLine(zone, this.snap.touchTier, re.kind, this.snap.touchVoice);
     if (text) {
       this.set({ bubble: { key: now, text } });
       if (this.snap.touchVoice) this.pack.playText(text);

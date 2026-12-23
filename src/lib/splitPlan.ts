@@ -71,7 +71,7 @@ const same = (what: string) => `${what} Draw it at exactly the same position and
 /** Face parts drawn from a close-up, because the model draws small parts poorly on a full-body canvas. */
 export const CLOSEUPS = {
   blush: { crop: 'face', prompt: same('only the blush on the cheeks: the soft pink blush patches on both cheeks (and any sweat or cheek marks), fading out softly at the edges. No skin outside the blush, no eyes, no nose, no mouth.') },
-  brow: { crop: 'face', prompt: same('only the eyebrows: both eyebrows, complete, each as one separate shape. No eyes, no eyelashes, no hair, no skin.'), split: { part: 'brow', role: 'brow', z: 9.6 } },
+  brow: { crop: 'face', prompt: same('only the eyebrows: exactly one continuous brow per eye, following its original tilt. Exclude brow shadows, duplicate contours and overlapping strands of bangs. No eyes, no eyelashes, no hair, no skin.'), split: { part: 'brow', role: 'brow', z: 9.6 } },
   eye_highlight: { crop: 'eyes', prompt: 'only the small bright white highlight sparkles inside the irises of BOTH eyes. Nothing else.', split: { role: 'highlight', z: 9.2 } },
   eye_iris: {
     crop: 'eyes',
@@ -114,7 +114,7 @@ export const CLOSEUPS = {
   face: {
     crop: 'face',
     prompt: same(
-      'only the clean face base, head and ears from this illustration, preserving the EXACT painting style, original colour temperature, directional lighting, soft ambient shadows, chin, and delicate soft jawline edge of the input (do NOT flatten the shading, do NOT shift the colour warmer, and do NOT draw a thick dark cartoon outline). Where hair, eyes, eyebrows, blush, nose shadow, mouth or fingers were, cleanly paint them out in the exact same luminous lighting and rendering style so the head is a complete clean base underneath. No hair, no eyes, no eyebrows, no blush, no nose shadow, no mouth, no hands or fingers, no neck accessories, no collar or outfit.',
+      'only the clean face base, head and ears from this illustration, preserving the EXACT painting style, original colour temperature, directional lighting, soft ambient shadows, chin, and delicate soft jawline edge of the input (do NOT flatten the shading, do NOT shift the colour warmer, and do NOT draw a thick dark cartoon outline). Where hair, eyes, eyebrows, blush, nose shadow, mouth or fingers were, cleanly paint them out in the exact same luminous lighting and rendering style so the head is a complete clean base underneath. Remove all residual brow strokes and brow shadows, including fragments behind bangs. No hair, no eyes, no eyebrows, no blush, no nose shadow, no mouth, no hands or fingers, no neck accessories, no collar or outfit.',
     ),
   },
   mouth: {
