@@ -1,6 +1,6 @@
 import { Button, Flexbox, Modal, Text } from '@lobehub/ui';
 import { ToggleButton } from './ToggleButton.tsx';
-import { Box, Camera, Check, Crop, Hand, Volume2, Images, Scan, Layers, RotateCcw, Save } from 'lucide-react';
+import { Box, Camera, Check, Crop, Hand, Mic, Volume2, Images, Scan, Layers, RotateCcw, Save } from 'lucide-react';
 import { useState } from 'react';
 
 import { useAccount } from '../account.tsx';
@@ -111,6 +111,7 @@ export function TopBar() {
       <ToggleButton data-testid="touch-voice" disabled={!s.model || !s.touch} onClick={() => audioReady ? studio.setTouchVoice(!s.touchVoice) : setSetup(true)} pressed={audioReady && s.touchVoice} shape={'round'} size={'small'} title={audioReady ? t('touch.voiceHint') : t('touch.noAudio')}>
         <Volume2 size={14} /> {t('touch.voice')}
       </ToggleButton>
+      <Button data-testid="edit-voice" disabled={!s.model} icon={Mic} onClick={() => window.dispatchEvent(new CustomEvent('studio:edit-voice'))} shape={'round'} size={'small'} variant={'outline'}>{t('touch.editVoice')}</Button>
       <Modal footer={null} open={setup} onCancel={() => { if (!progress) setSetup(false); }} closable={!progress} title={t('touch.setup')} width={400}>
         <Flexbox gap={14}>
           <Text>{t('touch.setupHint')}</Text>
@@ -118,6 +119,7 @@ export function TopBar() {
             <Button block disabled={!!progress} onClick={() => void applyVoice('female')}>{t('pack.applyFemale')}</Button>
             <Button block disabled={!!progress} onClick={() => void applyVoice('male')}>{t('pack.applyMale')}</Button>
           </Flexbox>
+          <Button disabled={!!progress} onClick={() => { setSetup(false); window.dispatchEvent(new CustomEvent('studio:edit-voice')); }}>{t('touch.editVoice')}</Button>
           {progress && <Text role="status">{progress}</Text>}
         </Flexbox>
       </Modal>
