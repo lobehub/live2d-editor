@@ -1,4 +1,5 @@
-import { Button, Flexbox } from '@lobehub/ui';
+import { Button, Flexbox, Slider, Text } from '@lobehub/ui';
+import { PanelBlock } from './PanelBlock';
 import { ToggleButton } from './ToggleButton.tsx';
 import { Box, Camera, Crop, Hand, Volume2, Images, Scan, Layers, RotateCcw, Save } from 'lucide-react';
 import { useState } from 'react';
@@ -23,9 +24,21 @@ export function TopBar() {
       <ToggleButton data-toggle="mesh" onClick={() => studio.setMesh(!s.mesh)} pressed={s.mesh} shape={'round'} size={'small'}>
         {t('meshBtn')}
       </ToggleButton>
-      <ToggleButton data-toggle="explode" disabled={!s.model} onClick={() => studio.setExplode(!s.explode)} pressed={s.explode} shape={'round'} size={'small'} title={t('explode.hint')}>
-        <Box size={14} /> {t('explode.btn')}
-      </ToggleButton>
+      <div style={{ position: 'relative', flexShrink: 0 }}>
+        <ToggleButton data-toggle="explode" disabled={!s.model} onClick={() => studio.setExplode(!s.explode)} pressed={s.explode} shape={'round'} size={'small'} title={t('explode.hint')}>
+          <Box size={14} /> {t('explode.btn')}
+        </ToggleButton>
+        {s.explode && (
+          <PanelBlock data-explode-panel gap={6} padding={'8px 12px'} style={{ position: 'absolute', top: 'calc(100% + 8px)', left: 0, pointerEvents: 'auto', width: 310, maxWidth: 'calc(100vw - 32px)', zIndex: 20 }} variant={'outlined'}>
+            <Flexbox align={'center'} horizontal justify={'space-between'}>
+              <Text weight={600}>{t('explode.amount')}</Text>
+              <Button onClick={studio.resetOrbit} size={'small'} variant={'outline'}>{t('explode.reset')}</Button>
+            </Flexbox>
+            <Slider data-explode-amount max={100} min={0} onChange={(v) => studio.setExplodeAmount(v / 100)} step={1} unit={'%'} value={Math.round(s.explodeAmount * 100)} />
+            <Text fontSize={12} type={'secondary'}>{t('explode.tip')}</Text>
+          </PanelBlock>
+        )}
+      </div>
       <Button data-testid="stage-bg" icon={Layers} onClick={studio.cycleStageBg} shape={'round'} size={'small'} title={t('stageBg')} variant={'outline'}>
         {t(`stageBg.${s.stageBg}`)}
       </Button>
