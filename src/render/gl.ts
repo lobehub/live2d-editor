@@ -1,6 +1,7 @@
 import { partEffects } from '../core/effects.ts';
 import { partAlpha, visibility } from '../core/variants.ts';
 import { deformPart, makeCtx, transformPoint } from '../core/deform.ts';
+import { blushCenters } from '../core/rig.ts';
 import type { Values } from '../core/params.ts';
 import type { Rig } from '../core/types.ts';
 import { planPasses, shadowOffset, type PassPlan } from './passes.ts';
@@ -317,7 +318,7 @@ export class GLRenderer implements MeshRenderer {
       if (part.id === 'face' || part.id === 'face_base') {
         gl.uniform1f(uLed, 0);
         gl.uniform1f(uSpark, 0);
-        this.blush(fctx, values, uAlpha);
+        this.blush(fctx, values, uAlpha, part.id === plan.face && !opt.hidden.has(part.id));
       }
     }
     // see-through pass: upper lashes and brows once more over the hair so the expression reads through the bangs
@@ -343,24 +344,29 @@ export class GLRenderer implements MeshRenderer {
     gl.bindVertexArray(null);
   }
 
-  private blush(fctx: ReturnType<typeof makeCtx>, v: Values, uAlpha: WebGLUniformLocation | null): void {
+  private blush(fctx: ReturnType<typeof makeCtx>, v: Values, uAlpha: WebGLUniformLocation | null, clipFace = false): void {
     const extra = Math.max(0, (v.ParamCheek ?? 0) - 0.2);
     const rig = fctx.rig;
     const face = rig.parts.find((p) => p.id === 'face' || p.id === 'face_base');
     if (!face || extra <= 0.01) return;
     const gl = this.gl;
-    const b = face.bounds;
-    const r = b.w * 0.17;
+    const { centers, radius: r } = blushCenters(rig, face.bounds);
     gl.bindVertexArray(this.quadVao);
     gl.bindTexture(gl.TEXTURE_2D, this.blushTex);
     gl.uniform1f(uAlpha, Math.min(0.75, extra * 1.4));
-    for (const side of [-1, 1]) {
-      const p = transformPoint(fctx, face, rig.layout.axisX + side * b.w * 0.27, b.y + b.h * 0.72);
+    if (clipFace) {
+      gl.enable(gl.STENCIL_TEST);
+      gl.stencilFunc(gl.EQUAL, 3, 0xff);
+      gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP);
+    }
+    for (const [cx, cy] of centers) {
+      const p = transformPoint(fctx, face, cx, cy);
       const q = new Float32Array([p[0] - r, p[1] - r, p[0] + r, p[1] - r, p[0] - r, p[1] + r, p[0] + r, p[1] + r]);
       gl.bindBuffer(gl.ARRAY_BUFFER, this.quadBuf);
       gl.bufferData(gl.ARRAY_BUFFER, q, gl.DYNAMIC_DRAW);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     }
+    if (clipFace) gl.disable(gl.STENCIL_TEST);
     gl.uniform1f(uAlpha, 1);
   }
 }

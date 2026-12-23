@@ -1,5 +1,5 @@
 import type { Deformer, Rig, RigPart } from './types.ts';
-import { isHeadPart } from './rig.ts';
+import { eyeAxisOfRig, isHeadPart } from './rig.ts';
 import type { Values } from './params.ts';
 
 const DEG = Math.PI / 180;
@@ -18,6 +18,8 @@ export interface FrameCtx {
   bottomY: number;
   hipY: number;
   jumpPx: number;
+  /** rest-pose head roll angle in radians (clockwise positive in canvas coords) */
+  headRoll: number;
   /** the renderer clips eye contents with a stencil mask, so the iris may travel further */
   stencil: boolean;
 }
@@ -37,6 +39,7 @@ export function makeCtx(rig: Rig, v: Values, phys: Record<string, number> = {}, 
     bottomY: L.bounds.y + L.bounds.h,
     hipY: L.bounds.y + L.bounds.h * 0.85,
     jumpPx: (v._jump ?? 0) * L.face.w * 0.12,
+    headRoll: eyeAxisOfRig(rig).roll,
     stencil: !!opts.stencil,
   };
 }
@@ -63,30 +66,46 @@ function applyDeformer(ctx: FrameCtx, d: Deformer, part: RigPart, x: number, y: 
     case 'eyeOpen': {
       const smile = d.smile ? clamp01(v[d.smile] ?? 0) : 0;
       const o = Math.max(0.04, clamp01(v[d.param] ?? 1) * (1 - 0.35 * smile));
-      const pivotY = d.pivot ? d.pivot.y : b.y + b.h * 0.45;
-      out[1] = pivotY + (y - pivotY) * o;
+      const px = d.pivot ? d.pivot.x : b.x + b.w * 0.5;
+      const py = d.pivot ? d.pivot.y : b.y + b.h * 0.45;
+      const tilt = d.tilt ?? ctx.headRoll;
+      const ct = tilt ? Math.cos(tilt) : 1;
+      const st = tilt ? Math.sin(tilt) : 0;
+      const dx = x - px;
+      const dy = y - py;
+      // Work in the eye's local frame (u along the eye line, v perpendicular to it) so tilted heads blink along their eyelid angle instead of shearing horizontally
+      let lx = dx * ct + dy * st;
+      let ly = -dx * st + dy * ct;
+      const ew = d.eyeW ?? b.w;
+      ly *= o;
       if (d.pivot) {
         // lids and lashes bend as they close: the middle sags below the corners (a ‿ curve) instead of staying a straight squash
-        const c = Math.min(1, Math.abs(x - d.pivot.x) / Math.max(1, (d.eyeW ?? b.w) / 2));
-        out[1] += (1 - o) * (1 - c * c) * (d.eyeW ?? b.w) * 0.025;
+        const c = Math.min(1, Math.abs(lx) / Math.max(1, ew / 2));
+        ly += (1 - o) * (1 - c * c) * ew * 0.025;
       }
       const g = d.gazeGain ?? 1;
-      const ew = d.eyeW ?? b.w;
       // with a stencil mask the eyeball clips the iris, so it can travel much further without leaving the eye
       const reach = d.masked && ctx.stencil ? 0.2 : 0.09;
-      out[0] = x + (v[d.gazeX] ?? 0) * reach * ew * g;
-      out[1] += (v[d.gazeY] ?? 0) * -reach * (d.eyeW ? d.eyeW * 0.5 : b.h) * g;
+      lx += (v[d.gazeX] ?? 0) * reach * ew * g;
+      ly += (v[d.gazeY] ?? 0) * -reach * (d.eyeW ? d.eyeW * 0.5 : b.h) * g;
       if (d.jelly) {
-        out[0] += (v._jellyX ?? 0) * ew;
-        out[1] += (v._jellyY ?? 0) * ew;
+        lx += (v._jellyX ?? 0) * ew;
+        ly += (v._jellyY ?? 0) * ew;
       }
-      if (d.brow) out[1] -= (v[d.brow] ?? 0) * 0.06 * b.h;
+      if (d.brow) ly -= (v[d.brow] ?? 0) * 0.06 * b.h;
+      out[0] = px + lx * ct - ly * st;
+      out[1] = py + lx * st + ly * ct;
       return;
     }
     case 'brow': {
-      const dy = (v[d.y] ?? 0) * -0.9 * b.h;
+      const tilt = d.tilt ?? ctx.headRoll;
+      const ct = tilt ? Math.cos(tilt) : 1;
+      const st = tilt ? Math.sin(tilt) : 0;
+      const shift = (v[d.y] ?? 0) * -0.9 * b.h;
+      const ox = -shift * st;
+      const oy = shift * ct;
       const ang = (v[d.angle] ?? 0) * 12 * d.sign;
-      rot(x, y + dy, b.x + b.w / 2, b.y + b.h / 2 + dy, ang, out);
+      rot(x + ox, y + oy, b.x + b.w / 2 + ox, b.y + b.h / 2 + oy, ang, out);
       return;
     }
     case 'neck': {
@@ -127,27 +146,48 @@ function applyDeformer(ctx: FrameCtx, d: Deformer, part: RigPart, x: number, y: 
       return;
     }
     case 'mouthOpen': {
-      // two parameters: open (vertical stretch) and form (corners widen and lift into a smile / drop into a frown); both continuous
+      // two parameters: open (stretch along face-down) and form (corners widen and lift into a smile / drop into a frown); both continuous
       const m = clamp01(v[d.param] ?? 0);
       const f = d.form ? Math.max(-1, Math.min(1, v[d.form] ?? 0.25)) - 0.25 : 0;
-      const cx = b.x + b.w / 2;
-      const pivotY = b.y + b.h * 0.3;
-      const nx = Math.max(-1, Math.min(1, (x - cx) / Math.max(1, b.w / 2)));
-      out[1] = pivotY + (y - pivotY) * (1 + m * 1.5);
-      out[1] -= f * nx * nx * b.h * 0.22 * (1 - m * 0.5);
-      out[0] = cx + (x - cx) * (1 - m * 0.08 + f * 0.12);
+      const px = d.pivot ? d.pivot.x : b.x + b.w / 2;
+      const py = d.pivot ? d.pivot.y : b.y + b.h * 0.3;
+      const mw = d.w ?? b.w;
+      const mh = d.h ?? b.h;
+      const tilt = d.tilt ?? ctx.headRoll;
+      const ct = tilt ? Math.cos(tilt) : 1;
+      const st = tilt ? Math.sin(tilt) : 0;
+      const dx = x - px;
+      const dy = y - py;
+      const lx0 = dx * ct + dy * st;
+      const ly0 = -dx * st + dy * ct;
+      const nx = Math.max(-1, Math.min(1, lx0 / Math.max(1, mw / 2)));
+      const ly = ly0 * (1 + m * 1.5) - f * nx * nx * mh * 0.22 * (1 - m * 0.5);
+      const lx = lx0 * (1 - m * 0.08 + f * 0.12);
+      out[0] = px + lx * ct - ly * st;
+      out[1] = py + lx * st + ly * ct;
       return;
     }
     case 'mouthVariant': {
       const m = clamp01(v[d.param] ?? 0);
       const f = d.form ? Math.max(-1, Math.min(1, v[d.form] ?? 0.25)) - 0.25 : 0;
-      const cx = b.x + b.w / 2;
-      const pivotY = b.y + b.h * 0.15;
+      const px = d.pivot ? d.pivot.x : b.x + b.w / 2;
+      const py = d.pivot ? d.pivot.y : b.y + b.h * 0.15;
+      const mw = d.w ?? b.w;
+      const mh = d.h ?? b.h;
+      const tilt = d.tilt ?? ctx.headRoll;
+      const ct = tilt ? Math.cos(tilt) : 1;
+      const st = tilt ? Math.sin(tilt) : 0;
+      const dx = x - px;
+      const dy = y - py;
+      const lx0 = dx * ct + dy * st;
+      const ly0 = -dx * st + dy * ct;
       // the cavity opens with the mouth from a thin slit (almost fully behind the lips) to full height
       const sy = d.kind === 'cavity' ? 0.35 + 0.75 * m : d.kind === 'open' ? 0.7 + 0.4 * m : d.kind === 'o' ? 0.9 + 0.15 * m : 1;
-      const nx = Math.max(-1, Math.min(1, (x - cx) / Math.max(1, b.w / 2)));
-      out[1] = pivotY + (y - pivotY) * sy - f * nx * nx * b.h * 0.18 * (d.kind === 'o' ? 0.3 : 1);
-      out[0] = cx + (x - cx) * (1 + f * (d.kind === 'o' ? 0.03 : 0.1));
+      const nx = Math.max(-1, Math.min(1, lx0 / Math.max(1, mw / 2)));
+      const ly = ly0 * sy - f * nx * nx * mh * 0.18 * (d.kind === 'o' ? 0.3 : 1);
+      const lx = lx0 * (1 + f * (d.kind === 'o' ? 0.03 : 0.1));
+      out[0] = px + lx * ct - ly * st;
+      out[1] = py + lx * st + ly * ct;
       return;
     }
     case 'hairSway': {

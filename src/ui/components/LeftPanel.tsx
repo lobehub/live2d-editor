@@ -1,6 +1,6 @@
 import { ActionIcon, Button, Flexbox, Modal, Tabs, Tag, Text } from '@lobehub/ui';
 import { PanelBlock } from './PanelBlock';
-import { Moon, ScanFace, Sun } from 'lucide-react';
+import { Layers, Moon, ScanFace, Sun } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
 import { ToggleButton } from './ToggleButton.tsx';
@@ -203,8 +203,9 @@ export function LeftPanel() {
       )}
       {tab === 'split' && <SplitPane onClose={() => setSession(null)} onPick={() => aiRef.current?.click()} session={session} wb={wb} />}
       {tab === 'split' && (
-        <Flexbox gap={8}>
+        <Flexbox gap={8} horizontal>
           <Button block data-testid="open-inspector" disabled={!s.model} icon={ScanFace} onClick={studio.openInspector} size={'small'}>{t('inspector')}</Button>
+          <Button data-testid="split-export-psd" disabled={!s.model} icon={Layers} onClick={studio.exportPsd} size={'small'}>{t('exportPsdShort')}</Button>
         </Flexbox>
       )}
         </>
@@ -246,7 +247,7 @@ export function LeftPanel() {
           type="file"
         />
         <input
-          accept=".zip,image/png,application/json"
+          accept=".zip,.psd,image/png,application/json"
           hidden
           id="layered-input"
           multiple

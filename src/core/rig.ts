@@ -203,6 +203,131 @@ function clippedByEyeball(id: string, parts: Part[]): boolean {
   return true;
 }
 
+const MAX_HEAD_ROLL = Math.PI / 4;
+
+/** Rest-pose head roll angle (radians, clockwise positive in canvas coords) from left-eye center to right-eye center. */
+export function headRollFromEyes(eyeL: { x: number; y: number }, eyeR: { x: number; y: number }): number {
+  const dx = eyeR.x - eyeL.x;
+  const dy = eyeR.y - eyeL.y;
+  if (dx <= 1) return 0;
+  const a = Math.atan2(dy, dx);
+  if (Math.abs(a) < 0.008) return 0;
+  return Math.max(-MAX_HEAD_ROLL, Math.min(MAX_HEAD_ROLL, a));
+}
+
+/**
+ * Computes the rest-pose eye centers and head roll angle of an assembled rig, preferring actual open-eye
+ * deformer pivots / part bounds over heuristic layout boxes so even previously saved tilted rigs deform cleanly.
+ */
+export function eyeAxisOfRig(rig: Pick<Rig, 'deformers' | 'layout' | 'parts'>): {
+  eyeL: { x: number; y: number };
+  eyeR: { x: number; y: number };
+  roll: number;
+} {
+  let lPivot: { x: number; y: number } | null = null;
+  let rPivot: { x: number; y: number } | null = null;
+  for (const d of rig.deformers) {
+    if (d.type !== 'eyeOpen' || !d.pivot) continue;
+    const r = faceRole(d.part);
+    if (!r || !('side' in r)) continue;
+    if (r.side === 'L' && !lPivot) lPivot = d.pivot;
+    if (r.side === 'R' && !rPivot) rPivot = d.pivot;
+  }
+  if (!lPivot || !rPivot) {
+    const boxes: Record<'L' | 'R', { x0: number; y0: number; x1: number; y1: number } | null> = { L: null, R: null };
+    for (const p of rig.parts) {
+      const r = faceRole(p.id);
+      if (!r || (r.kind !== 'eyeBase' && r.kind !== 'eyeStarry' && r.kind !== 'eyeCrease')) continue;
+      const b = boxes[r.side] ?? { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
+      b.x0 = Math.min(b.x0, p.bounds.x);
+      b.y0 = Math.min(b.y0, p.bounds.y);
+      b.x1 = Math.max(b.x1, p.bounds.x + p.bounds.w);
+      b.y1 = Math.max(b.y1, p.bounds.y + p.bounds.h);
+      boxes[r.side] = b;
+    }
+    if (!lPivot && boxes.L) lPivot = { x: (boxes.L.x0 + boxes.L.x1) / 2, y: (boxes.L.y0 + boxes.L.y1) / 2 };
+    if (!rPivot && boxes.R) rPivot = { x: (boxes.R.x0 + boxes.R.x1) / 2, y: (boxes.R.y0 + boxes.R.y1) / 2 };
+  }
+  const L = rig.layout;
+  const eyeL = lPivot ?? { x: L.eyeL.x + L.eyeL.w / 2, y: L.eyeL.y + L.eyeL.h / 2 };
+  const eyeR = rPivot ?? { x: L.eyeR.x + L.eyeR.w / 2, y: L.eyeR.y + L.eyeR.h / 2 };
+  return { eyeL, eyeR, roll: headRollFromEyes(eyeL, eyeR) };
+}
+
+/** Cheek blush centers and radius in canvas coordinates, aligned to the character's rest-pose head tilt. */
+export function blushCenters(
+  rig: Pick<Rig, 'deformers' | 'layout' | 'parts'>,
+  faceBounds: { x: number; y: number; w: number; h: number },
+): { centers: [[number, number], [number, number]]; radius: number } {
+  const { eyeL, eyeR, roll } = eyeAxisOfRig(rig);
+  const eyeDist = Math.hypot(eyeR.x - eyeL.x, eyeR.y - eyeL.y);
+  if (eyeDist <= 8) {
+    return {
+      centers: [
+        [rig.layout.axisX - faceBounds.w * 0.27, faceBounds.y + faceBounds.h * 0.72],
+        [rig.layout.axisX + faceBounds.w * 0.27, faceBounds.y + faceBounds.h * 0.72],
+      ],
+      radius: faceBounds.w * 0.17,
+    };
+  }
+  const ct = Math.cos(roll);
+  const st = Math.sin(roll);
+  // Drop along face-down (-st, ct) directly onto the upper cheekbone beneath each eye
+  const drop = eyeDist * 0.34;
+  return {
+    centers: [
+      [eyeL.x - drop * st, eyeL.y + drop * ct],
+      [eyeR.x - drop * st, eyeR.y + drop * ct],
+    ],
+    radius: Math.min(faceBounds.w * 0.16, Math.max(faceBounds.w * 0.11, eyeDist * 0.3)),
+  };
+}
+
+/** Oriented bounding box of one or more parts along local axes u=(cos,sin) and v=(-sin,cos). */
+function orientedBounds(parts: Part[], cos: number, sin: number, pivotVFrac: number): { h: number; pivot: { x: number; y: number }; w: number } | null {
+  let minU = Infinity;
+  let maxU = -Infinity;
+  let minV = Infinity;
+  let maxV = -Infinity;
+  for (const p of parts) {
+    const { width: pw, height: ph, data } = p.image;
+    const step = Math.max(1, Math.floor(Math.max(pw, ph) / 96));
+    let any = false;
+    for (let y = 0; y < ph; y += step) {
+      const gy = p.y + y;
+      for (let x = 0; x < pw; x += step) {
+        if (data[(y * pw + x) * 4 + 3] <= 16) continue;
+        any = true;
+        const gx = p.x + x;
+        const u = gx * cos + gy * sin;
+        const v = -gx * sin + gy * cos;
+        if (u < minU) minU = u;
+        if (u > maxU) maxU = u;
+        if (v < minV) minV = v;
+        if (v > maxV) maxV = v;
+      }
+    }
+    if (!any) {
+      for (const [gx, gy] of [[p.x, p.y], [p.x + pw, p.y], [p.x, p.y + ph], [p.x + pw, p.y + ph]]) {
+        const u = gx * cos + gy * sin;
+        const v = -gx * sin + gy * cos;
+        if (u < minU) minU = u;
+        if (u > maxU) maxU = u;
+        if (v < minV) minV = v;
+        if (v > maxV) maxV = v;
+      }
+    }
+  }
+  if (!(maxU >= minU && maxV >= minV)) return null;
+  const midU = (minU + maxU) / 2;
+  const pivV = minV + (maxV - minV) * pivotVFrac;
+  return {
+    h: Math.max(1, maxV - minV),
+    pivot: { x: midU * cos - pivV * sin, y: midU * sin + pivV * cos },
+    w: Math.max(1, maxU - minU),
+  };
+}
+
 /** Build the rig (meshes, deformer chains, physics): every part gets deformers according to the role its id plays. */
 export function buildRig(parts: Part[], layout: Layout, canvas: { width: number; height: number }): Rig {
   const sorted = [...parts].sort((a, b) => a.z - b.z);
@@ -220,11 +345,13 @@ export function buildRig(parts: Part[], layout: Layout, canvas: { width: number;
   };
   const hasBrows = ids.some((i) => /^brow_/i.test(i));
 
-  // eyes: all open-eye layers of one side squash together around the eye centre
+  // eyes: all open-eye layers of one side squash together around the eye centre along the head's rest-pose roll angle
   const eyeUnion: Record<'L' | 'R', { x0: number; y0: number; x1: number; y1: number } | null> = { L: null, R: null };
+  const eyePartsBySide: Record<'L' | 'R', Part[]> = { L: [], R: [] };
   for (const p of sorted) {
     const r = faceRole(p.id);
     if (!r || (r.kind !== 'eyeBase' && r.kind !== 'eyeStarry' && r.kind !== 'eyeCrease')) continue;
+    eyePartsBySide[r.side].push(p);
     const u = eyeUnion[r.side] ?? { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
     u.x0 = Math.min(u.x0, p.x);
     u.y0 = Math.min(u.y0, p.y);
@@ -232,6 +359,16 @@ export function buildRig(parts: Part[], layout: Layout, canvas: { width: number;
     u.y1 = Math.max(u.y1, p.y + p.image.height);
     eyeUnion[r.side] = u;
   }
+  const eyeCenterL = eyeUnion.L ? { x: (eyeUnion.L.x0 + eyeUnion.L.x1) / 2, y: (eyeUnion.L.y0 + eyeUnion.L.y1) / 2 } : { x: layout.eyeL.x + layout.eyeL.w / 2, y: layout.eyeL.y + layout.eyeL.h / 2 };
+  const eyeCenterR = eyeUnion.R ? { x: (eyeUnion.R.x0 + eyeUnion.R.x1) / 2, y: (eyeUnion.R.y0 + eyeUnion.R.y1) / 2 } : { x: layout.eyeR.x + layout.eyeR.w / 2, y: layout.eyeR.y + layout.eyeR.h / 2 };
+  const headRoll = headRollFromEyes(eyeCenterL, eyeCenterR);
+  const cosR = Math.cos(headRoll);
+  const sinR = Math.sin(headRoll);
+  const tiltField = headRoll !== 0 ? { tilt: headRoll } : {};
+  const eyeOBB: Record<'L' | 'R', { h: number; pivot: { x: number; y: number }; w: number } | null> = {
+    L: eyePartsBySide.L.length && headRoll !== 0 ? orientedBounds(eyePartsBySide.L, cosR, sinR, 0.45) : null,
+    R: eyePartsBySide.R.length && headRoll !== 0 ? orientedBounds(eyePartsBySide.R, cosR, sinR, 0.45) : null,
+  };
 
   for (const p of sorted) {
     const id = p.id;
@@ -240,20 +377,35 @@ export function buildRig(parts: Part[], layout: Layout, canvas: { width: number;
     if (/^(body|body_inner)$/i.test(id)) add(id, { id: `neck_${id}`, type: 'neck' });
     if (role && (role.kind === 'eyeBase' || role.kind === 'eyeStarry' || role.kind === 'eyeCrease')) {
       const u = eyeUnion[role.side]!;
+      const obb = eyeOBB[role.side];
       const whole = /^eye_[lr]$/i.test(id);
       const gazeGain = whole || /iris|highlight|starry/.test(k) ? 1 : 0;
       add(id, {
         id: `eye_${id}`, type: 'eyeOpen', param: `ParamEye${role.side}Open`, smile: `ParamEye${role.side}Smile`, gazeX: 'ParamEyeBallX', gazeY: 'ParamEyeBallY',
-        brow: hasBrows ? '' : 'ParamBrowY', masked: clippedByEyeball(id, parts), jelly: /highlight/i.test(id), part: id, pivot: { x: (u.x0 + u.x1) / 2, y: u.y0 + (u.y1 - u.y0) * 0.45 }, eyeW: u.x1 - u.x0, gazeGain,
+        brow: hasBrows ? '' : 'ParamBrowY', masked: clippedByEyeball(id, parts), jelly: /highlight/i.test(id), part: id,
+        pivot: obb ? obb.pivot : { x: (u.x0 + u.x1) / 2, y: u.y0 + (u.y1 - u.y0) * 0.45 },
+        eyeW: obb ? obb.w : u.x1 - u.x0,
+        gazeGain,
+        ...tiltField,
       });
     } else if (role && role.kind === 'mouthBase') {
-      add(id, { id: `m_${id}`, type: 'mouthOpen', param: 'ParamMouthOpenY', form: 'ParamMouthForm', part: 'mouth' });
+      const obb = headRoll !== 0 ? orientedBounds([p], cosR, sinR, 0.3) : null;
+      add(id, {
+        id: `m_${id}`, type: 'mouthOpen', param: 'ParamMouthOpenY', form: 'ParamMouthForm', part: 'mouth',
+        ...(obb ? { h: obb.h, pivot: obb.pivot, w: obb.w } : {}),
+        ...tiltField,
+      });
     } else if (role && (role.kind === 'mouthOpen' || role.kind === 'mouthCavity' || role.kind === 'mouthA' || role.kind === 'mouthI' || role.kind === 'mouthTeeth' || role.kind === 'mouthPout' || role.kind === 'mouthSmile')) {
       const kind = role.kind === 'mouthCavity' ? 'cavity' : role.kind === 'mouthPout' ? 'o' : role.kind === 'mouthSmile' || role.kind === 'mouthI' ? 'smile' : 'open';
-      add(id, { id: `mv_${id}`, type: 'mouthVariant', param: 'ParamMouthOpenY', form: 'ParamMouthForm', kind });
+      const obb = headRoll !== 0 ? orientedBounds([p], cosR, sinR, 0.15) : null;
+      add(id, {
+        id: `mv_${id}`, type: 'mouthVariant', param: 'ParamMouthOpenY', form: 'ParamMouthForm', kind,
+        ...(obb ? { h: obb.h, pivot: obb.pivot, w: obb.w } : {}),
+        ...tiltField,
+      });
     } else if (/^brow_/i.test(id)) {
       const cxp = p.x + p.image.width / 2;
-      add(id, { id: `brow_${id}`, type: 'brow', y: 'ParamBrowY', angle: 'ParamBrowAngle', sign: cxp < layout.axisX ? 1 : -1 });
+      add(id, { id: `brow_${id}`, type: 'brow', y: 'ParamBrowY', angle: 'ParamBrowAngle', sign: cxp < layout.axisX ? 1 : -1, ...tiltField });
     } else if (/^cat_ear_[lr]$/i.test(id)) {
       add(id, { id: `ear_${id}`, type: 'catEar', physics: 'cat_ear', sign: p.x + p.image.width / 2 > layout.axisX ? 1 : -1 });
     } else if (/^leg_[lr]$/i.test(id)) {

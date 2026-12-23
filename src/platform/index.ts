@@ -31,6 +31,8 @@ export const fetchGeneratedBlob: PlatformServices['ai']['fetchGeneratedBlob'] = 
 export const generateImage: PlatformServices['ai']['generateImage'] = ((...args: never[]) => (platform().ai.generateImage as (...a: never[]) => unknown)(...args)) as never;
 export const uploadReference: PlatformServices['ai']['uploadReference'] = ((...args: never[]) => (platform().ai.uploadReference as (...a: never[]) => unknown)(...args)) as never;
 export const createImageTopic: PlatformServices['ai']['createImageTopic'] = ((...args: never[]) => (platform().ai.createImageTopic as (...a: never[]) => unknown)(...args)) as never;
+export const detectFaceLayout = (imageUrl: string): Promise<Awaited<ReturnType<NonNullable<PlatformServices['ai']['detectFaceLayout']>>>> =>
+  platform().ai.detectFaceLayout?.(imageUrl) ?? Promise.resolve(null);
 export const detectParts: PlatformServices['ai']['detectParts'] = ((...args: never[]) => (platform().ai.detectParts as (...a: never[]) => unknown)(...args)) as never;
 export const synthesizeSpeech: PlatformServices['ai']['synthesizeSpeech'] = ((...args: never[]) => (platform().ai.synthesizeSpeech as (...a: never[]) => unknown)(...args)) as never;
 // projects

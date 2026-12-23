@@ -4,7 +4,7 @@
  * one set, the editor uses the local platform (./local.ts). The LobeHub platform is a separate package built on this interface.
  */
 import type { ModelPricing } from '../lib/imageCost.ts';
-import type { DetectedPart } from '../lib/splitPlan.ts';
+import type { DetectedFaceLayout, DetectedPart } from '../lib/splitPlan.ts';
 import type {
   DraftDetail, DraftRow, GalleryItem, GenerateRequest, GeneratedImage, ProjectDetail, ProjectRow, SaveInput,
   SessionInfo, SpeechOptions, SubmitInput, VersionRow, WorkshopItem, WorkshopTerms,
@@ -20,6 +20,7 @@ export interface PlatformServices {
   ai: {
     askAssistant(messages: { content: string; role: 'assistant' | 'system' | 'user' }[], schema: object): Promise<unknown>;
     createImageTopic(): Promise<string>;
+    detectFaceLayout?(imageUrl: string): Promise<DetectedFaceLayout | null>;
     detectParts(imageUrl: string): Promise<DetectedPart[]>;
     fetchGeneratedBlob(url: string): Promise<Blob>;
     fetchImagePricing(): Promise<ModelPricing | null>;

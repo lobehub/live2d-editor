@@ -12,11 +12,16 @@ import { CreditNotice } from './CreditNotice.tsx';
 import { Gate } from './Gate.tsx';
 import type { Workbench } from './useWorkbench.ts';
 
-const GROUPS: { id: 'body' | 'extra' | 'eyes' | 'face'; match: (id: string) => boolean }[] = [
-  { id: 'body', match: (id) => ['back_hair', 'front_hair', 'body', 'arm_l', 'arm_r'].includes(id) },
-  { id: 'extra', match: (id) => id.startsWith('acc_') },
-  { id: 'face', match: (id) => id === 'face' || id.startsWith('mouth') },
+const HAIR_IDS = new Set(['back_hair', 'front_hair', 'hair_side_l', 'hair_side_r', 'hair_tip_l', 'hair_tip_r', 'ahoge']);
+const BODY_IDS = new Set(['body', 'arm_l', 'arm_r', 'skirt', 'leg_l', 'leg_r', 'tail']);
+const FACE_IDS = new Set(['face', 'brow', 'nose_shadow', 'blush']);
+
+const GROUPS: { id: 'hair' | 'body' | 'face' | 'eyes' | 'extra'; match: (id: string) => boolean }[] = [
+  { id: 'hair', match: (id) => HAIR_IDS.has(id) },
+  { id: 'body', match: (id) => BODY_IDS.has(id) },
+  { id: 'face', match: (id) => FACE_IDS.has(id) || id.startsWith('mouth') },
   { id: 'eyes', match: (id) => id.startsWith('eye') },
+  { id: 'extra', match: (id) => !HAIR_IDS.has(id) && !BODY_IDS.has(id) && !FACE_IDS.has(id) && !id.startsWith('mouth') && !id.startsWith('eye') },
 ];
 
 const checker = 'repeating-conic-gradient(rgba(128,128,128,.25) 0% 25%, transparent 0% 50%) 50% / 10px 10px';
@@ -176,14 +181,18 @@ function Body({ onClose, session, wb }: { onClose: () => void; session: SplitSes
                   ? t('sp.pendingNoPrice').replace('{n}', String(todo))
                   : t('sp.pending').replace('{n}', String(todo)).replace('{usd}', formatUsd(cost)).replace('{credits}', formatCredits(cost))}
             </Text>
-            <Flexbox gap={6} horizontal>
-              {running > 0 && (
-                <Button data-testid="split-stop" icon={Square} onClick={() => session.stop()} size={'small'}>{t('sp.stop')}</Button>
-              )}
-              <Button block disabled={pending === 0} icon={Sparkles} id="split-run" loading={running > 0} onClick={() => session.run()} size={'small'} variant={'primary'}>
-                {running > 0 ? t('sp.running').replace('{done}', String(doneCount)).replace('{total}', String(snap.layers.length)) : t('sp.run').replace('{n}', String(pending))}
+            {running > 0 ? (
+              <>
+                <Button block data-testid="split-stop" icon={Square} id="split-run" onClick={() => session.stop()} size={'small'}>
+                  {t('sp.stopProgress').replace('{done}', String(doneCount)).replace('{total}', String(snap.layers.length))}
+                </Button>
+                <Text data-testid="split-stop-note" fontSize={12} type={'secondary'}>{t('sp.stopNote')}</Text>
+              </>
+            ) : (
+              <Button block disabled={pending === 0} icon={Sparkles} id="split-run" onClick={() => session.run()} size={'small'} variant={'primary'}>
+                {t('sp.run').replace('{n}', String(pending))}
               </Button>
-            </Flexbox>
+            )}
           </Flexbox>
 
           {GROUPS.map((g) => {
