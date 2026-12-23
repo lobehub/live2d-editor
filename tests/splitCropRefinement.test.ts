@@ -28,6 +28,9 @@ vi.mock('../src/ui/nbSplit.ts', () => ({
     currentGeom = { ...currentGeom, cx: 600, cy: 180 };
     return true;
   }),
+  startVisionFaceLayout: vi.fn(() => {
+    if (!events.includes('vision:start')) events.push('vision:start');
+  }),
 }));
 
 import { SplitSession } from '../src/ui/splitSession.ts';
@@ -50,8 +53,8 @@ describe('SplitSession closeup wave gating and crop refinement', () => {
     session.run();
     await flush();
 
-    // First wave starts only the 5 full-canvas layers; none of the closeups start yet
-    expect(events).toEqual(['start:back_hair', 'start:front_hair', 'start:body', 'start:arm_l', 'start:arm_r']);
+    // First wave starts vision face layout in parallel with the 5 full-canvas layers; none of the closeups start yet
+    expect(events).toEqual(['vision:start', 'start:back_hair', 'start:front_hair', 'start:body', 'start:arm_l', 'start:arm_r']);
 
     // Finish 4 of the 5 anchors: closeups must STILL wait for the last anchor (`arm_r`)
     for (const id of ['back_hair', 'front_hair', 'body', 'arm_l']) {

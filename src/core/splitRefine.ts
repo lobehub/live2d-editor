@@ -718,13 +718,155 @@ export function inferOcclusionZOrder(
 }
 
 /**
+ * Removes hallucinated opaque fill that `front_hair` accidentally painted across the face opening
+ * (common on black-haired characters with thick bangs and dark headwear). Real bangs and hair locks
+ * match the source illustration's RGB and stay completely untouched; only large source-contradicting
+ * interior blobs inside `face` (plus tiny enclosed features like dark pupils surrounded by carved face skin)
+ * are carved open so the face and eyes underneath remain visible.
+ */
+export function carveFrontHairFaceHole(
+  frontHair: RawImage,
+  lx: number,
+  ly: number,
+  source: RawImage,
+  face: Box,
+  opts: { diffThreshold?: number; minAreaRatio?: number; alphaThreshold?: number } = {},
+): RawImage {
+  const diffThreshold = opts.diffThreshold ?? 52;
+  const minAreaRatio = opts.minAreaRatio ?? 0.06;
+  const alphaThreshold = opts.alphaThreshold ?? 128;
+
+  const ox = Math.round(lx);
+  const oy = Math.round(ly);
+  const { width: lw, height: lh, data: ld } = frontHair;
+  const { width: sw, height: sh, data: sd } = source;
+
+  const padX = Math.round(face.w * 0.08);
+  const padBottom = Math.round(face.h * 0.16);
+  const fx0 = Math.max(0, Math.floor(face.x) - padX - ox);
+  const fy0 = Math.max(0, Math.floor(face.y) - oy);
+  const fx1 = Math.min(lw, Math.ceil(face.x + face.w) + padX - ox);
+  const fy1 = Math.min(lh, Math.ceil(face.y + face.h) + padBottom - oy);
+  const rw = fx1 - fx0;
+  const rh = fy1 - fy0;
+  if (rw < 8 || rh < 8) return frontHair;
+
+  const contradict = new Uint8Array(rw * rh);
+  let contradictCount = 0;
+  for (let y = 0; y < rh; y++) {
+    const lyIdx = fy0 + y;
+    const sy = oy + lyIdx;
+    if (sy < 0 || sy >= sh) continue;
+    for (let x = 0; x < rw; x++) {
+      const lxIdx = fx0 + x;
+      const sx = ox + lxIdx;
+      if (sx < 0 || sx >= sw) continue;
+      const lo = (lyIdx * lw + lxIdx) * 4;
+      if (ld[lo + 3] < alphaThreshold) continue;
+      const so = (sy * sw + sx) * 4;
+      if (sd[so + 3] < 200) continue;
+      const diff = (Math.abs(ld[lo] - sd[so]) + Math.abs(ld[lo + 1] - sd[so + 1]) + Math.abs(ld[lo + 2] - sd[so + 2])) / 3;
+      if (diff >= diffThreshold) {
+        contradict[y * rw + x] = 1;
+        contradictCount++;
+      }
+    }
+  }
+
+  const minBlobArea = Math.max(64, Math.round(face.w * face.h * minAreaRatio));
+  if (contradictCount < minBlobArea) return frontHair;
+
+  // Keep only substantial connected contradicting blobs (real cavity fill, never thin anti-aliased hair edges)
+  const seen = new Uint8Array(rw * rh);
+  const carve = new Uint8Array(rw * rh);
+  const stack = new Int32Array(rw * rh);
+  const members = new Int32Array(rw * rh);
+  let carvedAny = false;
+
+  for (let start = 0; start < rw * rh; start++) {
+    if (!contradict[start] || seen[start]) continue;
+    let sp = 0;
+    let mCount = 0;
+    stack[sp++] = start;
+    seen[start] = 1;
+    while (sp > 0) {
+      const p = stack[--sp];
+      members[mCount++] = p;
+      const x = p % rw;
+      const y = (p / rw) | 0;
+      const y0 = y > 0 ? y - 1 : 0;
+      const y1 = y < rh - 1 ? y + 1 : rh - 1;
+      const x0 = x > 0 ? x - 1 : 0;
+      const x1 = x < rw - 1 ? x + 1 : rw - 1;
+      for (let yy = y0; yy <= y1; yy++) {
+        const row = yy * rw;
+        for (let xx = x0; xx <= x1; xx++) {
+          const q = row + xx;
+          if (contradict[q] && !seen[q]) {
+            seen[q] = 1;
+            stack[sp++] = q;
+          }
+        }
+      }
+    }
+    if (mCount >= minBlobArea) {
+      carvedAny = true;
+      for (let i = 0; i < mCount; i++) carve[members[i]] = 1;
+    }
+  }
+  if (!carvedAny) return frontHair;
+
+  // Fill enclosed holes inside the carved cavity (e.g. dark eye pupils/lashes surrounded by carved pale skin)
+  const outside = new Uint8Array(rw * rh);
+  let sp = 0;
+  const seedOut = (idx: number) => {
+    if (!carve[idx] && !outside[idx]) {
+      outside[idx] = 1;
+      stack[sp++] = idx;
+    }
+  };
+  for (let x = 0; x < rw; x++) {
+    seedOut(x);
+    seedOut((rh - 1) * rw + x);
+  }
+  for (let y = 0; y < rh; y++) {
+    seedOut(y * rw);
+    seedOut(y * rw + (rw - 1));
+  }
+  while (sp > 0) {
+    const p = stack[--sp];
+    const x = p % rw;
+    const y = (p / rw) | 0;
+    if (x > 0) seedOut(p - 1);
+    if (x < rw - 1) seedOut(p + 1);
+    if (y > 0) seedOut(p - rw);
+    if (y < rh - 1) seedOut(p + rw);
+  }
+  for (let i = 0; i < rw * rh; i++) {
+    if (!outside[i]) carve[i] = 1;
+  }
+
+  for (let y = 0; y < rh; y++) {
+    const lyIdx = fy0 + y;
+    const row = y * rw;
+    for (let x = 0; x < rw; x++) {
+      if (!carve[row + x]) continue;
+      const lo = (lyIdx * lw + (fx0 + x)) * 4;
+      ld[lo + 3] = 0;
+    }
+  }
+  return frontHair;
+}
+
+/**
  * Applies See-through-inspired post-processing to a single placed layer:
  * 1. Stray connected-component noise removal
  * 2. Coarse-to-fine source alignment to cancel per-layer AI drift
  * 3. Crisp source-RGB transfer for tiny static nose marks
  * 4. Back-hair crown shrink to prevent double-head silhouette on head turn
- * 5. Re-trim bounding box after noise/crown cleanup
- * 6. Multi-ring alpha-edge RGB padding to prevent WebGL2 mipmap halos
+ * 5. Front-hair face-cavity safeguard against hallucinated dark fill covering the face
+ * 6. Re-trim bounding box after noise/crown cleanup
+ * 7. Multi-ring alpha-edge RGB padding to prevent WebGL2 mipmap halos
  */
 export function refinePlacedLayer(
   id: string,
@@ -769,6 +911,10 @@ export function refinePlacedLayer(
 
   if (id === 'back_hair' && ctx.face) {
     shrinkBackHairCrown(img, px, py, ctx.face);
+  }
+
+  if (id === 'front_hair' && ctx.source && ctx.face) {
+    carveFrontHairFaceHole(img, px, py, ctx.source, ctx.face);
   }
 
   const trimmed = trimTransparent(img);

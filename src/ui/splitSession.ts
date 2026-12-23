@@ -1,7 +1,7 @@
 import { NotSignedInError } from '../platform/index.ts';
 import { scaleLayoutHint, type SplitLayoutHint } from '../lib/samples.ts';
 import { type DetectedPart, isCustomLayer, LAYERS, PACK_EXTRAS, TIERS, type Tier, tierForLayers } from '../lib/splitPlan.ts';
-import { type Assembled, assembleSplit, cropGeomOf, type DoneLayer, detectExtras, drawLayer, layerDefaultPrompt, type PlacedCache, prepareSplit, refineSplitCrops, type SplitCtx, type SplitLayerId } from './nbSplit.ts';
+import { type Assembled, assembleSplit, cropGeomOf, type DoneLayer, detectExtras, drawLayer, layerDefaultPrompt, type PlacedCache, prepareSplit, refineSplitCrops, type SplitCtx, type SplitLayerId, startVisionFaceLayout } from './nbSplit.ts';
 
 export type LayerStatus = 'idle' | 'queued' | 'running' | 'done' | 'error';
 
@@ -339,6 +339,7 @@ export class SplitSession {
     try {
       const signal = this.abort.signal;
       if (isCloseupLayer(id)) await this.ensureRefinedCrops();
+      else if (typeof startVisionFaceLayout === 'function') startVisionFaceLayout(this.ctx!);
       if (signal.aborted) return;
       const geom = typeof cropGeomOf === 'function' ? cropGeomOf(this.ctx!, id) : undefined;
       // our own slot is free: from here on LobeHub may still hold the image in its queue (pending) before it starts drawing

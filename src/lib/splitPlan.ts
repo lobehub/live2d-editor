@@ -54,7 +54,7 @@ export const LAYERS = {
   hair_tip_l: HAIR_TIP_PROMPT('LEFT'),
   hair_tip_r: HAIR_TIP_PROMPT('RIGHT'),
   front_hair:
-    'the front hair together with any hat, hairband or other headwear worn on the head: the crown with its parting, the bangs and the locks of hair that frame the face. No ribbons or tails below the head, no hair below the shoulders, no face, no skin, no clothes.',
+    'the front hair together with any hat, hairband or other headwear worn on the head: the crown with its parting, the bangs and the locks of hair that frame the face. Keep the face opening between the bangs and side locks completely EMPTY and TRANSPARENT (do NOT fill the face cavity with hair or dark silhouette). No ribbons or tails below the head, no hair below the shoulders, no face, no skin, no clothes.',
 } as const;
 export type LayerId = keyof typeof LAYERS;
 
@@ -431,6 +431,10 @@ const LEGACY_PROMPTS: [string, string][] = [
     'the clean face base as one complete round head shape, keeping the exact face outline, width and proportions of the picture: smooth face tone, chin and ears. Do NOT widen or fatten the cheeks; where hair covered the cheeks, jaw, forehead or temples, continue the visible head outline and a slim tapered chin so the head is whole. No hair, no eyes, no eyebrows, no blush, no nose shadow, no mouth, no neck accessories, no collar or outfit; fill those areas evenly with the same smooth face tone (the face must be a clean base that blush, nose shadow, brows, eyes and mouth are laid over).',
   ],
   ['mouth', 'only the closed mouth line. Nothing else.'],
+  [
+    'front_hair',
+    'the front hair together with any hat, hairband or other headwear worn on the head: the crown with its parting, the bangs and the locks of hair that frame the face. No ribbons or tails below the head, no hair below the shoulders, no face, no skin, no clothes.',
+  ],
 ];
 
 /** Which layer a generation prompt drew, when it is one of the standard layer prompts (an edited prompt is not recognised). */
@@ -457,4 +461,92 @@ export const tierForLayers = (ids: string[]): Tier['id'] => {
 export const scaleLayout = <L extends { axisX: number; bounds: Rect; eyeL: Rect; eyeR: Rect; face: Rect; mouth: Rect; neckY: number }>(l: L, k: number): L => {
   const box = (r: Rect): Rect => ({ h: r.h * k, w: r.w * k, x: r.x * k, y: r.y * k });
   return { ...l, axisX: l.axisX * k, bounds: box(l.bounds), eyeL: box(l.eyeL), eyeR: box(l.eyeR), face: box(l.face), mouth: box(l.mouth), neckY: l.neckY * k };
+};
+
+/** Normalised [0..1000] bounding boxes returned by a vision model for the character's head features. */
+export interface DetectedFaceLayout {
+  eyeL: Rect;
+  eyeR: Rect;
+  face: Rect;
+  mouth: Rect;
+}
+
+const RECT_SCHEMA = {
+  additionalProperties: false,
+  properties: { h: { type: 'number' }, w: { type: 'number' }, x: { type: 'number' }, y: { type: 'number' } },
+  required: ['x', 'y', 'w', 'h'],
+  type: 'object',
+} as const;
+
+/** Asks a vision model for exact normalised [0..1000] bounding boxes of the character's face, eyes and mouth. */
+export const FACE_LAYOUT_PROMPT =
+  'Locate the anime character\'s REAL head/face, eyes and mouth in this image. Return bounding boxes in normalised integer coordinates from 0 to 1000 relative to the full image (x and w out of 1000 of image width; y and h out of 1000 of image height; origin at top-left). "face" is the full face from upper forehead (under bangs) to chin and from left cheek/jaw to right cheek/jaw. "eyeL" is the eye on the LEFT side of the image, "eyeR" is the eye on the RIGHT side of the image, and "mouth" is the lips/mouth. Do NOT mistake raised hands, fingers, neck, collar, chest, or clothing for the face even if hands touch or partially cover the chin or mouth.';
+
+export const FACE_LAYOUT_SCHEMA = {
+  name: 'face_layout',
+  schema: {
+    additionalProperties: false,
+    properties: { eyeL: RECT_SCHEMA, eyeR: RECT_SCHEMA, face: RECT_SCHEMA, mouth: RECT_SCHEMA },
+    required: ['face', 'eyeL', 'eyeR', 'mouth'],
+    type: 'object',
+  },
+  strict: true,
+} as const;
+
+const validNormRect = (v: unknown): Rect | null => {
+  if (!v || typeof v !== 'object') return null;
+  const { h, w, x, y } = v as Record<string, unknown>;
+  if (typeof x !== 'number' || typeof y !== 'number' || typeof w !== 'number' || typeof h !== 'number') return null;
+  if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(w) || !Number.isFinite(h)) return null;
+  if (w <= 0 || h <= 0 || x < -50 || y < -50 || x + w > 1050 || y + h > 1050) return null;
+  const x0 = Math.max(0, Math.min(1000, x));
+  const y0 = Math.max(0, Math.min(1000, y));
+  const x1 = Math.max(x0, Math.min(1000, x + w));
+  const y1 = Math.max(y0, Math.min(1000, y + h));
+  if (x1 - x0 <= 0 || y1 - y0 <= 0) return null;
+  return { h: y1 - y0, w: x1 - x0, x: x0, y: y0 };
+};
+
+/** Parses and validates a vision model's face/eye/mouth bounding-box response (in 0..1000 image coordinates). */
+export const parseFaceLayout = (raw: unknown): DetectedFaceLayout | null => {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  const face = validNormRect(r.face);
+  const eyeL = validNormRect(r.eyeL);
+  const eyeR = validNormRect(r.eyeR);
+  const mouth = validNormRect(r.mouth);
+  if (!face || !eyeL || !eyeR || !mouth) return null;
+  if (face.w < 40 || face.h < 40 || face.w > 850 || face.h > 650) return null;
+  const cx = (b: Rect) => b.x + b.w / 2;
+  const cy = (b: Rect) => b.y + b.h / 2;
+  // Normalise left/right eye ordering in case the model answered in character-perspective left/right
+  const [leftEye, rightEye] = cx(eyeL) <= cx(eyeR) ? [eyeL, eyeR] : [eyeR, eyeL];
+  const nearFace = (b: Rect) =>
+    cx(b) >= face.x - face.w * 0.15 &&
+    cx(b) <= face.x + face.w * 1.15 &&
+    cy(b) >= face.y - face.h * 0.1 &&
+    cy(b) <= face.y + face.h * 1.15;
+  if (!nearFace(leftEye) || !nearFace(rightEye) || !nearFace(mouth)) return null;
+  if (cx(rightEye) - cx(leftEye) < face.w * 0.12) return null;
+  if (cy(mouth) <= Math.min(cy(leftEye), cy(rightEye))) return null;
+  return { eyeL: leftEye, eyeR: rightEye, face, mouth };
+};
+
+/** Maps a validated [0..1000] vision face layout into pixel coordinates on a `width x height` image, checking against character `bounds`. */
+export const detectedFaceToLayout = (
+  detected: DetectedFaceLayout,
+  width: number,
+  height: number,
+  bounds: Rect,
+): { axisX: number; bounds: Rect; eyeL: Rect; eyeR: Rect; face: Rect; mouth: Rect; neckY: number } | null => {
+  const toPx = (r: Rect): Rect => ({ h: (r.h * height) / 1000, w: (r.w * width) / 1000, x: (r.x * width) / 1000, y: (r.y * height) / 1000 });
+  const face = toPx(detected.face);
+  const eyeL = toPx(detected.eyeL);
+  const eyeR = toPx(detected.eyeR);
+  const mouth = toPx(detected.mouth);
+  const fcx = face.x + face.w / 2;
+  const fcy = face.y + face.h / 2;
+  if (fcx < bounds.x || fcx > bounds.x + bounds.w || fcy < bounds.y || fcy > bounds.y + bounds.h * 0.65) return null;
+  if (face.w < bounds.w * 0.08 || face.h < bounds.h * 0.05 || face.w > bounds.w * 0.9 || face.h > bounds.h * 0.6) return null;
+  return { axisX: fcx, bounds, eyeL, eyeR, face, mouth, neckY: face.y + face.h };
 };

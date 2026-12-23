@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { createImage } from '../src/core/image.ts';
 import {
   alignLayerToSource,
+  carveFrontHairFaceHole,
   dropStrayNoise,
   inferOcclusionZOrder,
   isDynamicVariantId,
@@ -255,5 +256,42 @@ describe('splitRefine (See-through post-processing)', () => {
     const promoted = inferOcclusionZOrder(layers, source);
     expect(promoted).toEqual({});
     expect(layers[1].z).toBe(4.5);
+  });
+
+  it('carveFrontHairFaceHole removes hallucinated solid-black face fill while preserving real bangs that match source', () => {
+    const source = createImage(120, 120);
+    fillRect(source, 0, 0, 120, 120, [255, 255, 255, 255]);
+    // Real black bangs across top of forehead (x=20..100, y=10..42) and side locks (x=20..30, x=90..100)
+    fillRect(source, 20, 10, 80, 32, [18, 18, 22, 255]);
+    fillRect(source, 20, 42, 10, 60, [18, 18, 22, 255]);
+    fillRect(source, 90, 42, 10, 60, [18, 18, 22, 255]);
+    // Pale face inside (x=30..90, y=42..92) with a dark pupil at (45..51, 58..64)
+    fillRect(source, 30, 42, 60, 50, [210, 196, 202, 255]);
+    fillRect(source, 45, 58, 6, 6, [15, 15, 18, 255]);
+
+    const face = { x: 28, y: 24, w: 64, h: 70 };
+
+    // Broken front_hair: solid black across the ENTIRE head silhouette (including the pale face cavity!)
+    const brokenFront = createImage(80, 92);
+    fillRect(brokenFront, 0, 0, 80, 92, [4, 4, 6, 255]);
+    carveFrontHairFaceHole(brokenFront, 20, 10, source, face);
+
+    // Real bangs at global (50, 30) -> local (30, 20) stay completely opaque
+    expect(brokenFront.data[(20 * 80 + 30) * 4 + 3]).toBe(255);
+    // Real side hair at global (24, 60) -> local (4, 50) stays completely opaque
+    expect(brokenFront.data[(50 * 80 + 4) * 4 + 3]).toBe(255);
+    // Hallucinated black fill over pale cheek at global (60, 60) -> local (40, 50) is carved transparent!
+    expect(brokenFront.data[(50 * 80 + 40) * 4 + 3]).toBe(0);
+    // Enclosed dark pupil at global (47, 60) -> local (27, 50) is ALSO carved transparent (no floating black dot over eye!)
+    expect(brokenFront.data[(50 * 80 + 27) * 4 + 3]).toBe(0);
+
+    // Clean front_hair (only real bangs + side locks, already transparent over face) is untouched
+    const cleanFront = createImage(80, 92);
+    fillRect(cleanFront, 0, 0, 80, 32, [20, 20, 24, 255]);
+    fillRect(cleanFront, 0, 32, 10, 60, [20, 20, 24, 255]);
+    fillRect(cleanFront, 70, 32, 10, 60, [20, 20, 24, 255]);
+    carveFrontHairFaceHole(cleanFront, 20, 10, source, face);
+    expect(cleanFront.data[(20 * 80 + 30) * 4 + 3]).toBe(255);
+    expect(cleanFront.data[(50 * 80 + 4) * 4 + 3]).toBe(255);
   });
 });
