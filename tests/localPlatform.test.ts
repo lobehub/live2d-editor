@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createLocalPlatform } from '../src/platform/local.ts';
 import { memoryDb } from '../src/platform/localDb.ts';
 import type { PlatformServices } from '../src/platform/types.ts';
+import { workThumbUrl } from '../src/ui/components/ProjectSwitcher.tsx';
 
 const png = (n: number) => new Blob([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, n])], { type: 'image/png' });
 const manifest = { canvas: { height: 10, width: 10 }, parts: [{ file: 'a.png', id: 'a' }] };
@@ -44,9 +45,19 @@ describe('local platform projects', () => {
     const id = p.projects.newProjectId();
     await p.projects.saveDraft({ ...input(1), id });
     await p.projects.saveDraft({ ...input(2), id });
-    expect(await p.projects.listDrafts()).toHaveLength(1);
+    const drafts = await p.projects.listDrafts();
+    expect(drafts).toHaveLength(1);
+    expect(workThumbUrl(null, drafts[0], p.projects.projectFileUrl)).toBe('blob:x');
     await p.projects.saveProject(input(3, { id }));
     expect(await p.projects.listDrafts()).toHaveLength(0);
+  });
+
+  it('resolves draft thumbnails via draft=1 and project thumbnails with version', () => {
+    const fakeUrl = (id: string, name: string, version?: number, draft?: boolean) => `${id}/${name}?v=${version ?? ''}&d=${draft ? 1 : 0}`;
+    expect(workThumbUrl(null, { id: 'prj_draft1', thumb: 'hash1' }, fakeUrl)).toBe('prj_draft1/thumb.png?v=&d=1');
+    expect(workThumbUrl({ id: 'prj_1', thumb: 'hash0', version: 3 }, null, fakeUrl)).toBe('prj_1/thumb.png?v=3&d=0');
+    expect(workThumbUrl({ id: 'prj_1', thumb: 'hash0', version: 3 }, { id: 'prj_1', thumb: 'hash2' }, fakeUrl)).toBe('prj_1/thumb.png?v=&d=1');
+    expect(workThumbUrl(null, { id: 'prj_empty', thumb: null }, fakeUrl)).toBeUndefined();
   });
 
   it('renames and deletes', async () => {
