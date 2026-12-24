@@ -1,5 +1,5 @@
 import { Button, Flexbox, Modal, Segmented, Tag, Text, TextArea, Tooltip } from '@lobehub/ui';
-import { AlertTriangle, Check, ChevronDown, ChevronRight, Clock, Loader2, Pencil, Plus, RefreshCw, Sparkles, Square, X } from 'lucide-react';
+import { AlertTriangle, Check, ChevronDown, ChevronRight, Clock, Layers, Loader2, Pencil, Plus, RefreshCw, Sparkles, Square, X } from 'lucide-react';
 import { useMemo, useState, useSyncExternalStore } from 'react';
 
 import { isInsufficientCredits } from '../../../lib/billing.ts';
@@ -220,9 +220,29 @@ function Body({ onClose, session, wb }: { onClose: () => void; session: SplitSes
                 <Text data-testid="split-stop-note" fontSize={12} type={'secondary'}>{t('sp.stopNote')}</Text>
               </>
             ) : (
-              <Button block disabled={pending === 0} icon={Sparkles} id="split-run" onClick={() => session.run()} size={'small'} variant={'primary'}>
-                {t('sp.run').replace('{n}', String(pending))}
-              </Button>
+              <>
+                {(pending > 0 || doneCount === 0) && (
+                  <Button block disabled={pending === 0} icon={Sparkles} id="split-run" onClick={() => session.run()} size={'small'} variant={'primary'}>
+                    {t('sp.run').replace('{n}', String(pending))}
+                  </Button>
+                )}
+                {doneCount > 0 && (
+                  <Tooltip title={t('sp.reassembleTip')}>
+                    <Button
+                      block
+                      data-testid="split-reassemble"
+                      disabled={snap.assembling}
+                      icon={Layers}
+                      loading={snap.assembling}
+                      onClick={() => session.reassemble()}
+                      size={'small'}
+                      variant={'outline'}
+                    >
+                      {snap.assembling ? t('sp.reassembling') : t('sp.reassemble')}
+                    </Button>
+                  </Tooltip>
+                )}
+              </>
             )}
           </Flexbox>
 

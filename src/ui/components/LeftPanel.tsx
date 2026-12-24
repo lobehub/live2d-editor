@@ -101,7 +101,9 @@ export function LeftPanel() {
     // opening a character lands on the control page; only a work that carries a saved split reopens on the split page
     setTab(pending ? 'split' : 'control');
     if (pending) {
-      const next = new SplitSession(pending.source, 'restored', { onAssemble: (split, first) => studio.applySplit(split, first), onAuthError: wb.expire });
+      const snap = studio.getSnapshot();
+      const restoredName = snap.projectName || snap.model?.name || 'restored';
+      const next = new SplitSession(pending.source, restoredName, { onAssemble: (split, first) => studio.applySplit(split, first), onAuthError: wb.expire });
       setSession(next);
       void next.init({ assemble: false, layout: pending.layout }).then(() => next.restore(pending.layers, { assemble: false, tierId: pending.tierId }));
     }

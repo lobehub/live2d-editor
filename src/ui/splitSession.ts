@@ -139,7 +139,8 @@ export class SplitSession {
       this.patch(id, { status: 'done', thumb: URL.createObjectURL(file), version: 1 });
     }
     this.muted = false;
-    if (opts.assemble !== false) await this.assemble();
+    if (opts.assemble === false) this.assembledOnce = true;
+    else await this.assemble();
   }
 
   /** What is needed to open this split again later: the picture it started from and the layers drawn so far. */
@@ -269,6 +270,14 @@ export class SplitSession {
   /** Draws one layer again, with the prompt as it is now. */
   regenerate(id: SplitLayerId): void {
     this.run([id]);
+  }
+
+  /** Re-runs placement, scaling, refinement and z-order on already-drawn layers without redrawing or spending credits. */
+  reassemble(): void {
+    if (!this.ctx || this.done.size === 0) return;
+    this.cache.clear();
+    this.cleanedFaceSig = '';
+    void this.assemble();
   }
 
   private ids(): SplitLayerId[] {
