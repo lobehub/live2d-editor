@@ -131,6 +131,23 @@ describe('reassemble without redrawing', () => {
     expect(settled).toBe(2);
   });
 
+  it('passes hasDrawn=false on initial empty preview and hasDrawn=true once a layer is drawn', async () => {
+    const calls: [boolean, boolean][] = [];
+    drawLayerMock.mockImplementation(async (_ctx: unknown, id: string) => file(id));
+    const session = new SplitSession(new Blob(['x']), 'work', {
+      onAssemble: (_split, first, hasDrawn) => calls.push([first, hasDrawn]),
+      onAuthError: () => {},
+    });
+    await session.init({ assemble: true });
+    await flush();
+    expect(calls).toEqual([[true, false]]);
+
+    session.run(['back_hair']);
+    await flush();
+    await flush();
+    expect(calls).toEqual([[true, false], [false, true]]);
+  });
+
   it('restores custom ultra accessory layers instead of dropping them', async () => {
     const session = new SplitSession(new Blob(['x']), 'work', { onAssemble: () => {}, onAuthError: () => {} });
     await session.init({ assemble: false });

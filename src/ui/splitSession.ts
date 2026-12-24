@@ -49,8 +49,8 @@ async function sourceSize(blob: Blob): Promise<{ height: number; width: number }
 }
 
 interface Hooks {
-  /** a new assembly of the layers drawn so far; `first` is the very first one of the session */
-  onAssemble: (split: Assembled, first: boolean) => void;
+  /** a new assembly of the layers drawn so far; `first` is the very first one of the session, `hasDrawn` is true once at least one AI layer exists */
+  onAssemble: (split: Assembled, first: boolean, hasDrawn: boolean) => void;
   onAuthError: () => void;
   /** called once a batch of drawn layers or a reassembly has finished assembling on stage */
   onSettle?: () => void;
@@ -449,7 +449,7 @@ export class SplitSession {
             // keep the raw thumbnail if browser canvas encoding is unavailable
           }
         }
-        this.hooks.onAssemble(split, !this.assembledOnce);
+        this.hooks.onAssemble(split, !this.assembledOnce, usable.size > 0);
         this.assembledOnce = true;
       } catch (e) {
         this.snap = { ...this.snap, error: (e as Error).message };

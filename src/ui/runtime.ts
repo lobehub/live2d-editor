@@ -879,12 +879,12 @@ export class Studio {
   private lookReplace = false;
   expectLook = (name: string | null, replace = false): void => { this.lookPending = name; this.lookReplace = replace; };
 
-  applySplit = (split: { entries: { image: RawImage; name: string }[]; manifest: PartManifest }, first: boolean): void => {
+  applySplit = (split: { entries: { image: RawImage; name: string }[]; manifest: PartManifest }, first: boolean, hasDrawn = true): void => {
     try {
       if (first && this.lookReplace && this.snap.model) {
         this.lookReplace = false;
         this.showLook(layeredModel(split.manifest.name ?? 'split', split.entries, split.manifest));
-        this.set({ unsaved: true });
+        if (hasDrawn) this.set({ unsaved: true });
         return;
       }
       if (first && this.lookPending !== null && this.snap.model) {
@@ -898,9 +898,12 @@ export class Studio {
       // So the view is only compensated for the canvas size change, and the character stays where it is on the screen.
       const prevW = this.snap.model?.canvas.width;
       const next = layeredModel(split.manifest.name ?? 'split', split.entries, split.manifest);
-      this.setModel(next, first, true, !first);
-      // the first split of a picture is a new work: keep it from the start, so it is in the list and can be come back to
-      if (first && this.draftsOn && !this.snap.projectId) void this.saveProject(this.snap.projectName || next.name);
+      // Before any AI layer has been drawn, the local heuristic cut is only a preview and must not create a saved work yet.
+      this.setModel(next, first, hasDrawn, !first);
+      // Once real AI split layers exist on a new work, save it immediately so it enters the character list once and later layers update it.
+      if (hasDrawn && this.draftsOn && !this.snap.projectId && !this.snap.saving) {
+        void this.saveProject(this.snap.projectName || next.name);
+      }
       if (!first && prevW && next.canvas.width !== prevW) {
         // screen = world * scale + translate: a world scaled by k keeps its place on screen when scale / k and the translate stay
         this.view = { ...this.view, scale: this.view.scale * (prevW / next.canvas.width) };
