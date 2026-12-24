@@ -11,10 +11,13 @@ vi.mock('../src/ui/nbSplit.ts', () => ({
     assembled.push([...done.keys()].sort());
     return { warnings: {} };
   }),
+  cropGeomOf: vi.fn(() => undefined),
   detectExtras: vi.fn(async () => []),
   drawLayer: (...args: unknown[]) => drawLayerMock(...args),
   layerDefaultPrompt: (id: string, tier: string) => `${tier}:${id}`,
   prepareSplit: vi.fn(async () => ({})),
+  refineSplitCrops: vi.fn(async () => {}),
+  startVisionFaceLayout: vi.fn(),
 }));
 
 import { SplitSession } from '../src/ui/splitSession.ts';
@@ -107,5 +110,36 @@ describe('reassemble without redrawing', () => {
     session.reassemble();
     await flush();
     expect(assembled).toEqual([]);
+  });
+
+  it('calls onSettle immediately after a draw batch finishes assembling and after reassemble', async () => {
+    let settled = 0;
+    drawLayerMock.mockImplementation(async (_ctx: unknown, id: string) => file(id));
+    const session = new SplitSession(new Blob(['x']), 'work', {
+      onAssemble: () => {},
+      onAuthError: () => {},
+      onSettle: () => { settled++; },
+    });
+    await session.init({ assemble: false });
+    session.run(['back_hair', 'front_hair']);
+    await flush();
+    await flush();
+    expect(settled).toBe(1);
+
+    session.reassemble();
+    await flush();
+    expect(settled).toBe(2);
+  });
+
+  it('restores custom ultra accessory layers instead of dropping them', async () => {
+    const session = new SplitSession(new Blob(['x']), 'work', { onAssemble: () => {}, onAuthError: () => {} });
+    await session.init({ assemble: false });
+    await session.restore(layers('back_hair', 'body', 'acc_hard_head_beret', 'acc_soft_body_choker'), { assemble: false, tierId: 'ultra' });
+
+    const snap = session.getSnapshot();
+    expect(snap.tierId).toBe('ultra');
+    expect(snap.ids).toContain('acc_hard_head_beret');
+    expect(snap.ids).toContain('acc_soft_body_choker');
+    expect(session.exportState().layers.map((l) => l.id).sort()).toEqual(['acc_hard_head_beret', 'acc_soft_body_choker', 'back_hair', 'body']);
   });
 });

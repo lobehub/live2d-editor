@@ -370,13 +370,20 @@ export class Studio {
     return Promise.resolve();
   }
 
-  /** The user's answer to the unsaved-model prompt: export first, drop it, or keep working. */
-  resolveLoad = async (choice: 'export' | 'discard' | 'cancel'): Promise<void> => {
+  /** The user's answer to the unsaved-model prompt: save to project, export first, drop it, or keep working. */
+  resolveLoad = async (choice: 'save' | 'export' | 'discard' | 'cancel'): Promise<void> => {
     const run = this.pendingLoad;
     this.pendingLoad = null;
     this.set({ confirmLoad: false });
     if (choice === 'cancel' || !run) return;
-    if (choice === 'export') await this.exportZip();
+    if (choice === 'save') {
+      const m = this.snap.model;
+      if (!m) return;
+      const ok = await this.saveProject(this.snap.projectName || m.name);
+      if (!ok) return;
+    } else if (choice === 'export') {
+      await this.exportZip();
+    }
     await run();
   };
 
@@ -403,7 +410,7 @@ export class Studio {
   }
 
   loadSample = (id?: string): Promise<void> =>
-    this.ask(() =>
+    this.guardUnsaved(() =>
       this.guard('sample', async () => {
         const samples = await fetchSamples();
         const entry = samples.find((x) => x.id === id) ?? samples[0];
@@ -570,35 +577,52 @@ export class Studio {
     if (!m || this.snap.saving) return false;
     const editRev = this.editRev;
     this.set({ saving: { done: 0, total: this.looksWithModels().reduce((n, l) => n + l.model.parts.length + 1, 0) } });
-    try {
-      const c = await this.compose(name);
-      const row = await saveProject({
-        ...c,
-        id: this.snap.projectId ?? this.snap.draftId ?? undefined,
-        name,
-        note,
-        onProgress: (done, total) => this.set({ saving: { done, total } }),
-      });
-      this.clearDraftTimer();
-      if (!this.snap.model) {
-        this.set({ projectsRev: this.snap.projectsRev + 1, saving: null });
+    const job = (async (): Promise<boolean> => {
+      try {
+        const c = await this.compose(name);
+        const row = await saveProject({
+          ...c,
+          id: this.snap.projectId ?? this.snap.draftId ?? undefined,
+          name,
+          note,
+          onProgress: (done, total) => this.set({ saving: { done, total } }),
+        });
+        this.clearDraftTimer();
+        if (!this.snap.model) {
+          this.set({ projectsRev: this.snap.projectsRev + 1, saving: null });
+          return false;
+        }
+        const changed = this.editRev !== editRev || this.snap.model !== m;
+        this.set({
+          projectId: row.id,
+          projectName: row.name,
+          projectsRev: this.snap.projectsRev + 1,
+          saving: null,
+          ...(changed ? {} : { draftAt: null, draftId: null, unsaved: false }),
+        });
+        if (changed) {
+          if (this.flushAfterSave) {
+            this.flushAfterSave = false;
+            void this.flushDraft();
+          } else {
+            this.scheduleDraft();
+          }
+        } else {
+          this.flushAfterSave = false;
+        }
+        this.say(`${t('projectSaved')}: ${row.name}`);
+        return true;
+      } catch (e) {
+        this.set({ saving: null });
+        this.say(`${t('failed')}: ${(e as Error).message}`);
         return false;
       }
-      const changed = this.editRev !== editRev || this.snap.model !== m;
-      this.set({
-        projectId: row.id,
-        projectName: row.name,
-        projectsRev: this.snap.projectsRev + 1,
-        saving: null,
-        ...(changed ? {} : { draftAt: null, draftId: null, unsaved: false }),
-      });
-      if (changed) this.scheduleDraft();
-      this.say(`${t('projectSaved')}: ${row.name}`);
-      return true;
-    } catch (e) {
-      this.set({ saving: null });
-      this.say(`${t('failed')}: ${(e as Error).message}`);
-      return false;
+    })();
+    this.activeSave = job;
+    try {
+      return await job;
+    } finally {
+      if (this.activeSave === job) this.activeSave = null;
     }
   };
 
@@ -613,8 +637,8 @@ export class Studio {
 
   private splitFiles(): { files: { blob: Blob; name: string }[]; meta: SplitMeta | null } {
     const live = this.splitProvider?.();
-    // a split with nothing drawn yet is kept too: its picture and tier are what the work comes back to
-    const st = live ?? this.heldSplit;
+    // a split with nothing drawn yet is kept too, unless a reopened work's stored split has not finished restoring into the panel yet
+    const st = live && (live.layers.length > 0 || !this.heldSplit?.layers.length) ? live : this.heldSplit;
     if (!st) return { files: [], meta: null };
     const safe = (id: string) => id.replace(/[^A-Za-z0-9_-]/g, '_');
     return {
@@ -654,12 +678,25 @@ export class Studio {
   private draftTimer: ReturnType<typeof setTimeout> | null = null;
   private draftsOn = false;
   private drafting = false;
+  private activeSave: Promise<unknown> | null = null;
+  private activeDraft: Promise<void> | null = null;
+  private flushAfterSave = false;
 
   /** Autosave runs only for a signed-in account in a space it may write to. */
   setDraftsEnabled = (on: boolean): void => {
     this.draftsOn = on;
     if (!on) this.clearDraftTimer();
     else this.scheduleDraft();
+  };
+
+  /** Called right after a split batch or reassembly finishes so the result is saved immediately instead of waiting 30s. */
+  settleSplit = (): void => {
+    if (!this.draftsOn || !this.snap.model || !this.snap.unsaved || this.snap.model.parts.length === 0) return;
+    if (this.snap.saving || this.drafting) {
+      this.flushAfterSave = true;
+      return;
+    }
+    void this.flushDraft();
   };
 
   private clearDraftTimer(): void {
@@ -680,39 +717,60 @@ export class Studio {
     this.clearDraftTimer();
     const m = this.snap.model;
     if (!this.draftsOn || !m || !this.snap.unsaved || this.snap.saving || m.parts.length === 0) return;
-    if (this.drafting) { this.scheduleDraft(); return; }
+    if (this.drafting) {
+      this.flushAfterSave = true;
+      if (this.activeDraft) await this.activeDraft;
+      return;
+    }
     this.drafting = true;
     const editRev = this.editRev;
     const id = this.snap.projectId ?? this.snap.draftId ?? newProjectId();
     const name = this.snap.projectName || m.name;
-    try {
-      const c = await this.compose(name);
-      // a work that is already saved is kept up to date in the work itself: the autosave replaces the autosave before it, never an explicit version
-      if (this.snap.projectId) {
-        const row = await saveProject({ ...c, auto: true, id, name });
-        // the work was deleted while this was saving: the autosave must not bring it back
-        if (!this.snap.model) { await deleteProject(id).catch(() => undefined); this.set({ projectsRev: this.snap.projectsRev + 1 }); return; }
-        // changed again while this ran: it stays unsaved and the next autosave follows
-        const changed = this.editRev !== editRev || this.snap.model !== m;
-        this.set({ projectId: row.id, projectName: row.name, projectsRev: this.snap.projectsRev + 1, ...(changed ? {} : { draftAt: null, draftId: null, unsaved: false }) });
-        return;
+    const job = (async () => {
+      try {
+        const c = await this.compose(name);
+        // a work that is already saved is kept up to date in the work itself: the autosave replaces the autosave before it, never an explicit version
+        if (this.snap.projectId) {
+          const row = await saveProject({ ...c, auto: true, id, name });
+          // the work was deleted while this was saving: the autosave must not bring it back
+          if (!this.snap.model) { await deleteProject(id).catch(() => undefined); this.set({ projectsRev: this.snap.projectsRev + 1 }); return; }
+          // changed again while this ran: it stays unsaved and the next autosave follows
+          const changed = this.editRev !== editRev || this.snap.model !== m;
+          this.set({ projectId: row.id, projectName: row.name, projectsRev: this.snap.projectsRev + 1, ...(changed ? {} : { draftAt: null, draftId: null, unsaved: false }) });
+          return;
+        }
+        await saveDraft({ ...c, id, name });
+        // the work was deleted while this was saving: the draft just stored must not bring it back
+        if (!this.snap.model) { await deleteDraft(id).catch(() => undefined); this.set({ projectsRev: this.snap.projectsRev + 1 }); return; }
+        // saved explicitly while this ran: the draft was just deleted by that save, so it must not be marked as stored
+        if (this.snap.unsaved) this.set({ draftAt: this.editRev === editRev && this.snap.model === m ? Date.now() : null, draftId: this.snap.projectId ?? id, projectsRev: this.snap.projectsRev + 1 });
+      } catch (e) {
+        console.warn('[live2d-studio] autosave failed', e);
+      } finally {
+        this.drafting = false;
+        if ((this.editRev !== editRev || this.snap.model !== m) && this.snap.unsaved) {
+          if (this.flushAfterSave) {
+            this.flushAfterSave = false;
+            void this.flushDraft();
+          } else {
+            this.scheduleDraft();
+          }
+        } else {
+          this.flushAfterSave = false;
+        }
       }
-      await saveDraft({ ...c, id, name });
-      // the work was deleted while this was saving: the draft just stored must not bring it back
-      if (!this.snap.model) { await deleteDraft(id).catch(() => undefined); this.set({ projectsRev: this.snap.projectsRev + 1 }); return; }
-      // saved explicitly while this ran: the draft was just deleted by that save, so it must not be marked as stored
-      if (this.snap.unsaved) this.set({ draftAt: this.editRev === editRev && this.snap.model === m ? Date.now() : null, draftId: this.snap.projectId ?? id, projectsRev: this.snap.projectsRev + 1 });
-    } catch (e) {
-      console.warn('[live2d-studio] autosave failed', e);
+    })();
+    this.activeDraft = job;
+    try {
+      await job;
     } finally {
-      this.drafting = false;
-      if ((this.editRev !== editRev || this.snap.model !== m) && this.snap.unsaved) this.scheduleDraft();
+      if (this.activeDraft === job) this.activeDraft = null;
     }
   };
 
   /** Opens an autosaved draft so work can go on from where it stopped. */
   openDraft = (id: string, ofProject = false): Promise<void> =>
-    this.ask(() => this.guard('', async () => {
+    this.guardUnsaved(() => this.guard('', async () => {
       const detail = await getDraft(id);
       this.pendingCharacter = (detail.manifest as { character?: unknown }).character;
       this.pendingVoice = this.readVoice(id, detail.manifest, undefined, true);
@@ -763,7 +821,7 @@ export class Studio {
 
   /** Opens a saved project: its pictures come back from the account and the model is rebuilt from them. */
   openProject = (id: string, version?: number): Promise<void> =>
-    this.ask(() => this.guard('', async () => {
+    this.guardUnsaved(() => this.guard('', async () => {
       const detail = await getProject(id, version);
       this.pendingCharacter = (detail.manifest as { character?: unknown }).character;
       this.pendingVoice = this.readVoice(id, detail.manifest, version, false);
@@ -787,19 +845,29 @@ export class Studio {
   touchProjects = (): void => this.set({ projectsRev: this.snap.projectsRev + 1 });
 
   /**
-   * Starting a new work (a split from the gallery, an upload, a generated picture). Works are the top level, so the one on the stage is not
-   * thrown away: when autosave is on its changes are stored as a draft first and the new work starts at once. Without autosave (signed out,
-   * or no write access) nothing keeps the old one, so it still asks.
+   * Flushes any pending autosave before replacing the work on stage when signed in; falls back to asking only when signed out
+   * or when autosaving could not store the changes.
    */
-  startNewWork = async (run: () => Promise<void> | void): Promise<void> => {
-    if (this.draftsOn && this.snap.model && this.snap.unsaved && !this.snap.saving) {
-      await this.flushDraft();
-      // the draft could not be stored (it fails quietly): fall back to asking rather than losing the work
-      if (this.snap.unsaved && this.snap.draftAt === null && this.snap.model.parts.length > 0) { await this.confirmReplace(run); return; }
+  private guardUnsaved = async (run: () => Promise<void> | void): Promise<void> => {
+    if (this.draftsOn && this.snap.model && this.snap.unsaved) {
+      if (this.activeSave) await this.activeSave;
+      if (this.activeDraft) await this.activeDraft;
+      if (this.snap.model && this.snap.unsaved && !this.snap.saving) await this.flushDraft();
+      if (this.snap.model && this.snap.unsaved && this.snap.draftAt === null && this.snap.model.parts.length > 0) {
+        await this.confirmReplace(run);
+        return;
+      }
     }
     if (this.draftsOn) { await run(); return; }
     await this.confirmReplace(run);
   };
+
+  /**
+   * Starting a new work (a split from the gallery, an upload, a generated picture). Works are the top level, so the one on the stage is not
+   * thrown away: when autosave is on its changes are stored as a draft first and the new work starts at once. Without autosave (signed out,
+   * or no write access) nothing keeps the old one, so it still asks.
+   */
+  startNewWork = (run: () => Promise<void> | void): Promise<void> => this.guardUnsaved(run);
 
   /** Runs `run` now, or first asks what to do with a model that was never exported. */
   confirmReplace = (run: () => Promise<void> | void): Promise<void> => this.ask(async () => { await run(); });

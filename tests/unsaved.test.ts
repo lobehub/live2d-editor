@@ -126,3 +126,139 @@ describe('save button state', () => {
     expect(saveButtonState(snap2)).toMatchObject({ disabled: true, labelKey: 'proj.savedShort', saved: true });
   });
 });
+
+describe('autosave on split settle and before switching works', () => {
+  const nonEmptyModel = { name: 'goth', parts: [{ id: 'body' }], rig: { parts: [] }, textures: new Map() } as unknown as Model;
+
+  it('settleSplit flushes immediately once an in-flight initial save finishes instead of waiting 30s', async () => {
+    let finishFirst!: () => void;
+    const savedCalls: { auto?: boolean; id?: string; name: string }[] = [];
+    const base = createLocalPlatform();
+    setPlatform({
+      ...base,
+      projects: {
+        ...base.projects,
+        saveProject: vi.fn(async (input) => {
+          savedCalls.push({ auto: input.auto, id: input.id, name: input.name });
+          if (savedCalls.length === 1) await new Promise<void>((r) => { finishFirst = r; });
+          return {
+            createdAt: '2026-01-01T00:00:00Z',
+            id: input.id ?? 'prj_goth000001',
+            name: input.name,
+            parts: 1,
+            thumb: '',
+            updatedAt: '2026-01-01T00:00:00Z',
+            version: savedCalls.length,
+          };
+        }),
+      },
+    });
+    const studio = new Studio();
+    studio.setDraftsEnabled(true);
+    studio.setModel(nonEmptyModel, false, true);
+    vi.spyOn(studio as unknown as { compose: () => Promise<object> }, 'compose').mockResolvedValue({ files: [], manifest: { parts: [] }, thumb: new Blob() });
+
+    const initialSave = studio.saveProject('goth');
+    await Promise.resolve();
+
+    // New split layer arrives and settles while the initial save is still uploading
+    studio.pack.onEdit?.();
+    studio.settleSplit();
+
+    finishFirst();
+    await initialSave;
+    // Allow immediate follow-up autosave microtasks to finish
+    await new Promise((r) => setTimeout(r, 10));
+
+    expect(savedCalls).toEqual([
+      { auto: undefined, id: undefined, name: 'goth' },
+      { auto: true, id: 'prj_goth000001', name: 'goth' },
+    ]);
+    expect(studio.getSnapshot().unsaved).toBe(false);
+  });
+
+  it('flushes unsaved project edits before switching characters instead of prompting', async () => {
+    const saveProjectMock = vi.fn(async (input) => ({
+      createdAt: '2026-01-01T00:00:00Z',
+      id: input.id ?? 'prj_goth000001',
+      name: input.name,
+      parts: 1,
+      thumb: '',
+      updatedAt: '2026-01-01T00:00:00Z',
+      version: 2,
+    }));
+    const base = createLocalPlatform();
+    setPlatform({ ...base, projects: { ...base.projects, saveProject: saveProjectMock } });
+
+    const studio = new Studio();
+    studio.setDraftsEnabled(true);
+    studio.setModel(nonEmptyModel, false, true);
+    vi.spyOn(studio as unknown as { compose: () => Promise<object> }, 'compose').mockResolvedValue({ files: [], manifest: { parts: [] }, thumb: new Blob() });
+    await studio.saveProject('goth');
+    // Make an edit so unsaved=true with a pending 30s timer
+    studio.pack.onEdit?.();
+    expect(studio.getSnapshot().unsaved).toBe(true);
+
+    // Switching characters flushes automatically without popping confirmLoad
+    await studio.loadSample().catch(() => undefined);
+    expect(studio.getSnapshot().confirmLoad).toBe(false);
+    expect(saveProjectMock).toHaveBeenCalledTimes(2);
+    expect(saveProjectMock.mock.calls[1][0].auto).toBe(true);
+  });
+
+  it('resolveLoad("save") saves to project before running pending load, and aborts if save fails', async () => {
+    let shouldFail = true;
+    const base = createLocalPlatform();
+    setPlatform({
+      ...base,
+      projects: {
+        ...base.projects,
+        saveProject: vi.fn(async (input) => {
+          if (shouldFail) throw new Error('network down');
+          return {
+            createdAt: '2026-01-01T00:00:00Z',
+            id: input.id ?? 'prj_goth000001',
+            name: input.name,
+            parts: 1,
+            thumb: '',
+            updatedAt: '2026-01-01T00:00:00Z',
+            version: 1,
+          };
+        }),
+      },
+    });
+    const studio = new Studio();
+    studio.setModel(nonEmptyModel, false, true);
+    vi.spyOn(studio as unknown as { compose: () => Promise<object> }, 'compose').mockResolvedValue({ files: [], manifest: { parts: [] }, thumb: new Blob() });
+
+    const nextLoad = vi.fn(async () => {});
+    await studio.confirmReplace(nextLoad);
+    expect(studio.getSnapshot().confirmLoad).toBe(true);
+
+    await studio.resolveLoad('save');
+    expect(nextLoad).not.toHaveBeenCalled();
+    expect(studio.getSnapshot().model).toBe(nonEmptyModel);
+
+    shouldFail = false;
+    await studio.confirmReplace(nextLoad);
+    await studio.resolveLoad('save');
+    expect(nextLoad).toHaveBeenCalledTimes(1);
+    expect(studio.getSnapshot().projectId).toBe('prj_goth000001');
+  });
+
+  it('preserves heldSplit when live splitProvider has not restored layers yet', () => {
+    const studio = new Studio();
+    const dummyFile = new File(['x'], 'body.png', { type: 'image/png' });
+    const dummySource = new Blob(['src'], { type: 'image/png' });
+    (studio as unknown as { heldSplit: unknown }).heldSplit = {
+      layers: [{ file: dummyFile, id: 'body' }],
+      source: dummySource,
+      tierId: 'ultra',
+    };
+    studio.splitProvider = () => ({ layers: [], source: dummySource, tierId: 'standard' });
+
+    const out = (studio as unknown as { splitFiles: () => { meta: { layers: { id: string }[]; tier: string } | null } }).splitFiles();
+    expect(out.meta?.tier).toBe('ultra');
+    expect(out.meta?.layers.map((l) => l.id)).toEqual(['body']);
+  });
+});
