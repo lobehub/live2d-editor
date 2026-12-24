@@ -1,14 +1,18 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const assembled: string[][] = [];
+const cacheSizes: number[] = [];
+const drawLayerMock = vi.fn();
 
 vi.mock('../src/ui/nbSplit.ts', () => ({
-  assembleSplit: vi.fn(async (_ctx: unknown, _name: string, _ids: string[], done: Map<string, unknown>) => {
+  assembleSplit: vi.fn(async (_ctx: unknown, _name: string, _ids: string[], done: Map<string, unknown>, cache: Map<string, unknown>) => {
+    cacheSizes.push(cache.size);
+    cache.set('cached-entry', { parts: [] });
     assembled.push([...done.keys()].sort());
     return { warnings: {} };
   }),
   detectExtras: vi.fn(async () => []),
-  drawLayer: vi.fn(),
+  drawLayer: (...args: unknown[]) => drawLayerMock(...args),
   layerDefaultPrompt: (id: string, tier: string) => `${tier}:${id}`,
   prepareSplit: vi.fn(async () => ({})),
 }));
@@ -20,6 +24,8 @@ const layers = (...ids: string[]) => new Map(ids.map((id) => [id as never, file(
 
 beforeEach(() => {
   assembled.length = 0;
+  cacheSizes.length = 0;
+  drawLayerMock.mockReset();
   vi.stubGlobal('URL', { createObjectURL: () => 'blob:x', revokeObjectURL: () => {} });
 });
 
@@ -65,5 +71,41 @@ describe('a split cannot go down a tier once the higher one is drawn', () => {
     session.setTier('fine');
     session.setTier('standard');
     expect(session.getSnapshot().tierId).toBe('standard');
+  });
+});
+
+describe('reassemble without redrawing', () => {
+  const flush = () => new Promise((r) => setTimeout(r, 0));
+
+  it('clears cached placements, re-assembles restored layers with first=false, and never calls drawLayer', async () => {
+    const firstFlags: boolean[] = [];
+    const session = new SplitSession(new Blob(['x']), 'work', {
+      onAssemble: (_split, first) => firstFlags.push(first),
+      onAuthError: () => {},
+    });
+    await session.init({ assemble: false });
+    await session.restore(layers('back_hair', 'front_hair', 'body', 'headwear', 'chest_bow'), { assemble: false, tierId: 'ultra' });
+
+    // First reassemble on a restored work must pass first=false so projectId/name/view stay intact
+    session.reassemble();
+    await flush();
+    expect(assembled).toEqual([['back_hair', 'body', 'chest_bow', 'front_hair', 'headwear']]);
+    expect(firstFlags).toEqual([false]);
+    expect(drawLayerMock).not.toHaveBeenCalled();
+
+    // A second reassemble clears the cache so every layer runs fresh through assembleSplit
+    session.reassemble();
+    await flush();
+    expect(cacheSizes).toEqual([0, 0]);
+    expect(firstFlags).toEqual([false, false]);
+    expect(drawLayerMock).not.toHaveBeenCalled();
+  });
+
+  it('does nothing when no layers have been drawn yet', async () => {
+    const session = new SplitSession(new Blob(['x']), 'work', { onAssemble: () => {}, onAuthError: () => {} });
+    await session.init({ assemble: false });
+    session.reassemble();
+    await flush();
+    expect(assembled).toEqual([]);
   });
 });
