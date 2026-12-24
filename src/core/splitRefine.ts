@@ -469,6 +469,118 @@ const SINGLE_MASS_PARTS = new Set(['face', 'body', 'arm_l', 'arm_r', 'leg_l', 'l
 const TINY_PARTS = new Set(['eye_highlight', 'eye_l_highlight', 'eye_r_highlight', 'nose_shadow', 'blush', 'mouth', 'mouth_lip', 'mouth_cavity', 'hair_ornament', 'waist_ornament']);
 const SOURCE_RGB_PARTS = new Set(['nose_shadow']);
 const SKIP_ALIGN_PARTS = new Set(['eye_sclera', 'eye_l_sclera', 'eye_r_sclera', 'eye_highlight', 'eye_l_highlight', 'eye_r_highlight', 'blush']);
+const SKIP_DRIFT_WARN_PARTS = new Set(['back_hair', 'body', 'face', 'blush', 'eye_sclera', 'eye_l_sclera', 'eye_r_sclera', 'hair_tip_l', 'hair_tip_r', 'tail']);
+
+export interface SourceForegroundMask {
+  data: Uint8Array;
+  width: number;
+  height: number;
+}
+
+export interface SourceAlignmentScore {
+  /** Number of opaque layer pixels sampled. */
+  samples: number;
+  /** Fraction of sampled pixels that fall inside the source character foreground. */
+  fgOverlap: number;
+  /** Fraction of sampled pixels inside the source foreground whose RGB matches source within tolerance. */
+  rgbMatch: number;
+}
+
+export interface DriftCheckOptions {
+  /** Optional foreground mask in reference-image coordinates (non-zero = character foreground). */
+  foreground?: SourceForegroundMask | null;
+  /** Minimum layer alpha to sample (default 180). */
+  alphaThreshold?: number;
+  /** Mean per-channel RGB difference threshold to count as matching source (default 40). */
+  matchTolerance?: number;
+  /** Minimum sampled opaque pixels required to report a drift verdict (default 24). */
+  minSamples?: number;
+  /** Upper bound on sampled pixels for fast evaluation (default 2400). */
+  maxSamples?: number;
+  /** Minimum foreground overlap required before flagging a layer as floating off-silhouette (default 0.45). */
+  minFgOverlap?: number;
+  /** Minimum foreground RGB match ratio required before flagging a layer as drifted/hallucinated (default 0.18). */
+  minRgbMatch?: number;
+}
+
+/**
+ * Evaluates how well a placed static layer aligns with the original source illustration, measuring both
+ * silhouette foreground overlap and RGB agreement inside the foreground.
+ */
+export function evaluateSourceAlignment(
+  layer: RawImage,
+  lx: number,
+  ly: number,
+  source: RawImage,
+  opts: DriftCheckOptions = {},
+): SourceAlignmentScore {
+  const alphaThreshold = opts.alphaThreshold ?? 180;
+  const matchTol = opts.matchTolerance ?? 40;
+  const maxSamples = opts.maxSamples ?? 2400;
+  const fg = opts.foreground;
+
+  const { width: lw, height: lh, data: ld } = layer;
+  const { width: sw, height: sh, data: sd } = source;
+  const ox = Math.round(lx);
+  const oy = Math.round(ly);
+
+  let opaqueCount = 0;
+  for (let i = 3; i < ld.length; i += 4) {
+    if (ld[i] >= alphaThreshold) opaqueCount++;
+  }
+  if (opaqueCount === 0) return { fgOverlap: 1, rgbMatch: 1, samples: 0 };
+
+  const step = Math.max(1, Math.floor(Math.sqrt(opaqueCount / maxSamples)));
+  const fgScaleX = fg ? fg.width / Math.max(1, sw) : 1;
+  const fgScaleY = fg ? fg.height / Math.max(1, sh) : 1;
+
+  let samples = 0;
+  let onFg = 0;
+  let matched = 0;
+  for (let y = 0; y < lh; y += step) {
+    const row = y * lw;
+    const sy = oy + y;
+    for (let x = 0; x < lw; x += step) {
+      const lo = (row + x) * 4;
+      if (ld[lo + 3] < alphaThreshold) continue;
+      samples++;
+      const sx = ox + x;
+      if (sx < 0 || sx >= sw || sy < 0 || sy >= sh) continue;
+      const so = (sy * sw + sx) * 4;
+      const inFg = fg
+        ? fg.data[Math.min(fg.height - 1, Math.max(0, Math.floor(sy * fgScaleY))) * fg.width + Math.min(fg.width - 1, Math.max(0, Math.floor(sx * fgScaleX)))] > 0
+        : sd[so + 3] >= 128;
+      if (!inFg) continue;
+      onFg++;
+      const diff = (Math.abs(ld[lo] - sd[so]) + Math.abs(ld[lo + 1] - sd[so + 1]) + Math.abs(ld[lo + 2] - sd[so + 2])) / 3;
+      if (diff < matchTol) matched++;
+    }
+  }
+  if (samples === 0) return { fgOverlap: 1, rgbMatch: 1, samples: 0 };
+  return { fgOverlap: onFg / samples, rgbMatch: matched / samples, samples };
+}
+
+/**
+ * Returns true when a static foreground/accessory/limb layer has drifted far away from the source character
+ * (floating outside the silhouette or matching almost none of the source pixels). Skips dynamic expression
+ * variants and heavily occluded base layers.
+ */
+export function isLayerMisplaced(
+  id: string,
+  layer: RawImage,
+  lx: number,
+  ly: number,
+  source: RawImage,
+  opts: DriftCheckOptions = {},
+): boolean {
+  if (isDynamicVariantId(id) || SKIP_DRIFT_WARN_PARTS.has(id)) return false;
+  const minSamples = opts.minSamples ?? 24;
+  const minFgOverlap = opts.minFgOverlap ?? 0.45;
+  const minRgbMatch = opts.minRgbMatch ?? 0.18;
+  const score = evaluateSourceAlignment(layer, lx, ly, source, opts);
+  if (score.samples < minSamples) return false;
+  return score.fgOverlap < minFgOverlap || score.rgbMatch < minRgbMatch;
+}
 
 /** Dynamic expression variants that differ from the rest-pose source illustration. */
 export function isDynamicVariantId(id: string): boolean {

@@ -1,0 +1,403 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { createImage } from '../src/core/image.ts';
+import type { RawImage } from '../src/core/types.ts';
+import { assembleSplit, type DoneLayer, type PlacedCache, type SplitCtx } from '../src/ui/nbSplit.ts';
+
+interface PixelSurface {
+  width: number;
+  height: number;
+  data: Uint8ClampedArray;
+}
+
+function makeSurface(width: number, height: number, fill?: [number, number, number, number]): PixelSurface {
+  const data = new Uint8ClampedArray(width * height * 4);
+  if (fill) {
+    for (let i = 0; i < data.length; i += 4) {
+      data[i] = fill[0];
+      data[i + 1] = fill[1];
+      data[i + 2] = fill[2];
+      data[i + 3] = fill[3];
+    }
+  }
+  return { width, height, data };
+}
+
+function paintRect(
+  img: PixelSurface,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  rgba: [number, number, number, number],
+): void {
+  const x0 = Math.max(0, Math.round(x));
+  const y0 = Math.max(0, Math.round(y));
+  const x1 = Math.min(img.width, Math.round(x + w));
+  const y1 = Math.min(img.height, Math.round(y + h));
+  for (let py = y0; py < y1; py++) {
+    for (let px = x0; px < x1; px++) {
+      const o = (py * img.width + px) * 4;
+      img.data[o] = rgba[0];
+      img.data[o + 1] = rgba[1];
+      img.data[o + 2] = rgba[2];
+      img.data[o + 3] = rgba[3];
+    }
+  }
+}
+
+function createFakeCanvas() {
+  let _w = 1;
+  let _h = 1;
+  let buf = new Uint8ClampedArray(4);
+
+  const canvas = {
+    get width() {
+      return _w;
+    },
+    set width(v: number) {
+      _w = Math.max(1, Math.round(v));
+      buf = new Uint8ClampedArray(_w * _h * 4);
+    },
+    get height() {
+      return _h;
+    },
+    set height(v: number) {
+      _h = Math.max(1, Math.round(v));
+      buf = new Uint8ClampedArray(_w * _h * 4);
+    },
+    _getData: () => buf,
+    getContext() {
+      return {
+        imageSmoothingQuality: 'high',
+        clearRect(x: number, y: number, w: number, h: number) {
+          paintRect({ width: _w, height: _h, data: buf }, x, y, w, h, [0, 0, 0, 0]);
+        },
+        getImageData(sx: number, sy: number, sw: number, sh: number) {
+          const out = new Uint8ClampedArray(sw * sh * 4);
+          for (let y = 0; y < sh; y++) {
+            const srcY = sy + y;
+            if (srcY < 0 || srcY >= _h) continue;
+            for (let x = 0; x < sw; x++) {
+              const srcX = sx + x;
+              if (srcX < 0 || srcX >= _w) continue;
+              const so = (srcY * _w + srcX) * 4;
+              const doff = (y * sw + x) * 4;
+              out[doff] = buf[so];
+              out[doff + 1] = buf[so + 1];
+              out[doff + 2] = buf[so + 2];
+              out[doff + 3] = buf[so + 3];
+            }
+          }
+          return { data: out, width: sw, height: sh };
+        },
+        putImageData(
+          img: { data: Uint8ClampedArray; width: number; height: number },
+          dx: number,
+          dy: number,
+          dirtyX = 0,
+          dirtyY = 0,
+          dirtyW = img.width,
+          dirtyH = img.height,
+        ) {
+          for (let y = 0; y < dirtyH; y++) {
+            const sy = dirtyY + y;
+            const ty = dy + sy;
+            if (sy < 0 || sy >= img.height || ty < 0 || ty >= _h) continue;
+            for (let x = 0; x < dirtyW; x++) {
+              const sx = dirtyX + x;
+              const tx = dx + sx;
+              if (sx < 0 || sx >= img.width || tx < 0 || tx >= _w) continue;
+              const so = (sy * img.width + sx) * 4;
+              const to = (ty * _w + tx) * 4;
+              buf[to] = img.data[so];
+              buf[to + 1] = img.data[so + 1];
+              buf[to + 2] = img.data[so + 2];
+              buf[to + 3] = img.data[so + 3];
+            }
+          }
+        },
+        drawImage(src: { width: number; height: number; _getData?: () => Uint8ClampedArray; _data?: Uint8ClampedArray }, ...args: number[]) {
+          const sdata = src._getData ? src._getData() : src._data!;
+          let sx = 0, sy = 0, sw = src.width, sh = src.height;
+          let dx = 0, dy = 0, dw = src.width, dh = src.height;
+          if (args.length === 2) {
+            [dx, dy] = args;
+          } else if (args.length === 4) {
+            [dx, dy, dw, dh] = args;
+          } else if (args.length === 8) {
+            [sx, sy, sw, sh, dx, dy, dw, dh] = args;
+          }
+          const x0 = Math.max(0, Math.floor(dx));
+          const y0 = Math.max(0, Math.floor(dy));
+          const x1 = Math.min(_w, Math.ceil(dx + dw));
+          const y1 = Math.min(_h, Math.ceil(dy + dh));
+          for (let y = y0; y < y1; y++) {
+            const v = Math.min(sh - 1, Math.max(0, Math.floor(((y + 0.5 - dy) / dh) * sh)));
+            const srcY = Math.min(src.height - 1, Math.max(0, Math.floor(sy + v)));
+            for (let x = x0; x < x1; x++) {
+              const u = Math.min(sw - 1, Math.max(0, Math.floor(((x + 0.5 - dx) / dw) * sw)));
+              const srcX = Math.min(src.width - 1, Math.max(0, Math.floor(sx + u)));
+              const so = (srcY * src.width + srcX) * 4;
+              const sa = sdata[so + 3] / 255;
+              if (sa === 0) continue;
+              const to = (y * _w + x) * 4;
+              if (sa === 1) {
+                buf[to] = sdata[so];
+                buf[to + 1] = sdata[so + 1];
+                buf[to + 2] = sdata[so + 2];
+                buf[to + 3] = 255;
+              } else {
+                const da = buf[to + 3] / 255;
+                const oa = sa + da * (1 - sa);
+                buf[to] = Math.round((sdata[so] * sa + buf[to] * da * (1 - sa)) / oa);
+                buf[to + 1] = Math.round((sdata[so + 1] * sa + buf[to + 1] * da * (1 - sa)) / oa);
+                buf[to + 2] = Math.round((sdata[so + 2] * sa + buf[to + 2] * da * (1 - sa)) / oa);
+                buf[to + 3] = Math.round(oa * 255);
+              }
+            }
+          }
+        },
+      };
+    },
+  };
+  return canvas;
+}
+
+const fileSurfaces = new WeakMap<File, PixelSurface>();
+
+function makeLayerFile(name: string, surface: PixelSurface): File {
+  const f = { name } as unknown as File;
+  fileSurfaces.set(f, surface);
+  return f;
+}
+
+function makeSplitCtx(raw: RawImage, owner: Uint8Array): SplitCtx {
+  const box = (x: number, y: number, w: number, h: number) => ({ x, y, w, h });
+  return {
+    crops: new Map(),
+    local: {
+      canvas: { width: raw.width, height: raw.height },
+      layout: {
+        axisX: raw.width / 2,
+        bounds: box(Math.round(raw.width * 0.2), Math.round(raw.height * 0.05), Math.round(raw.width * 0.6), Math.round(raw.height * 0.9)),
+        eyeL: box(Math.round(raw.width * 0.4), Math.round(raw.height * 0.2), 16, 12),
+        eyeR: box(Math.round(raw.width * 0.54), Math.round(raw.height * 0.2), 16, 12),
+        face: box(Math.round(raw.width * 0.35), Math.round(raw.height * 0.14), Math.round(raw.width * 0.3), Math.round(raw.height * 0.18)),
+        mouth: box(Math.round(raw.width * 0.46), Math.round(raw.height * 0.27), 16, 8),
+        neckY: Math.round(raw.height * 0.32),
+      },
+      mode: 'local',
+      name: 'test',
+      notes: [],
+      owner,
+      parts: [],
+      rig: {} as never,
+      source: raw,
+      textures: new Map(),
+    },
+    lockedLayout: true,
+    raw,
+    ref: { blob: new Blob(), height: raw.height, ratio: '3:4', width: raw.width },
+    uploads: new Map(),
+  };
+}
+
+beforeEach(() => {
+  vi.stubGlobal('document', { createElement: () => createFakeCanvas() });
+  vi.stubGlobal(
+    'ImageData',
+    class FakeImageData {
+      data: Uint8ClampedArray;
+      width: number;
+      height: number;
+      constructor(data: Uint8ClampedArray, width: number, height?: number) {
+        this.data = data;
+        this.width = width;
+        this.height = height ?? data.length / 4 / width;
+      }
+    },
+  );
+  vi.stubGlobal('createImageBitmap', async (file: File) => {
+    const s = fileSurfaces.get(file);
+    if (!s) throw new Error(`missing surface for ${file.name}`);
+    return {
+      width: s.width,
+      height: s.height,
+      _data: s.data,
+      close() {},
+    };
+  });
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe('assembleSplit mixed 1K/2K full-canvas layers and drift warnings', () => {
+  it('rescales 1K full-canvas accessory layers (headwear, chest_bow, custom acc_*) onto the 2K model canvas', async () => {
+    // Source reference at 2K size (240x320 represents 1792x2304 scaled down 1:8)
+    const W = 240;
+    const H = 320;
+    const raw = createImage(W, H);
+    // White background like prepareReference()
+    paintRect(raw, 0, 0, W, H, [255, 255, 255, 255]);
+    // Character silhouette on source: back_hair, beret hat, choker, and torso
+    paintRect(raw, 70, 40, 100, 120, [30, 30, 45, 255]); // back hair
+    paintRect(raw, 80, 20, 80, 32, [20, 25, 40, 255]); // headwear (beret)
+    paintRect(raw, 104, 100, 32, 16, [180, 30, 60, 255]); // chest_bow (choker)
+    paintRect(raw, 150, 64, 20, 28, [210, 180, 40, 255]); // custom hair pin
+    paintRect(raw, 80, 116, 80, 160, [60, 70, 90, 255]); // body
+
+    const owner = new Uint8Array(W * H);
+    for (let y = 20; y < 276; y++) {
+      for (let x = 70; x < 170; x++) owner[y * W + x] = 1;
+    }
+
+    // 2K back_hair (240x320)
+    const backHair2K = makeSurface(W, H);
+    paintRect(backHair2K, 70, 40, 100, 120, [30, 30, 45, 255]);
+
+    // 1K headwear (120x160 — exact half of 240x320!) drawn at matching 1K coordinates (40, 10, 40, 16)
+    const headwear1K = makeSurface(W / 2, H / 2);
+    paintRect(headwear1K, 40, 10, 40, 16, [20, 25, 40, 255]);
+
+    // 1K chest_bow (120x160) drawn at matching 1K coordinates (52, 50, 16, 8)
+    const chestBow1K = makeSurface(W / 2, H / 2);
+    paintRect(chestBow1K, 52, 50, 16, 8, [180, 30, 60, 255]);
+
+    // 1K custom accessory (120x160) drawn at matching 1K coordinates (75, 32, 10, 14)
+    const custom1K = makeSurface(W / 2, H / 2);
+    paintRect(custom1K, 75, 32, 10, 14, [210, 180, 40, 255]);
+
+    const ctx = makeSplitCtx(raw, owner);
+    const done = new Map<string, DoneLayer>([
+      ['headwear', { file: makeLayerFile('headwear.png', headwear1K), version: 1 }],
+      ['back_hair', { file: makeLayerFile('back_hair.png', backHair2K), version: 1 }],
+      ['chest_bow', { file: makeLayerFile('chest_bow.png', chestBow1K), version: 1 }],
+      ['acc_hard_head_pin', { file: makeLayerFile('acc_hard_head_pin.png', custom1K), version: 1 }],
+    ]);
+    const cache: PlacedCache = new Map();
+
+    // Put 1K headwear BEFORE 2K back_hair in ids to also verify canvas sizing prefers the largest full layer (2K)
+    const assembled = await assembleSplit(ctx, 'goth-girl', ['headwear', 'back_hair', 'chest_bow', 'acc_hard_head_pin'], done, cache);
+
+    expect(assembled.manifest.canvas).toEqual({ width: W, height: H });
+
+    const hw = assembled.manifest.parts.find((p) => p.id === 'headwear')!;
+    const hwEntry = assembled.entries.find((e) => e.name === 'headwear.png')!;
+    expect(hw.x).toBe(80);
+    expect(hw.y).toBe(20);
+    expect(hwEntry.image.width).toBe(80);
+    expect(hwEntry.image.height).toBe(32);
+
+    const bow = assembled.manifest.parts.find((p) => p.id === 'chest_bow')!;
+    const bowEntry = assembled.entries.find((e) => e.name === 'chest_bow.png')!;
+    expect(bow.x).toBe(104);
+    expect(bow.y).toBe(100);
+    expect(bowEntry.image.width).toBe(32);
+    expect(bowEntry.image.height).toBe(16);
+
+    const pin = assembled.manifest.parts.find((p) => p.id === 'acc_hard_head_pin')!;
+    const pinEntry = assembled.entries.find((e) => e.name === 'acc_hard_head_pin.png')!;
+    expect(pin.x).toBe(150);
+    expect(pin.y).toBe(64);
+    expect(pinEntry.image.width).toBe(20);
+    expect(pinEntry.image.height).toBe(28);
+
+    // Properly aligned layers must not emit misplaced warnings
+    expect(assembled.warnings.headwear).toBeUndefined();
+    expect(assembled.warnings.chest_bow).toBeUndefined();
+    expect(assembled.warnings.acc_hard_head_pin).toBeUndefined();
+  });
+
+  it('invalidates cached 1K placement when a 2K layer arrives later in the same session', async () => {
+    const W = 240;
+    const H = 320;
+    const raw = createImage(W, H);
+    paintRect(raw, 0, 0, W, H, [255, 255, 255, 255]);
+    paintRect(raw, 80, 20, 80, 32, [20, 25, 40, 255]);
+    const owner = new Uint8Array(W * H);
+    for (let y = 20; y < 280; y++) for (let x = 70; x < 170; x++) owner[y * W + x] = 1;
+
+    const headwear1K = makeSurface(W / 2, H / 2);
+    paintRect(headwear1K, 40, 10, 40, 16, [20, 25, 40, 255]);
+    const backHair2K = makeSurface(W, H);
+    paintRect(backHair2K, 70, 40, 100, 120, [30, 30, 45, 255]);
+
+    const ctx = makeSplitCtx(raw, owner);
+    const cache: PlacedCache = new Map();
+    const done = new Map<string, DoneLayer>([['headwear', { file: makeLayerFile('headwear.png', headwear1K), version: 1 }]]);
+
+    // First assembly when only 1K headwear exists
+    const first = await assembleSplit(ctx, 'goth-girl', ['back_hair', 'headwear'], done, cache);
+    expect(first.manifest.canvas).toEqual({ width: W / 2, height: H / 2 });
+
+    // Second assembly after 2K back_hair finishes — headwear must rescale to 2K coordinates
+    done.set('back_hair', { file: makeLayerFile('back_hair.png', backHair2K), version: 1 });
+    const second = await assembleSplit(ctx, 'goth-girl', ['back_hair', 'headwear'], done, cache);
+    expect(second.manifest.canvas).toEqual({ width: W, height: H });
+    const hw = second.manifest.parts.find((p) => p.id === 'headwear')!;
+    expect(hw.x).toBe(80);
+    expect(hw.y).toBe(20);
+  });
+
+  it('flags a drifted or hallucinated full-canvas layer (such as a misplaced leg or floating hat) with a misplaced warning', async () => {
+    const W = 240;
+    const H = 320;
+    const raw = createImage(W, H);
+    paintRect(raw, 0, 0, W, H, [255, 255, 255, 255]);
+    paintRect(raw, 80, 40, 80, 160, [50, 60, 80, 255]); // torso/head silhouette (half-body, no shoes on left margin)
+    const owner = new Uint8Array(W * H);
+    for (let y = 40; y < 200; y++) for (let x = 80; x < 160; x++) owner[y * W + x] = 1;
+
+    const backHair2K = makeSurface(W, H);
+    paintRect(backHair2K, 80, 40, 80, 100, [50, 60, 80, 255]);
+
+    // Hallucinated left leg floating out in empty left background at (12, 180)
+    const badLeg2K = makeSurface(W, H);
+    paintRect(badLeg2K, 12, 180, 44, 70, [25, 25, 30, 255]);
+
+    const ctx = makeSplitCtx(raw, owner);
+    const done = new Map<string, DoneLayer>([
+      ['back_hair', { file: makeLayerFile('back_hair.png', backHair2K), version: 1 }],
+      ['leg_l', { file: makeLayerFile('leg_l.png', badLeg2K), version: 1 }],
+    ]);
+
+    const assembled = await assembleSplit(ctx, 'half-body', ['back_hair', 'leg_l'], done, new Map());
+    expect(assembled.warnings.leg_l).toBe('misplaced');
+    expect(assembled.warnings.back_hair).toBeUndefined();
+  });
+
+  it('normalises arbitrary non-2x full-canvas resolution mismatches (e.g. upstream returning 3/4 size on a 2K layer)', async () => {
+    const W = 240;
+    const H = 320;
+    const raw = createImage(W, H);
+    paintRect(raw, 0, 0, W, H, [255, 255, 255, 255]);
+    paintRect(raw, 72, 200, 36, 96, [45, 55, 75, 255]); // left leg on 2K canvas
+    const owner = new Uint8Array(W * H);
+    for (let y = 40; y < 296; y++) for (let x = 70; x < 170; x++) owner[y * W + x] = 1;
+
+    const backHair2K = makeSurface(W, H);
+    paintRect(backHair2K, 70, 40, 100, 120, [30, 30, 45, 255]);
+
+    // Upstream returned 180x240 (0.75x of 240x320) for leg_l
+    const legWeird = makeSurface(180, 240);
+    paintRect(legWeird, 54, 150, 27, 72, [45, 55, 75, 255]);
+
+    const ctx = makeSplitCtx(raw, owner);
+    const done = new Map<string, DoneLayer>([
+      ['back_hair', { file: makeLayerFile('back_hair.png', backHair2K), version: 1 }],
+      ['leg_l', { file: makeLayerFile('leg_l.png', legWeird), version: 1 }],
+    ]);
+
+    const assembled = await assembleSplit(ctx, 'full-body', ['back_hair', 'leg_l'], done, new Map());
+    const leg = assembled.manifest.parts.find((p) => p.id === 'leg_l')!;
+    const legEntry = assembled.entries.find((e) => e.name === 'leg_l.png')!;
+    expect(leg.x).toBe(72);
+    expect(leg.y).toBe(200);
+    expect(legEntry.image.width).toBe(36);
+    expect(legEntry.image.height).toBe(96);
+    expect(assembled.warnings.leg_l).toBeUndefined();
+  });
+});

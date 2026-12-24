@@ -5,8 +5,10 @@ import {
   carveFrontHairFaceHole,
   cleanFaceBrowResidue,
   dropStrayNoise,
+  evaluateSourceAlignment,
   inferOcclusionZOrder,
   isDynamicVariantId,
+  isLayerMisplaced,
   padAlphaEdges,
   refinePlacedLayer,
   shrinkBackHairCrown,
@@ -350,5 +352,36 @@ describe('splitRefine (See-through post-processing)', () => {
     const thinMid = (53 * 180 + 72) * 4;
     expect(thinFace.data[thinMid]).toBeGreaterThan(230);
     expect(thinFace.data[thinMid + 1]).toBeGreaterThan(208);
+  });
+
+  it('isLayerMisplaced catches layers floating off-silhouette or mismatched on RGB while sparing aligned, dynamic, and occluded base layers', () => {
+    const source = createImage(120, 120);
+    fillRect(source, 0, 0, 120, 120, [255, 255, 255, 255]); // white background
+    fillRect(source, 40, 20, 40, 80, [40, 50, 70, 255]); // dark character body
+    fillRect(source, 48, 22, 24, 16, [180, 40, 60, 255]); // red hat on crown
+    const fgData = new Uint8Array(120 * 120);
+    for (let y = 20; y < 100; y++) for (let x = 40; x < 80; x++) fgData[y * 120 + x] = 1;
+    const fg = { data: fgData, height: 120, width: 120 };
+
+    const hat = createImage(24, 16);
+    fillRect(hat, 0, 0, 24, 16, [180, 40, 60, 255]);
+
+    // Aligned hat matches both foreground and RGB
+    const ok = evaluateSourceAlignment(hat, 48, 22, source, { foreground: fg });
+    expect(ok.fgOverlap).toBe(1);
+    expect(ok.rgbMatch).toBe(1);
+    expect(isLayerMisplaced('headwear', hat, 48, 22, source, { foreground: fg })).toBe(false);
+
+    // Floating off-silhouette in white background -> flagged
+    expect(isLayerMisplaced('headwear', hat, 4, 4, source, { foreground: fg })).toBe(true);
+
+    // Inside foreground silhouette but completely wrong color region (e.g. red hat shifted down onto dark torso) -> flagged
+    expect(isLayerMisplaced('headwear', hat, 48, 70, source, { foreground: fg })).toBe(true);
+
+    // Dynamic expression variants and heavily occluded base layers are never flagged
+    expect(isLayerMisplaced('eyes_closed', hat, 4, 4, source, { foreground: fg })).toBe(false);
+    expect(isLayerMisplaced('back_hair', hat, 4, 4, source, { foreground: fg })).toBe(false);
+    expect(isLayerMisplaced('body', hat, 4, 4, source, { foreground: fg })).toBe(false);
+    expect(isLayerMisplaced('face', hat, 4, 4, source, { foreground: fg })).toBe(false);
   });
 });
