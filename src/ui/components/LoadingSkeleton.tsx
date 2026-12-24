@@ -3,10 +3,9 @@ import { Flexbox, Skeleton } from '@lobehub/ui';
 import { useSnapshot } from '../store.tsx';
 import { PanelBlock } from './PanelBlock.tsx';
 
-/** true while the first character is being put on the stage: panels and stage show placeholders instead of empty states */
+/** true while a character is being loaded onto the stage (initial load or switching characters) */
 export function useBooting(): boolean {
-  const { loading, model } = useSnapshot();
-  return loading && !model;
+  return useSnapshot().loading;
 }
 
 function Grid({ cells }: { cells: number }) {
