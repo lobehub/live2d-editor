@@ -103,7 +103,7 @@ export function LeftPanel() {
     if (pending) {
       const snap = studio.getSnapshot();
       const restoredName = snap.projectName || snap.model?.name || 'restored';
-      const next = new SplitSession(pending.source, restoredName, { onAssemble: (split, first) => studio.applySplit(split, first), onAuthError: wb.expire });
+      const next = new SplitSession(pending.source, restoredName, { onAssemble: (split, first) => studio.applySplit(split, first), onAuthError: wb.expire, onSettle: () => studio.settleSplit() });
       setSession(next);
       void next.init({ assemble: false, layout: pending.layout }).then(() => next.restore(pending.layers, { assemble: false, tierId: pending.tierId }));
     }
@@ -133,6 +133,7 @@ export function LeftPanel() {
       const next = new SplitSession(blob, src instanceof File ? src.name.replace(/\.[^.]+$/, '') : name, {
         onAssemble: (split, first) => studio.applySplit(split, first),
         onAuthError: wb.expire,
+        onSettle: () => studio.settleSplit(),
       });
       setSession(next);
       setTab('split');

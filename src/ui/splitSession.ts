@@ -52,6 +52,8 @@ interface Hooks {
   /** a new assembly of the layers drawn so far; `first` is the very first one of the session */
   onAssemble: (split: Assembled, first: boolean) => void;
   onAuthError: () => void;
+  /** called once a batch of drawn layers or a reassembly has finished assembling on stage */
+  onSettle?: () => void;
 }
 
 /** Five at once: the five full-canvas layers go out together, the close-ups follow while the first result is already on stage. */
@@ -62,6 +64,14 @@ const RETRIES = 1;
 /** Full-canvas layers whose silhouettes locate the head opening cleanly before face/eye/mouth close-ups are cropped. */
 const FACE_ANCHOR_LAYERS = new Set<SplitLayerId>(['back_hair', 'front_hair', 'hair_side_l', 'hair_side_r', 'body', 'arm_l', 'arm_r']);
 const isCloseupLayer = (id: SplitLayerId): boolean => !(id in LAYERS) && !isCustomLayer(id);
+
+/** Reconstructs a custom detected accessory (`acc_<soft|hard>_<head|body>_<slug>`) when reopening a saved ultra split. */
+const customExtraOf = (id: string): DetectedPart | null => {
+  const m = /^acc_(soft|hard)_(head|body)_([a-z0-9]{1,20})$/.exec(id);
+  if (!m) return null;
+  const slug = m[3];
+  return { description: slug, id, name: slug, nameZh: slug, onHead: m[2] === 'head', soft: m[1] === 'soft' };
+};
 
 /**
  * One picture being split with Nano Banana 3, kept open so it can be looked at and changed: layers are drawn one at a time or
@@ -75,6 +85,9 @@ export class SplitSession {
   private dirty = false;
   private assembledOnce = false;
   private assembling = false;
+  private batchDrew = false;
+  private settlePending = false;
+  private disposed = false;
   private readonly done = new Map<SplitLayerId, DoneLayer>();
   /** the other reading of the layers that are drawn differently in the ultra tier (the body and front hair), kept while the tier is not the one they belong to */
   private readonly otherReading = new Map<SplitLayerId, { done?: DoneLayer; state?: Omit<SplitLayerState, 'id'> }>();
@@ -125,10 +138,10 @@ export class SplitSession {
     this.detected = true;
     this.muted = opts.assemble === false;
     this.setTier((opts.tierId as Tier['id'] | undefined) ?? tierForLayers([...layers.keys()]));
-    // accessories that came with the layers (a sample pack's ahoge, ears, tail) are listed and kept, as if they had been found
+    // accessories that came with the layers (a sample pack's ahoge, ears, tail, or detected custom accessories) are listed and kept
     if (this.tier.id === 'ultra') {
       for (const id of layers.keys()) {
-        const part = PACK_EXTRAS[id];
+        const part = PACK_EXTRAS[id] ?? customExtraOf(id);
         if (part && !this.extras.some((e) => e.id === id)) { this.extras.push(part); this.chosen.add(id); }
       }
       this.syncPrompts();
@@ -149,6 +162,7 @@ export class SplitSession {
   }
 
   dispose(): void {
+    this.disposed = true;
     this.abort.abort();
     this.queue.length = 0;
     for (const s of this.states.values()) if (s.thumb) URL.revokeObjectURL(s.thumb);
@@ -277,6 +291,7 @@ export class SplitSession {
     if (!this.ctx || this.done.size === 0) return;
     this.cache.clear();
     this.cleanedFaceSig = '';
+    this.settlePending = true;
     void this.assemble();
   }
 
@@ -342,6 +357,14 @@ export class SplitSession {
         this.runningIds.delete(job.id);
         this.active--;
         this.pump();
+        if (this.active === 0 && this.queue.length === 0 && this.batchDrew) {
+          this.batchDrew = false;
+          this.settlePending = true;
+          if (!this.assembling && !this.disposed) {
+            this.settlePending = false;
+            this.hooks.onSettle?.();
+          }
+        }
       });
     }
   }
@@ -375,6 +398,7 @@ export class SplitSession {
       if (prev.thumb) URL.revokeObjectURL(prev.thumb);
       const version = prev.version + 1;
       this.done.set(id, { file, ...(geom ? { geom } : {}), version });
+      this.batchDrew = true;
       this.patch(id, { error: '', status: 'done', thumb: URL.createObjectURL(file), version, warn: '' });
       void this.assemble();
     } catch (e) {
@@ -434,6 +458,10 @@ export class SplitSession {
     this.assembling = false;
     this.snap = { ...this.snap, assembling: false };
     this.refresh();
+    if (this.settlePending && this.active === 0 && this.queue.length === 0 && !this.disposed) {
+      this.settlePending = false;
+      this.hooks.onSettle?.();
+    }
   }
 
   private refresh(): void {

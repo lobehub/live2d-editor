@@ -467,7 +467,7 @@ export const layerIdOfPrompt = (prompt: string): string | null => {
 
 /** The smallest tier that holds every one of these layers (a layer of the fine tier only needs the fine tier). */
 export const tierForLayers = (ids: string[]): Tier['id'] => {
-  if (ids.some((id) => (ULTRA_DEFAULT as string[]).includes(id))) return 'ultra';
+  if (ids.some((id) => (ULTRA_DEFAULT as string[]).includes(id) || isCustomLayer(id))) return 'ultra';
   if (ids.some((id) => (HAIR_LAYER_IDS as string[]).includes(id) && id !== 'back_hair' && id !== 'front_hair')) return 'fine';
   const std = new Set(TIERS.find((t) => t.id === 'standard')!.closeups as readonly string[]);
   return ids.some((id) => id in CLOSEUPS && !std.has(id)) ? 'fine' : ids.some((id) => id in CLOSEUPS) ? 'standard' : 'standard';
