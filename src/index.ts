@@ -39,8 +39,10 @@ export {
   carveFrontHairFaceHole,
   cleanFaceBrowResidue,
   dropStrayNoise,
+  evaluateSourceAlignment,
   inferOcclusionZOrder,
   isDynamicVariantId,
+  isLayerMisplaced,
   padAlphaEdges,
   refinePlacedLayer,
   shrinkBackHairCrown,
@@ -49,8 +51,11 @@ export {
   type AlignOptions,
   type BrowMaskLayer,
   type CleanBrowResidueOptions,
+  type DriftCheckOptions,
   type OcclusionZOptions,
   type RestoreLayerInput,
+  type SourceAlignmentScore,
+  type SourceForegroundMask,
 } from './core/splitRefine.ts';
 export { createLocalPlatform, type LocalPlatformOptions } from './platform/local.ts';
 export { indexedDb, type LocalDb, memoryDb } from './platform/localDb.ts';

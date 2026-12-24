@@ -245,4 +245,23 @@ describe('vision face layout parsing and mapping', () => {
     ).toBe('front_hair');
     expect(LAYERS.front_hair).toContain('EMPTY and TRANSPARENT');
   });
+
+  it('recognises both updated and legacy leg prompts and forbids inventing absent shoes', () => {
+    expect(layerIdOfPrompt(LAYER_PREFIX + LAYERS.leg_l)).toBe('leg_l');
+    expect(layerIdOfPrompt(LAYER_PREFIX + LAYERS.leg_r)).toBe('leg_r');
+    expect(
+      layerIdOfPrompt(
+        LAYER_PREFIX +
+          'only the leg on the LEFT side of the image, from the top of the thigh to the foot: skin, sock or stocking and the shoe, complete as one piece; paint the upper thigh that the skirt covered. No skirt, no other leg, no body.',
+      ),
+    ).toBe('leg_l');
+    expect(
+      layerIdOfPrompt(
+        LAYER_PREFIX +
+          'only the leg on the RIGHT side of the image, from the top of the thigh to the foot: skin, sock or stocking and the shoe, complete as one piece; paint the upper thigh that the skirt covered. No skirt, no other leg, no body.',
+      ),
+    ).toBe('leg_r');
+    expect(LAYERS.leg_l).toMatch(/Do NOT move, shrink or compress/i);
+    expect(LAYERS.leg_r).toMatch(/do NOT invent a foot or shoe/i);
+  });
 });

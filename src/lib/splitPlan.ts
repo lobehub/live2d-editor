@@ -40,8 +40,10 @@ export const LAYERS = {
   body: 'the body and clothes below the head only, WITHOUT the arms and sleeves: collar, upper body, any bow or tie, belt, skirt or trousers, neck, legs, stockings and shoes. No head, no hair, no hat, no arms or sleeves; paint naturally and completely what the sleeves and hair covered.',
   tail: 'only the animal tail (for example a fox or cat tail) hanging behind the body, complete from its root to its tip, with its fur and colours. Complete the root and the part the body, skirt or hair covered. No body, no hair, no clothes, no legs.',
   skirt: 'only the skirt or the lower part of the dress that hangs from the waist, with all its layers, frills, hem and any cloth trails; complete the part that the legs, hands and body covered. No legs, no socks, no shoes, no upper body, no bow or hanging charm at the waist.',
-  leg_l: 'only the leg on the LEFT side of the image, from the top of the thigh to the foot: skin, sock or stocking and the shoe, complete as one piece; paint the upper thigh that the skirt covered. No skirt, no other leg, no body.',
-  leg_r: 'only the leg on the RIGHT side of the image, from the top of the thigh to the foot: skin, sock or stocking and the shoe, complete as one piece; paint the upper thigh that the skirt covered. No skirt, no other leg, no body.',
+  leg_l:
+    'only the leg on the LEFT side of the image, keeping its exact position, scale and pose from the input: whatever part of the thigh, knee, sock or stocking and shoe is visible in the input, plus naturally completing the upper thigh hidden behind the skirt. Do NOT move, shrink or compress the leg, and do NOT invent a foot or shoe if the leg is cropped off or absent in the input (output fully transparent if no left leg is visible). No skirt, no other leg, no body.',
+  leg_r:
+    'only the leg on the RIGHT side of the image, keeping its exact position, scale and pose from the input: whatever part of the thigh, knee, sock or stocking and shoe is visible in the input, plus naturally completing the upper thigh hidden behind the skirt. Do NOT move, shrink or compress the leg, and do NOT invent a foot or shoe if the leg is cropped off or absent in the input (output fully transparent if no right leg is visible). No skirt, no other leg, no body.',
   headwear: 'only the headwear: the hat, cap, headband, hair frill, mask or headdress worn on top of the head, with any bow or badge attached to it; complete the part hidden behind the hair. No hair, no face, no hanging charms.',
   hair_ornament: 'only the ornaments that hang from the hair and ears: hair clips with their dangling charms, ribbons and tails, bells, tassels and earrings. Complete each one as a whole object. No hair, no hat, no face, no clothes.',
   chest_bow: 'only the bow, tie, brooch or necklace at the neck and collar. Complete the part hidden behind it. No clothes, no skin, no hair.',
@@ -437,6 +439,14 @@ const LEGACY_PROMPTS: [string, string][] = [
     'the clean face base as one complete round head shape, keeping the exact face outline, width and proportions of the picture: smooth face tone, chin and ears. Do NOT widen or fatten the cheeks; where hair covered the cheeks, jaw, forehead or temples, continue the visible head outline and a slim tapered chin so the head is whole. No hair, no eyes, no eyebrows, no blush, no nose shadow, no mouth, no neck accessories, no collar or outfit; fill those areas evenly with the same smooth face tone (the face must be a clean base that blush, nose shadow, brows, eyes and mouth are laid over).',
   ],
   ['mouth', 'only the closed mouth line. Nothing else.'],
+  [
+    'leg_l',
+    'only the leg on the LEFT side of the image, from the top of the thigh to the foot: skin, sock or stocking and the shoe, complete as one piece; paint the upper thigh that the skirt covered. No skirt, no other leg, no body.',
+  ],
+  [
+    'leg_r',
+    'only the leg on the RIGHT side of the image, from the top of the thigh to the foot: skin, sock or stocking and the shoe, complete as one piece; paint the upper thigh that the skirt covered. No skirt, no other leg, no body.',
+  ],
   [
     'front_hair',
     'the front hair together with any hat, hairband or other headwear worn on the head: the crown with its parting, the bangs and the locks of hair that frame the face. No ribbons or tails below the head, no hair below the shoulders, no face, no skin, no clothes.',

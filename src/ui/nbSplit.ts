@@ -1,6 +1,6 @@
 import { createImageTopic, detectFaceLayout, detectParts, fetchGeneratedBlob, generateImage, uploadReference } from '../platform/index.ts';
 import { localizeFaceFromLayers, sanitizeLayout, type FullLayerSample } from '../core/segmentation.ts';
-import { cleanFaceBrowResidue, inferOcclusionZOrder, refinePlacedLayer, splitLeftRightCC } from '../core/splitRefine.ts';
+import { cleanFaceBrowResidue, inferOcclusionZOrder, isLayerMisplaced, refinePlacedLayer, splitLeftRightCC, type SourceForegroundMask } from '../core/splitRefine.ts';
 import type { PartManifest } from '../core/zip.ts';
 import {
   CLOSEUPS,
@@ -233,12 +233,22 @@ export interface DoneLayer { file: File; /** Close-up geometry active when this 
 
 /** A number for each drawn file, so a placed layer is found again only for the very drawing it was made from (two tiers can both have a version 1 of the body). */
 const fileIds = new WeakMap<File, number>();
+const fileDims = new WeakMap<File, { height: number; width: number }>();
 let lastFileId = 0;
 const fileKey = (f: File): number => {
   let n = fileIds.get(f);
   if (!n) fileIds.set(f, (n = ++lastFileId));
   return n;
 };
+async function fileDimensions(f: File): Promise<{ height: number; width: number }> {
+  const cached = fileDims.get(f);
+  if (cached) return cached;
+  const bmp = await createImageBitmap(f);
+  const dims = { height: bmp.height, width: bmp.width };
+  bmp.close();
+  fileDims.set(f, dims);
+  return dims;
+}
 export interface Assembled { cleanedFace?: RawImage; entries: { image: RawImage; name: string }[]; manifest: PartManifest; warnings: Record<string, string> }
 type Placed = { parts: PlacedLayer[]; warn?: string };
 /** Layers already cut and placed, so reassembling after one layer changes does not redo the others. */
@@ -261,19 +271,27 @@ const SUPERSEDES: Record<string, string[]> = {
  */
 export async function assembleSplit(ctx: SplitCtx, name: string, ids: SplitLayerId[], done: Map<SplitLayerId, DoneLayer>, cache: PlacedCache): Promise<Assembled> {
   const { local, raw } = ctx;
-  // the model canvas is the size the model returned for a full-picture layer (the reference canvas until there is one)
+  // Use the largest completed full-canvas layer (e.g. 2K body/hair) as the model canvas so 1K small-accessory layers
+  // are rescaled onto the 2K canvas rather than shrinking the whole rig or landing in the top-left quadrant.
   let aiW = ctx.ref.width;
   let aiH = ctx.ref.height;
-  const firstFull = ids.find((id) => (id in LAYERS || isCustomLayer(id)) && done.has(id));
-  if (firstFull) {
-    const bmp = await createImageBitmap(done.get(firstFull)!.file);
-    aiW = bmp.width;
-    aiH = bmp.height;
-    bmp.close();
+  const fullDoneIds = ids.filter((id) => (id in LAYERS || isCustomLayer(id)) && done.has(id));
+  if (fullDoneIds.length > 0) {
+    let bestArea = -1;
+    for (const id of fullDoneIds) {
+      const dims = await fileDimensions(done.get(id)!.file);
+      const area = dims.width * dims.height;
+      if (area > bestArea) {
+        bestArea = area;
+        aiW = dims.width;
+        aiH = dims.height;
+      }
+    }
   }
   const k = aiW / raw.width;
   const axisX = local.layout.axisX * k;
   const faceRect: Rect = { h: local.layout.face.h * k, w: local.layout.face.w * k, x: local.layout.face.x * k, y: local.layout.face.y * k };
+  const fgMask: SourceForegroundMask | null = local.owner ? { data: local.owner, height: raw.height, width: raw.width } : null;
   let scaledSource: RawImage | null = null;
   const getScaledSource = (): RawImage => {
     if (scaledSource) return scaledSource;
@@ -305,7 +323,7 @@ export async function assembleSplit(ctx: SplitCtx, name: string, ids: SplitLayer
     const cropGeom = isFull ? undefined : (entry.geom ?? ctx.crops.get(CLOSEUPS[id as CloseupId].crop)!.geom);
     const geomKey = cropGeom ? `:${Math.round(cropGeom.cx)},${Math.round(cropGeom.cy)},${Math.round(cropGeom.cw)},${Math.round(cropGeom.ch)}` : '';
     const faceKey = id === 'front_hair' || id === 'back_hair' ? `:f${Math.round(faceRect.x)},${Math.round(faceRect.y)},${Math.round(faceRect.w)},${Math.round(faceRect.h)}` : '';
-    const key = `${id}:${fileKey(entry.file)}:${aiW}${geomKey}${faceKey}`;
+    const key = `${id}:${fileKey(entry.file)}:${aiW}x${aiH}${geomKey}${faceKey}`;
     const hit = cache.get(key);
     if (hit) return hit;
     const bmp = await createImageBitmap(entry.file);
@@ -313,7 +331,7 @@ export async function assembleSplit(ctx: SplitCtx, name: string, ids: SplitLayer
     let warn: string | undefined;
     const refineCtx = { face: faceRect, source: getScaledSource() };
     if (isFull) {
-      const t = trimLayer(bmp);
+      const t = placeFull(bmp, aiW, aiH);
       if (t) {
         const refined = refinePlacedLayer(id, canvasToRaw(t.canvas), t.x, t.y, refineCtx);
         if (refined) {
@@ -321,6 +339,9 @@ export async function assembleSplit(ctx: SplitCtx, name: string, ids: SplitLayer
           parts.push(placed);
           if (id === 'front_hair') {
             if (opaqueShare(refined.image.data, refined.image.width, refined.image.height, { h: faceRect.h, w: faceRect.w, x: faceRect.x - refined.x, y: faceRect.y - refined.y }) > FACE_COVER_LIMIT) warn = 'faceCovered';
+          }
+          if (!warn && isLayerMisplaced(id, refined.image, refined.x, refined.y, getScaledSource(), { foreground: fgMask })) {
+            warn = 'misplaced';
           }
         }
       }
@@ -424,6 +445,24 @@ export async function assembleSplit(ctx: SplitCtx, name: string, ids: SplitLayer
     }),
   };
   return { ...(cleanedFace ? { cleanedFace } : {}), entries, manifest, warnings };
+}
+
+/** A full-canvas layer the model returned, trimmed and rescaled onto the model canvas when its resolution differs (e.g. 1K ornaments on a 2K canvas). */
+function placeFull(bmp: ImageBitmap, aiW: number, aiH: number): Omit<PlacedLayer, 'id'> | null {
+  const trimmed = trimLayer(bmp);
+  if (!trimmed) return null;
+  if (bmp.width === aiW && bmp.height === aiH) return trimmed;
+  const sx = aiW / bmp.width;
+  const sy = aiH / bmp.height;
+  const w = Math.max(1, Math.round(trimmed.w * sx));
+  const h = Math.max(1, Math.round(trimmed.h * sy));
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const g = c.getContext('2d')!;
+  g.imageSmoothingQuality = 'high';
+  g.drawImage(trimmed.canvas, 0, 0, w, h);
+  return { canvas: c, h, w, x: Math.round(trimmed.x * sx), y: Math.round(trimmed.y * sy) };
 }
 
 /** A close-up layer the model returned, cropped to what is drawn and scaled to where it belongs on the model canvas. */
