@@ -100,11 +100,16 @@ export function createLocalPlatform({ db = memoryDb(), ai = {} }: LocalPlatformO
     },
     async listDrafts() {
       const rows = (await db.all<StoredDraft>('drafts')).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+      for (const d of rows) await hold(`d:${d.id}:thumb.png`, d.thumb);
       return rows.map(({ id, name, parts, thumb, updatedAt }): DraftRow => ({ id, name, parts, thumb, updatedAt }));
     },
     async listProjects() {
       const all = (await db.all<StoredProject>('projects')).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-      for (const p of all) await hold(`p:${p.id}:thumb.png:0`, p.versions[p.versions.length - 1].thumb);
+      for (const p of all) {
+        const latest = p.versions[p.versions.length - 1];
+        await hold(`p:${p.id}:thumb.png:0`, latest.thumb);
+        await hold(`p:${p.id}:thumb.png:${latest.version}`, latest.thumb);
+      }
       return all.map(rowOf);
     },
     async listVersions(id) {

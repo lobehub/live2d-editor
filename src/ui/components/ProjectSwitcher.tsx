@@ -71,6 +71,17 @@ export function ProjectSwitcher({ actions, onAiSplit, wb }: { actions?: ReactNod
   );
 }
 
+/** Resolves the cover thumbnail URL for a saved character (preferring its newer draft thumbnail) or a standalone draft. */
+export function workThumbUrl(
+  project: Pick<ProjectRow, 'id' | 'thumb' | 'version'> | null,
+  draft: Pick<DraftRow, 'id' | 'thumb'> | null,
+  fileUrl: typeof projectFileUrl = projectFileUrl,
+): string | undefined {
+  if (draft?.thumb) return fileUrl(draft.id, 'thumb.png', undefined, true);
+  if (project?.thumb) return fileUrl(project.id, 'thumb.png', project.version);
+  return undefined;
+}
+
 /**
  * The works tab: every work on the account (and the built-in ones) as a list. Picking
  * a row opens it on the stage; every other tab edits that work.
@@ -99,14 +110,17 @@ export function WorksPane({ cards = false, onEdit, onNew, onPicked, wb }: { card
   useEffect(() => { if (usable) load(); }, [usable, load, projectsRev]);
 
   const ids = new Set(items.map((p) => p.id));
-  const pending = new Set(drafts.filter((d) => ids.has(d.id)).map((d) => d.id));
+  const pendingDrafts = new Map(drafts.filter((d) => ids.has(d.id)).map((d) => [d.id, d]));
   const loose = drafts.filter((d) => !ids.has(d.id));
   const currentId = projectId ?? draftId ?? undefined;
   // a sample on the stage is only a preview until it is edited: it is neither a work nor a draft
   const isSample = !projectId && !draftId && !unsaved && !!samples?.some((x) => x.id === model?.name);
   const mine = [
-    ...items.map((p) => ({ at: pending.has(p.id) ? (drafts.find((d) => d.id === p.id)?.updatedAt ?? p.updatedAt) : p.updatedAt, label: p.name, thumb: p.thumb ? projectFileUrl(p.id, 'thumb.png') : undefined, value: p.id })),
-    ...loose.map((d) => ({ at: d.updatedAt, label: d.name, thumb: undefined as string | undefined, value: d.id })),
+    ...items.map((p) => {
+      const d = pendingDrafts.get(p.id) ?? null;
+      return { at: d?.updatedAt ?? p.updatedAt, label: p.name, thumb: workThumbUrl(p, d), value: p.id };
+    }),
+    ...loose.map((d) => ({ at: d.updatedAt, label: d.name, thumb: workThumbUrl(null, d), value: d.id })),
   ].sort((x, y) => (x.at < y.at ? 1 : -1));
   const builtin = (samples ?? []).map((x) => ({ label: lang === 'zh' && x.nameZh ? x.nameZh : x.name, tag: t('sw.sample'), thumb: x.thumb, value: `${BUILTIN}${x.id}` }));
   const currentValue = currentId && mine.some((o) => o.value === currentId) ? currentId : isSample ? `${BUILTIN}${model?.name}` : undefined;
@@ -115,7 +129,7 @@ export function WorksPane({ cards = false, onEdit, onNew, onPicked, wb }: { card
     if (id.startsWith(BUILTIN)) { void studio.loadSample(id.slice(BUILTIN.length)); onPicked?.(); return; }
     if (id === currentId) return;
     const p = items.find((x) => x.id === id);
-    void (p ? (pending.has(id) ? studio.openDraft(id, true) : studio.openProject(id)) : studio.openDraft(id));
+    void (p ? (pendingDrafts.has(id) ? studio.openDraft(id, true) : studio.openProject(id)) : studio.openDraft(id));
     onPicked?.();
   };
 
