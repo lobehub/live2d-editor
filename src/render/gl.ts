@@ -323,6 +323,7 @@ export class GLRenderer implements MeshRenderer {
     }
     // see-through pass: upper lashes and brows once more over the hair so the expression reads through the bangs
     if (!ex) for (const [id, a] of plan.overlay) {
+      if (opt.browOverlay === false && /^brow_[lr]$/i.test(id)) continue;
       const part = byId.get(id)!;
       const alpha = alphaOf(part) * a;
       if (!skip(part, alpha)) drawPart(part, alpha, 'plain');

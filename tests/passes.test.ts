@@ -30,10 +30,13 @@ describe('render pass plan', () => {
   it('a whole replacement eye (the starry patch) is never clipped by the eyeball', () => {
     expect(plan.clipTo.has('eye_l_starry')).toBe(false);
   });
-  it('the bangs cast a shadow on the face, and lashes are drawn again over the hair', () => {
+  it('the bangs cast a shadow on the face, and lashes/brows use a subtle see-through pass over the hair', () => {
     expect(plan.face).toBe('face');
     expect(plan.bangs).toEqual(['front_hair']);
     expect(plan.overlay.get('eye_l_lashes')).toBeCloseTo(0.28);
+    const withBrows = planPasses(buildRig([...parts, part('brow_l', 138, 128, 44, 10, 9.6), part('brow_r', 218, 128, 44, 10, 9.6)], layout, { width: 400, height: 600 }).parts);
+    expect(withBrows.overlay.get('brow_l')).toBeCloseTo(0.26);
+    expect(withBrows.overlay.get('brow_r')).toBeCloseTo(0.26);
   });
   it('no shadow without bangs above the face; no see-through pass when nothing covers the lashes', () => {
     const none = planPasses(buildRig(parts.filter((p) => p.id !== 'front_hair'), layout, { width: 400, height: 600 }).parts);

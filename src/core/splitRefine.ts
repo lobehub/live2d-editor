@@ -858,6 +858,290 @@ export function carveFrontHairFaceHole(
   return frontHair;
 }
 
+export interface BrowMaskLayer {
+  image: RawImage;
+  x: number;
+  y: number;
+}
+
+export interface CleanBrowResidueOptions {
+  /** Minimum brow pixel alpha that counts toward the brow footprint (default 24). */
+  alphaThreshold?: number;
+  /** Dilation radius in pixels around the brow footprint; defaults to ~14% of brow span clamped to [4, 12]. */
+  dilatePx?: number;
+  /** Minimum luminance drop below surrounding forehead skin to treat the region as having brow residue (default 8). */
+  minDarkDelta?: number;
+  /** Number of Gauss-Seidel harmonic diffusion passes for smooth skin lighting interpolation (default 48). */
+  iterations?: number;
+}
+
+/**
+ * Erases residual eyebrow strokes left on an AI-generated `face` base layer under the placed `brow_l`/`brow_r` footprints.
+ * Uses harmonic (Laplace) diffusion from the clean surrounding forehead skin ring so lighting gradients stay seamless and
+ * already-clean faces are left untouched. Mutates `face` in place without altering its alpha silhouette.
+ */
+export function cleanFaceBrowResidue(
+  face: RawImage,
+  faceX: number,
+  faceY: number,
+  brows: readonly BrowMaskLayer[],
+  opts: CleanBrowResidueOptions = {},
+): boolean {
+  if (!brows.length) return false;
+  const alphaThreshold = opts.alphaThreshold ?? 24;
+  const minDarkDelta = opts.minDarkDelta ?? 8;
+  const iterations = opts.iterations ?? 64;
+  const fw = face.width;
+  const fh = face.height;
+  const fd = face.data;
+  if (fw < 6 || fh < 6) return false;
+
+  const isFaceInterior = (fx: number, fy: number): boolean => {
+    if (fx <= 1 || fx >= fw - 2 || fy <= 1 || fy >= fh - 2) return false;
+    const o = (fy * fw + fx) * 4;
+    if (fd[o + 3] < 180) return false;
+    return (
+      fd[o - 4 + 3] >= 128 &&
+      fd[o + 4 + 3] >= 128 &&
+      fd[o - fw * 4 + 3] >= 128 &&
+      fd[o + fw * 4 + 3] >= 128
+    );
+  };
+
+  let cleanedAny = false;
+  for (const brow of brows) {
+    const bw = brow.image.width;
+    const bh = brow.image.height;
+    const bd = brow.image.data;
+    const ox = Math.round(brow.x - faceX);
+    const oy = Math.round(brow.y - faceY);
+
+    let minX = fw;
+    let minY = fh;
+    let maxX = -1;
+    let maxY = -1;
+    for (let y = 0; y < bh; y++) {
+      const fy = oy + y;
+      if (fy < 0 || fy >= fh) continue;
+      const row = y * bw;
+      for (let x = 0; x < bw; x++) {
+        if (bd[(row + x) * 4 + 3] < alphaThreshold) continue;
+        const fx = ox + x;
+        if (fx < 0 || fx >= fw) continue;
+        if (fx < minX) minX = fx;
+        if (fx > maxX) maxX = fx;
+        if (fy < minY) minY = fy;
+        if (fy > maxY) maxY = fy;
+      }
+    }
+    if (maxX < minX || maxY < minY) continue;
+
+    const spanW = maxX - minX + 1;
+    const spanH = maxY - minY + 1;
+    const r = opts.dilatePx ?? Math.max(4, Math.min(20, Math.round(Math.max(spanW, spanH) * 0.14)));
+    const ringPad = Math.max(6, Math.round(r * 0.5));
+    const rx0 = Math.max(0, minX - r - ringPad);
+    const ry0 = Math.max(0, minY - r - ringPad);
+    const rx1 = Math.min(fw - 1, maxX + r + ringPad);
+    const ry1 = Math.min(fh - 1, maxY + r + ringPad);
+    const rw = rx1 - rx0 + 1;
+    const rh = ry1 - ry0 + 1;
+    const total = rw * rh;
+
+    const seed = new Uint8Array(total);
+    for (let y = 0; y < bh; y++) {
+      const fy = oy + y;
+      if (fy < ry0 || fy > ry1) continue;
+      const bRow = y * bw;
+      const rRow = (fy - ry0) * rw;
+      for (let x = 0; x < bw; x++) {
+        if (bd[(bRow + x) * 4 + 3] < alphaThreshold) continue;
+        const fx = ox + x;
+        if (fx < rx0 || fx > rx1) continue;
+        seed[rRow + (fx - rx0)] = 1;
+      }
+    }
+
+    // Separable O(rw * rh) dilation by radius r
+    const horiz = new Uint8Array(total);
+    for (let y = 0; y < rh; y++) {
+      const row = y * rw;
+      let count = 0;
+      for (let x = 0; x <= Math.min(r, rw - 1); x++) count += seed[row + x];
+      for (let x = 0; x < rw; x++) {
+        if (count > 0) horiz[row + x] = 1;
+        const drop = x - r;
+        const add = x + r + 1;
+        if (drop >= 0) count -= seed[row + drop];
+        if (add < rw) count += seed[row + add];
+      }
+    }
+
+    const mask = new Uint8Array(total);
+    let maskCount = 0;
+    for (let x = 0; x < rw; x++) {
+      let count = 0;
+      for (let y = 0; y <= Math.min(r, rh - 1); y++) count += horiz[y * rw + x];
+      for (let y = 0; y < rh; y++) {
+        const idx = y * rw + x;
+        if (count > 0 && isFaceInterior(rx0 + x, ry0 + y)) {
+          mask[idx] = 1;
+          maskCount++;
+        }
+        const drop = y - r;
+        const add = y + r + 1;
+        if (drop >= 0) count -= horiz[drop * rw + x];
+        if (add < rh) count += horiz[add * rw + x];
+      }
+    }
+    if (maskCount < 4) continue;
+
+    // Sample clean surrounding forehead skin ring (1..5px outside mask)
+    const ring: { b: number; g: number; luma: number; r: number }[] = [];
+    const innerLumas: number[] = [];
+    for (let y = 0; y < rh; y++) {
+      const fy = ry0 + y;
+      const row = y * rw;
+      for (let x = 0; x < rw; x++) {
+        const idx = row + x;
+        const fx = rx0 + x;
+        const o = (fy * fw + fx) * 4;
+        const luma = 0.299 * fd[o] + 0.587 * fd[o + 1] + 0.114 * fd[o + 2];
+        if (mask[idx]) {
+          innerLumas.push(luma);
+          continue;
+        }
+        if (!isFaceInterior(fx, fy)) continue;
+        let nearMask = false;
+        const y0 = Math.max(0, y - 5);
+        const y1 = Math.min(rh - 1, y + 5);
+        const x0 = Math.max(0, x - 5);
+        const x1 = Math.min(rw - 1, x + 5);
+        for (let yy = y0; yy <= y1 && !nearMask; yy++) {
+          const rr = yy * rw;
+          for (let xx = x0; xx <= x1; xx++) {
+            if (mask[rr + xx]) {
+              nearMask = true;
+              break;
+            }
+          }
+        }
+        if (nearMask) ring.push({ b: fd[o + 2], g: fd[o + 1], luma, r: fd[o] });
+      }
+    }
+    if (ring.length < 8 || innerLumas.length < 4) continue;
+
+    ring.sort((a, b) => a.luma - b.luma);
+    innerLumas.sort((a, b) => a - b);
+    const skinLuma = ring[Math.floor(ring.length * 0.6)].luma;
+    const ringRefLuma = ring[Math.floor(ring.length * 0.35)].luma;
+    const innerDarkLuma = innerLumas[Math.floor(innerLumas.length * 0.02)];
+    if (ringRefLuma - innerDarkLuma < minDarkDelta) continue;
+
+    const bandStart = Math.floor(ring.length * 0.45);
+    const bandEnd = Math.max(bandStart + 1, Math.ceil(ring.length * 0.85));
+    let sr = 0;
+    let sg = 0;
+    let sb = 0;
+    for (let i = bandStart; i < bandEnd; i++) {
+      sr += ring[i].r;
+      sg += ring[i].g;
+      sb += ring[i].b;
+    }
+    const bandLen = bandEnd - bandStart;
+    const skinR = sr / bandLen;
+    const skinG = sg / bandLen;
+    const skinB = sb / bandLen;
+
+    // 2px inward edge distance for smooth feathering
+    const edgeDist = new Uint8Array(total);
+    for (let y = 0; y < rh; y++) {
+      const row = y * rw;
+      for (let x = 0; x < rw; x++) {
+        const idx = row + x;
+        if (!mask[idx]) continue;
+        const touchesOut =
+          x === 0 || x === rw - 1 || y === 0 || y === rh - 1 ||
+          !mask[idx - 1] || !mask[idx + 1] || !mask[idx - rw] || !mask[idx + rw];
+        edgeDist[idx] = touchesOut ? 1 : 3;
+      }
+    }
+    for (let y = 1; y < rh - 1; y++) {
+      const row = y * rw;
+      for (let x = 1; x < rw - 1; x++) {
+        const idx = row + x;
+        if (edgeDist[idx] !== 3) continue;
+        if (edgeDist[idx - 1] === 1 || edgeDist[idx + 1] === 1 || edgeDist[idx - rw] === 1 || edgeDist[idx + rw] === 1) {
+          edgeDist[idx] = 2;
+        }
+      }
+    }
+
+    // Harmonic (Laplace) diffusion initialized from clean local forehead skin boundary
+    const bufR = new Float32Array(total);
+    const bufG = new Float32Array(total);
+    const bufB = new Float32Array(total);
+    for (let y = 0; y < rh; y++) {
+      const fy = ry0 + y;
+      const row = y * rw;
+      for (let x = 0; x < rw; x++) {
+        const idx = row + x;
+        if (mask[idx]) {
+          bufR[idx] = skinR;
+          bufG[idx] = skinG;
+          bufB[idx] = skinB;
+        } else {
+          const fx = rx0 + x;
+          const o = (fy * fw + fx) * 4;
+          const luma = 0.299 * fd[o] + 0.587 * fd[o + 1] + 0.114 * fd[o + 2];
+          if (isFaceInterior(fx, fy) && luma >= skinLuma - 20) {
+            bufR[idx] = fd[o];
+            bufG[idx] = fd[o + 1];
+            bufB[idx] = fd[o + 2];
+          } else {
+            bufR[idx] = skinR;
+            bufG[idx] = skinG;
+            bufB[idx] = skinB;
+          }
+        }
+      }
+    }
+
+    const omega = 1.4;
+    for (let iter = 0; iter < iterations; iter++) {
+      for (let y = 1; y < rh - 1; y++) {
+        const row = y * rw;
+        for (let x = 1; x < rw - 1; x++) {
+          const idx = row + x;
+          if (!mask[idx]) continue;
+          const nr = 0.25 * (bufR[idx - 1] + bufR[idx + 1] + bufR[idx - rw] + bufR[idx + rw]);
+          const ng = 0.25 * (bufG[idx - 1] + bufG[idx + 1] + bufG[idx - rw] + bufG[idx + rw]);
+          const nb = 0.25 * (bufB[idx - 1] + bufB[idx + 1] + bufB[idx - rw] + bufB[idx + rw]);
+          bufR[idx] += omega * (nr - bufR[idx]);
+          bufG[idx] += omega * (ng - bufG[idx]);
+          bufB[idx] += omega * (nb - bufB[idx]);
+        }
+      }
+    }
+
+    for (let y = 0; y < rh; y++) {
+      const fy = ry0 + y;
+      const row = y * rw;
+      for (let x = 0; x < rw; x++) {
+        const idx = row + x;
+        if (!mask[idx]) continue;
+        const w = edgeDist[idx] === 1 ? 0.55 : edgeDist[idx] === 2 ? 0.85 : 1;
+        const o = (fy * fw + (rx0 + x)) * 4;
+        fd[o] = Math.max(0, Math.min(255, Math.round(fd[o] * (1 - w) + bufR[idx] * w)));
+        fd[o + 1] = Math.max(0, Math.min(255, Math.round(fd[o + 1] * (1 - w) + bufG[idx] * w)));
+        fd[o + 2] = Math.max(0, Math.min(255, Math.round(fd[o + 2] * (1 - w) + bufB[idx] * w)));
+      }
+    }
+    cleanedAny = true;
+  }
+  return cleanedAny;
+}
+
 /**
  * Applies See-through-inspired post-processing to a single placed layer:
  * 1. Stray connected-component noise removal

@@ -37,6 +37,7 @@ export {
 export {
   alignLayerToSource,
   carveFrontHairFaceHole,
+  cleanFaceBrowResidue,
   dropStrayNoise,
   inferOcclusionZOrder,
   isDynamicVariantId,
@@ -46,6 +47,8 @@ export {
   splitLeftRightCC,
   transferSourceRgb,
   type AlignOptions,
+  type BrowMaskLayer,
+  type CleanBrowResidueOptions,
   type OcclusionZOptions,
   type RestoreLayerInput,
 } from './core/splitRefine.ts';

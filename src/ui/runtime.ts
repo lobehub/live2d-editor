@@ -33,6 +33,8 @@ export interface Snapshot {
   modelId: number;
   toggles: Controller['toggles'];
   mesh: boolean;
+  /** draw eyebrows subtly over bangs so expressions read through hair */
+  browOverlay: boolean;
   /** 3D 拆层: pull the layers apart along Z and orbit them in perspective */
   explode: boolean;
   /** 0..1, how far apart */
@@ -134,7 +136,7 @@ export class Studio {
     if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && this.draftTimer) void this.flushDraft(); });
     const mode = readThemeMode();
     this.snap = {
-      lang: getLang(), theme: resolveTheme(mode), themeMode: mode, model: null, modelId: 0, toggles: { ...this.controller.toggles }, mesh: false, explode: false, explodeAmount: 0.6, framing: 'full', touch: true, touchVoice: false, touchTier: 'mid', bubble: null, stageBg: 'grid',
+      lang: getLang(), theme: resolveTheme(mode), themeMode: mode, model: null, modelId: 0, toggles: { ...this.controller.toggles }, mesh: false, browOverlay: true, explode: false, explodeAmount: 0.6, framing: 'full', touch: true, touchVoice: false, touchTier: 'mid', bubble: null, stageBg: 'grid',
       expression: 'normal', playing: [], fps: 0, triangles: 0, loading: false, message: null, inspector: false, unsaved: false, loadRev: 0, projectId: null, projectName: '', draftId: null, draftAt: null, saving: null, projectsRev: 0, confirmLoad: false,
       hidden: this.hidden, opacity: this.opacity, solo: null, rev: 0, looks: [], lookId: 'main',
     };
@@ -187,7 +189,7 @@ export class Studio {
       const m = this.snap.model;
       if (m && this.renderer) {
         const ph = this.physics.step(dt, m.rig.physics, v, this.controller.toggles.physics, this.controller.settings);
-        this.renderer.render(v, ph, { view: this.view, mesh: this.snap.mesh, hidden: this.hidden, opacity: this.opacity, solo: this.solo, explode: this.snap.explode ? { amount: this.snap.explodeAmount, yaw: this.orbit.yaw, pitch: this.orbit.pitch } : null });
+        this.renderer.render(v, ph, { view: this.view, mesh: this.snap.mesh, browOverlay: this.snap.browOverlay, hidden: this.hidden, opacity: this.opacity, solo: this.solo, explode: this.snap.explode ? { amount: this.snap.explodeAmount, yaw: this.orbit.yaw, pitch: this.orbit.pitch } : null });
       } else if (this.renderer && this.blank) {
         // the work on the stage was deleted: one empty frame wipes the last picture
         this.blank = false;
@@ -933,6 +935,7 @@ export class Studio {
     this.set({ expression: 'normal' });
   };
   setMesh = (on: boolean): void => this.set({ mesh: on });
+  setBrowOverlay = (on: boolean): void => this.set({ browOverlay: on });
   setExplode = (on: boolean): void => this.set({ explode: on });
   setExplodeAmount = (v: number): void => this.set({ explodeAmount: Math.max(0, Math.min(1, v)) });
   resetOrbit = (): void => { this.orbit = { yaw: 0.6, pitch: 0.08 }; };

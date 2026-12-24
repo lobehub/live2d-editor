@@ -22,7 +22,7 @@ export interface PassPlan {
 const SIDE_REF: Record<string, number> = { l: 1, r: 2 };
 const BANG_RE = /^(front_hair|hair_bangs)$/i;
 const OVERLAY_LASH_ALPHA = 0.28;
-const OVERLAY_BROW_ALPHA = 0.68;
+const OVERLAY_BROW_ALPHA = 0.26;
 
 export function planPasses(parts: RigPart[]): PassPlan {
   const plan: PassPlan = { scleraRef: new Map(), clipTo: new Map(), face: null, bangs: [], overlay: new Map() };

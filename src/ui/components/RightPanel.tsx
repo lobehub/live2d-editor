@@ -1,8 +1,9 @@
 import { ActionIcon, Button, Flexbox, Input, Segmented, Slider, Switch, Tabs, Tag, Text, TextArea } from '@lobehub/ui';
 import { RightSkeleton, useBooting } from './LoadingSkeleton.tsx';
 import { PanelBlock } from './PanelBlock';
+import { LayerPreviewModal, type PreviewLayerItem } from './LayerPreviewModal.tsx';
 import { Camera, ChevronDown, Eraser, Layers, Send, Square, Trash2, Eye, FileArchive, FileJson, EyeOff, RotateCcw, ScanSearch } from 'lucide-react';
-import { memo, useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { Controller } from '../../core/controller.ts';
 import { formatParam } from '../../core/format.ts';
@@ -89,7 +90,7 @@ function ParamsTab() {
   );
 }
 
-function Thumb({ part }: { part: { id: string } }) {
+function Thumb({ label, onClick, part }: { label: string; onClick: () => void; part: { id: string } }) {
   const s = useSnapshot();
   const ref = useRef<HTMLCanvasElement>(null);
   const src = s.model?.parts.find((p) => p.id === part.id);
@@ -102,7 +103,18 @@ function Thumb({ part }: { part: { id: string } }) {
     const k = Math.min(36 / src.image.width, 36 / src.image.height);
     ctx.drawImage(tex, (36 - src.image.width * k) / 2, (36 - src.image.height * k) / 2, src.image.width * k, src.image.height * k);
   }, [src, tex]);
-  return <canvas className={styles.checker} height={36} ref={ref} width={36} />;
+  return (
+    <button
+      aria-label={`${t('sp.preview')}: ${label}`}
+      data-testid={`layer-thumb-${part.id}`}
+      onClick={onClick}
+      style={{ background: 'transparent', border: 0, borderRadius: 4, cursor: 'zoom-in', flex: 'none', lineHeight: 0, padding: 0 }}
+      title={t('sp.preview')}
+      type="button"
+    >
+      <canvas className={styles.checker} height={36} ref={ref} style={{ borderRadius: 4, display: 'block' }} width={36} />
+    </button>
+  );
 }
 
 function layerName(rp: RigPart): string {
@@ -115,7 +127,21 @@ function LayersTab() {
   const studio = useStudio();
   const s = useSnapshot();
   const [filter, setFilter] = useState<LayerGroup | 'all'>('all');
+  const [previewId, setPreviewId] = useState<string | null>(null);
   const parts = s.model ? [...s.model.rig.parts].reverse() : [];
+  const filteredParts = parts.filter((rp) => filter === 'all' || layerGroup(rp.id, rp.group) === filter);
+  const hasBrows = parts.some((rp) => /^brow_[lr]$/i.test(rp.id));
+  const previewItems = useMemo<PreviewLayerItem[]>(() => {
+    if (!previewId || !s.model) return [];
+    const list = [...s.model.rig.parts].reverse().filter((rp) => filter === 'all' || layerGroup(rp.id, rp.group) === filter);
+    const items: PreviewLayerItem[] = [];
+    for (const rp of list) {
+      const tex = s.model.textures.get(rp.id);
+      if (!tex) continue;
+      items.push({ id: rp.id, label: layerName(rp), src: rp.id === previewId ? tex.toDataURL('image/png') : '', subtitle: `Z${rp.z}` });
+    }
+    return items;
+  }, [filter, previewId, s.lang, s.model, s.modelId]);
   const options = (['all', ...LAYER_GROUPS] as const).map((f) => ({ label: t(`filter.${f}`), value: f }));
   return (
     <Flexbox gap={8}>
@@ -124,16 +150,23 @@ function LayersTab() {
         <Button data-testid="layers-export-psd" disabled={!s.model} icon={Layers} onClick={studio.exportPsd} size={'small'} variant={'outline'}>{t('exportPsdShort')}</Button>
       </Flexbox>
       <Segmented block data-filters onChange={(v) => setFilter(v as LayerGroup | 'all')} options={options} size={'small'} value={filter} />
+      {hasBrows && (
+        <PanelBlock align={'center'} horizontal justify={'space-between'} padding={'8px 12px'}>
+          <Text fontSize={13}>{t('browOverlay')}</Text>
+          <Switch checked={s.browOverlay} data-switch="browOverlay" onChange={(on) => studio.setBrowOverlay(on)} size={'small'} />
+        </PanelBlock>
+      )}
       <Flexbox gap={8}>
-        {parts.filter((rp) => filter === 'all' || layerGroup(rp.id, rp.group) === filter).map((rp) => {
+        {filteredParts.map((rp) => {
           const op = s.opacity.get(rp.id) ?? 1;
           const visible = !s.hidden.has(rp.id);
+          const name = layerName(rp);
           return (
             <PanelBlock data-part={rp.id} gap={8} key={rp.id} padding={'8px 12px'} variant={s.solo === rp.id ? 'filled' : 'outlined'}>
               <Flexbox align={'center'} gap={8} horizontal>
-                <Thumb part={rp} />
+                <Thumb label={name} onClick={() => setPreviewId(rp.id)} part={rp} />
                 <Flexbox flex={1} style={{ minWidth: 0 }}>
-                  <Text ellipsis weight={600}>{layerName(rp)}</Text>
+                  <Text ellipsis weight={600}>{name}</Text>
                   <Text className={styles.mono} fontSize={12} type={'secondary'}>{rp.mesh.cols}×{rp.mesh.rows}</Text>
                 </Flexbox>
                 <Text className={styles.mono} fontSize={12} type={'secondary'}>Z{rp.z}</Text>
@@ -145,6 +178,7 @@ function LayersTab() {
           );
         })}
       </Flexbox>
+      <LayerPreviewModal activeId={previewId} items={previewItems} onSelect={setPreviewId} />
     </Flexbox>
   );
 }

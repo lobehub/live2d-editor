@@ -1,6 +1,6 @@
 import { Button, Flexbox, Modal, Segmented, Tag, Text, TextArea, Tooltip } from '@lobehub/ui';
-import { AlertTriangle, Check, ChevronDown, ChevronRight, Clock, Loader2, Pencil, Plus, RefreshCw, Sparkles, Square, X } from 'lucide-react';
-import { useState, useSyncExternalStore } from 'react';
+import { AlertTriangle, Check, ChevronDown, ChevronRight, Clock, Loader2, Pencil, Plus, RefreshCw, Sparkles, Square, X, ZoomIn } from 'lucide-react';
+import { useMemo, useState, useSyncExternalStore } from 'react';
 
 import { isInsufficientCredits } from '../../../lib/billing.ts';
 import { formatCredits, formatUsd, imageCredits } from '../../../lib/imageCost.ts';
@@ -8,6 +8,7 @@ import { layerResolution, TIERS, tierImages } from '../../../lib/splitPlan.ts';
 import { t } from '../../i18n.ts';
 import type { SplitLayerState, SplitSession } from '../../splitSession.ts';
 import { useSnapshot } from '../../store.tsx';
+import { LayerPreviewModal, type PreviewLayerItem } from '../LayerPreviewModal.tsx';
 import { CreditNotice } from './CreditNotice.tsx';
 import { Gate } from './Gate.tsx';
 import type { Workbench } from './useWorkbench.ts';
@@ -26,18 +27,59 @@ const GROUPS: { id: 'hair' | 'body' | 'face' | 'eyes' | 'extra'; match: (id: str
 
 const checker = 'repeating-conic-gradient(rgba(128,128,128,.25) 0% 25%, transparent 0% 50%) 50% / 10px 10px';
 
-function Row({ layer, perImage, session }: { layer: SplitLayerState; perImage: number | undefined; session: SplitSession }) {
+function Row({ layer, onPreview, perImage, session }: { layer: SplitLayerState; onPreview: (id: string) => void; perImage: number | undefined; session: SplitSession }) {
   const [editing, setEditing] = useState(false);
+  const [hoveringThumb, setHoveringThumb] = useState(false);
   const queued = layer.status === 'queued';
   const running = layer.status === 'running' || queued;
+  const label = layer.label ?? t(`layer.${layer.id}`);
   return (
     <Flexbox data-layer={layer.id} data-status={layer.status} gap={6}>
       <Flexbox align={'center'} gap={8} horizontal>
-        <div style={{ background: checker, borderRadius: 6, flex: 'none', height: 40, overflow: 'hidden', width: 40 }}>
-          {layer.thumb && <img alt="" src={layer.thumb} style={{ height: '100%', objectFit: 'contain', width: '100%' }} />}
-        </div>
+        {layer.thumb ? (
+          <button
+            aria-label={`${t('sp.preview')}: ${label}`}
+            data-testid={`preview-${layer.id}`}
+            onClick={() => onPreview(layer.id)}
+            onMouseEnter={() => setHoveringThumb(true)}
+            onMouseLeave={() => setHoveringThumb(false)}
+            style={{
+              background: checker,
+              border: '1px solid var(--lobe-color-border-secondary, rgba(128,128,128,.2))',
+              borderRadius: 6,
+              cursor: 'zoom-in',
+              flex: 'none',
+              height: 40,
+              overflow: 'hidden',
+              padding: 0,
+              position: 'relative',
+              width: 40,
+            }}
+            title={t('sp.preview')}
+            type="button"
+          >
+            <img alt={label} src={layer.thumb} style={{ display: 'block', height: '100%', objectFit: 'contain', width: '100%' }} />
+            {hoveringThumb && (
+              <span
+                style={{
+                  alignItems: 'center',
+                  background: 'rgba(0,0,0,.45)',
+                  color: '#fff',
+                  display: 'flex',
+                  inset: 0,
+                  justifyContent: 'center',
+                  position: 'absolute',
+                }}
+              >
+                <ZoomIn size={14} />
+              </span>
+            )}
+          </button>
+        ) : (
+          <div style={{ background: checker, borderRadius: 6, flex: 'none', height: 40, overflow: 'hidden', width: 40 }} />
+        )}
         <Flexbox flex={1} style={{ minWidth: 0 }}>
-          <Text ellipsis fontSize={13} weight={500}>{layer.label ?? t(`layer.${layer.id}`)}</Text>
+          <Text ellipsis fontSize={13} weight={500}>{label}</Text>
           <Flexbox align={'center'} gap={4} horizontal>
             {queued ? <Clock size={12} /> : running ? <Loader2 className="spin" size={12} /> : layer.status === 'done' ? <Check size={12} /> : layer.status === 'error' ? <AlertTriangle size={12} /> : null}
             <Text fontSize={12} type={layer.status === 'error' ? 'danger' : 'secondary'}>{t(`sp.status.${layer.status}`)}</Text>
@@ -105,6 +147,17 @@ export function SplitPane({ onPick, onClose, session, wb }: { onClose: () => voi
 function Body({ onClose, session, wb }: { onClose: () => void; session: SplitSession; wb: Workbench }) {
   const snap = useSyncExternalStore(session.subscribe, session.getSnapshot);
   const [extrasOpen, setExtrasOpen] = useState(false);
+  const [previewId, setPreviewId] = useState<string | null>(null);
+  const previewItems = useMemo<PreviewLayerItem[]>(() => {
+    const items: PreviewLayerItem[] = [];
+    if (snap.sourceUrl) items.push({ id: '__source__', label: snap.name, src: snap.sourceUrl });
+    for (const g of GROUPS) {
+      for (const l of snap.layers) {
+        if (l.thumb && g.match(l.id)) items.push({ id: l.id, label: l.label ?? t(`layer.${l.id}`), src: l.thumb });
+      }
+    }
+    return items;
+  }, [snap.layers, snap.name, snap.sourceUrl]);
   const priceOf = (id: string) => imageCredits(wb.pricing, { inputImages: 1, resolution: layerResolution(id) });
   const pending = snap.layers.filter((l) => l.status === 'idle' || l.status === 'error').length;
   const todo = snap.layers.filter((l) => l.status !== 'done').length;
@@ -118,7 +171,16 @@ function Body({ onClose, session, wb }: { onClose: () => void; session: SplitSes
   return (
     <Flexbox data-testid="split-session" gap={12}>
       <Flexbox align={'center'} gap={10} horizontal>
-        <img alt="" src={snap.sourceUrl} style={{ borderRadius: 6, height: 56, objectFit: 'contain', width: 42 }} />
+        <button
+          aria-label={`${t('sp.preview')}: ${snap.name}`}
+          data-testid="preview-source"
+          onClick={() => setPreviewId('__source__')}
+          style={{ background: 'transparent', border: 0, borderRadius: 6, cursor: 'zoom-in', flex: 'none', height: 56, overflow: 'hidden', padding: 0, width: 42 }}
+          title={t('sp.preview')}
+          type="button"
+        >
+          <img alt={snap.name} src={snap.sourceUrl} style={{ borderRadius: 6, display: 'block', height: 56, objectFit: 'contain', width: 42 }} />
+        </button>
         <Flexbox flex={1} style={{ minWidth: 0 }}>
           <Text ellipsis weight={600}>{snap.name}</Text>
           <Text fontSize={12} type={'secondary'}>{t('sp.live')}</Text>
@@ -201,13 +263,14 @@ function Body({ onClose, session, wb }: { onClose: () => void; session: SplitSes
             return (
               <Flexbox gap={8} key={g.id}>
                 <Text fontSize={12} type={'secondary'} weight={600}>{t(`sp.group.${g.id}`)}</Text>
-                {layers.map((l) => <Row key={l.id} layer={l} perImage={priceOf(l.id)} session={session} />)}
+                {layers.map((l) => <Row key={l.id} layer={l} onPreview={setPreviewId} perImage={priceOf(l.id)} session={session} />)}
               </Flexbox>
             );
           })}
           <Text fontSize={12} type={'secondary'}>{t('sp.note')}</Text>
         </>
       )}
+      <LayerPreviewModal activeId={previewId} items={previewItems} onSelect={setPreviewId} />
     </Flexbox>
   );
 }
