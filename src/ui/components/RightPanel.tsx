@@ -1,7 +1,7 @@
 import { ActionIcon, Button, Flexbox, Input, Segmented, Slider, Switch, Tabs, Tag, Text, TextArea } from '@lobehub/ui';
 import { RightSkeleton, useBooting } from './LoadingSkeleton.tsx';
 import { PanelBlock } from './PanelBlock';
-import { LayerPreviewModal, type PreviewLayerItem } from './LayerPreviewModal.tsx';
+import { LayerPreviewModal, type PreviewLayerItem, PreviewThumbButton } from './LayerPreviewModal.tsx';
 import { Camera, ChevronDown, Eraser, Layers, Send, Square, Trash2, Eye, FileArchive, FileJson, EyeOff, RotateCcw, ScanSearch } from 'lucide-react';
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 
@@ -104,16 +104,9 @@ function Thumb({ label, onClick, part }: { label: string; onClick: () => void; p
     ctx.drawImage(tex, (36 - src.image.width * k) / 2, (36 - src.image.height * k) / 2, src.image.width * k, src.image.height * k);
   }, [src, tex]);
   return (
-    <button
-      aria-label={`${t('sp.preview')}: ${label}`}
-      data-testid={`layer-thumb-${part.id}`}
-      onClick={onClick}
-      style={{ background: 'transparent', border: 0, borderRadius: 4, cursor: 'zoom-in', flex: 'none', lineHeight: 0, padding: 0 }}
-      title={t('sp.preview')}
-      type="button"
-    >
-      <canvas className={styles.checker} height={36} ref={ref} style={{ borderRadius: 4, display: 'block' }} width={36} />
-    </button>
+    <PreviewThumbButton iconSize={14} label={label} onClick={onClick} style={{ borderRadius: 4, height: 36, width: 36 }} testId={`layer-thumb-${part.id}`}>
+      <canvas className={styles.checker} height={36} ref={ref} style={{ display: 'block' }} width={36} />
+    </PreviewThumbButton>
   );
 }
 

@@ -171,6 +171,40 @@ export const styles = createStaticStyles(({ css, cssVar }) => ({
     background: repeating-conic-gradient(${cssVar.colorFillSecondary} 0 25%, ${cssVar.colorFillQuaternary} 0 50%) 0 0 / 10px 10px;
     border-radius: ${cssVar.borderRadiusSM};
   `,
+  previewThumb: css`
+    position: relative;
+    overflow: hidden;
+    flex: none;
+    padding: 0;
+    line-height: 0;
+    cursor: zoom-in;
+    border: 1px solid ${cssVar.colorBorderSecondary};
+    border-radius: ${cssVar.borderRadiusSM};
+    background: transparent;
+
+    > [data-zoom-badge] {
+      pointer-events: none;
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #fff;
+      background: rgb(0 0 0 / 48%);
+      opacity: 0;
+      transition: opacity 0.15s ease;
+    }
+
+    &:hover > [data-zoom-badge],
+    &:focus-visible > [data-zoom-badge] {
+      opacity: 1;
+    }
+
+    &:focus-visible {
+      outline: 2px solid ${cssVar.colorPrimary};
+      outline-offset: 1px;
+    }
+  `,
   mono: css`
     font-family: ${cssVar.fontFamilyCode};
   `,

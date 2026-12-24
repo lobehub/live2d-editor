@@ -1,5 +1,5 @@
 import { Button, Flexbox, Modal, Segmented, Tag, Text, TextArea, Tooltip } from '@lobehub/ui';
-import { AlertTriangle, Check, ChevronDown, ChevronRight, Clock, Loader2, Pencil, Plus, RefreshCw, Sparkles, Square, X, ZoomIn } from 'lucide-react';
+import { AlertTriangle, Check, ChevronDown, ChevronRight, Clock, Loader2, Pencil, Plus, RefreshCw, Sparkles, Square, X } from 'lucide-react';
 import { useMemo, useState, useSyncExternalStore } from 'react';
 
 import { isInsufficientCredits } from '../../../lib/billing.ts';
@@ -8,7 +8,7 @@ import { layerResolution, TIERS, tierImages } from '../../../lib/splitPlan.ts';
 import { t } from '../../i18n.ts';
 import type { SplitLayerState, SplitSession } from '../../splitSession.ts';
 import { useSnapshot } from '../../store.tsx';
-import { LayerPreviewModal, type PreviewLayerItem } from '../LayerPreviewModal.tsx';
+import { LayerPreviewModal, type PreviewLayerItem, PreviewThumbButton } from '../LayerPreviewModal.tsx';
 import { CreditNotice } from './CreditNotice.tsx';
 import { Gate } from './Gate.tsx';
 import type { Workbench } from './useWorkbench.ts';
@@ -29,7 +29,6 @@ const checker = 'repeating-conic-gradient(rgba(128,128,128,.25) 0% 25%, transpar
 
 function Row({ layer, onPreview, perImage, session }: { layer: SplitLayerState; onPreview: (id: string) => void; perImage: number | undefined; session: SplitSession }) {
   const [editing, setEditing] = useState(false);
-  const [hoveringThumb, setHoveringThumb] = useState(false);
   const queued = layer.status === 'queued';
   const running = layer.status === 'running' || queued;
   const label = layer.label ?? t(`layer.${layer.id}`);
@@ -37,44 +36,15 @@ function Row({ layer, onPreview, perImage, session }: { layer: SplitLayerState; 
     <Flexbox data-layer={layer.id} data-status={layer.status} gap={6}>
       <Flexbox align={'center'} gap={8} horizontal>
         {layer.thumb ? (
-          <button
-            aria-label={`${t('sp.preview')}: ${label}`}
-            data-testid={`preview-${layer.id}`}
+          <PreviewThumbButton
+            iconSize={15}
+            label={label}
             onClick={() => onPreview(layer.id)}
-            onMouseEnter={() => setHoveringThumb(true)}
-            onMouseLeave={() => setHoveringThumb(false)}
-            style={{
-              background: checker,
-              border: '1px solid var(--lobe-color-border-secondary, rgba(128,128,128,.2))',
-              borderRadius: 6,
-              cursor: 'zoom-in',
-              flex: 'none',
-              height: 40,
-              overflow: 'hidden',
-              padding: 0,
-              position: 'relative',
-              width: 40,
-            }}
-            title={t('sp.preview')}
-            type="button"
+            style={{ background: checker, borderRadius: 6, height: 40, width: 40 }}
+            testId={`preview-${layer.id}`}
           >
             <img alt={label} src={layer.thumb} style={{ display: 'block', height: '100%', objectFit: 'contain', width: '100%' }} />
-            {hoveringThumb && (
-              <span
-                style={{
-                  alignItems: 'center',
-                  background: 'rgba(0,0,0,.45)',
-                  color: '#fff',
-                  display: 'flex',
-                  inset: 0,
-                  justifyContent: 'center',
-                  position: 'absolute',
-                }}
-              >
-                <ZoomIn size={14} />
-              </span>
-            )}
-          </button>
+          </PreviewThumbButton>
         ) : (
           <div style={{ background: checker, borderRadius: 6, flex: 'none', height: 40, overflow: 'hidden', width: 40 }} />
         )}
@@ -171,16 +141,15 @@ function Body({ onClose, session, wb }: { onClose: () => void; session: SplitSes
   return (
     <Flexbox data-testid="split-session" gap={12}>
       <Flexbox align={'center'} gap={10} horizontal>
-        <button
-          aria-label={`${t('sp.preview')}: ${snap.name}`}
-          data-testid="preview-source"
+        <PreviewThumbButton
+          iconSize={15}
+          label={snap.name}
           onClick={() => setPreviewId('__source__')}
-          style={{ background: 'transparent', border: 0, borderRadius: 6, cursor: 'zoom-in', flex: 'none', height: 56, overflow: 'hidden', padding: 0, width: 42 }}
-          title={t('sp.preview')}
-          type="button"
+          style={{ border: 0, borderRadius: 6, height: 56, width: 42 }}
+          testId="preview-source"
         >
           <img alt={snap.name} src={snap.sourceUrl} style={{ borderRadius: 6, display: 'block', height: 56, objectFit: 'contain', width: 42 }} />
-        </button>
+        </PreviewThumbButton>
         <Flexbox flex={1} style={{ minWidth: 0 }}>
           <Text ellipsis weight={600}>{snap.name}</Text>
           <Text fontSize={12} type={'secondary'}>{t('sp.live')}</Text>

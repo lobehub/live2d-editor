@@ -1,5 +1,5 @@
 import { Block, Button, Checkbox, Flexbox, Modal, Tabs, Text } from '@lobehub/ui';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { ownershipOverlay, PART_COLORS, PART_IDS } from '../../core/segmentation.ts';
 import type { Box, Layout } from '../../core/types.ts';
@@ -7,22 +7,27 @@ import { partLabel, t } from '../i18n.ts';
 import { rawToCanvas } from '../imageio.ts';
 import { useSnapshot, useStudio } from '../store.tsx';
 import { styles } from '../styles.ts';
+import { LayerPreviewModal, type PreviewLayerItem, PreviewThumbButton } from './LayerPreviewModal.tsx';
 
 type BoxKey = 'face' | 'eyeL' | 'eyeR' | 'mouth';
 const BOXES: BoxKey[] = ['face', 'eyeL', 'eyeR', 'mouth'];
 const COLORS: Record<BoxKey, string> = { face: '#ff7aa8', eyeL: '#46e07a', eyeR: '#b6f23c', mouth: '#ff5050' };
 type Drag = { key: BoxKey | 'neck'; mode: 'move' | 'resize'; sx: number; sy: number; orig: Box; origNeck: number };
 
-function Thumb({ part }: { part: { id: string; image: { width: number; height: number; data: Uint8ClampedArray } } }) {
+function Thumb({ label, onClick, part }: { label: string; onClick: () => void; part: { id: string; image: { width: number; height: number; data: Uint8ClampedArray } } }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const host = ref.current;
     if (!host) return;
     const cv = rawToCanvas(part.image as never);
-    cv.style.cssText = 'width:100%;height:84px;object-fit:contain';
+    cv.style.cssText = 'display:block;width:100%;height:84px;object-fit:contain';
     host.replaceChildren(cv);
   }, [part]);
-  return <div className={styles.checker} ref={ref} />;
+  return (
+    <PreviewThumbButton className={styles.checker} iconSize={18} label={label} onClick={onClick} style={{ width: '100%' }} testId={`inspector-thumb-${part.id}`}>
+      <div ref={ref} style={{ width: '100%' }} />
+    </PreviewThumbButton>
+  );
 }
 
 type Category = 'accessory' | 'body' | 'face' | 'hair' | 'other';
@@ -55,6 +60,18 @@ export function SplitInspector() {
   const dragRef = useRef<Drag | null>(null);
   const [showMask, setShowMask] = useState(true);
   const [cat, setCat] = useState<'all' | Category>('all');
+  const [previewId, setPreviewId] = useState<string | null>(null);
+
+  const previewItems = useMemo<PreviewLayerItem[]>(() => {
+    if (!previewId || !m) return [];
+    const list = m.parts.filter((p) => cat === 'all' || categoryOf(p) === cat);
+    const items: PreviewLayerItem[] = [];
+    for (const p of list) {
+      const src = p.id === previewId ? (m.textures.get(p.id) ?? rawToCanvas(p.image)).toDataURL('image/png') : '';
+      items.push({ id: p.id, label: partLabel(p.id), src, subtitle: `${p.image.width}×${p.image.height}` });
+    }
+    return items;
+  }, [cat, m, previewId, s.lang, s.modelId]);
 
   const draw = useCallback((keepCache = false) => {
     const model = studio.getSnapshot().model;
@@ -196,10 +213,11 @@ export function SplitInspector() {
           <div style={{ display: 'grid', gap: 8, gridTemplateColumns: 'repeat(3, 1fr)' }}>
             {m.parts.filter((p) => cat === 'all' || categoryOf(p) === cat).map((p) => {
               const mesh = m.rig.parts.find((r) => r.id === p.id)!.mesh;
+              const label = partLabel(p.id);
               return (
                 <Block data-part={p.id} gap={4} key={p.id} padding={8} variant={'filled'}>
-                  <Thumb part={p} />
-                  <Text align={'center'} fontSize={12}>{partLabel(p.id)}</Text>
+                  <Thumb label={label} onClick={() => setPreviewId(p.id)} part={p} />
+                  <Text align={'center'} fontSize={12}>{label}</Text>
                   <Text align={'center'} className={styles.mono} fontSize={12} type={'secondary'}>{p.image.width}×{p.image.height} · {mesh.cols}x{mesh.rows}</Text>
                 </Block>
               );
@@ -207,6 +225,7 @@ export function SplitInspector() {
           </div>
         </Flexbox>
       </Flexbox>
+      <LayerPreviewModal activeId={previewId} items={previewItems} onSelect={setPreviewId} />
     </Modal>
   );
 }

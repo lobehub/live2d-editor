@@ -1,6 +1,6 @@
 import { Button, Flexbox, Modal, Segmented, Tag, Text } from '@lobehub/ui';
 import { ChevronLeft, ChevronRight, RotateCcw, ZoomIn, ZoomOut } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { type CSSProperties, type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 
 import { t } from '../i18n.ts';
 import { styles } from '../styles.ts';
@@ -10,6 +10,42 @@ export interface PreviewLayerItem {
   label: string;
   src: string;
   subtitle?: string;
+}
+
+/** Clickable thumbnail wrapper that reveals a centered magnifying-glass overlay on hover / keyboard focus. */
+export function PreviewThumbButton({
+  children,
+  className,
+  iconSize = 15,
+  label,
+  onClick,
+  style,
+  testId,
+}: {
+  children: ReactNode;
+  className?: string;
+  iconSize?: number;
+  label: string;
+  onClick: () => void;
+  style?: CSSProperties;
+  testId?: string;
+}) {
+  return (
+    <button
+      aria-label={`${t('sp.preview')}: ${label}`}
+      className={className ? `${styles.previewThumb} ${className}` : styles.previewThumb}
+      data-testid={testId}
+      onClick={onClick}
+      style={style}
+      title={t('sp.preview')}
+      type="button"
+    >
+      {children}
+      <span aria-hidden data-zoom-badge="">
+        <ZoomIn size={iconSize} />
+      </span>
+    </button>
+  );
 }
 
 const MIN_ZOOM = 0.5;
