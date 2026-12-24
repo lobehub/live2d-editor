@@ -1,6 +1,6 @@
 import { createImageTopic, detectFaceLayout, detectParts, fetchGeneratedBlob, generateImage, uploadReference } from '../platform/index.ts';
 import { localizeFaceFromLayers, sanitizeLayout, type FullLayerSample } from '../core/segmentation.ts';
-import { inferOcclusionZOrder, refinePlacedLayer, splitLeftRightCC } from '../core/splitRefine.ts';
+import { cleanFaceBrowResidue, inferOcclusionZOrder, refinePlacedLayer, splitLeftRightCC } from '../core/splitRefine.ts';
 import type { PartManifest } from '../core/zip.ts';
 import {
   CLOSEUPS,
@@ -239,7 +239,7 @@ const fileKey = (f: File): number => {
   if (!n) fileIds.set(f, (n = ++lastFileId));
   return n;
 };
-export interface Assembled { entries: { image: RawImage; name: string }[]; manifest: PartManifest; warnings: Record<string, string> }
+export interface Assembled { cleanedFace?: RawImage; entries: { image: RawImage; name: string }[]; manifest: PartManifest; warnings: Record<string, string> }
 type Placed = { parts: PlacedLayer[]; warn?: string };
 /** Layers already cut and placed, so reassembling after one layer changes does not redo the others. */
 export type PlacedCache = Map<string, Placed>;
@@ -390,6 +390,16 @@ export async function assembleSplit(ctx: SplitCtx, name: string, ids: SplitLayer
 
   // pixels go straight to the assembler: no PNG is written and read back
   const entries = parts.map((p) => ({ image: canvasToRaw(p.canvas), name: `${p.id}.png` }));
+  let cleanedFace: RawImage | undefined;
+  if (drawnIds.has('face')) {
+    const faceIdx = parts.findIndex((p) => p.id === 'face' && !p.local);
+    if (faceIdx >= 0) {
+      const browMasks = parts.flatMap((p, i) => (!p.local && /^brow(_[lr])?$/i.test(p.id) ? [{ image: entries[i].image, x: p.x, y: p.y }] : []));
+      if (browMasks.length && cleanFaceBrowResidue(entries[faceIdx].image, parts[faceIdx].x, parts[faceIdx].y, browMasks)) {
+        cleanedFace = entries[faceIdx].image;
+      }
+    }
+  }
   const layerInputs = parts.map((p, i) => ({
     id: p.id,
     image: entries[i].image,
@@ -413,7 +423,7 @@ export async function assembleSplit(ctx: SplitCtx, name: string, ids: SplitLayer
       return { file: `${p.id}.png`, group: m.group, id: p.id, name: m.name, nameZh: m.nameZh, x: p.x, y: p.y, z: layerInputs[i].z, ...(m.depth !== undefined ? { depth: m.depth } : {}), ...(m.head !== undefined ? { head: m.head } : {}), ...(pivot ? { pivot } : {}) };
     }),
   };
-  return { entries, manifest, warnings };
+  return { ...(cleanedFace ? { cleanedFace } : {}), entries, manifest, warnings };
 }
 
 /** A close-up layer the model returned, cropped to what is drawn and scaled to where it belongs on the model canvas. */

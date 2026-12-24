@@ -2,6 +2,7 @@ import { NotSignedInError } from '../platform/index.ts';
 import { scaleLayoutHint, type SplitLayoutHint } from '../lib/samples.ts';
 import { type DetectedPart, isCustomLayer, LAYERS, PACK_EXTRAS, TIERS, type Tier, tierForLayers } from '../lib/splitPlan.ts';
 import { type Assembled, assembleSplit, cropGeomOf, type DoneLayer, detectExtras, drawLayer, layerDefaultPrompt, type PlacedCache, prepareSplit, refineSplitCrops, type SplitCtx, type SplitLayerId, startVisionFaceLayout } from './nbSplit.ts';
+import { rawToCanvas } from './imageio.ts';
 
 export type LayerStatus = 'idle' | 'queued' | 'running' | 'done' | 'error';
 
@@ -83,6 +84,7 @@ export class SplitSession {
   private readonly queue: { id: SplitLayerId; run: () => Promise<void> }[] = [];
   private refinedAnchorSig = '';
   private refineInFlight: Promise<void> | null = null;
+  private cleanedFaceSig = '';
   private readonly states = new Map<SplitLayerId, Omit<SplitLayerState, 'id'>>();
   private snap: SplitSnapshot;
   private tier: Tier = TIERS[0];
@@ -394,6 +396,25 @@ export class SplitSession {
         for (const id of ids) {
           const s = this.states.get(id);
           if (s && s.status === 'done') this.states.set(id, { ...s, warn: split.warnings[id] ?? '' });
+        }
+        const faceVer = this.done.get('face')?.version ?? 0;
+        const browVer = this.done.get('brow')?.version ?? 0;
+        const faceSig = `${faceVer}:${browVer}`;
+        if (split.cleanedFace && faceVer > 0 && faceSig !== this.cleanedFaceSig && typeof document !== 'undefined') {
+          this.cleanedFaceSig = faceSig;
+          try {
+            const c = rawToCanvas(split.cleanedFace);
+            const blob = await new Promise<Blob | null>((ok) => (typeof c.toBlob === 'function' ? c.toBlob(ok, 'image/png') : ok(null)));
+            if (blob && !this.abort.signal.aborted && this.done.get('face')?.version === faceVer) {
+              const prev = this.states.get('face');
+              if (prev) {
+                if (prev.thumb) URL.revokeObjectURL(prev.thumb);
+                this.states.set('face', { ...prev, thumb: URL.createObjectURL(blob) });
+              }
+            }
+          } catch {
+            // keep the raw thumbnail if browser canvas encoding is unavailable
+          }
         }
         this.hooks.onAssemble(split, !this.assembledOnce);
         this.assembledOnce = true;

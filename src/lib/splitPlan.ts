@@ -114,7 +114,7 @@ export const CLOSEUPS = {
   face: {
     crop: 'face',
     prompt: same(
-      'only the clean face base, head and ears from this illustration, preserving the EXACT painting style, original colour temperature, directional lighting, soft ambient shadows, chin, and delicate soft jawline edge of the input (do NOT flatten the shading, do NOT shift the colour warmer, and do NOT draw a thick dark cartoon outline). Where hair, eyes, eyebrows, blush, nose shadow, mouth or fingers were, cleanly paint them out in the exact same luminous lighting and rendering style so the head is a complete clean base underneath. Remove all residual brow strokes and brow shadows, including fragments behind bangs. No hair, no eyes, no eyebrows, no blush, no nose shadow, no mouth, no hands or fingers, no neck accessories, no collar or outfit.',
+      'only a completely blank, featureless faceless head and ears from this illustration — like a smooth porcelain/mannequin head base with ZERO facial features — preserving the EXACT painting style, original colour temperature, directional lighting, soft ambient shadows, chin, and delicate soft jawline edge of the input (do NOT flatten the shading, do NOT shift the colour warmer, and do NOT draw a thick dark cartoon outline). Paint the entire forehead, brow bone, eye sockets, cheeks, nose area and lower face as smooth uninterrupted clean base tone in the exact same luminous lighting so the head is a complete clean base underneath. Completely erase all eyebrow strokes, brow shadows, eyelid creases, eyelashes, eyes, blush, nose shadow, mouth and fingers (no hair, no eyes, no eyelids, no eyebrows, no blush, no nose shadow, no mouth, no hands or fingers, no neck accessories, no collar or outfit).',
     ),
   },
   mouth: {
@@ -422,6 +422,12 @@ export const FACE_COVER_LIMIT = 0.45;
 
 /** Previous prompt strings kept so existing splits in generation history still map back to their layer id. */
 const LEGACY_PROMPTS: [string, string][] = [
+  [
+    'face',
+    same(
+      'only the clean face base, head and ears from this illustration, preserving the EXACT painting style, original colour temperature, directional lighting, soft ambient shadows, chin, and delicate soft jawline edge of the input (do NOT flatten the shading, do NOT shift the colour warmer, and do NOT draw a thick dark cartoon outline). Where hair, eyes, eyebrows, blush, nose shadow, mouth or fingers were, cleanly paint them out in the exact same luminous lighting and rendering style so the head is a complete clean base underneath. Remove all residual brow strokes and brow shadows, including fragments behind bangs. No hair, no eyes, no eyebrows, no blush, no nose shadow, no mouth, no hands or fingers, no neck accessories, no collar or outfit.',
+    ),
+  ],
   [
     'face',
     'the bare face as one complete round head shape, keeping the exact face outline, width and proportions of the picture: plain skin, chin and ears. Do NOT widen or fatten the cheeks; where hair covered the cheeks, jaw, forehead or temples, continue the visible head outline and a slim tapered chin so the head is whole. No hair, no eyes, no eyebrows, no blush, no nose shadow, no mouth, no neck accessories, no clothes; paint plain smooth skin where those were (the face must be a clean base that blush, nose shadow, brows, eyes and mouth are laid over).',

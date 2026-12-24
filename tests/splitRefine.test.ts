@@ -3,6 +3,7 @@ import { createImage } from '../src/core/image.ts';
 import {
   alignLayerToSource,
   carveFrontHairFaceHole,
+  cleanFaceBrowResidue,
   dropStrayNoise,
   inferOcclusionZOrder,
   isDynamicVariantId,
@@ -293,5 +294,61 @@ describe('splitRefine (See-through post-processing)', () => {
     carveFrontHairFaceHole(cleanFront, 20, 10, source, face);
     expect(cleanFront.data[(20 * 80 + 30) * 4 + 3]).toBe(255);
     expect(cleanFront.data[(50 * 80 + 4) * 4 + 3]).toBe(255);
+  });
+
+  it('cleanFaceBrowResidue erases stubborn brow strokes on face while preserving lighting gradient and clean faces', () => {
+    // 100x100 face with a smooth horizontal lighting gradient across the forehead (246 -> 218)
+    const face = createImage(100, 100);
+    for (let y = 6; y < 94; y++) {
+      for (let x = 6; x < 94; x++) {
+        const t = (x - 6) / 88;
+        const r = Math.round(246 - t * 28);
+        const g = Math.round(220 - t * 24);
+        const b = Math.round(212 - t * 20);
+        face.data.set([r, g, b, 255], (y * 100 + x) * 4);
+      }
+    }
+    // Residual dark brown eyebrow left on face at (22..46, 30..34), shifted 3px above the placed brow mask
+    fillRect(face, 22, 30, 24, 4, [75, 48, 42, 255]);
+    // Nearby dark eyelid line below the brow area (must NOT bleed into forehead fill)
+    fillRect(face, 22, 46, 24, 2, [30, 24, 28, 255]);
+
+    const browL = createImage(24, 6);
+    fillRect(browL, 0, 1, 24, 4, [70, 44, 38, 255]);
+
+    const cleaned = cleanFaceBrowResidue(face, 100, 200, [{ image: browL, x: 122, y: 232 }]);
+    expect(cleaned).toBe(true);
+
+    // Residual dark stroke at (34, 32) is smoothly filled back to surrounding forehead skin tone
+    const mid = (32 * 100 + 34) * 4;
+    expect(face.data[mid]).toBeGreaterThan(225);
+    expect(face.data[mid + 1]).toBeGreaterThan(200);
+    expect(face.data[mid + 3]).toBe(255);
+
+    // Silhouette alpha outside face remains untouched
+    expect(face.data[3]).toBe(0);
+
+    // An already-clean face with a smooth lighting gradient is untouched and returns false
+    const cleanFace = createImage(80, 80);
+    for (let y = 6; y < 74; y++) {
+      for (let x = 6; x < 74; x++) {
+        const t = (x - 6) / 68;
+        cleanFace.data.set([Math.round(244 - t * 20), Math.round(218 - t * 18), Math.round(210 - t * 16), 255], (y * 80 + x) * 4);
+      }
+    }
+    const before = new Uint8ClampedArray(cleanFace.data);
+    expect(cleanFaceBrowResidue(cleanFace, 0, 0, [{ image: browL, x: 20, y: 24 }])).toBe(false);
+    expect(cleanFace.data).toEqual(before);
+
+    // Thin 2px anime brow stroke (< 5% of the dilated mask area) is still detected and erased
+    const thinFace = createImage(180, 180);
+    fillRect(thinFace, 10, 10, 160, 160, [242, 218, 210, 255]);
+    fillRect(thinFace, 40, 52, 64, 2, [65, 42, 38, 255]);
+    const thinBrow = createImage(64, 4);
+    fillRect(thinBrow, 0, 1, 64, 2, [65, 42, 38, 255]);
+    expect(cleanFaceBrowResidue(thinFace, 0, 0, [{ image: thinBrow, x: 40, y: 58 }])).toBe(true);
+    const thinMid = (53 * 180 + 72) * 4;
+    expect(thinFace.data[thinMid]).toBeGreaterThan(230);
+    expect(thinFace.data[thinMid + 1]).toBeGreaterThan(208);
   });
 });

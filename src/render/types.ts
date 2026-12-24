@@ -15,6 +15,8 @@ export interface DrawOptions {
   opacity?: ReadonlyMap<string, number>;
   /** show only this layer */
   solo?: string | null;
+  /** draw eyebrows softly on top of bangs so expressions read through hair (default true) */
+  browOverlay?: boolean;
   /** 3D 拆层: pull the layers apart along Z and look at them in perspective (WebGL only; the Canvas2D fallback ignores it) */
   explode?: Explode | null;
 }
