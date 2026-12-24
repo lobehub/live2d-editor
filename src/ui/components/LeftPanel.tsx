@@ -158,7 +158,7 @@ export function LeftPanel() {
         onAiSplit={(url) => void openAi(url)}
         wb={wb}
       />
-      <CharacterCard onEdit={() => { setPanelSection('info'); setPanelOpen(true); }} onSwitch={() => setListOpen(true)} />
+      {!booting && <CharacterCard onEdit={() => { setPanelSection('info'); setPanelOpen(true); }} onSwitch={() => setListOpen(true)} />}
 
 
       {booting && <LeftSkeleton />}
