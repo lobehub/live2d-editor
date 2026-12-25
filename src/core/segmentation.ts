@@ -498,13 +498,35 @@ export interface FullLayerSample {
   y?: number;
 }
 
-/**
- * Localizes the face from the residual foreground pixels left uncovered by already-generated full-canvas layers
- * (`front_hair`, `body`, `arm_l`, `arm_r`, `back_hair`, etc.). Unlike colour-only `detectLayout`, this works even when
- * the face has very pale/cool/shadowed or non-human skin or when raised hands/chest have far larger skin area than the face.
- * Returns `null` when both `front_hair` and `body` are not available or no plausible face pocket is found.
- */
-export function localizeFaceFromLayers(src: RawImage, layers: FullLayerSample[], fgFull?: Uint8Array): Layout | null {
+export interface ResolveFaceLayoutOptions {
+  /** Current layout from local detection (or a restored project manifest). */
+  existing: Layout;
+  /** Optional vision-model face layout to cross-check against full-canvas anchors. */
+  vision?: Layout | null;
+  /** When true, keep `existing` unless it is anatomically corrupted (e.g. below `bodyMinY` or dominated by torso/arms). */
+  locked?: boolean;
+}
+
+interface LayerAnchorInfo {
+  a: RawImage;
+  aw: number;
+  ah: number;
+  scale: number;
+  fg: Uint8Array;
+  bounds: Box;
+  fhBox: Box;
+  headX0: number;
+  headX1: number;
+  bodyMinY: number;
+  bodyMaxY: number;
+  uncov: Uint8Array;
+  nonFaceCovered: Uint8Array;
+}
+
+const HAIR_FRAME_IDS = new Set(['front_hair', 'hair_side_l', 'hair_side_r']);
+const NON_FACE_ANCHOR_IDS = new Set(['body', 'arm_l', 'arm_r', 'skirt', 'leg_l', 'leg_r', 'chest_bow', 'waist_ornament', 'tail']);
+
+function analyzeLayerAnchors(src: RawImage, layers: FullLayerSample[], fgFull?: Uint8Array): LayerAnchorInfo | null {
   const hasFront = layers.some((l) => l.id === 'front_hair');
   const hasBody = layers.some((l) => l.id === 'body');
   if (!hasFront || !hasBody) return null;
@@ -520,10 +542,10 @@ export function localizeFaceFromLayers(src: RawImage, layers: FullLayerSample[],
   if (!bounds) return null;
 
   const covered = new Uint8Array(aw * ah);
+  const nonFaceCovered = new Uint8Array(aw * ah);
   const alphaThr = 128;
   const backHairTol = 28;
   const fgLayerTol = 46;
-  const HAIR_FRAME_IDS = new Set(['front_hair', 'hair_side_l', 'hair_side_r']);
 
   const fhRowCnt = new Int32Array(ah);
   const fhColCnt = new Int32Array(aw);
@@ -544,6 +566,7 @@ export function localizeFaceFromLayers(src: RawImage, layers: FullLayerSample[],
     const isFrontHair = id === 'front_hair';
     const isHairFrame = HAIR_FRAME_IDS.has(id);
     const isBody = id === 'body';
+    const isNonFace = NON_FACE_ANCHOR_IDS.has(id);
     const tol = isBackHair ? backHairTol : fgLayerTol;
 
     for (let y = 0; y < ah; y++) {
@@ -576,6 +599,7 @@ export function localizeFaceFromLayers(src: RawImage, layers: FullLayerSample[],
         if (diff >= tol) continue;
 
         covered[idx] = 1;
+        if (isNonFace) nonFaceCovered[idx] = 1;
         if (isFrontHair) {
           fhRowCnt[y]++;
           fhColCnt[x]++;
@@ -627,6 +651,59 @@ export function localizeFaceFromLayers(src: RawImage, layers: FullLayerSample[],
   const bodyMinY = bodyY[0];
   const bodyMaxY = bodyY[1];
 
+  const uncov = new Uint8Array(aw * ah);
+  for (let i = 0; i < aw * ah; i++) if (fg[i] && !covered[i]) uncov[i] = 1;
+
+  return { a, aw, ah, scale, fg, bounds, fhBox, headX0, headX1, bodyMinY, bodyMaxY, uncov, nonFaceCovered };
+}
+
+function checkFaceAgainstAnchor(face: Box, anchor: LayerAnchorInfo): { belowBody: boolean; nonFaceDominated: boolean; valid: boolean } {
+  const { aw, ah, scale, fg, bounds, fhBox, headX0, headX1, bodyMinY, uncov, nonFaceCovered } = anchor;
+  const fx = face.x * scale;
+  const fy = face.y * scale;
+  const fw = face.w * scale;
+  const fh = face.h * scale;
+  const fcx = fx + fw / 2;
+  const fcy = fy + fh / 2;
+  const headW = Math.max(1, headX1 - headX0 + 1);
+  const headCx = (headX0 + headX1) / 2;
+
+  const belowBody = fy >= bodyMinY - fh * 0.05 || fcy > bodyMinY + Math.max(bounds.h * 0.04, fh * 0.15);
+  const outsideHair =
+    fcy < fhBox.y - fhBox.h * 0.15 ||
+    fy > fhBox.y + fhBox.h + Math.max(bounds.h * 0.08, fh * 0.45) ||
+    Math.abs(fcx - headCx) > Math.max(headW * 0.65, bounds.w * 0.25);
+
+  const x0 = Math.max(0, Math.floor(fx));
+  const y0 = Math.max(0, Math.floor(fy));
+  const x1 = Math.min(aw, Math.ceil(fx + fw));
+  const y1 = Math.min(ah, Math.ceil(fy + fh));
+  let fgInFace = 0;
+  let nonFaceInFace = 0;
+  let uncovInFace = 0;
+  for (let y = y0; y < y1; y++) {
+    const row = y * aw;
+    for (let x = x0; x < x1; x++) {
+      const idx = row + x;
+      if (!fg[idx]) continue;
+      fgInFace++;
+      if (nonFaceCovered[idx]) nonFaceInFace++;
+      if (uncov[idx]) uncovInFace++;
+    }
+  }
+  const area = Math.max(1, (x1 - x0) * (y1 - y0));
+  const nonFaceDominated = fgInFace > 0 && nonFaceInFace / fgInFace > 0.55 && uncovInFace / fgInFace < 0.22;
+  const emptyUncov = uncovInFace / area < 0.06;
+  return {
+    belowBody,
+    nonFaceDominated,
+    valid: !belowBody && !outsideHair && !nonFaceDominated && !emptyUncov,
+  };
+}
+
+function localizeFaceFromAnchor(anchor: LayerAnchorInfo, srcW: number, srcH: number): Layout | null {
+  const { a, aw, ah, scale, fg, bounds, fhBox, headX0, headX1, bodyMinY, bodyMaxY, uncov } = anchor;
+
   const headW = Math.max(1, headX1 - headX0 + 1);
   const headCx = (headX0 + headX1) / 2;
   const bodyH = Math.max(1, bodyMaxY - bodyMinY + 1);
@@ -634,9 +711,6 @@ export function localizeFaceFromLayers(src: RawImage, layers: FullLayerSample[],
   const neckLimit = Math.min(bodyMinY + Math.max(bounds.h * 0.05, bodyH * 0.08), bounds.y + bounds.h * 0.42);
   const headBandMid = fhBox.y + Math.min(fhBox.h * 0.55, bounds.h * 0.16);
   const yAnchor = Math.max(fhBox.y + bounds.h * 0.04, Math.min(bodyMinY - bounds.h * 0.05, headBandMid));
-
-  const uncov = new Uint8Array(aw * ah);
-  for (let i = 0; i < aw * ah; i++) if (fg[i] && !covered[i]) uncov[i] = 1;
 
   const minArea = Math.max(24, aw * ah * 0.0015);
   const comps = components(uncov, aw, ah, 2).filter((c) => c.area >= minArea);
@@ -710,7 +784,85 @@ export function localizeFaceFromLayers(src: RawImage, layers: FullLayerSample[],
     mouth: scaleBox(feats.mouth, 1 / scale),
     neckY: (face.y + face.h) / scale,
   };
-  return sanitizeLayout(layout, src.width, src.height);
+  return sanitizeLayout(layout, srcW, srcH);
+}
+
+/**
+ * Localizes the face from the residual foreground pixels left uncovered by already-generated full-canvas layers
+ * (`front_hair`, `body`, `arm_l`, `arm_r`, `back_hair`, etc.). Unlike colour-only `detectLayout`, this works even when
+ * the face has very pale/cool/shadowed or non-human skin or when raised hands/chest have far larger skin area than the face.
+ * Returns `null` when both `front_hair` and `body` are not available or no plausible face pocket is found.
+ */
+export function localizeFaceFromLayers(src: RawImage, layers: FullLayerSample[], fgFull?: Uint8Array): Layout | null {
+  const anchor = analyzeLayerAnchors(src, layers, fgFull);
+  if (!anchor) return null;
+  return localizeFaceFromAnchor(anchor, src.width, src.height);
+}
+
+/**
+ * Cross-checks candidate face layouts (`vision` from a vision LLM, `layerRefined` from uncovered full-canvas residual,
+ * and `existing` from local detection or a saved manifest) against the RGB-verified full-canvas anchors (`front_hair`,
+ * `hair_side_*`, `body`, `arm_*`). Prevents a hallucinated vision box or a corrupted saved chest/hands layout from
+ * hijacking close-up crops while preserving valid tuned layouts.
+ */
+export function resolveFaceLayoutFromLayers(
+  src: RawImage,
+  layers: FullLayerSample[],
+  opts: ResolveFaceLayoutOptions,
+  fgFull?: Uint8Array,
+): Layout | null {
+  const anchor = analyzeLayerAnchors(src, layers, fgFull);
+  if (!anchor) return null;
+
+  const existingCheck = checkFaceAgainstAnchor(opts.existing.face, anchor);
+  if (opts.locked && !existingCheck.belowBody && !existingCheck.nonFaceDominated) {
+    return null;
+  }
+
+  if (opts.vision) {
+    const vCheck = checkFaceAgainstAnchor(opts.vision.face, anchor);
+    const existingArea = Math.max(1, opts.existing.face.w * opts.existing.face.h);
+    const visionArea = opts.vision.face.w * opts.vision.face.h;
+    const shrankDown =
+      existingCheck.valid &&
+      opts.vision.face.y > opts.existing.face.y + opts.existing.face.h * 0.55 &&
+      visionArea < existingArea * 0.45;
+    if (vCheck.valid && !shrankDown) {
+      return sanitizeLayout(opts.vision, src.width, src.height);
+    }
+  }
+
+  const layerRefined = localizeFaceFromAnchor(anchor, src.width, src.height);
+  if (layerRefined) {
+    const lCheck = checkFaceAgainstAnchor(layerRefined.face, anchor);
+    const jumpedDown = layerRefined.face.y > opts.existing.face.y + opts.existing.face.h * 0.5;
+    const existingArea = Math.max(1, opts.existing.face.w * opts.existing.face.h);
+    const layerArea = layerRefined.face.w * layerRefined.face.h;
+    // Never let uncovered background stripes/text bloat an already anchor-valid head box
+    const bloated =
+      existingCheck.valid &&
+      (layerArea > existingArea * 1.65 || layerRefined.face.w > opts.existing.face.w * 1.35 || layerRefined.face.h > opts.existing.face.h * 1.45);
+    if (lCheck.valid && !(existingCheck.valid && (jumpedDown || bloated))) {
+      // If a patterned background inflated the uncovered component, prefer an anchor-valid fresh detectLayout when much tighter
+      const boundsW = anchor.bounds.w / anchor.scale;
+      if (!existingCheck.valid && layerRefined.face.w > boundsW * 0.45) {
+        const fresh = detectLayout(src, fgFull);
+        if (fresh && checkFaceAgainstAnchor(fresh.face, anchor).valid && fresh.face.w * fresh.face.h < layerArea * 0.65) {
+          return fresh;
+        }
+      }
+      return layerRefined;
+    }
+  }
+
+  if (opts.locked && (existingCheck.belowBody || existingCheck.nonFaceDominated)) {
+    const fresh = detectLayout(src, fgFull);
+    if (fresh && checkFaceAgainstAnchor(fresh.face, anchor).valid) {
+      return fresh;
+    }
+  }
+
+  return null;
 }
 
 function fallbackLayout(bounds: Box): Layout {

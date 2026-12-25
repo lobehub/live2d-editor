@@ -1,5 +1,5 @@
 import { createImageTopic, detectFaceLayout, detectParts, fetchGeneratedBlob, generateImage, uploadReference } from '../platform/index.ts';
-import { localizeFaceFromLayers, sanitizeLayout, type FullLayerSample } from '../core/segmentation.ts';
+import { resolveFaceLayoutFromLayers, sanitizeLayout, type FullLayerSample } from '../core/segmentation.ts';
 import { cleanFaceBrowResidue, inferOcclusionZOrder, isLayerMisplaced, refinePlacedLayer, splitLeftRightCC, type SourceForegroundMask } from '../core/splitRefine.ts';
 import type { PartManifest } from '../core/zip.ts';
 import {
@@ -152,19 +152,35 @@ export function startVisionFaceLayout(ctx: SplitCtx): void {
 }
 
 /**
+ * Rejects an unanchored vision-model face box that jumps downward out of an already valid upper-head layout
+ * into the chest/hands area (or shrinks into a tiny lower pocket).
+ */
+function isSuspiciousVisionJump(existing: Layout, vision: Layout): boolean {
+  const bounds = existing.bounds;
+  const existingCy = existing.face.y + existing.face.h / 2;
+  const existingCyRel = (existingCy - bounds.y) / Math.max(1, bounds.h);
+  if (existingCyRel > 0.36) return false;
+  const visionCy = vision.face.y + vision.face.h / 2;
+  const jumpedDown = vision.face.y > existing.face.y + existing.face.h * 0.6;
+  const existingArea = Math.max(1, existing.face.w * existing.face.h);
+  const visionArea = vision.face.w * vision.face.h;
+  const tinyLowerPocket = visionCy > existingCy + existing.face.h * 0.5 && visionArea < existingArea * 0.5;
+  return jumpedDown || tinyLowerPocket;
+}
+
+/**
  * Refines `ctx.local.layout` and re-cuts the `face` / `eyes` close-up crops before drawing face/eye/mouth close-ups.
- * Prefers a validated vision-model face layout when the platform provides one, and otherwise derives the face opening
- * from the source-verified residual of the full-canvas layers (`front_hair`, `body`, `arm_l`, `arm_r`, `back_hair`),
- * guarding against downward drift into the chest/hands when the existing layout already sits cleanly in the upper head.
+ * Cross-checks any vision-model face layout against the RGB-verified full-canvas anchor layers (`front_hair`, `body`,
+ * `arm_l`, `arm_r`, `back_hair`) and falls back to the anchor-verified head opening so a hallucinated vision box or
+ * corrupted saved chest/hands layout can never drag face/eye close-ups into the torso/hands.
  */
 export async function refineSplitCrops(ctx: SplitCtx, done: Map<SplitLayerId, DoneLayer>): Promise<boolean> {
-  if (ctx.lockedLayout) return false;
-  startVisionFaceLayout(ctx);
+  const hasAnchors = done.has('front_hair') && done.has('body');
+  if (ctx.lockedLayout && !hasAnchors) return false;
+  if (!ctx.lockedLayout) startVisionFaceLayout(ctx);
+  const vision = ctx.visionLayout ? await ctx.visionLayout.catch(() => null) : null;
   let refined: Layout | null = null;
-  if (ctx.visionLayout) {
-    refined = await ctx.visionLayout.catch(() => null);
-  }
-  if (!refined && done.has('front_hair') && done.has('body')) {
+  if (hasAnchors) {
     const maxSide = 512;
     const s = Math.min(1, maxSide / Math.max(ctx.raw.width, ctx.raw.height));
     const aw = Math.max(1, Math.round(ctx.raw.width * s));
@@ -183,17 +199,14 @@ export async function refineSplitCrops(ctx: SplitCtx, done: Map<SplitLayerId, Do
       const img = g.getImageData(0, 0, aw, ah);
       samples.push({ id, image: { data: new Uint8ClampedArray(img.data), height: ah, width: aw } });
     }
-    const layerRefined = localizeFaceFromLayers(ctx.raw, samples);
-    if (layerRefined) {
-      const existing = ctx.local.layout;
-      const bounds = existing.bounds;
-      const existingCyRel = (existing.face.y + existing.face.h / 2 - bounds.y) / Math.max(1, bounds.h);
-      const jumpedDown = layerRefined.face.y > existing.face.y + existing.face.h * 0.5;
-      // Never let layer-residual fallback drag an already valid upper-head face downward into the torso/hands
-      if (!(existingCyRel <= 0.34 && jumpedDown)) {
-        refined = layerRefined;
-      }
-    }
+    refined = resolveFaceLayoutFromLayers(ctx.raw, samples, {
+      existing: ctx.local.layout,
+      locked: ctx.lockedLayout,
+      vision,
+    });
+    if (ctx.lockedLayout && refined) ctx.lockedLayout = false;
+  } else if (vision && !isSuspiciousVisionJump(ctx.local.layout, vision)) {
+    refined = vision;
   }
   if (!refined) return false;
   ctx.local.layout = refined;
