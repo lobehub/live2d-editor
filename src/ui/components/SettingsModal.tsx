@@ -6,7 +6,6 @@ import { useSnapshot, useStudio } from '../store.tsx';
 
 const LANGS: { label: string; value: Lang }[] = [
   { label: '中文', value: 'zh' },
-  { label: '日本語', value: 'ja' },
   { label: 'English', value: 'en' },
 ];
 

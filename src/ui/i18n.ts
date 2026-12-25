@@ -1,3 +1,5 @@
+import { useSyncExternalStore } from 'react';
+
 import { DEFAULT_PROMPT, IDEA_PROMPTS } from './prompts.ts';
 export type Lang = 'zh' | 'ja' | 'en';
 
@@ -91,6 +93,7 @@ const zh: Dict = {
   'looks.title': '形象',
   'looks.hint': '这位角色的形象。同一个角色下可以有多个形象，人设、台词和触摸设置共用，并可以一起导出。',
   'looks.main': '默认形象',
+  'looks.defaultTag': '默认',
   'pack.looksHint': '导出哪些形象（在桌宠的衣柜里切换，勾选的第一个是默认形象）',
   'looks.look': '形象',
   'looks.add': '添加形象',
@@ -885,7 +888,8 @@ const ja: Dict = {
   'idea.miko.prompt': IDEA_PROMPTS.miko,
   'idea.cyber.prompt': IDEA_PROMPTS.cyber,
   'idea.elf.prompt': IDEA_PROMPTS.elf,
-  ...zh,
+  'looks.defaultTag': 'デフォルト',
+  fps: 'FPS',
   title: 'Live2D Studio',
   expressions: '表情',
   motions: 'モーション',
@@ -1036,7 +1040,7 @@ const en: Dict = {
   'wb.signInPoint2': 'AI split: turn one picture into layers a character can be driven from',
   'wb.signInPoint3': 'Your works and gallery live in your account, on any device',
   'wb.signInAfter': 'You come back here after signing in. Each generation spends your own LobeHub credits, nothing else is charged.',
-  'sw.builtin': 'Built-in works',
+  'sw.builtin': 'Built-in characters',
   'sw.search': 'Search by name',
   'sw.noMatch': 'No characters match',
   'sw.picked': 'Selected',
@@ -1044,7 +1048,7 @@ const en: Dict = {
   'stage.loading': 'Loading the character…',
   'stage.error': 'This character failed to load',
   'stage.empty': 'Pick a character to see it move',
-  'sw.createFromSample': 'Create a work from this sample',
+  'sw.createFromSample': 'Create a character from this sample',
   'sw.tagRec': 'Recommended',
   'sw.tagFree': 'Free',
   'sw.byGenerate': 'Generate with AI',
@@ -1061,34 +1065,34 @@ const en: Dict = {
   'looks.resplit': 'Re-split the current look',
   'sw.byLayeredHint': 'Already have layered PSD (See-through compatible), PNG, or ZIP files? Import them directly',
   'sw.byLocalHint': 'No AI: quickly cut parts in the browser from the face, eyes and mouth positions',
-  'sw.byResplitHint': 'Split the source picture of the work on stage again',
-  'resplit.ask': 'Split the current work again?',
-  'resplit.warn': 'This work has no saved original artwork, so re-splitting uses the current assembled stage image and replaces existing parts and fine-tuning. If the character on stage already has missing or misplaced parts, use "New character" and pick the original image from Gallery or disk instead.',
-  'resplit.ok': 'Split again',
+  'sw.byResplitHint': 'Split the source picture of the character on stage again',
+  'resplit.ask': 'Re-split the current character?',
+  'resplit.warn': 'This character has no saved original artwork, so re-splitting uses the current assembled stage image and replaces existing parts and fine-tuning. If the character on stage already has missing or misplaced parts, use "New character" and pick the original image from Gallery or disk instead.',
+  'resplit.ok': 'Re-split',
   'sw.bySample': 'From a sample',
   'sw.bySampleHint': 'Start from a sample character',
-  'sw.mine': 'My works',
+  'sw.mine': 'My characters',
   'sw.fromSample': 'Start from a sample',
   'sw.sample': 'Built-in',
   'sw.builtinNoDelete': 'Built-in characters can’t be deleted',
-  'sw.new': 'New work',
-  'sw.none': 'No works yet',
-  'sw.untitled': 'Untitled work',
-  'sw.title': 'Work',
+  'sw.new': 'New character',
+  'sw.none': 'No characters yet',
+  'sw.untitled': 'Untitled character',
+  'sw.title': 'Character',
   'home.draftOnly': 'Draft only',
   'home.changed': 'Draft has changes',
   'tab.settings': 'Settings',
-  'ver.none': 'This model has not been saved yet. After Save to works, every save leaves a version you can go back to.',
+  'ver.none': 'This model has not been saved yet. After saving it as a character, every save leaves a version you can roll back to.',
   'proj.versionsHint': 'Version history and roll-back are under Settings on the right.',
   'ver.restore': 'Roll back to this version',
-  'proj.currentSection': 'Current work',
-  'proj.allSection': 'All works',
+  'proj.currentSection': 'Current character',
+  'proj.allSection': 'All characters',
   'draft.tag': 'Unsaved',
   'draft.pendingMeta': 'Unsaved changes · autosaved {ago}',
-  'draft.currentHint': 'Unsaved changes · Save (bottom left) makes a new version',
+  'draft.currentHint': 'Unsaved changes · Save makes a new version',
   'draft.restore': 'Restore changes',
   'draft.discard': 'Discard changes',
-  'draft.neverSaved': 'Not saved yet. Use Save to works (bottom left) to make it a work.',
+  'draft.neverSaved': 'Not saved yet. Save it to create a character.',
   'meshBtn': 'Mesh',
   'explode.btn': '3D layers',
   'explode.hint': 'Pull the layers apart along Z and inspect the stack in perspective',
@@ -1108,18 +1112,18 @@ const en: Dict = {
   'proj.savedShort': 'Saved',
   'draft.saved': 'Draft saved automatically',
   'draft.pending': 'A draft is saved automatically a few seconds after a change',
-  'draft.pendingWork': 'Changes are saved to the work automatically after about 30 seconds',
+  'draft.pendingWork': 'Changes are saved to the character automatically after about 30 seconds',
   'draft.title': 'Unsaved drafts',
   'draft.meta': '{n} parts · autosaved {ago}',
   'draft.resume': 'Continue',
-  'resplitCurrent': 'Re-split from the current work',
+  'resplitCurrent': 'Re-split from the current character',
   'cat.all': 'All',
   'cat.hair': 'Hair',
   'cat.face': 'Face',
   'cat.body': 'Body',
   'cat.accessory': 'Accessories',
   'cat.other': 'Other',
-  'noSplitData': 'This work was saved without its split record, so it cannot go back to redrawing layers. Fine-tune it in the split results, or re-split from the current work.',
+  'noSplitData': 'This character was saved without its split record, so it cannot go back to redrawing layers. Fine-tune it in the split results, or re-split from the current character.',
   'ver.title': 'Version history',
   'ver.history': 'Version history',
   'ver.current': 'Current',
@@ -1129,24 +1133,24 @@ const en: Dict = {
   'ver.unpin': 'Unpin',
   'ver.noteLabel': 'Note for this version (optional)',
   'ver.notePlaceholder': 'For example: moved the eyes',
-  'ver.limit': 'Each project keeps its latest 20 versions; pinned ones are never removed. Restoring an old version adds a new one, so nothing is lost.',
-  'tab.projects': 'Projects',
-  'proj.save': 'Save as project',
-  'proj.update': 'Save to this project',
-  'proj.saved': 'Saved to this project',
+  'ver.limit': 'Each character keeps its latest 20 versions; pinned ones are never removed. Restoring an old version adds a new one, so nothing is lost.',
+  'tab.projects': 'Characters',
+  'proj.save': 'Save character',
+  'proj.update': 'Save to this character',
+  'proj.saved': 'Saved to this character',
   'proj.saving': 'Saving {done} / {total}…',
   'proj.namePlaceholder': 'Name this character',
   'proj.ok': 'Save',
-  'proj.loading': 'Loading your projects…',
-  'proj.empty': 'Nothing saved yet. Once a character is split, press "Save as project" at the bottom left to open and keep adjusting it later.',
+  'proj.loading': 'Loading your characters…',
+  'proj.empty': 'No saved characters yet. Once a character is split, click Save to open and keep adjusting it later.',
   'proj.meta': '{n} parts · {ago}',
-  'proj.current': 'Open now',
+  'proj.current': 'Editing now',
   'proj.open': 'Open',
-  'proj.nameLabel': 'Work name',
+  'proj.nameLabel': 'Character name',
   'proj.rename': 'Rename',
-  'proj.deleteAsk': 'Delete this project?',
+  'proj.deleteAsk': 'Delete this character?',
   'proj.deleteWarn': 'This cannot be undone. All parts and adjustments in it will be lost.',
-  'proj.delete': 'Delete this project',
+  'proj.delete': 'Delete this character',
   'tab.advanced': 'Advanced',
   'sp.recent': 'Recent splits',
   'sp.recentLoading': 'Looking for recent splits…',
@@ -1318,7 +1322,7 @@ const en: Dict = {
   'idea.miko.prompt': IDEA_PROMPTS.miko,
   'idea.cyber.prompt': IDEA_PROMPTS.cyber,
   'idea.elf.prompt': IDEA_PROMPTS.elf,
-  ...zh,
+  fps: 'FPS',
   title: 'Live2D Studio',
   expressions: 'Expressions',
   motions: 'Motions',
@@ -1454,13 +1458,13 @@ const en: Dict = {
   done: 'Loaded',
   failed: 'Failed',
   saved: 'Downloaded',
-  projectSaved: 'Saved to My Works',
+  projectSaved: 'Saved to character',
   noForeground: 'No character found: use an illustration with a transparent or flat background.',
   tris: 'tris',
   meshSize: 'mesh',
   dropHint: 'Drop to load',
   'tab.control': 'Control',
-  'tab.assistant': 'AI Assistant',
+  'tab.assistant': 'AI',
   'ai.hint': 'Say what to change: an expression, a parameter, hide a layer, or "make the front hair pink" to redraw a single layer.',
   'ai.placeholder': 'How should the character change?',
   'ai.send': 'Send',
@@ -1560,6 +1564,7 @@ const en: Dict = {
   'looks.title': 'Looks',
   'looks.hint': "This character's looks. A character can have several; persona, lines and touch settings are shared, and the looks export together.",
   'looks.main': 'Default look',
+  'looks.defaultTag': 'Default',
   'pack.looksHint': 'Looks to export (switched in the wardrobe in LobePet; the first ticked is the default)',
   'looks.look': 'Look',
   'looks.add': 'Add a look',
@@ -1670,6 +1675,8 @@ const PART_LABELS: Record<string, { zh: string; ja: string; en: string }> = {
   mouth_open: { zh: '嘴 张开', ja: '口 開き', en: 'Mouth open' },
   mouth_o: { zh: '嘴 O', ja: '口 O', en: 'Mouth O' },
   mouth_smile: { zh: '嘴 微笑', ja: '口 笑顔', en: 'Mouth smile' },
+  brow_l: { zh: '左眉', ja: '左眉', en: 'Left brow' },
+  brow_r: { zh: '右眉', ja: '右眉', en: 'Right brow' },
 };
 
 const dicts: Record<Lang, Dict> = { en: { ...en }, ja: { ...ja }, zh: { ...zh } };
@@ -1678,30 +1685,108 @@ const dicts: Record<Lang, Dict> = { en: { ...en }, ja: { ...ja }, zh: { ...zh } 
 export function addMessages(messages: Partial<Record<Lang, Dict>>): void {
   for (const l of Object.keys(messages) as Lang[]) Object.assign(dicts[l], messages[l]);
 }
-let lang: Lang = 'zh';
+
+export function normalizeLang(raw: string | null | undefined): Lang | null {
+  if (!raw) return null;
+  const s = raw.trim().toLowerCase();
+  if (s === 'zh' || s.startsWith('zh-') || s.startsWith('zh_')) return 'zh';
+  if (s === 'en' || s.startsWith('en-') || s.startsWith('en_')) return 'en';
+  if (s === 'ja' || s.startsWith('ja-') || s.startsWith('ja_')) return 'ja';
+  return null;
+}
+
+/** Resolves the initial UI language: URL `?lang=` > saved `localStorage` preference > browser language (zh vs en). */
+export function detectLang(opts?: {
+  languages?: readonly string[];
+  search?: string;
+  stored?: string | null;
+}): Lang {
+  const search = opts?.search ?? (typeof location !== 'undefined' ? location.search : '');
+  if (search) {
+    try {
+      const q = normalizeLang(new URLSearchParams(search).get('lang'));
+      if (q === 'zh' || q === 'en') return q;
+    } catch {
+      /* ignore */
+    }
+  }
+
+  let stored = opts?.stored;
+  if (stored === undefined) {
+    try {
+      stored = typeof localStorage !== 'undefined' ? localStorage.getItem('l2d-lang') : null;
+    } catch {
+      stored = null;
+    }
+  }
+  const saved = normalizeLang(stored);
+  if (saved === 'zh' || saved === 'en') return saved;
+
+  const browserLangs =
+    opts?.languages ??
+    (typeof navigator !== 'undefined'
+      ? navigator.languages?.length
+        ? navigator.languages
+        : navigator.language
+          ? [navigator.language]
+          : []
+      : []);
+  for (const l of browserLangs) {
+    const n = normalizeLang(l);
+    if (n === 'zh') return 'zh';
+    if (n === 'en') return 'en';
+  }
+  return 'en';
+}
+
+let lang: Lang = 'en';
+const langListeners = new Set<() => void>();
+
+function syncDocumentLang(l: Lang): void {
+  if (typeof document !== 'undefined' && document.documentElement) {
+    document.documentElement.lang = l === 'zh' ? 'zh-CN' : l;
+  }
+}
+
+function notifyLang(): void {
+  for (const cb of langListeners) cb();
+}
+
+export function subscribeLang(cb: () => void): () => void {
+  langListeners.add(cb);
+  return () => langListeners.delete(cb);
+}
 
 export function getLang(): Lang {
   return lang;
 }
 
+/** React hook so components outside the Studio store (e.g. host slots) re-render when the UI language changes. */
+export function useLang(): Lang {
+  return useSyncExternalStore(subscribeLang, getLang, getLang);
+}
+
 export function setLang(l: Lang): void {
+  const changed = lang !== l;
   lang = l;
+  syncDocumentLang(l);
   try {
     localStorage.setItem('l2d-lang', l);
   } catch {
     /* ignore */
   }
+  if (changed) notifyLang();
 }
 
 export function initLang(): void {
-  try {
-    const s = localStorage.getItem('l2d-lang') as Lang | null;
-    if (s && dicts[s]) lang = s;
-  } catch {
-    /* ignore */
-  }
+  const next = detectLang();
+  const changed = lang !== next;
+  lang = next;
+  syncDocumentLang(next);
+  if (changed) notifyLang();
 }
 
-export const t = (key: string): string => dicts[lang][key] ?? dicts.zh[key] ?? key;
+export const t = (key: string): string => dicts[lang][key] ?? dicts.en[key] ?? dicts.zh[key] ?? key;
 export const paramLabel = (id: string): string => LABELS[id]?.[lang] ?? id;
-export const partLabel = (id: string): string => PART_LABELS[id]?.[lang] ?? id;
+export const partLabel = (id: string): string => PART_LABELS[id]?.[lang] ?? dicts[lang][`layer.${id}`] ?? id;
+export const messageKeys = (): string[] => Object.keys(dicts.zh);

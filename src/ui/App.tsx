@@ -45,6 +45,10 @@ function Shell({ studio }: { studio: Studio }) {
   }, [s.theme]);
 
   useEffect(() => {
+    document.documentElement.lang = s.lang === 'zh' ? 'zh-CN' : s.lang;
+  }, [s.lang]);
+
+  useEffect(() => {
     if (s.message) toast.info(s.message.text);
   }, [s.message]);
 
