@@ -10,6 +10,7 @@ export interface FrameCtx {
   /** physics outputs: chain id → sway (deg for hair, normalised for bust) */
   phys: Record<string, number>;
   deformerById: Map<string, Deformer>;
+  partById: Map<string, RigPart>;
   S: number;
   axis: number;
   faceCx: number;
@@ -31,6 +32,7 @@ export function makeCtx(rig: Rig, v: Values, phys: Record<string, number> = {}, 
     v,
     phys,
     deformerById: new Map(rig.deformers.map((d) => [d.id, d])),
+    partById: new Map(rig.parts.map((p) => [p.id, p])),
     S: L.face.w,
     axis: L.axisX,
     faceCx: L.face.x + L.face.w / 2,
@@ -192,9 +194,12 @@ function applyDeformer(ctx: FrameCtx, d: Deformer, part: RigPart, x: number, y: 
     }
     case 'hairSway': {
       const ang = (ctx.phys[d.physics] ?? 0) + (v[d.manual] ?? 0) * 12;
-      const t = Math.max(0, Math.min(1, (y - part.anchor.y) / Math.max(1, b.h)));
+      // a tip segment (*_low) also runs its parent's sway: bend it in the parent's frame (the parent's anchor and
+      // height), so the tip follows the root's bottom edge instead of staying put while the root swings away
+      const host = (d.part !== part.id && ctx.partById.get(d.part)) || part;
+      const t = Math.max(0, Math.min(1, (y - host.anchor.y) / Math.max(1, host.bounds.h)));
       const w = Math.pow(t, d.weightPower);
-      rot(x, y, part.anchor.x, part.anchor.y, ang * w, out);
+      rot(x, y, host.anchor.x, host.anchor.y, ang * w, out);
       return;
     }
     case 'bust': {
