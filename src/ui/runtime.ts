@@ -940,15 +940,26 @@ export class Studio {
     if (!this.snap.projectId) this.set({ unsaved: false });
     this.say(`${t('saved')}: ${name}`);
   };
-  /** Downloads her LobePet pack; with several looks, `lookIds` are the ones to include (the first of them is her default look). */
-  exportPack = async (meta: { author?: string; id: string; name: string }, lookIds?: string[]): Promise<void> => {
+  /** Builds her LobePet pack; with several looks, `lookIds` are the ones to include (the first of them is her default look). */
+  buildPackZip = async (
+    meta: { author?: string; description?: string; id: string; license?: string; name: string; version?: string },
+    lookIds?: string[],
+  ): Promise<Uint8Array | null> => {
     const m = this.snap.model;
-    if (!m) return;
+    if (!m) return null;
+    const all = this.looksWithModels();
+    const chosen = lookIds?.length ? all.filter((l) => lookIds.includes(l.id)) : all;
+    const [base, ...more] = chosen.length ? chosen : all;
+    return this.pack.build(base.model, meta, more, base.name);
+  };
+  /** Downloads her LobePet pack; with several looks, `lookIds` are the ones to include (the first of them is her default look). */
+  exportPack = async (
+    meta: { author?: string; description?: string; id: string; license?: string; name: string; version?: string },
+    lookIds?: string[],
+  ): Promise<void> => {
     try {
-      const all = this.looksWithModels();
-      const chosen = lookIds?.length ? all.filter((l) => lookIds.includes(l.id)) : all;
-      const [base, ...more] = chosen.length ? chosen : all;
-      const z = await this.pack.build(base.model, meta, more, base.name);
+      const z = await this.buildPackZip(meta, lookIds);
+      if (!z) return;
       downloadBytes(z, `${meta.id}.lobepet.zip`, 'application/zip');
       this.say(`${t('saved')}: ${meta.id}.lobepet.zip (${(z.length / 1024).toFixed(0)} KB)`);
     } catch (e) {

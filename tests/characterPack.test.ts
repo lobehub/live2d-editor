@@ -46,7 +46,13 @@ describe('character pack', () => {
     expect(validateCharacterPack(input({ touch: { zones: { head: [[0.9, 0, 0.1, 1]] } } }))[0]).toMatch(/touch.zones.head/);
     expect(validateCharacterPack(input({ touch: { lines: { head: { low: ['a'], mid: [], high: ['c'] } } } }))[0]).toMatch(/mid needs/);
     expect(validateCharacterPack(input({ voice: { lines: [{ text: 'a', file: '../x.ogg', bytes: new Uint8Array() }] } }))[0]).toMatch(/file name/);
+    expect(validateCharacterPack(input({ persona: 'x'.repeat(1001) }))[0]).toMatch(/persona/);
     expect(() => buildCharacterPack(input({ id: 'ab' }))).toThrow(/invalid/);
+  });
+
+  it('writes optional persona into pack.json', () => {
+    const z = unzipSync(buildCharacterPack(input({ persona: '活泼爱笑的猫耳少女' })));
+    expect(JSON.parse(strFromU8(z['pack.json'])).persona).toBe('活泼爱笑的猫耳少女');
   });
 });
 

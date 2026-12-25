@@ -302,7 +302,12 @@ export class PackDraft {
   }
 
   /** the pack input for this model (problems come out of `buildCharacterPack`) */
-  async input(m: Model, meta: { author?: string; id: string; name: string }, more: { id: string; model: Model; name: string }[] = [], baseName = ''): Promise<CharacterPackInput> {
+  async input(
+    m: Model,
+    meta: { author?: string; description?: string; id: string; license?: string; name: string; version?: string },
+    more: { id: string; model: Model; name: string }[] = [],
+    baseName = '',
+  ): Promise<CharacterPackInput> {
     const partPngs: Record<string, Uint8Array> = {};
     for (const p of m.parts) partPngs[p.id] = await canvasToPngBytes(m.textures.get(p.id)!);
     const preview = new Uint8Array(await (await projectThumbnail(m, 512)).arrayBuffer());
@@ -313,9 +318,14 @@ export class PackDraft {
     }));
     const lines = await Promise.all(this.state.lines.map(async (l, i) => ({ bytes: new Uint8Array(await l.blob.arrayBuffer()), file: `line-${String(i + 1).padStart(3, '0')}.${l.ext}`, text: l.text })));
     const { credit: presetCredit, model, voice } = this.state.speech;
+    const desc = (meta.description ?? this.state.profile.description).trim().slice(0, 200);
+    const persona = this.state.persona.trim().slice(0, 1000);
     return {
       ...(meta.author ? { author: meta.author } : {}),
-      ...(this.state.profile.description.trim() ? { description: this.state.profile.description.trim().slice(0, 200) } : {}),
+      ...(meta.license?.trim() ? { license: meta.license.trim() } : {}),
+      ...(meta.version?.trim() ? { version: meta.version.trim() } : {}),
+      ...(desc ? { description: desc } : {}),
+      ...(persona ? { persona } : {}),
       ...(this.state.profile.gender ? { gender: this.state.profile.gender } : {}),
       ...(this.state.profile.framing ? { framing: this.state.profile.framing } : {}),
       id: meta.id,
@@ -330,7 +340,12 @@ export class PackDraft {
     };
   }
 
-  async build(m: Model, meta: { author?: string; id: string; name: string }, more: { id: string; model: Model; name: string }[] = [], baseName = ''): Promise<Uint8Array> {
+  async build(
+    m: Model,
+    meta: { author?: string; description?: string; id: string; license?: string; name: string; version?: string },
+    more: { id: string; model: Model; name: string }[] = [],
+    baseName = '',
+  ): Promise<Uint8Array> {
     return buildCharacterPack(await this.input(m, meta, more, baseName));
   }
 }
