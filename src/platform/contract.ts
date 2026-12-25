@@ -15,6 +15,44 @@ export interface SessionInfo {
   user: LobehubUser | null;
 }
 
+export interface AccountBilling {
+  /** Spendable top-up + referral balance in USD. */
+  balanceUsd: number;
+  /** Free plan remaining monthly/one-time share (0-100), when on Free. */
+  freePercentLeft?: number;
+  /** Effective plan id (e.g. 'free', 'hobby', 'basic', 'plus', 'pro', 'max', 'starter', 'premium', 'ultimate'). */
+  plan: string;
+  /** Rolling-window plan quota state (Plus / Pro / Max). */
+  rolling?: {
+    minPercentLeft: number;
+    overflowEnabled: boolean;
+    resetAt: string | null;
+  };
+  /** Remaining subscription credit pool in USD, when on a balance-mode paid plan. */
+  subscriptionRemainingUsd?: number;
+}
+
+export type BillingErrorCode =
+  | 'FreePlanLimit'
+  | 'InsufficientBalance'
+  | 'ModelAccessRestricted'
+  | 'SubscriptionPlanLimit';
+
+/** Structured quota or plan-access error surfaced by LobeHub so the UI can guide upgrade vs top-up vs overflow accurately. */
+export class BillingError extends Error {
+  readonly code: BillingErrorCode;
+  readonly model?: string;
+  readonly plan?: string | null;
+
+  constructor(code: BillingErrorCode, message: string, opts: { model?: string; plan?: string | null } = {}) {
+    super(message);
+    this.name = 'BillingError';
+    this.code = code;
+    this.model = opts.model;
+    this.plan = opts.plan;
+  }
+}
+
 /** The model this studio is built around: Nano Banana 3 hosted by LobeHub. It is the default and the only one offered. */
 export const DEFAULT_MODEL = { model: 'gemini-nano-banana-3:image', provider: 'lobehub' } as const;
 

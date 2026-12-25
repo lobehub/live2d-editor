@@ -24,6 +24,10 @@ export * from './contract.ts';
 // lobehub
 export const fetchImagePricing: PlatformServices['ai']['fetchImagePricing'] = ((...args: never[]) => (platform().ai.fetchImagePricing as (...a: never[]) => unknown)(...args)) as never;
 export const fetchSession: PlatformServices['account']['fetchSession'] = ((...args: never[]) => (platform().account.fetchSession as (...a: never[]) => unknown)(...args)) as never;
+export const fetchBilling = (): Promise<Awaited<ReturnType<NonNullable<PlatformServices['account']['fetchBilling']>>>> =>
+  platform().account.fetchBilling?.() ?? Promise.resolve(null);
+export const enableOverflow = (): Promise<boolean> =>
+  platform().account.enableOverflow?.() ?? Promise.resolve(false);
 export const signOut: PlatformServices['account']['signOut'] = ((...args: never[]) => (platform().account.signOut as (...a: never[]) => unknown)(...args)) as never;
 export const signInUrl: PlatformServices['account']['signInUrl'] = ((...args: never[]) => (platform().account.signInUrl as (...a: never[]) => unknown)(...args)) as never;
 export const askAssistant: PlatformServices['ai']['askAssistant'] = ((...args: never[]) => (platform().ai.askAssistant as (...a: never[]) => unknown)(...args)) as never;

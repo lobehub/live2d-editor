@@ -4,6 +4,7 @@ import { Check, Languages, Layers, Moon, ScanFace, Sun } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
 import { ToggleButton } from './ToggleButton.tsx';
+import { consumeSignInIntent } from '../../lib/signInIntent.ts';
 import { fetchGeneratedBlob } from '../../platform/index.ts';
 import { rawToCanvas } from '../imageio.ts';
 import { CreationsPane } from './workbench/CreationsPane.tsx';
@@ -90,6 +91,19 @@ export function LeftPanel() {
   const account = useAccount();
   // autosave needs an account that may write in this space
   useEffect(() => { studio.setDraftsEnabled(!!account.user); }, [studio, account.user]);
+  // restore the dialog or tab the user was on right before redirecting to LobeHub sign-in
+  const intentRestored = useRef(false);
+  useEffect(() => {
+    if (!account.user || intentRestored.current) return;
+    intentRestored.current = true;
+    const intent = consumeSignInIntent();
+    if (!intent) return;
+    if (intent.modal === 'generate') window.dispatchEvent(new CustomEvent('studio:newwork', { detail: 'character' }));
+    else if (intent.modal === 'gallery') setGalleryOpen(true);
+    else if (intent.modal === 'create') setCreateOpen('character');
+    else if (intent.tab === 'assistant') window.dispatchEvent(new CustomEvent('studio:right-tab', { detail: 'assistant' }));
+    else if (intent.tab) setTab(intent.tab);
+  }, [account.user]);
   const aiRef = useRef<HTMLInputElement>(null);
   // the split in progress: kept while the page is open, so it can be looked at and changed
   const [session, setSession] = useState<SplitSessionType | null>(null);
@@ -109,7 +123,13 @@ export function LeftPanel() {
     if (pending) {
       const snap = studio.getSnapshot();
       const restoredName = snap.projectName || snap.model?.name || 'restored';
-      const next = new SplitSession(pending.source, restoredName, { onAssemble: (split, first, hasDrawn) => studio.applySplit(split, first, hasDrawn), onAuthError: wb.expire, onSettle: () => studio.settleSplit(), onStart: () => studio.startSplit() });
+      const next = new SplitSession(pending.source, restoredName, {
+        onAssemble: (split, first, hasDrawn) => studio.applySplit(split, first, hasDrawn),
+        onAuthError: wb.expire,
+        onBillingError: () => { void account.refreshBilling(); },
+        onSettle: () => { studio.settleSplit(); void account.refreshBilling(); },
+        onStart: () => studio.startSplit(),
+      });
       setSession(next);
       void next.init({ assemble: false, layout: pending.layout }).then(() => next.restore(pending.layers, { assemble: false, tierId: pending.tierId }));
     }
@@ -150,7 +170,8 @@ export function LeftPanel() {
       const next = new SplitSession(blob, src instanceof File ? src.name.replace(/\.[^.]+$/, '') : name, {
         onAssemble: (split, first, hasDrawn) => studio.applySplit(split, first, hasDrawn),
         onAuthError: wb.expire,
-        onSettle: () => studio.settleSplit(),
+        onBillingError: () => { void account.refreshBilling(); },
+        onSettle: () => { studio.settleSplit(); void account.refreshBilling(); },
         onStart: () => studio.startSplit(),
       });
       setSession(next);

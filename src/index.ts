@@ -18,7 +18,8 @@ export * from './platform/contract.ts';
 export { getPlatform, hasWorkshop, setPlatform } from './platform/index.ts';
 export type { PlatformServices } from './platform/types.ts';
 export { sniffAudioType, sniffFileType, sniffImageType, withRealType } from './lib/imageType.ts';
-export type { ModelPricing } from './lib/imageCost.ts';
+export { CREDITS_PER_DOLLAR, type ModelPricing } from './lib/imageCost.ts';
+export * from './lib/billing.ts';
 export * from './lib/splitPlan.ts';
 export {
   assemblePsdLayers,

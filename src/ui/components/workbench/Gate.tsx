@@ -1,18 +1,78 @@
 import { Button, Flexbox, Text } from '@lobehub/ui';
-import { Check, LogIn } from 'lucide-react';
+import { Check, LogIn, RefreshCw } from 'lucide-react';
 import type { ReactNode } from 'react';
 
+import { saveSignInIntent, type SignInIntent } from '../../../lib/signInIntent.ts';
 import { signInUrl } from '../../../platform/index.ts';
+import { useAccount } from '../../account.tsx';
 import { t } from '../../i18n.ts';
 import { PanelBlock } from '../PanelBlock.tsx';
 import type { Workbench } from './useWorkbench.ts';
 
+/** Compact inline sign-in prompt for secondary AI features (assistant, voice TTS, touch line writer). */
+export function InlineSignInBar({ intent, messageKey = 'wb.signInInline' }: { intent?: Omit<SignInIntent, 'savedAt'>; messageKey?: string }) {
+  const account = useAccount();
+  if (account.session === 'loading' || account.user) return null;
+  if (account.session === 'down') {
+    return (
+      <Flexbox align={'center'} data-testid="inline-signin-down" gap={8} horizontal justify={'space-between'}>
+        <Text fontSize={12} type={'danger'}>{t('wb.unreachable')}</Text>
+        <Button icon={RefreshCw} onClick={() => void account.refreshSession()} size={'small'}>{t('account.retry')}</Button>
+      </Flexbox>
+    );
+  }
+  return (
+    <Flexbox
+      align={'center'}
+      data-testid="inline-signin"
+      gap={8}
+      horizontal
+      justify={'space-between'}
+      style={{
+        background: 'var(--lobe-color-fill-quaternary, rgba(128,128,128,.08))',
+        borderRadius: 8,
+        padding: '8px 10px',
+      }}
+    >
+      <Text fontSize={12} type={'secondary'}>{t(messageKey)}</Text>
+      <Button
+        icon={LogIn}
+        onClick={() => {
+          saveSignInIntent(intent ?? {});
+          location.href = signInUrl(location.pathname + location.search);
+        }}
+        size={'small'}
+        variant={'primary'}
+      >
+        {t('wb.signIn')}
+      </Button>
+    </Flexbox>
+  );
+}
+
 /** Shows the sign-in state, and renders its children only for a signed-in account. */
-export function Gate({ children, wb }: { children: ReactNode; wb: Workbench }) {
-  const { session, user } = wb;
+export function Gate({ children, intent, wb }: { children: ReactNode; intent?: Omit<SignInIntent, 'savedAt'>; wb?: Workbench }) {
+  const account = useAccount();
+  const session = wb?.session ?? account.session;
+  const user = wb?.user ?? account.user;
+
   if (session === 'loading') return <PanelBlock padding={12}><Text type={'secondary'}>{t('wb.loading')}</Text></PanelBlock>;
-  if (session === 'down') return <PanelBlock padding={12}><Text type={'danger'}>{t('wb.unreachable')}</Text></PanelBlock>;
+  if (session === 'down') {
+    return (
+      <PanelBlock gap={8} padding={12}>
+        <Text type={'danger'}>{t('wb.unreachable')}</Text>
+        <Button icon={RefreshCw} onClick={() => void account.refreshSession()} size={'small'}>{t('account.retry')}</Button>
+      </PanelBlock>
+    );
+  }
   if (!user) {
+    const goSignIn = () => {
+      saveSignInIntent({
+        ...(wb ? { prompt: wb.description, quality: wb.quality, ratio: wb.ratio } : {}),
+        ...intent,
+      });
+      location.href = signInUrl(location.pathname + location.search);
+    };
     return (
       <PanelBlock gap={12} padding={12}>
         <Text weight={600}>{t('wb.signInTitle')}</Text>
@@ -25,7 +85,7 @@ export function Gate({ children, wb }: { children: ReactNode; wb: Workbench }) {
             </Flexbox>
           ))}
         </Flexbox>
-        <Button block icon={LogIn} id="wb-sign-in" onClick={() => { location.href = signInUrl(location.pathname + location.search); }} variant={'primary'}>
+        <Button block icon={LogIn} id="wb-sign-in" onClick={goSignIn} variant={'primary'}>
           {t('wb.signIn')}
         </Button>
         <Text fontSize={12} type={'secondary'}>{t('wb.signInAfter')}</Text>

@@ -2,10 +2,10 @@ import { Button, Flexbox, Segmented, Tag, Text, TextArea } from '@lobehub/ui';
 import { Download, ImagePlus, RefreshCw, ScanFace, Sparkles, Wand2, X } from 'lucide-react';
 import { useState } from 'react';
 
-import { fetchGalleryBlob, generatedImageUrl } from '../../../platform/index.ts';
-import { isInsufficientCredits } from '../../../lib/billing.ts';
-import { DEFAULT_MODEL } from '../../../platform/index.ts';
-import { formatCredits, formatUsd } from '../../../lib/imageCost.ts';
+import { creditsUrl, formatBalanceUsd, isInsufficientCredits, plansUrl } from '../../../lib/billing.ts';
+import { CREDITS_PER_DOLLAR, formatCredits, formatUsd } from '../../../lib/imageCost.ts';
+import { DEFAULT_MODEL, fetchGalleryBlob, generatedImageUrl } from '../../../platform/index.ts';
+import { useAccount } from '../../account.tsx';
 import { t } from '../../i18n.ts';
 import { ArtworkPickerModal } from './ArtworkPicker.tsx';
 import { CreditNotice } from './CreditNotice.tsx';
@@ -21,10 +21,21 @@ import type { Workbench } from './useWorkbench.ts';
  */
 export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => void; wb: Workbench }) {
   const [picking, setPicking] = useState(false);
-  const { busy, creditsPerImage, description, error, image, phase, quality, ratio, status } = wb;
+  const account = useAccount();
+  const { busy, creditsPerImage, description, error, errorObj, image, phase, quality, ratio, status } = wb;
   const frame = ratio.replace(':', ' / ');
+  const requiredUsd = creditsPerImage !== undefined ? creditsPerImage / CREDITS_PER_DOLLAR : undefined;
+  const billing = account.billing;
+  const availableUsd = billing ? billing.balanceUsd + (billing.subscriptionRemainingUsd ?? 0) : null;
+  const showLowBalanceHint =
+    !!billing &&
+    requiredUsd !== undefined &&
+    !billing.rolling &&
+    !(billing.freePercentLeft && billing.freePercentLeft > 0) &&
+    availableUsd !== null &&
+    availableUsd < requiredUsd;
   return (
-    <Gate wb={wb}>
+    <Gate intent={{ modal: 'generate' }} wb={wb}>
       <Flexbox gap={20} horizontal style={{ alignItems: 'stretch' }}>
         <Flexbox gap={14} style={{ flex: '0 0 340px', minWidth: 0 }}>
           <Flexbox gap={6}>
@@ -72,6 +83,16 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
               {phase === 'generating' ? t('wb.generating') : image ? t('wb.regenerate') : t('wb.generate')}
             </Button>
             <Text data-testid="wb-credit" fontSize={12} style={{ textAlign: 'center' }} type={'secondary'}>{creditsPerImage === undefined ? t('wb.credit') : t('wb.creditEstimate').replace('{usd}', formatUsd(creditsPerImage)).replace('{n}', formatCredits(creditsPerImage))}</Text>
+            {showLowBalanceHint && account.lobehubUrl && (
+              <Flexbox align={'center'} gap={6} horizontal justify={'center'} wrap={'wrap'}>
+                <Text fontSize={12} type={'warning'}>
+                  {t('billing.lowBalanceWarn').replace('{balance}', formatBalanceUsd(availableUsd!))}
+                </Text>
+                <a href={billing.plan.toLowerCase() === 'free' ? plansUrl(account.lobehubUrl) : creditsUrl(account.lobehubUrl)} rel="noreferrer" style={{ fontSize: 12 }} target="_blank">
+                  {billing.plan.toLowerCase() === 'free' ? t('billing.goPlansShort') : t('wb.topUp')}
+                </a>
+              </Flexbox>
+            )}
           </Flexbox>
         </Flexbox>
 
@@ -103,9 +124,9 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
             ) : image ? (
               <img alt="" data-testid="wb-image" src={generatedImageUrl(image.url)} style={{ height: '100%', objectFit: 'contain', width: '100%' }} />
             ) : phase === 'error' ? (
-              <Flexbox align={'center'} gap={6} style={{ padding: 20, textAlign: 'center' }}>
-                <CreditNotice error={error} onRetry={() => void wb.run()} wb={wb} />
-                {!isInsufficientCredits(error) && <Text fontSize={12} type={'secondary'}>{t('wb.errorHint')}</Text>}
+              <Flexbox align={'center'} gap={6} style={{ padding: 20, textAlign: 'center', width: '100%' }}>
+                <CreditNotice error={errorObj ?? error} onRetry={() => void wb.run()} requiredUsd={requiredUsd} wb={wb} />
+                {!isInsufficientCredits(errorObj ?? error) && <Text fontSize={12} type={'secondary'}>{t('wb.errorHint')}</Text>}
               </Flexbox>
             ) : (
               <Flexbox align={'center'} gap={8} style={{ padding: 20, textAlign: 'center' }}>

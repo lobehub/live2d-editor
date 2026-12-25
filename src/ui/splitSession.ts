@@ -1,3 +1,4 @@
+import { isInsufficientCredits } from '../lib/billing.ts';
 import { NotSignedInError } from '../platform/index.ts';
 import { scaleLayoutHint, type SplitLayoutHint } from '../lib/samples.ts';
 import { type DetectedPart, isCustomLayer, LAYERS, PACK_EXTRAS, TIERS, type Tier, tierForLayers } from '../lib/splitPlan.ts';
@@ -26,6 +27,8 @@ export interface ExtraPart { checked: boolean; id: string; name: string; nameZh:
 
 export interface SplitSnapshot {
   assembling: boolean;
+  /** Structured billing/quota error that paused the split batch, cleared on next run. */
+  billingError: unknown;
   /** a vision model is looking for accessories */
   detecting: boolean;
   error: string;
@@ -53,6 +56,8 @@ interface Hooks {
   /** a new assembly of the layers drawn so far; `first` is the very first one of the session, `hasDrawn` is true once at least one AI layer exists */
   onAssemble: (split: Assembled, first: boolean, hasDrawn: boolean) => void;
   onAuthError: () => void;
+  /** called when a layer draw hits an insufficient-credits or plan-access error so account billing can refresh */
+  onBillingError?: (error: unknown) => void;
   /** called once a batch of drawn layers or a reassembly has finished assembling on stage */
   onSettle?: () => void;
   /** called when AI layer generation is kicked off by the user so a brand-new work can be persisted immediately at 0/N */
@@ -113,7 +118,7 @@ export class SplitSession {
   private muted = false;
 
   constructor(private readonly source: Blob, name: string, private readonly hooks: Hooks) {
-    this.snap = { assembling: false, detecting: false, error: '', extras: [], ids: [], layers: [], name, phase: 'preparing', sourceUrl: URL.createObjectURL(source), tierId: this.tier.id, floorTierId: 'standard' };
+    this.snap = { assembling: false, billingError: null, detecting: false, error: '', extras: [], ids: [], layers: [], name, phase: 'preparing', sourceUrl: URL.createObjectURL(source), tierId: this.tier.id, floorTierId: 'standard' };
     this.refresh();
   }
 
@@ -267,6 +272,9 @@ export class SplitSession {
   /** Draws the layers (the missing ones by default). A layer already queued or running is left alone. */
   run(ids: SplitLayerId[] = this.pending()): void {
     if (!this.ctx) return;
+    if (this.snap.billingError) {
+      this.snap = { ...this.snap, billingError: null };
+    }
     let added = 0;
     for (const id of ids) {
       const cur = this.state(id).status;
@@ -283,6 +291,16 @@ export class SplitSession {
       }
     }
     this.pump();
+  }
+
+  /** Pauses remaining queued layers immediately after a billing/quota error so we never spam LobeHub with doomed requests. */
+  private pauseQueuedForBilling(error: unknown): void {
+    this.queue.length = 0;
+    this.snap = { ...this.snap, billingError: error };
+    for (const [id, st] of [...this.states]) {
+      if (st.status === 'queued') this.states.set(id, { ...st, status: this.done.has(id) ? 'done' : 'idle' });
+    }
+    this.refresh();
   }
 
   /** Stops what is being drawn: layers not finished go back to waiting. Images already requested from LobeHub may still be billed. */
@@ -411,7 +429,7 @@ export class SplitSession {
           file = await drawLayer(this.ctx!, id, this.state(id).prompt, signal, onStatus);
           break;
         } catch (e) {
-          if (attempt >= RETRIES || signal.aborted || (e as Error).name === 'AbortError' || e instanceof NotSignedInError) throw e;
+          if (attempt >= RETRIES || signal.aborted || (e as Error).name === 'AbortError' || e instanceof NotSignedInError || isInsufficientCredits(e)) throw e;
         }
       }
       if (signal.aborted) return;
@@ -424,7 +442,13 @@ export class SplitSession {
       void this.assemble();
     } catch (e) {
       if ((e as Error).name === 'AbortError') return;
-      if (e instanceof NotSignedInError) this.hooks.onAuthError();
+      if (e instanceof NotSignedInError) {
+        this.queue.length = 0;
+        this.hooks.onAuthError();
+      } else if (isInsufficientCredits(e)) {
+        this.pauseQueuedForBilling(e);
+        this.hooks.onBillingError?.(e);
+      }
       // a layer that was drawn before keeps showing while its redraw failed
       this.patch(id, { error: (e as Error).message, status: this.done.has(id) ? 'done' : 'error' });
     }

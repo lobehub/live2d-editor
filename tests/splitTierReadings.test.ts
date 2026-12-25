@@ -185,4 +185,40 @@ describe('reassemble without redrawing', () => {
     finishLayer();
     await flush();
   });
+
+  it('circuit-breaks immediately on billing errors without retrying or pumping remaining queued layers', async () => {
+    const { BillingError } = await import('../src/platform/contract.ts');
+    let calls = 0;
+    let billingHookCalls = 0;
+    drawLayerMock.mockImplementation(async () => {
+      calls++;
+      throw new BillingError('FreePlanLimit', 'Insufficient balance');
+    });
+    const session = new SplitSession(new Blob(['x']), 'work', {
+      onAssemble: () => {},
+      onAuthError: () => {},
+      onBillingError: () => { billingHookCalls++; },
+    });
+    await session.init({ assemble: false });
+    // Standard tier has 9 layers (5 full-canvas + 4 close-ups).
+    // On billing failure, each in-flight layer must fail once (no RETRIES) and queued close-ups must be paused back to idle.
+    session.run();
+    await flush();
+    await flush();
+    expect(calls).toBe(5);
+    expect(billingHookCalls).toBeGreaterThanOrEqual(1);
+    const snap = session.getSnapshot();
+    expect(snap.billingError).toBeInstanceOf(BillingError);
+    // Close-up layers that were waiting in queue should be reset to idle, never error
+    expect(snap.layers.filter((l) => l.status === 'idle').length).toBeGreaterThan(0);
+    expect(snap.layers.some((l) => l.status === 'queued')).toBe(false);
+
+    // Retrying clears billingError and succeeds once credits arrive
+    drawLayerMock.mockImplementation(async (_ctx: unknown, id: string) => file(id));
+    session.run();
+    await flush();
+    await flush();
+    expect(session.getSnapshot().billingError).toBeNull();
+    expect(session.getSnapshot().layers.every((l) => l.status === 'done')).toBe(true);
+  });
 });

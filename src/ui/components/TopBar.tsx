@@ -1,9 +1,11 @@
 import { Button, Flexbox, Modal, Popover, Slider, Text } from '@lobehub/ui';
 import { PanelBlock } from './PanelBlock';
 import { ToggleButton } from './ToggleButton.tsx';
-import { Box, Camera, Check, Crop, Grid3x3, Hand, Volume2, Images, Scan, Layers, RotateCcw, Save } from 'lucide-react';
+import { Box, Camera, Check, Crop, Grid3x3, Hand, Volume2, Images, LogIn, Scan, Layers, RotateCcw, Save } from 'lucide-react';
 import { useState } from 'react';
 
+import { saveSignInIntent } from '../../lib/signInIntent.ts';
+import { signInUrl } from '../../platform/index.ts';
 import { useAccount } from '../account.tsx';
 import { NameModal } from './NameModal.tsx';
 import { useSlots } from '../slots.tsx';
@@ -85,7 +87,7 @@ export function TopBar() {
       <Button data-testid="stage-bg" icon={Layers} onClick={studio.cycleStageBg} shape={'round'} size={'small'} title={t('stageBg')} variant={'outline'}>
         {t(`stageBg.${s.stageBg}`)}
       </Button>
-      {canSave && (
+      {canSave ? (
         <>
           <Button
             data-primary={saveState.primary ? '' : undefined}
@@ -107,6 +109,20 @@ export function TopBar() {
           </Button>
           <NameModal busy={!!s.saving} initial={s.model!.name} note onClose={() => setNaming(false)} onOk={(name, note) => { void studio.saveProject(name, note).then((ok) => ok && setNaming(false)); }} open={naming} title={t('proj.save')} />
         </>
+      ) : (
+        !!s.model && account.session !== 'loading' && (
+          <Button
+            data-testid="signin-to-save"
+            icon={LogIn}
+            onClick={() => { saveSignInIntent({}); location.href = signInUrl(location.pathname + location.search); }}
+            shape={'round'}
+            size={'small'}
+            title={t('proj.signInToSaveHint')}
+            variant={s.unsaved ? 'primary' : 'outline'}
+          >
+            {t('proj.signInToSave')}
+          </Button>
+        )
       )}
       <Button data-testid="gallery-open" icon={Images} onClick={() => window.dispatchEvent(new CustomEvent('studio:gallery'))} shape={'round'} size={'small'} variant={'outline'}>
         {t('tab.works')}
