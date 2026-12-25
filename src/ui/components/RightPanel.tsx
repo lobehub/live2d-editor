@@ -11,7 +11,11 @@ import { LAYER_GROUPS, layerGroup, prettyId, type LayerGroup } from '../../core/
 import { PARAMS } from '../../core/params.ts';
 import { DEFAULT_SETTINGS, type PhysicsSettings } from '../../core/physics.ts';
 import type { ParamDef, RigPart } from '../../core/types.ts';
-import { listProjects, type ProjectRow, renameProject } from '../../platform/index.ts';
+import { isInsufficientCredits } from '../../lib/billing.ts';
+import { listProjects, NotSignedInError, type ProjectRow, renameProject } from '../../platform/index.ts';
+import { useAccount } from '../account.tsx';
+import { CreditNotice } from './workbench/CreditNotice.tsx';
+import { InlineSignInBar } from './workbench/Gate.tsx';
 import { VersionList } from './workbench/VersionsModal.tsx';
 import { getLang, paramLabel, partLabel, t } from '../i18n.ts';
 import { useLiveValues, useSnapshot, useStudio } from '../store.tsx';
@@ -303,16 +307,20 @@ const chatKV = (): KV => ({ getItem: (k) => window.localStorage.getItem(k), setI
 /** One continuous conversation with an assistant that changes the open character through a fixed set of actions. Saved per character, so the user can keep adjusting later. */
 function AssistantTab() {
   const studio = useStudio();
+  const account = useAccount();
   const s = useSnapshot();
   const character = s.model?.name ?? '';
   const [turns, setTurns] = useState<Turn[]>([]);
   const [text, setText] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
+  const [billingError, setBillingError] = useState<unknown>(null);
+  const lastPrompt = useRef('');
   const abort = useRef<AbortController | null>(null);
   const end = useRef<HTMLDivElement>(null);
   const loaded = useRef('');
   useEffect(() => {
     setTurns(character ? loadTurns(chatKV(), character) : []);
+    setBillingError(null);
     loaded.current = character;
   }, [character]);
   const commit = (next: Turn[]) => {
@@ -324,12 +332,14 @@ function AssistantTab() {
     const rp = studio.getSnapshot().model?.rig.parts.find((p) => p.id === id);
     return rp ? layerName(rp) : id;
   };
-  const send = async () => {
-    const msg = text.trim();
-    if (!msg || busy || !s.model) return;
-    setText('');
+  const send = async (overrideMsg?: string) => {
+    const msg = (overrideMsg ?? text).trim();
+    if (!msg || busy || !s.model || !account.user) return;
+    if (!overrideMsg) setText('');
+    lastPrompt.current = msg;
+    setBillingError(null);
     const history = turnsToHistory([...turns, { role: 'user', text: msg }]);
-    let cur: Turn[] = [...turns, { role: 'user', text: msg }];
+    let cur: Turn[] = overrideMsg ? turns : [...turns, { role: 'user', text: msg }];
     commit(cur);
     setBusy(t('ai.thinking'));
     const ctl = new AbortController();
@@ -339,8 +349,18 @@ function AssistantTab() {
       const notes = await runActions(studio, res.actions, nameOf, ctl.signal, (name) => setBusy(`${t('ai.drawing')}${name}`));
       if (res.dropped) notes.push(t('ai.dropped').replace('{n}', String(res.dropped)));
       cur = [...cur, { notes, role: 'assistant', text: res.reply || (res.actions.length ? '✓' : '…') }];
+      void account.refreshBilling();
     } catch (e) {
-      if ((e as Error).name !== 'AbortError') cur = [...cur, { role: 'assistant', text: `${t('failed')}: ${(e as Error).message}` }];
+      if ((e as Error).name !== 'AbortError') {
+        if (e instanceof NotSignedInError) {
+          account.expire();
+        } else if (isInsufficientCredits(e)) {
+          setBillingError(e);
+          void account.refreshBilling();
+        } else {
+          cur = [...cur, { role: 'assistant', text: `${t('failed')}: ${(e as Error).message}` }];
+        }
+      }
     } finally {
       commit(cur);
       setBusy(null);
@@ -349,6 +369,13 @@ function AssistantTab() {
   };
   return (
     <Flexbox data-testid="assistant" gap={8}>
+      <InlineSignInBar intent={{ tab: 'assistant' }} messageKey="wb.signInInlineAssistant" />
+      {!!billingError && (
+        <CreditNotice
+          error={billingError}
+          onRetry={lastPrompt.current ? () => { void send(lastPrompt.current); } : undefined}
+        />
+      )}
       <PanelBlock gap={8} padding={12}>
         {turns.length === 0 && <Text fontSize={12} type={'secondary'}>{s.model ? t('ai.hint') : t('ai.noModel')}</Text>}
         {turns.length === 0 && s.model && <Text fontSize={12} type={'secondary'}>{t('ai.continueHint')}</Text>}
@@ -362,12 +389,12 @@ function AssistantTab() {
         <div ref={end} />
       </PanelBlock>
       <PanelBlock gap={8} padding={12}>
-        <TextArea autoSize={{ maxRows: 6, minRows: 2 }} data-testid="assistant-input" disabled={!s.model} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }} placeholder={t('ai.placeholder')} value={text} />
+        <TextArea autoSize={{ maxRows: 6, minRows: 2 }} data-testid="assistant-input" disabled={!s.model || !account.user} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }} placeholder={t('ai.placeholder')} value={text} />
         <Flexbox align={'center'} gap={6} horizontal justify={'space-between'}>
           <Text fontSize={12} type={'secondary'}>{t('ai.cost')}</Text>
           <Flexbox gap={6} horizontal>
             <ActionIcon disabled={!turns.length || !!busy} icon={Eraser} onClick={() => commit([])} size={'small'} title={t('ai.clear')} />
-            {busy ? <Button icon={Square} onClick={() => abort.current?.abort()} size={'small'}>{t('ai.stop')}</Button> : <Button data-testid="assistant-send" disabled={!text.trim() || !s.model} icon={Send} onClick={() => void send()} size={'small'} variant={'primary'}>{t('ai.send')}</Button>}
+            {busy ? <Button icon={Square} onClick={() => abort.current?.abort()} size={'small'}>{t('ai.stop')}</Button> : <Button data-testid="assistant-send" disabled={!text.trim() || !s.model || !account.user} icon={Send} onClick={() => void send()} size={'small'} variant={'primary'}>{t('ai.send')}</Button>}
           </Flexbox>
         </Flexbox>
       </PanelBlock>
@@ -378,6 +405,11 @@ function AssistantTab() {
 export function RightPanel() {
   const [tab, setTab] = useState('params');
   const booting = useBooting();
+  useEffect(() => {
+    const on = (e: Event) => setTab((e as CustomEvent<string>).detail);
+    window.addEventListener('studio:right-tab', on);
+    return () => window.removeEventListener('studio:right-tab', on);
+  }, []);
   return (
     <Flexbox className={styles.right} data-panel="right" gap={8}>
       <PanelBlock className={styles.sticky} padding={4}>

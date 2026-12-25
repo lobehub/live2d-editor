@@ -1,7 +1,11 @@
 import { Button, Flexbox, Segmented, Text, TextArea } from '@lobehub/ui';
 import { Eraser, Sparkles } from 'lucide-react';
+import { isInsufficientCredits } from '../../../lib/billing.ts';
 import { NotSignedInError } from '../../../platform/index.ts';
+import { useAccount } from '../../account.tsx';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { CreditNotice } from '../workbench/CreditNotice.tsx';
+import { InlineSignInBar } from '../workbench/Gate.tsx';
 
 import { TOUCH_TIERS, TOUCH_ZONE_IDS, type Rect, type TouchZoneId } from '../../../core/characterPack.ts';
 import { t } from '../../i18n.ts';
@@ -39,6 +43,7 @@ const rows = (v: string): string[] => v.split('\n').map((l) => l.trim()).filter(
 
 export function TouchPane() {
   const studio = useStudio();
+  const account = useAccount();
   const pack = studio.pack;
   const p = usePack(pack);
   const s = useSnapshot();
@@ -46,6 +51,7 @@ export function TouchPane() {
   const auto = useMemo(() => (s.model ? autoZones(s.model.parts.map((q) => ({ h: q.image.height, id: q.id, w: q.image.width, x: q.x, y: q.y }))) : {}), [s.model]);
   const [zone, setZone] = useState<TouchZoneId>('head');
   const [drag, setDrag] = useState<Rect | null>(null);
+  const [billingError, setBillingError] = useState<unknown>(null);
   const start = useRef<[number, number] | null>(null);
   // text fields keep what is typed, empty rows included; the pack gets the non-empty rows
   const [raw, setRaw] = useState<Record<string, string>>({});
@@ -53,11 +59,20 @@ export function TouchPane() {
   const text = (key: string, lines: string[] | undefined) => raw[key] ?? (lines ?? []).join('\n');
 
   const writeLines = async () => {
+    if (!account.user) return;
+    setBillingError(null);
     try {
       await pack.generateTouchLines('');
       setRaw({});
+      void account.refreshBilling();
     } catch (e) {
-      studio.say(e instanceof NotSignedInError ? t('wb.signInTitle') : `${t('failed')}: ${(e as Error).message}`);
+      if (e instanceof NotSignedInError) account.expire();
+      else if (isInsufficientCredits(e)) {
+        setBillingError(e);
+        void account.refreshBilling();
+      } else {
+        studio.say(`${t('failed')}: ${(e as Error).message}`);
+      }
     }
   };
 
@@ -72,7 +87,9 @@ export function TouchPane() {
       <PanelBlock gap={8} padding={12}>
         <Text fontSize={12} type={'secondary'} weight={600}>{t('pack.writeTitle')}</Text>
         <Text fontSize={12} type={'secondary'}>{p.persona.trim() ? t('pack.writeHint') : t('pack.writeNeedPersona')}</Text>
-        <Button disabled={!p.persona.trim() || p.generating} icon={Sparkles} loading={p.generating} onClick={writeLines} variant={'primary'}>{t('pack.writeLines')}</Button>
+        <InlineSignInBar messageKey="wb.signInInlineTouch" />
+        {!!billingError && <CreditNotice error={billingError} onRetry={() => void writeLines()} />}
+        <Button disabled={!p.persona.trim() || p.generating || !account.user} icon={Sparkles} loading={p.generating} onClick={writeLines} variant={'primary'}>{t('pack.writeLines')}</Button>
       </PanelBlock>
       <PanelBlock gap={8} padding={12}>
         <Text fontSize={12} type={'secondary'} weight={600}>{t('pack.touchTitle')}</Text>

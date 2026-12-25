@@ -2,9 +2,10 @@ import { Button, Flexbox, Modal, Segmented, Tag, Text, TextArea, Tooltip } from 
 import { AlertTriangle, Check, ChevronDown, ChevronRight, Clock, Layers, Loader2, Pencil, Plus, RefreshCw, Sparkles, Square, X } from 'lucide-react';
 import { useMemo, useState, useSyncExternalStore } from 'react';
 
-import { isInsufficientCredits } from '../../../lib/billing.ts';
-import { formatCredits, formatUsd, imageCredits } from '../../../lib/imageCost.ts';
+import { creditsUrl, formatBalanceUsd, isInsufficientCredits, plansUrl } from '../../../lib/billing.ts';
+import { CREDITS_PER_DOLLAR, formatCredits, formatUsd, imageCredits } from '../../../lib/imageCost.ts';
 import { layerResolution, TIERS, tierImages } from '../../../lib/splitPlan.ts';
+import { useAccount } from '../../account.tsx';
 import { t } from '../../i18n.ts';
 import type { SplitLayerId } from '../../nbSplit.ts';
 import type { SplitLayerState, SplitSession } from '../../splitSession.ts';
@@ -108,7 +109,7 @@ function Resplit() {
 export function SplitPane({ onPick, onClose, session, wb }: { onClose: () => void; onPick: () => void; session: SplitSession | null; wb: Workbench }) {
   return (
     <>
-    <Gate wb={wb}>
+    <Gate intent={{ tab: 'split' }} wb={wb}>
       {session ? <Body onClose={onClose} session={session} wb={wb} /> : (
         <Flexbox data-testid="split-empty" gap={10}>
           <Text fontSize={12} type={'secondary'}>{t('sp.emptyBody')}</Text>
@@ -123,6 +124,7 @@ export function SplitPane({ onPick, onClose, session, wb }: { onClose: () => voi
 
 function Body({ onClose, session, wb }: { onClose: () => void; session: SplitSession; wb: Workbench }) {
   const { lang } = useSnapshot();
+  const account = useAccount();
   const snap = useSyncExternalStore(session.subscribe, session.getSnapshot);
   const [extrasOpen, setExtrasOpen] = useState(false);
   const [previewId, setPreviewId] = useState<string | null>(null);
@@ -146,6 +148,19 @@ function Body({ onClose, session, wb }: { onClose: () => void; session: SplitSes
   const todoIds = snap.layers.filter((l) => l.status !== 'done').map((l) => l.id);
   const prices = todoIds.map(priceOf);
   const cost = prices.some((x) => x === undefined) ? undefined : prices.reduce<number>((a, b) => a + (b ?? 0), 0);
+  const requiredUsd = cost !== undefined ? cost / CREDITS_PER_DOLLAR : undefined;
+  const billingError = snap.billingError ?? snap.layers.find((l) => l.status === 'error' && isInsufficientCredits(l.error))?.error ?? null;
+  const billing = account.billing;
+  const availableUsd = billing ? billing.balanceUsd + (billing.subscriptionRemainingUsd ?? 0) : null;
+  const showLowBalanceHint =
+    !billingError &&
+    !!billing &&
+    requiredUsd !== undefined &&
+    requiredUsd > 0 &&
+    !billing.rolling &&
+    !(billing.freePercentLeft && billing.freePercentLeft > 0) &&
+    availableUsd !== null &&
+    availableUsd < requiredUsd;
 
   return (
     <Flexbox data-testid="split-session" gap={12}>
@@ -167,9 +182,11 @@ function Body({ onClose, session, wb }: { onClose: () => void; session: SplitSes
       </Flexbox>
 
       {snap.phase === 'preparing' && <Text type={'secondary'}>{t('sp.preparing')}</Text>}
-      {snap.phase === 'error' && (snap.error === 'noForeground' ? <Text data-testid="split-error" type={'danger'}>{t('noForeground')}</Text> : <CreditNotice error={snap.error ?? ''} wb={wb} />)}
+      {snap.phase === 'error' && (snap.error === 'noForeground' ? <Text data-testid="split-error" type={'danger'}>{t('noForeground')}</Text> : <CreditNotice error={snap.error ?? ''} onRetry={() => void session.init()} requiredUsd={requiredUsd} wb={wb} />)}
 
-      {snap.phase === 'ready' && snap.layers.some((l) => l.status === 'error' && isInsufficientCredits(l.error)) && <CreditNotice error="insufficient credits" wb={wb} />}
+      {snap.phase === 'ready' && !!billingError && (
+        <CreditNotice error={billingError} onRetry={() => session.run()} requiredUsd={requiredUsd} wb={wb} />
+      )}
       {snap.phase === 'ready' && (
         <>
           <Flexbox gap={6}>
@@ -221,6 +238,16 @@ function Body({ onClose, session, wb }: { onClose: () => void; session: SplitSes
                   ? t('sp.pendingNoPrice').replace('{n}', String(todo))
                   : t('sp.pending').replace('{n}', String(todo)).replace('{usd}', formatUsd(cost)).replace('{credits}', formatCredits(cost))}
             </Text>
+            {showLowBalanceHint && account.lobehubUrl && (
+              <Flexbox align={'center'} gap={6} horizontal justify={'space-between'} wrap={'wrap'}>
+                <Text fontSize={12} type={'warning'}>
+                  {t('billing.lowBalanceWarn').replace('{balance}', formatBalanceUsd(availableUsd!))}
+                </Text>
+                <a href={billing.plan.toLowerCase() === 'free' ? plansUrl(account.lobehubUrl) : creditsUrl(account.lobehubUrl)} rel="noreferrer" style={{ fontSize: 12 }} target="_blank">
+                  {billing.plan.toLowerCase() === 'free' ? t('billing.goPlansShort') : t('wb.topUp')}
+                </a>
+              </Flexbox>
+            )}
             {running > 0 ? (
               <>
                 <Button block data-testid="split-stop" icon={Square} id="split-run" onClick={() => session.stop()} size={'small'}>

@@ -6,12 +6,16 @@
 import type { ModelPricing } from '../lib/imageCost.ts';
 import type { DetectedFaceLayout, DetectedPart } from '../lib/splitPlan.ts';
 import type {
-  DraftDetail, DraftRow, GalleryItem, GenerateRequest, GeneratedImage, ProjectDetail, ProjectRow, SaveInput,
+  AccountBilling, DraftDetail, DraftRow, GalleryItem, GenerateRequest, GeneratedImage, ProjectDetail, ProjectRow, SaveInput,
   SessionInfo, SpeechOptions, SubmitInput, VersionRow, WorkshopItem, WorkshopTerms,
 } from './contract.ts';
 
 export interface PlatformServices {
   account: {
+    /** Enables rolling-plan overflow spend so existing top-up balance can fund requests once the window is full. */
+    enableOverflow?(): Promise<boolean>;
+    /** Reads the signed-in account's current plan, balance and rolling-window state. Null when unavailable. */
+    fetchBilling?(): Promise<AccountBilling | null>;
     fetchSession(): Promise<SessionInfo>;
     signInUrl(to?: string): string;
     signOut(): Promise<void>;

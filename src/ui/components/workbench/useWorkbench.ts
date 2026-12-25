@@ -10,7 +10,9 @@ import {
   type GeneratedImage,
   NotSignedInError,
 } from '../../../platform/index.ts';
+import { isInsufficientCredits } from '../../../lib/billing.ts';
 import { imageCredits, type ModelPricing } from '../../../lib/imageCost.ts';
+import { peekSignInIntent } from '../../../lib/signInIntent.ts';
 import { addToGallery } from '../../../platform/index.ts';
 import { useAccount } from '../../account.tsx';
 import { shrinkForUpload } from '../../refImage.ts';
@@ -31,6 +33,7 @@ export function useWorkbench(active: boolean) {
   const [phase, setPhase] = useState<Phase>('idle');
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
+  const [errorObj, setErrorObj] = useState<unknown>(null);
   const [image, setImage] = useState<GeneratedImage | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
   // a picture to draw from: chosen here, uploaded to the account only when a generation uses it
@@ -39,9 +42,25 @@ export function useWorkbench(active: boolean) {
   const [referenceError, setReferenceError] = useState('');
   const [pricing, setPricing] = useState<ModelPricing | null>(null);
   const abort = useRef<AbortController | null>(null);
+  const restoredPromptRef = useRef(false);
 
-  // the prompt box starts in the interface language
-  useEffect(() => { setDescription(t('wb.promptDefault')); }, [lang]);
+  // the prompt box starts in the interface language unless restored from a sign-in redirect
+  useEffect(() => {
+    if (!restoredPromptRef.current) setDescription(t('wb.promptDefault'));
+  }, [lang]);
+
+  // restore draft prompt/ratio/quality saved right before a LobeHub sign-in redirect
+  useEffect(() => {
+    if (!user || restoredPromptRef.current) return;
+    const saved = peekSignInIntent();
+    if (!saved) return;
+    if (saved.prompt) {
+      restoredPromptRef.current = true;
+      setDescription(saved.prompt);
+    }
+    if (saved.ratio) setRatio(saved.ratio);
+    if (saved.quality) setQuality(saved.quality);
+  }, [user]);
 
   // the model's price is read once the account is known, from LobeHub itself
   useEffect(() => {
@@ -54,6 +73,7 @@ export function useWorkbench(active: boolean) {
     const ctl = (abort.current = new AbortController());
     setPhase('generating');
     setError('');
+    setErrorObj(null);
     setStatus('');
     try {
       let imageUrls: string[] | undefined;
@@ -65,6 +85,7 @@ export function useWorkbench(active: boolean) {
       const img = await generateImage({ aspectRatio: ratio, ...(imageUrls && { imageUrls }), prompt: buildPrototypePrompt(description, reference ? referenceMode : undefined), resolution: quality }, { onStatus: setStatus, signal: ctl.signal });
       setImage(img);
       setPhase('idle');
+      void account.refreshBilling();
       // the result is kept in our own gallery (LobeHub only ran the generation), in the background so the result shows at once
       void fetchGeneratedBlob(img.url)
         .then((blob) => addToGallery(blob, { description, name: description.slice(0, 60) || 'generated', origin: 'generated', sourceId: img.generationId }))
@@ -73,6 +94,8 @@ export function useWorkbench(active: boolean) {
     } catch (e) {
       if ((e as Error).name === 'AbortError') return;
       if (e instanceof NotSignedInError) account.expire();
+      else if (isInsufficientCredits(e)) void account.refreshBilling();
+      setErrorObj(e);
       setError((e as Error).message);
       setPhase('error');
     }
@@ -111,7 +134,7 @@ export function useWorkbench(active: boolean) {
 
   const creditsPerImage = imageCredits(pricing, { inputImages: reference ? 1 : 0, resolution: quality });
 
-  return { busy: phase === 'generating' || phase === 'loading', description, error, image, leave, phase, quality, ratio, refreshKey, creditsPerImage, pricing, expire: account.expire, reference, referenceError, referenceMode, setReference, setReferenceMode, rig, run, session, setDescription, setQuality, setRatio, status, user };
+  return { busy: phase === 'generating' || phase === 'loading', description, error, errorObj, image, leave, phase, quality, ratio, refreshKey, creditsPerImage, pricing, expire: account.expire, reference, referenceError, referenceMode, setReference, setReferenceMode, rig, run, session, setDescription, setQuality, setRatio, status, user };
 }
 
 export type Workbench = ReturnType<typeof useWorkbench>;

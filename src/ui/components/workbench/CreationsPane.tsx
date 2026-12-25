@@ -143,7 +143,7 @@ function Gallery({ onAiSplit, refreshKey }: { onAiSplit: (blob: Blob, name: stri
 
 export function CreationsPane({ onAiSplit, wb }: { onAiSplit: (blob: Blob, name: string) => void; wb: Workbench }) {
   return (
-    <Gate wb={wb}>
+    <Gate intent={{ modal: 'gallery' }} wb={wb}>
       <Gallery onAiSplit={onAiSplit} refreshKey={wb.refreshKey} />
     </Gate>
   );

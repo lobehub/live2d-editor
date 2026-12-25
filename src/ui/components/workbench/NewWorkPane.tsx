@@ -47,7 +47,7 @@ export function NewWorkPane({ onPick, target = 'character', wb }: { onPick?: () 
   return (
     <Flexbox data-testid="new-work-pane" gap={8}>
       {/* a usable account gets the cards directly; otherwise the gate explains why they are not there */}
-      {wb.user ? cards : <Gate wb={wb}>{cards}</Gate>}
+      {wb.user ? cards : <Gate intent={{ modal: 'create' }} wb={wb}>{cards}</Gate>}
       <StartCard hint={t('sw.byLayeredHint')} icon={Images} id="layered" onClick={go('studio:layered')} title={t('importLayered')} />
     </Flexbox>
   );
