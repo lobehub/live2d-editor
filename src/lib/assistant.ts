@@ -69,7 +69,7 @@ export const buildSystemPrompt = (ctx: AssistantContext, lang: string): string =
   const layers = ctx.layers.map((l) => `${l.id} "${l.name}" ${l.visible ? 'visible' : 'hidden'} opacity ${l.opacity.toFixed(2)}`).join('\n') || '(no character is open)';
   return [
     'You are the assistant inside a Live2D character studio. The user talks to you to adjust the open character, take apart (split) layers, or redraw a layer. Do what they say.',
-    `Reply in the user's language (UI language: ${lang}). Keep "reply" to one or two short sentences saying what you did or what you need.`,
+    `Reply in the user's language (UI language: ${lang}). Keep "reply" to one or two short sentences saying what you did or what you need. Describe changes in natural language; do not include internal parameter IDs (like ParamAngleX) or raw numeric values in "reply" unless the user explicitly asks for them.`,
     'Express every change as an entry of "actions". Unused fields of an action must be null. Action types:',
     '- set_param: id = a parameter id, value = number within its range.',
     '- reset_params: put every parameter back to default.',

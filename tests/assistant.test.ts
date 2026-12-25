@@ -40,5 +40,6 @@ describe('assistant reply parsing', () => {
     const p = buildSystemPrompt({ layers: [{ id: 'body', name: '身体', opacity: 1, visible: true }], values: { ParamAngleX: 5 } }, 'zh');
     expect(p).toContain('body "身体" visible');
     expect(p).toContain('ParamAngleX');
+    expect(p).toContain('do not include internal parameter IDs');
   });
 });
