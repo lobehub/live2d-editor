@@ -412,23 +412,25 @@ export function RightPanel() {
   }, []);
   return (
     <Flexbox className={styles.right} data-panel="right" gap={8}>
-      <PanelBlock className={styles.sticky} padding={4}>
-        <Tabs
-          activeKey={tab}
-          items={[
-            { key: 'params', label: t('tab.params') },
-            { key: 'layers', label: t('tab.layers') },
-            { key: 'physics', label: t('tab.physics') },
-            { key: 'assistant', label: t('tab.assistant') },
-            { key: 'settings', label: t('tab.settings') },
-          ]}
-          onChange={setTab}
-          size={'small'}
-          variant={'rounded'}
-        />
-      </PanelBlock>
+      {!booting && (
+        <PanelBlock className={styles.sticky} padding={4}>
+          <Tabs
+            activeKey={tab}
+            items={[
+              { key: 'params', label: t('tab.params') },
+              { key: 'layers', label: t('tab.layers') },
+              { key: 'physics', label: t('tab.physics') },
+              { key: 'assistant', label: t('tab.assistant') },
+              { key: 'settings', label: t('tab.settings') },
+            ]}
+            onChange={setTab}
+            size={'small'}
+            variant={'rounded'}
+          />
+        </PanelBlock>
+      )}
       {/* the chat stays mounted so a conversation (and a redraw in flight) survives a visit to another tab */}
-      <div hidden={tab !== 'assistant'}><AssistantTab /></div>
+      <div hidden={booting || tab !== 'assistant'}><AssistantTab /></div>
       {booting ? <RightSkeleton /> : tab === 'params' ? <ParamsTab /> : tab === 'layers' ? <LayersTab /> : tab === 'settings' ? <SettingsTab /> : tab === 'physics' ? <PhysicsTab /> : null}
     </Flexbox>
   );
