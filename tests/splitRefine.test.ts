@@ -384,4 +384,88 @@ describe('splitRefine (See-through post-processing)', () => {
     expect(isLayerMisplaced('body', hat, 4, 4, source, { foreground: fg })).toBe(false);
     expect(isLayerMisplaced('face', hat, 4, 4, source, { foreground: fg })).toBe(false);
   });
+
+  it('refinePlacedLayer carves hallucinated headwear underside covering pale face/eye while keeping real crown and real face masks intact', () => {
+    const source = createImage(160, 160);
+    fillRect(source, 0, 0, 160, 160, [255, 255, 255, 255]);
+    // Real black beret on top of crown (x=36..124, y=12..46)
+    fillRect(source, 36, 12, 88, 34, [20, 20, 26, 255]);
+    // Pale face below beret (x=46..114, y=46..112) with blue left eye at (56..70, 60..70)
+    fillRect(source, 46, 46, 68, 66, [242, 224, 220, 255]);
+    fillRect(source, 56, 60, 14, 10, [90, 180, 235, 255]);
+    fillRect(source, 61, 63, 4, 4, [15, 18, 25, 255]); // dark pupil inside eye
+
+    const face = { x: 44, y: 40, w: 72, h: 74 };
+
+    // Broken headwear: real beret at top + giant hallucinated black underside drooping across upper face & left eye (y=46..80)
+    const droopingBeret = createImage(88, 68);
+    fillRect(droopingBeret, 0, 0, 88, 68, [18, 18, 24, 255]);
+
+    const refined = refinePlacedLayer('headwear', droopingBeret, 36, 12, { face, source });
+    expect(refined).not.toBeNull();
+    // Real crown beret at global (80, 24) stays opaque
+    const crownX = 80 - refined!.x;
+    const crownY = 24 - refined!.y;
+    expect(refined!.image.data[(crownY * refined!.image.width + crownX) * 4 + 3]).toBe(255);
+    // Hallucinated black underside over pale cheek & blue eye at global (62, 65) is carved transparent!
+    const eyeX = 62 - refined!.x;
+    const eyeY = 65 - refined!.y;
+    const eyeInside = eyeX >= 0 && eyeX < refined!.image.width && eyeY >= 0 && eyeY < refined!.image.height;
+    if (eyeInside) {
+      expect(refined!.image.data[(eyeY * refined!.image.width + eyeX) * 4 + 3]).toBe(0);
+    }
+
+    // Intentional black eye-mask present in source is NOT carved because it matches source RGB
+    const maskedSource = createImage(160, 160);
+    maskedSource.data.set(source.data);
+    fillRect(maskedSource, 46, 54, 68, 22, [20, 20, 26, 255]); // real mask across eyes in source
+    const realMask = createImage(68, 22);
+    fillRect(realMask, 0, 0, 68, 22, [22, 22, 28, 255]);
+    const refinedMask = refinePlacedLayer('headwear', realMask, 46, 54, { face, source: maskedSource });
+    expect(refinedMask).not.toBeNull();
+    expect(refinedMask!.image.data[(10 * refinedMask!.image.width + 34) * 4 + 3]).toBe(255);
+  });
+
+  it('refinePlacedLayer recovers large translation drift (>12px) on full-canvas garments like skirt without snapping mismatched hallucinations', () => {
+    const W = 240;
+    const H = 320;
+    const source = createImage(W, H);
+    fillRect(source, 0, 0, W, H, [255, 255, 255, 255]);
+    // Torso (80..150, 90..180) and thighs (86..144, 240..300)
+    fillRect(source, 80, 90, 70, 90, [40, 42, 52, 255]);
+    fillRect(source, 86, 240, 58, 60, [242, 215, 205, 255]);
+    // Distinct black pleated skirt with silver belt and purple gem at (76..156, 180..240)
+    fillRect(source, 76, 180, 80, 60, [22, 22, 28, 255]);
+    fillRect(source, 78, 186, 76, 8, [210, 215, 225, 255]); // silver belt
+    fillRect(source, 132, 198, 12, 12, [150, 80, 210, 255]); // purple gem
+    fillRect(source, 92, 204, 8, 24, [225, 225, 232, 255]); // hanging cross
+
+    const fgData = new Uint8Array(W * H);
+    for (let y = 90; y < 300; y++) {
+      for (let x = 76; x < 156; x++) fgData[y * W + x] = 1;
+    }
+    const foreground = { data: fgData, height: H, width: W };
+
+    // Skirt layer matching source appearance, but drifted +36px right and +12px down (well beyond ±12px local align!)
+    const driftedSkirt = createImage(80, 60);
+    fillRect(driftedSkirt, 0, 0, 80, 60, [24, 24, 30, 255]);
+    fillRect(driftedSkirt, 2, 6, 76, 8, [208, 212, 222, 255]);
+    fillRect(driftedSkirt, 56, 18, 12, 12, [148, 82, 208, 255]);
+    fillRect(driftedSkirt, 16, 24, 8, 24, [222, 222, 230, 255]);
+
+    const recovered = refinePlacedLayer('skirt', driftedSkirt, 112, 192, { foreground, source });
+    expect(recovered).not.toBeNull();
+    expect(Math.abs(recovered!.x - 76)).toBeLessThanOrEqual(1);
+    expect(Math.abs(recovered!.y - 180)).toBeLessThanOrEqual(1);
+    expect(isLayerMisplaced('skirt', recovered!.image, recovered!.x, recovered!.y, source, { foreground })).toBe(false);
+
+    // A hallucinated green rectangle in the margin must NOT false-snap onto the dark torso/skirt
+    const hallucinated = createImage(48, 48);
+    fillRect(hallucinated, 0, 0, 48, 48, [40, 190, 90, 255]);
+    const stayed = refinePlacedLayer('skirt', hallucinated, 170, 210, { foreground, source });
+    expect(stayed).not.toBeNull();
+    expect(stayed!.x).toBe(170);
+    expect(stayed!.y).toBe(210);
+    expect(isLayerMisplaced('skirt', stayed!.image, stayed!.x, stayed!.y, source, { foreground })).toBe(true);
+  });
 });

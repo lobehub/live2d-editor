@@ -33,21 +33,28 @@ const HAIR_TIP_PROMPT = (side: 'LEFT' | 'RIGHT') =>
 
 /** What each layer is. Written for any character: no hair style or outfit is assumed. */
 export const LAYERS = {
-  arm_l: 'only the arm on the LEFT side of the image, complete as one piece: the whole sleeve from the shoulder to the cuff and the hand. Nothing else.',
-  arm_r: 'only the arm on the RIGHT side of the image, complete as one piece: the whole sleeve from the shoulder to the cuff and the hand. Nothing else.',
+  arm_l:
+    'only the arm on the LEFT side of the image, keeping its exact position, scale and pose from the input, complete as one piece: the whole sleeve from the shoulder to the cuff and the hand. Do NOT move, shift or resize the arm. Nothing else.',
+  arm_r:
+    'only the arm on the RIGHT side of the image, keeping its exact position, scale and pose from the input, complete as one piece: the whole sleeve from the shoulder to the cuff and the hand. Do NOT move, shift or resize the arm. Nothing else.',
   back_hair:
     'the back hair only: all of the hair mass behind the head and body, including any twin tails or long strands falling behind, WITHOUT the front bangs; where the face and neck were, draw the hair mass as a solid shape. No face, no skin, no clothes.',
   body: 'the body and clothes below the head only, WITHOUT the arms and sleeves: collar, upper body, any bow or tie, belt, skirt or trousers, neck, legs, stockings and shoes. No head, no hair, no hat, no arms or sleeves; paint naturally and completely what the sleeves and hair covered.',
   tail: 'only the animal tail (for example a fox or cat tail) hanging behind the body, complete from its root to its tip, with its fur and colours. Complete the root and the part the body, skirt or hair covered. No body, no hair, no clothes, no legs.',
-  skirt: 'only the skirt or the lower part of the dress that hangs from the waist, with all its layers, frills, hem and any cloth trails; complete the part that the legs, hands and body covered. No legs, no socks, no shoes, no upper body, no bow or hanging charm at the waist.',
+  skirt:
+    'only the skirt or the lower part of the dress that hangs from the waist, keeping its exact position, scale, tilt and silhouette from the input, with all its layers, pleats, frills, hem and any cloth trails. Do NOT move, shift, rotate or shrink the skirt, and do NOT paint a hollow 3D inner waistband opening or back interior above the visible waist edge (stop cleanly at the waistline where the torso or belt meets the skirt). Complete only the lower cloth behind crossing hands or long hair tips. No legs, no socks, no shoes, no upper body, no bow or hanging charm at the waist.',
   leg_l:
     'only the leg on the LEFT side of the image, keeping its exact position, scale and pose from the input: whatever part of the thigh, knee, sock or stocking and shoe is visible in the input, plus naturally completing the upper thigh hidden behind the skirt. Do NOT move, shrink or compress the leg, and do NOT invent a foot or shoe if the leg is cropped off or absent in the input (output fully transparent if no left leg is visible). No skirt, no other leg, no body.',
   leg_r:
     'only the leg on the RIGHT side of the image, keeping its exact position, scale and pose from the input: whatever part of the thigh, knee, sock or stocking and shoe is visible in the input, plus naturally completing the upper thigh hidden behind the skirt. Do NOT move, shrink or compress the leg, and do NOT invent a foot or shoe if the leg is cropped off or absent in the input (output fully transparent if no right leg is visible). No skirt, no other leg, no body.',
-  headwear: 'only the headwear: the hat, cap, headband, hair frill, mask or headdress worn on top of the head, with any bow or badge attached to it; complete the part hidden behind the hair. No hair, no face, no hanging charms.',
-  hair_ornament: 'only the ornaments that hang from the hair and ears: hair clips with their dangling charms, ribbons and tails, bells, tassels and earrings. Complete each one as a whole object. No hair, no hat, no face, no clothes.',
-  chest_bow: 'only the bow, tie, brooch or necklace at the neck and collar. Complete the part hidden behind it. No clothes, no skin, no hair.',
-  waist_ornament: 'only the things that hang at the waist and hips: bows, tags, tassels, pouches, bags, recorders, charms and their cords. Complete each one as a whole object. No clothes, no skin, no arms.',
+  headwear:
+    'only the visible headwear worn on the head (hat, cap, beret, headband, hair frill, mask or headdress) with any bow or badge attached to it, keeping its exact position, scale, tilt and lower edge from the input. Do NOT move, enlarge or droop the headwear downward, and do NOT invent or paint a dark hidden underside or inner bowl extending down over the bangs, forehead, face or eyes. No hair, no face, no hanging charms.',
+  hair_ornament:
+    'only the ornaments that hang from the hair and ears, keeping their exact positions and sizes from the input: hair clips with their dangling charms, ribbons and tails, bells, tassels and earrings. Complete each one cleanly in place without shifting or resizing. No hair, no hat, no face, no clothes.',
+  chest_bow:
+    'only the bow, tie, brooch or necklace at the neck and collar, keeping its exact position and size from the input. Complete the part hidden behind crossing strands or fingers without shifting or resizing. No clothes, no skin, no hair.',
+  waist_ornament:
+    'only the things that hang at the waist and hips, keeping their exact positions and sizes from the input: bows, tags, tassels, pouches, bags, recorders, charms and their cords. Complete each one cleanly in place without shifting or resizing. No clothes, no skin, no arms.',
   ahoge: 'only the single stray hair strand (ahoge antenna) sticking up from the top of the head, complete from root to tip. Nothing else.',
   cat_ear_l: 'only the animal ear on the LEFT side of the image (fox or cat ear), complete from its base to its tip, with its inner fur. Nothing else.',
   cat_ear_r: 'only the animal ear on the RIGHT side of the image (fox or cat ear), complete from its base to its tip, with its inner fur. Nothing else.',
@@ -288,7 +295,7 @@ export const parseDetected = (raw: unknown): DetectedPart[] => {
 };
 
 export const accessoryPrompt = (description: string): string =>
-  `only ${description}. Draw the whole object, completing any part that hair, the body, arms or clothes cover. Nothing else: no hair, no body, no skin, no other accessories.`;
+  `only ${description}, keeping its exact position, scale and tilt from the input. Draw the whole object in place without shifting, rotating or resizing it, completing only what hair, arms or clothes cover. Nothing else: no hair, no body, no skin, no other accessories.`;
 
 /** What the vision model is asked: the extras an outfit can have beyond the fixed ultra parts. */
 export const DETECT_PROMPT =
@@ -450,6 +457,34 @@ const LEGACY_PROMPTS: [string, string][] = [
   [
     'front_hair',
     'the front hair together with any hat, hairband or other headwear worn on the head: the crown with its parting, the bangs and the locks of hair that frame the face. No ribbons or tails below the head, no hair below the shoulders, no face, no skin, no clothes.',
+  ],
+  [
+    'arm_l',
+    'only the arm on the LEFT side of the image, complete as one piece: the whole sleeve from the shoulder to the cuff and the hand. Nothing else.',
+  ],
+  [
+    'arm_r',
+    'only the arm on the RIGHT side of the image, complete as one piece: the whole sleeve from the shoulder to the cuff and the hand. Nothing else.',
+  ],
+  [
+    'skirt',
+    'only the skirt or the lower part of the dress that hangs from the waist, with all its layers, frills, hem and any cloth trails; complete the part that the legs, hands and body covered. No legs, no socks, no shoes, no upper body, no bow or hanging charm at the waist.',
+  ],
+  [
+    'headwear',
+    'only the headwear: the hat, cap, headband, hair frill, mask or headdress worn on top of the head, with any bow or badge attached to it; complete the part hidden behind the hair. No hair, no face, no hanging charms.',
+  ],
+  [
+    'hair_ornament',
+    'only the ornaments that hang from the hair and ears: hair clips with their dangling charms, ribbons and tails, bells, tassels and earrings. Complete each one as a whole object. No hair, no hat, no face, no clothes.',
+  ],
+  [
+    'chest_bow',
+    'only the bow, tie, brooch or necklace at the neck and collar. Complete the part hidden behind it. No clothes, no skin, no hair.',
+  ],
+  [
+    'waist_ornament',
+    'only the things that hang at the waist and hips: bows, tags, tassels, pouches, bags, recorders, charms and their cords. Complete each one as a whole object. No clothes, no skin, no arms.',
   ],
 ];
 

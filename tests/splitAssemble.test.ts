@@ -400,4 +400,66 @@ describe('assembleSplit mixed 1K/2K full-canvas layers and drift warnings', () =
     expect(legEntry.image.height).toBe(96);
     expect(assembled.warnings.leg_l).toBeUndefined();
   });
+
+  it('auto-carves drooping headwear over the face and snaps a widely drifted skirt back onto the waist during assembly', async () => {
+    const W = 240;
+    const H = 320;
+    const raw = createImage(W, H);
+    paintRect(raw, 0, 0, W, H, [255, 255, 255, 255]);
+    // Beret on top of head (80..160, 20..44)
+    paintRect(raw, 80, 20, 80, 24, [20, 20, 26, 255]);
+    // Pale face (84..156, 44..102) with blue left eye (92..106, 58..68)
+    paintRect(raw, 84, 44, 72, 58, [242, 224, 220, 255]);
+    paintRect(raw, 92, 58, 14, 10, [85, 175, 235, 255]);
+    // Torso (84..156, 102..180)
+    paintRect(raw, 84, 102, 72, 78, [35, 38, 48, 255]);
+    // Skirt with silver belt and purple gem (76..156, 180..240)
+    paintRect(raw, 76, 180, 80, 60, [22, 22, 28, 255]);
+    paintRect(raw, 78, 186, 76, 8, [212, 216, 226, 255]);
+    paintRect(raw, 132, 198, 12, 12, [152, 82, 212, 255]);
+
+    const owner = new Uint8Array(W * H);
+    for (let y = 20; y < 240; y++) for (let x = 76; x < 160; x++) owner[y * W + x] = 1;
+
+    // 2K back_hair
+    const backHair2K = makeSurface(W, H);
+    paintRect(backHair2K, 76, 24, 88, 100, [25, 25, 32, 255]);
+
+    // 1K headwear (120x160) with a drooping black underside covering upper face & left eye
+    const headwear1K = makeSurface(W / 2, H / 2);
+    paintRect(headwear1K, 40, 10, 40, 28, [20, 20, 26, 255]); // maps to (80..160, 20..76) on 2K!
+
+    // 2K skirt drifted +34px right, +10px down off the waist
+    const driftedSkirt2K = makeSurface(W, H);
+    paintRect(driftedSkirt2K, 110, 190, 80, 60, [22, 22, 28, 255]);
+    paintRect(driftedSkirt2K, 112, 196, 76, 8, [212, 216, 226, 255]);
+    paintRect(driftedSkirt2K, 166, 208, 12, 12, [152, 82, 212, 255]);
+
+    const ctx = makeSplitCtx(raw, owner);
+    const done = new Map<string, DoneLayer>([
+      ['back_hair', { file: makeLayerFile('back_hair.png', backHair2K), version: 1 }],
+      ['headwear', { file: makeLayerFile('headwear.png', headwear1K), version: 1 }],
+      ['skirt', { file: makeLayerFile('skirt.png', driftedSkirt2K), version: 1 }],
+    ]);
+
+    const assembled = await assembleSplit(ctx, 'goth-girl', ['back_hair', 'headwear', 'skirt'], done, new Map());
+
+    // Headwear face-droop over blue eye at (98, 62) was carved away, crown at (120, 30) preserved
+    const hwPart = assembled.manifest.parts.find((p) => p.id === 'headwear')!;
+    const hwImg = assembled.entries.find((e) => e.name === 'headwear.png')!.image;
+    const ex = 98 - hwPart.x;
+    const ey = 62 - hwPart.y;
+    if (ex >= 0 && ex < hwImg.width && ey >= 0 && ey < hwImg.height) {
+      expect(hwImg.data[(ey * hwImg.width + ex) * 4 + 3]).toBe(0);
+    }
+    const cx = 120 - hwPart.x;
+    const cy = 30 - hwPart.y;
+    expect(hwImg.data[(cy * hwImg.width + cx) * 4 + 3]).toBe(255);
+
+    // Drifted skirt snapped cleanly back onto (76, 180) with no misplaced warning
+    const skirtPart = assembled.manifest.parts.find((p) => p.id === 'skirt')!;
+    expect(Math.abs(skirtPart.x - 76)).toBeLessThanOrEqual(1);
+    expect(Math.abs(skirtPart.y - 180)).toBeLessThanOrEqual(1);
+    expect(assembled.warnings.skirt).toBeUndefined();
+  });
 });

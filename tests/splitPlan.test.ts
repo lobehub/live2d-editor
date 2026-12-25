@@ -264,4 +264,36 @@ describe('vision face layout parsing and mapping', () => {
     expect(LAYERS.leg_l).toMatch(/Do NOT move, shrink or compress/i);
     expect(LAYERS.leg_r).toMatch(/do NOT invent a foot or shoe/i);
   });
+
+  it('anchors skirt, headwear and accessory prompts against drift and 3D underside/waistband hallucination while preserving legacy lookup', () => {
+    expect(layerIdOfPrompt(LAYER_PREFIX + LAYERS.skirt)).toBe('skirt');
+    expect(layerIdOfPrompt(LAYER_PREFIX + LAYERS.headwear)).toBe('headwear');
+    expect(layerIdOfPrompt(LAYER_PREFIX + LAYERS.arm_l)).toBe('arm_l');
+    expect(layerIdOfPrompt(LAYER_PREFIX + LAYERS.arm_r)).toBe('arm_r');
+    expect(layerIdOfPrompt(LAYER_PREFIX + LAYERS.hair_ornament)).toBe('hair_ornament');
+    expect(layerIdOfPrompt(LAYER_PREFIX + LAYERS.chest_bow)).toBe('chest_bow');
+    expect(layerIdOfPrompt(LAYER_PREFIX + LAYERS.waist_ornament)).toBe('waist_ornament');
+
+    // Legacy prompts from earlier splits still map back to their layer ids
+    expect(
+      layerIdOfPrompt(
+        LAYER_PREFIX +
+          'only the skirt or the lower part of the dress that hangs from the waist, with all its layers, frills, hem and any cloth trails; complete the part that the legs, hands and body covered. No legs, no socks, no shoes, no upper body, no bow or hanging charm at the waist.',
+      ),
+    ).toBe('skirt');
+    expect(
+      layerIdOfPrompt(
+        LAYER_PREFIX +
+          'only the headwear: the hat, cap, headband, hair frill, mask or headdress worn on top of the head, with any bow or badge attached to it; complete the part hidden behind the hair. No hair, no face, no hanging charms.',
+      ),
+    ).toBe('headwear');
+
+    // Skirt forbids moving/rotating/shrinking and hollow 3D waistband openings
+    expect(LAYERS.skirt).toMatch(/exact position, scale/i);
+    expect(LAYERS.skirt).toMatch(/hollow|inner waistband|waist opening/i);
+    // Headwear forbids drooping downward or inventing a hidden underside over bangs/face/eyes
+    expect(LAYERS.headwear).toMatch(/exact position, scale/i);
+    expect(LAYERS.headwear).toMatch(/underside|inner/i);
+    expect(LAYERS.headwear).not.toMatch(/complete the part hidden behind the hair/i);
+  });
 });

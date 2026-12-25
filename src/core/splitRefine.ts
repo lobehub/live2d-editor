@@ -470,6 +470,21 @@ const TINY_PARTS = new Set(['eye_highlight', 'eye_l_highlight', 'eye_r_highlight
 const SOURCE_RGB_PARTS = new Set(['nose_shadow']);
 const SKIP_ALIGN_PARTS = new Set(['eye_sclera', 'eye_l_sclera', 'eye_r_sclera', 'eye_highlight', 'eye_l_highlight', 'eye_r_highlight', 'blush']);
 const SKIP_DRIFT_WARN_PARTS = new Set(['back_hair', 'body', 'face', 'blush', 'eye_sclera', 'eye_l_sclera', 'eye_r_sclera', 'hair_tip_l', 'hair_tip_r', 'tail']);
+const WIDE_ALIGN_PARTS = new Set([
+  'skirt',
+  'headwear',
+  'leg_l',
+  'leg_r',
+  'arm_l',
+  'arm_r',
+  'chest_bow',
+  'hair_ornament',
+  'waist_ornament',
+  'ahoge',
+  'cat_ear_l',
+  'cat_ear_r',
+]);
+const isWideAlignEligible = (id: string): boolean => WIDE_ALIGN_PARTS.has(id) || id.startsWith('acc_');
 
 export interface SourceForegroundMask {
   data: Uint8Array;
@@ -711,6 +726,197 @@ export function alignLayerToSource(
   const enoughMatches = best.matches >= minSamples && best.matches / count >= minMatchRatio;
   const meaningfulGain = zero.avgCost - best.avgCost > Math.max(0.8, zero.avgCost * 0.03);
   if ((bestDx !== 0 || bestDy !== 0) && enoughMatches && meaningfulGain) {
+    return { dx: bestDx, dy: bestDy, improved: true };
+  }
+  return { dx: 0, dy: 0, improved: false };
+}
+
+export interface WideAlignOptions {
+  /** Optional foreground mask in reference-image coordinates (non-zero = character foreground). */
+  foreground?: SourceForegroundMask | null;
+  /** Maximum horizontal translation to search (defaults to ~22% of source width, capped at 360px). */
+  maxShiftX?: number;
+  /** Maximum vertical translation to search (defaults to ~15% of source height, capped at 260px). */
+  maxShiftY?: number;
+  /** Minimum layer alpha to sample (default 180). */
+  alphaThreshold?: number;
+  /** Truncated L1 cap (default 48). */
+  cap?: number;
+  /** Tight per-channel match tolerance used to guard against false-snapping mismatched hallucinations (default 26). */
+  matchTolerance?: number;
+  /** Minimum sampled opaque pixels required (default 24). */
+  minSamples?: number;
+}
+
+/**
+ * Multi-scale coarse-to-fine translation recovery for full-canvas garment/accessory layers (e.g. `skirt`, `headwear`,
+ * `leg_l`, `chest_bow`) that drifted far beyond `alignLayerToSource`'s ±12px local window.
+ * Only triggers when the initial placement has poor foreground overlap or tight RGB match, and only accepts a recovered
+ * shift when BOTH foreground overlap and tight RGB agreement with `source` improve decisively — preventing false snaps
+ * on hallucinated or heavily warped layers.
+ */
+export function recoverDriftedLayerOffset(
+  layer: RawImage,
+  lx: number,
+  ly: number,
+  source: RawImage,
+  opts: WideAlignOptions = {},
+): { dx: number; dy: number; improved: boolean } {
+  const alphaThreshold = opts.alphaThreshold ?? 180;
+  const cap = opts.cap ?? 48;
+  const matchTol = opts.matchTolerance ?? 26;
+  const minSamples = opts.minSamples ?? 24;
+  const fg = opts.foreground;
+
+  const { width: lw, height: lh, data: ld } = layer;
+  const { width: sw, height: sh, data: sd } = source;
+  const ox = Math.round(lx);
+  const oy = Math.round(ly);
+
+  const maxShiftX = Math.max(16, Math.round(opts.maxShiftX ?? Math.min(360, sw * 0.22)));
+  const maxShiftY = Math.max(16, Math.round(opts.maxShiftY ?? Math.min(260, sh * 0.15)));
+
+  let opaqueCount = 0;
+  for (let i = 3; i < ld.length; i += 4) {
+    if (ld[i] >= alphaThreshold) opaqueCount++;
+  }
+  if (opaqueCount < minSamples) return { dx: 0, dy: 0, improved: false };
+
+  const samplePoints = (maxPts: number) => {
+    const step = Math.max(1, Math.floor(Math.sqrt(opaqueCount / maxPts)));
+    const maxCap = Math.ceil(lw / step) * Math.ceil(lh / step);
+    const sX = new Int32Array(maxCap);
+    const sY = new Int32Array(maxCap);
+    const sR = new Uint8Array(maxCap);
+    const sG = new Uint8Array(maxCap);
+    const sB = new Uint8Array(maxCap);
+    let count = 0;
+    for (let y = 0; y < lh; y += step) {
+      const row = y * lw;
+      for (let x = 0; x < lw; x += step) {
+        const o = (row + x) * 4;
+        if (ld[o + 3] < alphaThreshold) continue;
+        sX[count] = ox + x;
+        sY[count] = oy + y;
+        sR[count] = ld[o];
+        sG[count] = ld[o + 1];
+        sB[count] = ld[o + 2];
+        count++;
+      }
+    }
+    return { count, sB, sG, sR, sX, sY };
+  };
+
+  const fgScaleX = fg ? fg.width / Math.max(1, sw) : 1;
+  const fgScaleY = fg ? fg.height / Math.max(1, sh) : 1;
+
+  const evalSet = (pts: ReturnType<typeof samplePoints>, dx: number, dy: number) => {
+    const { count, sX, sY, sR, sG, sB } = pts;
+    let sum = 0;
+    let onFg = 0;
+    let matches = 0;
+    for (let i = 0; i < count; i++) {
+      const px = sX[i] + dx;
+      const py = sY[i] + dy;
+      if (px < 0 || px >= sw || py < 0 || py >= sh) {
+        sum += cap;
+        continue;
+      }
+      const so = (py * sw + px) * 4;
+      const inFg = fg
+        ? fg.data[Math.min(fg.height - 1, Math.max(0, Math.floor(py * fgScaleY))) * fg.width + Math.min(fg.width - 1, Math.max(0, Math.floor(px * fgScaleX)))] > 0
+        : sd[so + 3] >= 128;
+      if (!inFg) {
+        sum += cap;
+        continue;
+      }
+      onFg++;
+      const diff = (Math.abs(sR[i] - sd[so]) + Math.abs(sG[i] - sd[so + 1]) + Math.abs(sB[i] - sd[so + 2])) / 3;
+      if (diff < matchTol) matches++;
+      sum += diff < cap ? diff : cap;
+    }
+    const avgCost = sum / count;
+    const fgOverlap = onFg / count;
+    const rgbMatch = matches / count;
+    // Gentle distance prior prevents wandering across flat areas while allowing real recovery jumps.
+    const regCost = avgCost + 0.015 * (Math.abs(dx) + Math.abs(dy));
+    return { avgCost, fgOverlap, matches, regCost, rgbMatch };
+  };
+
+  const finePts = samplePoints(1600);
+  if (finePts.count < minSamples) return { dx: 0, dy: 0, improved: false };
+  const zero = evalSet(finePts, 0, 0);
+  // Already well-aligned in place — skip wide search completely.
+  if (zero.fgOverlap >= 0.85 && zero.rgbMatch >= 0.45) return { dx: 0, dy: 0, improved: false };
+
+  // Level 1: coarse grid scan keeping top distinct candidate basins
+  const coarsePts = samplePoints(240);
+  const coarseStep = Math.max(4, Math.round(Math.max(maxShiftX, maxShiftY) / 14));
+  const top: { cost: number; dx: number; dy: number }[] = [];
+  for (let dy = -maxShiftY; dy <= maxShiftY; dy += coarseStep) {
+    for (let dx = -maxShiftX; dx <= maxShiftX; dx += coarseStep) {
+      const r = evalSet(coarsePts, dx, dy);
+      if (r.fgOverlap < 0.55 || r.rgbMatch < 0.25) continue;
+      if (top.length < 4 || r.regCost < top[top.length - 1].cost) {
+        // Replace an existing nearby basin if closer than 1.5x coarseStep
+        const nearIdx = top.findIndex((p) => Math.abs(p.dx - dx) <= coarseStep * 1.5 && Math.abs(p.dy - dy) <= coarseStep * 1.5);
+        if (nearIdx >= 0) {
+          if (r.regCost < top[nearIdx].cost) top[nearIdx] = { cost: r.regCost, dx, dy };
+        } else {
+          top.push({ cost: r.regCost, dx, dy });
+        }
+        top.sort((a, b) => a.cost - b.cost);
+        if (top.length > 4) top.length = 4;
+      }
+    }
+  }
+  if (top.length === 0) return { dx: 0, dy: 0, improved: false };
+
+  // Level 2: 2px refinement around each top coarse basin
+  const medPts = samplePoints(700);
+  let medBestDx = 0;
+  let medBestDy = 0;
+  let medBestCost = Infinity;
+  for (const seed of top) {
+    const y0 = Math.max(-maxShiftY, seed.dy - coarseStep);
+    const y1 = Math.min(maxShiftY, seed.dy + coarseStep);
+    const x0 = Math.max(-maxShiftX, seed.dx - coarseStep);
+    const x1 = Math.min(maxShiftX, seed.dx + coarseStep);
+    for (let dy = y0; dy <= y1; dy += 2) {
+      for (let dx = x0; dx <= x1; dx += 2) {
+        const r = evalSet(medPts, dx, dy);
+        if (r.regCost < medBestCost) {
+          medBestCost = r.regCost;
+          medBestDx = dx;
+          medBestDy = dy;
+        }
+      }
+    }
+  }
+
+  // Level 3: 1px refinement on fine samples around the best medium candidate
+  let bestDx = 0;
+  let bestDy = 0;
+  let best = zero;
+  const fy0 = Math.max(-maxShiftY, medBestDy - 3);
+  const fy1 = Math.min(maxShiftY, medBestDy + 3);
+  const fx0 = Math.max(-maxShiftX, medBestDx - 3);
+  const fx1 = Math.min(maxShiftX, medBestDx + 3);
+  for (let dy = fy0; dy <= fy1; dy++) {
+    for (let dx = fx0; dx <= fx1; dx++) {
+      const r = evalSet(finePts, dx, dy);
+      if (r.regCost < best.regCost) {
+        best = r;
+        bestDx = dx;
+        bestDy = dy;
+      }
+    }
+  }
+
+  const fgImproved = best.fgOverlap >= 0.75 && (best.fgOverlap >= zero.fgOverlap + 0.08 || zero.fgOverlap >= 0.85);
+  const rgbImproved = best.matches >= minSamples && best.rgbMatch >= 0.45 && best.rgbMatch >= zero.rgbMatch + 0.22;
+  const costImproved = best.avgCost <= 22 && zero.avgCost - best.avgCost >= Math.max(6, zero.avgCost * 0.3);
+  if ((bestDx !== 0 || bestDy !== 0) && fgImproved && rgbImproved && costImproved) {
     return { dx: bestDx, dy: bestDy, improved: true };
   }
   return { dx: 0, dy: 0, improved: false };
@@ -1269,7 +1475,7 @@ export function refinePlacedLayer(
   img: RawImage,
   x: number,
   y: number,
-  ctx: { face?: Box; source?: RawImage; noiseAlpha?: number; align?: boolean | number } = {},
+  ctx: { face?: Box; foreground?: SourceForegroundMask | null; source?: RawImage; noiseAlpha?: number; align?: boolean | number } = {},
 ): TrimmedPiece | null {
   const noiseAlpha = ctx.noiseAlpha ?? DEFAULT_ALPHA;
   if (SINGLE_MASS_PARTS.has(id)) {
@@ -1288,16 +1494,27 @@ export function refinePlacedLayer(
     !SKIP_ALIGN_PARTS.has(id) &&
     !isDynamicVariantId(id);
   if (shouldAlign && ctx.source) {
-    const isSmall = TINY_PARTS.has(id) || id.startsWith('eye_') || id.startsWith('brow_');
-    const maxShift = typeof ctx.align === 'number' ? ctx.align : isSmall ? 6 : 12;
-    const shift = alignLayerToSource(img, px, py, ctx.source, {
-      alphaThreshold: TINY_PARTS.has(id) ? 64 : 180,
-      maxShift,
-      minSamples: TINY_PARTS.has(id) ? 6 : 24,
-    });
-    if (shift.improved) {
-      px += shift.dx;
-      py += shift.dy;
+    let recoveredWide = false;
+    if (typeof ctx.align !== 'number' && isWideAlignEligible(id)) {
+      const wide = recoverDriftedLayerOffset(img, px, py, ctx.source, { foreground: ctx.foreground });
+      if (wide.improved) {
+        px += wide.dx;
+        py += wide.dy;
+        recoveredWide = true;
+      }
+    }
+    if (!recoveredWide) {
+      const isSmall = TINY_PARTS.has(id) || id.startsWith('eye_') || id.startsWith('brow_');
+      const maxShift = typeof ctx.align === 'number' ? ctx.align : isSmall ? 6 : 12;
+      const shift = alignLayerToSource(img, px, py, ctx.source, {
+        alphaThreshold: TINY_PARTS.has(id) ? 64 : 180,
+        maxShift,
+        minSamples: TINY_PARTS.has(id) ? 6 : 24,
+      });
+      if (shift.improved) {
+        px += shift.dx;
+        py += shift.dy;
+      }
     }
   }
 
@@ -1309,8 +1526,8 @@ export function refinePlacedLayer(
     shrinkBackHairCrown(img, px, py, ctx.face);
   }
 
-  if (id === 'front_hair' && ctx.source && ctx.face) {
-    carveFrontHairFaceHole(img, px, py, ctx.source, ctx.face);
+  if ((id === 'front_hair' || id === 'headwear') && ctx.source && ctx.face) {
+    carveFrontHairFaceHole(img, px, py, ctx.source, ctx.face, id === 'headwear' ? { minAreaRatio: 0.03 } : undefined);
   }
 
   const trimmed = trimTransparent(img);

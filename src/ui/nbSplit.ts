@@ -342,14 +342,14 @@ export async function assembleSplit(ctx: SplitCtx, name: string, ids: SplitLayer
     const isFull = id in LAYERS || isCustomLayer(id);
     const cropGeom = isFull ? undefined : (entry.geom ?? ctx.crops.get(CLOSEUPS[id as CloseupId].crop)!.geom);
     const geomKey = cropGeom ? `:${Math.round(cropGeom.cx)},${Math.round(cropGeom.cy)},${Math.round(cropGeom.cw)},${Math.round(cropGeom.ch)}` : '';
-    const faceKey = id === 'front_hair' || id === 'back_hair' ? `:f${Math.round(faceRect.x)},${Math.round(faceRect.y)},${Math.round(faceRect.w)},${Math.round(faceRect.h)}` : '';
+    const faceKey = id === 'front_hair' || id === 'back_hair' || id === 'headwear' ? `:f${Math.round(faceRect.x)},${Math.round(faceRect.y)},${Math.round(faceRect.w)},${Math.round(faceRect.h)}` : '';
     const key = `${id}:${fileKey(entry.file)}:${aiW}x${aiH}${geomKey}${faceKey}`;
     const hit = cache.get(key);
     if (hit) return hit;
     const bmp = await createImageBitmap(entry.file);
     const parts: PlacedLayer[] = [];
     let warn: string | undefined;
-    const refineCtx = { face: faceRect, source: getScaledSource() };
+    const refineCtx = { face: faceRect, foreground: fgMask, source: getScaledSource() };
     if (isFull) {
       const t = placeFull(bmp, aiW, aiH);
       if (t) {
