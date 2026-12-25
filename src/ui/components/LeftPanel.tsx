@@ -1,6 +1,6 @@
-import { ActionIcon, Button, Flexbox, Modal, Tabs, Tag, Text } from '@lobehub/ui';
+import { ActionIcon, Button, DropdownMenu, Flexbox, Modal, Tabs, Tag, Text } from '@lobehub/ui';
 import { PanelBlock } from './PanelBlock';
-import { Languages, Layers, Moon, ScanFace, Sun } from 'lucide-react';
+import { Check, Languages, Layers, Moon, ScanFace, Sun } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
 import { ToggleButton } from './ToggleButton.tsx';
@@ -20,11 +20,17 @@ import { type SplitSession as SplitSessionType, SplitSession } from '../splitSes
 import { useWorkbench } from './workbench/useWorkbench.ts';
 
 import { EXPRESSIONS, MOTION_DURATION, type ExpressionId, type MotionId } from '../../core/controller.ts';
-import { t } from '../i18n.ts';
+import { type Lang, t } from '../i18n.ts';
 import { useSnapshot, useStudio } from '../store.tsx';
 import { styles } from '../styles.ts';
 
 const REPO_URL = 'https://github.com/lobehub/lobehub-live2d-studio';
+const LANG_SHORT: Record<Lang, string> = { en: 'EN', ja: '日本語', zh: '中文' };
+const LANG_ITEMS: { label: string; value: Lang }[] = [
+  { label: '中文', value: 'zh' },
+  { label: 'English', value: 'en' },
+  { label: '日本語', value: 'ja' },
+];
 
 
 function Section({ children, title }: { children: React.ReactNode; title: string }) {
@@ -159,18 +165,27 @@ export function LeftPanel() {
       <ProjectSwitcher
         actions={(
           <>
-        <Button
-          aria-label={s.lang === 'zh' ? 'Switch to English' : '切换到中文'}
-          data-testid="lang-toggle"
-          icon={Languages}
-          onClick={() => studio.setLanguage(s.lang === 'zh' ? 'en' : 'zh')}
-          size={'small'}
-          style={{ fontSize: 12, paddingInline: 6 }}
-          title={s.lang === 'zh' ? 'Switch to English' : '切换到中文'}
-          variant={'text'}
+        <DropdownMenu
+          items={LANG_ITEMS.map((item) => ({
+            icon: s.lang === item.value ? Check : undefined,
+            key: item.value,
+            label: item.label,
+            onClick: () => studio.setLanguage(item.value),
+          }))}
+          placement={'bottomRight'}
         >
-          {s.lang === 'zh' ? 'EN' : '中文'}
-        </Button>
+          <Button
+            aria-label={t('settings.language')}
+            data-testid="lang-toggle"
+            icon={Languages}
+            size={'small'}
+            style={{ fontSize: 12, paddingInline: 6 }}
+            title={t('settings.language')}
+            variant={'text'}
+          >
+            {LANG_SHORT[s.lang]}
+          </Button>
+        </DropdownMenu>
         <ActionIcon aria-label={`${t('theme')}: ${t(`theme.${s.themeMode}`)}`} data-toggle="bg" icon={s.themeMode === 'dark' ? Moon : Sun} onClick={() => studio.setThemeMode(s.themeMode === 'dark' ? 'light' : 'dark')} size={'small'} title={`${t('theme')}: ${t(`theme.${s.themeMode}`)}`} />
         <a aria-label="GitHub" href={REPO_URL} rel="noreferrer" style={{ color: 'inherit', display: 'inline-flex', opacity: 0.7 }} target="_blank" title="GitHub">
           <svg fill="currentColor" height="18" viewBox="0 0 24 24" width="18">

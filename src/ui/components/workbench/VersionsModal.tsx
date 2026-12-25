@@ -3,11 +3,11 @@ import { MoreHorizontal, Pencil, Pin, PinOff, RotateCcw, Trash2 } from 'lucide-r
 import { useCallback, useEffect, useState } from 'react';
 
 import { listVersions, noteVersion, type ProjectRow, pinVersion, projectFileUrl, removeVersion, restoreVersion, type VersionRow } from '../../../platform/index.ts';
-import { t } from '../../i18n.ts';
+import { localeOf, t, type Lang } from '../../i18n.ts';
 import { useSnapshot, useStudio } from '../../store.tsx';
 import { NameModal } from '../NameModal.tsx';
 
-const when = (iso: string, lang: string) => new Date(iso).toLocaleString(lang === 'zh' ? 'zh-CN' : 'en-US');
+const when = (iso: string, lang: Lang) => new Date(iso).toLocaleString(localeOf(lang));
 
 /** The saved versions of one project: open any of them, make an old one the current again, pin the ones to keep, add a note. */
 export function VersionsModal({ onClose, project }: { onClose: () => void; project: ProjectRow | null }) {

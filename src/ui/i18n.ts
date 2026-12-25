@@ -1004,9 +1004,34 @@ const ja: Dict = {
   exportPsdShort: 'PSD 書き出し',
   exportZip: 'PNG パーツ書き出し (ZIP)',
   split: '自動パーツ分割結果',
+  splitHelp: '枠をドラッグして微調整（顔・左右の目・口・首のライン）。離すとすぐに再分割してプレビューを更新します。',
+  showMask: 'カラーマスク',
+  autoDetect: '再自動検出',
   close: '閉じてアニメを見る',
+  aiTitle: '詳細：自分の Gemini キーで分割（LobeHub クレジットは消費せず、Nano Banana 3 ではありません）',
+  aiProvider: 'プロバイダー',
+  aiKey: 'API キー（空欄 = ローカル処理）',
+  aiModel: 'モデル',
+  aiRun: '画像モデルで分割',
+  aiNoKey: 'キーが未入力のため、ローカル簡易分割にフォールバックしました（キーなしでも利用できます）。',
+  aiDone: '画像モデルでの分割が完了しました',
+  aiFallback: '一部のパーツが失敗したため、ローカル分割で補完しました',
+  parts: 'パーツ',
+  mode: '分割方式',
+  modeLocal: 'ローカル簡易（キー不要）',
+  modeLayered: '分割済みインポート',
+  modeAi: '画像モデル＋ローカル補完',
+  loading: '読み込み中…',
+  done: '読み込み完了',
+  failed: '失敗',
+  saved: 'ダウンロード済み',
+  projectSaved: 'キャラクターに保存しました',
+  noForeground: 'キャラクターが見つかりませんでした。透過背景または単色背景の立ち絵をお使いください。',
+  tris: '三角形',
+  meshSize: 'メッシュ',
+  dropHint: 'ドロップして読み込み',
   'tab.control': '操作',
-  'tab.assistant': 'AI アシスタント',
+  'tab.assistant': 'AI',
   'ai.hint': '表情の変更、パラメータ調整、レイヤーの非表示、「前髪をピンクに」でレイヤー単位の描き直しもできます。',
   'ai.placeholder': 'キャラをどう変えたいですか？',
   'ai.send': '送信',
@@ -1028,6 +1053,137 @@ const ja: Dict = {
   'idea.miko.title': '巫女',
   'idea.cyber.title': 'サイバーストリート少女',
   'idea.elf.title': '森のエルフ',
+  'tab.voice': 'ボイス',
+  'tab.touch': 'タッチ',
+  'pack.voiceTitle': 'セリフとボイス',
+  'pack.voiceHint': 'キャラのセリフを書いて LobeHub の音声で生成するか、録音済みの ogg / mp3 / wav をアップロードします。再生すると音声に合わせて口が動きます。',
+  'pack.linePlaceholder': 'セリフを入力（例：おかえりなさい！）',
+  'pack.generate': 'ボイス生成',
+  'pack.upload': '音声をアップロード',
+  'pack.genericTitle': '汎用ボイス',
+  'pack.genericHint': 'LobePet 内蔵の汎用女性 / 男性ボイスを適用します。約 130 の日常セリフをまとめて追加し（録音済みのセリフはそのまま）、あとから 1 つずつ試聴・差し替えできます。選んだ声は下の「ボイス生成」でも使われ、書き出し時に「AI 合成音声」のクレジットが付きます。',
+  'pack.applyFemale': '汎用女性ボイスを適用',
+  'pack.applyMale': '汎用男性ボイスを適用',
+  'pack.applied': '{n} 件の録音を追加しました',
+  'pack.genVoice': '生成時のボイス',
+  'pack.genVoice.default': 'デフォルト',
+  'pack.genVoice.female': '汎用女性',
+  'pack.genVoice.male': '汎用男性',
+  'pack.model': '音声モデル（既定 tts-1）',
+  'pack.voice': '声質（任意）',
+  'pack.audioType': 'ogg・mp3・wav 形式の音声のみ対応しています',
+  'pack.lines': '登録済みセリフ（{n}）',
+  'pack.noLines': 'セリフはまだありません。',
+  'pack.play': '再生 / 停止',
+  'pack.remove': '削除',
+  'pack.touchTitle': 'タッチ領域',
+  'pack.touchHint': '部位はパーツから自動認識（破線枠）されるため通常は設定不要です。空欄のセリフには LobePet 既定が使われます。位置がずれる部位だけ選んで下でドラッグして描き直してください。',
+  'pack.gender': '性別',
+  'pack.group.name': '名前',
+  'pack.group.about': 'プロフィール',
+  'pack.group.credit': 'クレジット',
+  'pack.idHint': '3〜40 文字の小文字英数字とハイフン（-）。LobePet での識別に使うため、インポート後は変更しないでください。',
+  'pack.descriptionPh': 'キャラの紹介文を 1〜2 文で（LobePet のキャラ一覧に表示されます）',
+  'pack.authorPh': '任意（キャラ詳細に表示されます）',
+  'pack.auto': '自動',
+  'framing.full': '全身',
+  'framing.half': 'バストアップ',
+  'touch.edit': 'タッチを編集',
+  'touch.editVoice': 'ボイスを編集',
+  'touch.voice': 'タッチ音声',
+  'touch.setup': '既定ボイスを適用',
+  'touch.setupHint': 'タッチセリフに録音がまだありません。既定ボイスを選ぶとタッチ音声が自動でオンになります（既存の録音は保持されます）。',
+  'touch.ready': 'タッチ音声をオンにしました。キャラをクリックして試してみてください。',
+  'touch.unmatched': '既定ボイスに一致するセリフがありません。キャラのボイスペインから録音を追加してください。',
+  'touch.noAudio': '先に汎用ボイスを適用するか、タッチセリフの録音を追加してください',
+  'touch.voiceHint': 'オンにすると、タッチ反応時にそのセリフの録音を再生します（録音がないセリフは無音）。初期設定はオフです',
+  'touch.try': 'タッチ反応',
+  'touch.tryHint': 'オンにすると、ステージ上のキャラをクリックした部位に応じて反応しセリフを話します。オフでは軽く跳ねるだけです',
+  'pack.tryTier': '試す好感度',
+  'pack.tryHint': 'パネルを閉じてステージ上のキャラをクリックすると反応を確認できます（上部バーの「タッチ反応」で切替）。ここで選んだ好感度のセリフが使われ、上部バーの「タッチ音声」をオンにすると録音が再生されます。',
+  'framing.hint': '表示範囲を切り替え：全身、または頭から腰までのバストアップ（LobePet の表示）',
+  'pack.framing': '既定の表示範囲',
+  'pack.framingHint': 'LobePet での初期表示。利用者が後から変更できます。上半身がきれいに描かれているキャラのみバストアップをおすすめします。',
+  'pack.framing.none': '指定なし',
+  'pack.panelTitle': 'キャラクター設定',
+  'pack.panelOpen': 'キャラを編集',
+  'chars.title': 'キャラクター',
+  'chars.switch': 'キャラを切り替え',
+  'chars.switchShort': '切替',
+  'pack.editShort': '編集',
+  'chars.current': '現在',
+  'chars.f.id': 'キャラ ID',
+  'chars.f.gender': '性別',
+  'chars.f.author': '作者',
+  'chars.f.parts': 'パーツ · キャンバス',
+  'chars.f.voice': 'ボイスセリフ',
+  'chars.f.voiceN': '{n} 件',
+  'chars.f.framing': '既定の表示範囲',
+  'chars.f.framingAuto': 'ユーザー設定に従う',
+  'chars.currentTag': '使用中',
+  'chars.dbl': 'ダブルクリックで切り替え',
+  'chars.switchTo': 'このキャラに切り替え',
+  'chars.editing': '編集中',
+  'chars.updated': '更新日 {d}',
+  'chars.sampleNote': '内蔵サンプルです。切り替えてそのまま試せます。編集すると自分のキャラクターとして保存されます。',
+  'chars.hint': '全 {n} 体 · クリックで詳細、ダブルクリックで切り替え',
+  'looks.title': '見た目',
+  'looks.hint': 'このキャラクターの見た目（衣装・差分）。1 人のキャラに複数登録でき、性格・セリフ・タッチ設定を共有してまとめて書き出せます。',
+  'looks.main': 'デフォルトの見た目',
+  'pack.looksHint': '書き出す見た目を選択（デスクトップペットのクローゼットで切替可能。最初にチェックされたものが既定になります）',
+  'looks.look': '見た目',
+  'looks.add': '見た目を追加',
+  'looks.addHint': '画像を選んでパーツ分けし、このキャラの新しい見た目として追加します',
+  'looks.rename': '名前を変更',
+  'looks.remove': '見た目を削除',
+  'looks.removeAsk': 'この見た目を削除しますか？',
+  'pack.section.info': '基本情報',
+  'pack.section.persona': 'キャラクター設定',
+  'pack.section.voice': 'ボイス',
+  'pack.section.touch': 'タッチ',
+  'pack.section.export': '書き出し',
+  'pack.infoTitle': 'キャラクター情報',
+  'pack.infoHint': '名前・ID・作者・紹介はキャラパックに書き込まれ、LobePet で表示されます。変更は作品と一緒に自動保存されます。',
+  'pack.author': '作者',
+  'pack.description': '紹介',
+  'pack.gender.none': '指定なし',
+  'pack.gender.female': '女性',
+  'pack.gender.male': '男性',
+  'pack.writeTitle': 'セリフ生成',
+  'pack.writeHint': '「キャラクター設定」に書いた性格をもとに各部位のタッチセリフを自動生成し、下の既存セリフを置き換えます。',
+  'pack.writeNeedPersona': '先に「キャラクター設定」で性格を書いてから戻ってきてください。',
+  'pack.personaTitle': 'キャラクター設定（性格・口調）',
+  'pack.personaHint': 'どんなキャラクターかを数文で書くと、AI が部位別・好感度別のタッチセリフを作成します。下には LobePet 既定のセリフが入っており、生成後も 1 行ずつ編集できます。',
+  'pack.personaPlaceholder': '例：のんびりした狐少女。強がりだけど優しく、甘いものが大好き。褒められると気にしていないふりをする。',
+  'pack.writeLines': '設定からタッチセリフを生成',
+  'pack.todoTitle': '未録音のセリフ（{n}）',
+  'pack.todoHint': 'まだ音声がないセリフです。まずタッチセリフ、次に日常セリフ（LobePet 既定の汎用セット）の順に録音できます。未録音は LobePet で既定ボイスまたは無音になります。',
+  'pack.recordTouch': 'タッチセリフを録音（{n}）',
+  'pack.recordPreset': '日常セリフを録音（{n}）',
+  'pack.recording': '音声を生成中 {done} / {total}…',
+  'pack.clearZone': '「{zone}」の領域をクリア',
+  'pack.linesOf': '「{zone}」をタッチされたときのセリフ',
+  'pack.linesHint': '1 行に 1 セリフ。好感度 3 段階で設定でき、1 段階だけ書いた場合は他の段階にも使われます。空欄の部位は LobePet 既定が使われます。',
+  'pack.tier.low': '初対面（好感度・低）',
+  'pack.tier.mid': '仲良し（好感度・中）',
+  'pack.tier.high': '親密（好感度・高）',
+  'pack.streakTitle': '連続でつつかれたとき',
+  'pack.streak.annoyed': '少し困ったとき（1 行 1 セリフ・両方入力すると有効）',
+  'pack.streak.angry': '怒ったとき（1 行 1 セリフ）',
+  'pack.exportTitle': 'キャラパックを書き出し',
+  'pack.name': '名前',
+  'pack.id': 'キャラ ID',
+  'pack.exportHint': '.lobepet.zip を書き出します。LobePet にインポートすると、見た目・ボイス・タッチ反応をそのまま使えます。',
+  'pack.export': 'LobePet キャラパックを書き出し',
+  'pack.zone.head': '頭',
+  'pack.zone.face': '顔',
+  'pack.zone.chest': '胸',
+  'pack.zone.hands': '手',
+  'pack.zone.belly': 'お腹',
+  'pack.zone.butt': 'お尻',
+  'pack.zone.legs': '脚',
+  'pack.zone.feet': '足',
+  'pack.zone.tail': '尻尾',
 };
 
 const en: Dict = {
@@ -1695,7 +1851,7 @@ export function normalizeLang(raw: string | null | undefined): Lang | null {
   return null;
 }
 
-/** Resolves the initial UI language: URL `?lang=` > saved `localStorage` preference > browser language (zh vs en). */
+/** Resolves the initial UI language: URL `?lang=` > saved `localStorage` preference > browser language (zh / ja / en). */
 export function detectLang(opts?: {
   languages?: readonly string[];
   search?: string;
@@ -1705,7 +1861,7 @@ export function detectLang(opts?: {
   if (search) {
     try {
       const q = normalizeLang(new URLSearchParams(search).get('lang'));
-      if (q === 'zh' || q === 'en') return q;
+      if (q) return q;
     } catch {
       /* ignore */
     }
@@ -1720,7 +1876,7 @@ export function detectLang(opts?: {
     }
   }
   const saved = normalizeLang(stored);
-  if (saved === 'zh' || saved === 'en') return saved;
+  if (saved) return saved;
 
   const browserLangs =
     opts?.languages ??
@@ -1733,10 +1889,13 @@ export function detectLang(opts?: {
       : []);
   for (const l of browserLangs) {
     const n = normalizeLang(l);
-    if (n === 'zh') return 'zh';
-    if (n === 'en') return 'en';
+    if (n) return n;
   }
   return 'en';
+}
+
+export function localeOf(l: Lang): string {
+  return l === 'zh' ? 'zh-CN' : l === 'ja' ? 'ja-JP' : 'en-US';
 }
 
 let lang: Lang = 'en';
@@ -1790,3 +1949,4 @@ export const t = (key: string): string => dicts[lang][key] ?? dicts.en[key] ?? d
 export const paramLabel = (id: string): string => LABELS[id]?.[lang] ?? id;
 export const partLabel = (id: string): string => PART_LABELS[id]?.[lang] ?? dicts[lang][`layer.${id}`] ?? id;
 export const messageKeys = (): string[] => Object.keys(dicts.zh);
+export const hasMessage = (l: Lang, key: string): boolean => Object.prototype.hasOwnProperty.call(dicts[l], key);

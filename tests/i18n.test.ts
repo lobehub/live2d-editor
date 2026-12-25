@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { detectLang, getLang, messageKeys, normalizeLang, partLabel, setLang, subscribeLang, t } from '../src/ui/i18n.ts';
+import { detectLang, getLang, hasMessage, localeOf, messageKeys, normalizeLang, partLabel, setLang, subscribeLang, t } from '../src/ui/i18n.ts';
 
 const CJK = /[\u4e00-\u9fff]/;
 const PLACEHOLDER = /\{[a-zA-Z0-9_]+\}/g;
@@ -13,9 +13,9 @@ describe('i18n dictionaries', () => {
     const zhMap = new Map(keys.map((k) => [k, t(k)]));
     setLang('en');
     for (const k of keys) {
+      expect(hasMessage('en', k), `en missing key ${k}`).toBe(true);
       const enVal = t(k);
       expect(enVal.length, `en empty key ${k}`).toBeGreaterThan(0);
-      if (k !== 'tris') expect(enVal, `en missing key ${k}`).not.toBe(k);
       expect(CJK.test(enVal), `en key ${k} unexpectedly contains CJK: ${enVal}`).toBe(false);
       const zhPh = [...(zhMap.get(k)?.match(PLACEHOLDER) ?? [])].sort();
       const enPh = [...(enVal.match(PLACEHOLDER) ?? [])].sort();
@@ -23,7 +23,22 @@ describe('i18n dictionaries', () => {
     }
   });
 
-  it('localizes both legacy and split layer part labels', () => {
+  it('provides a Japanese translation with placeholder parity for every Chinese key', () => {
+    const keys = messageKeys();
+    setLang('zh');
+    const zhMap = new Map(keys.map((k) => [k, t(k)]));
+    setLang('ja');
+    for (const k of keys) {
+      expect(hasMessage('ja', k), `ja missing key ${k}`).toBe(true);
+      const jaVal = t(k);
+      expect(jaVal.length, `ja empty key ${k}`).toBeGreaterThan(0);
+      const zhPh = [...(zhMap.get(k)?.match(PLACEHOLDER) ?? [])].sort();
+      const jaPh = [...(jaVal.match(PLACEHOLDER) ?? [])].sort();
+      expect(jaPh, `ja placeholder mismatch on ${k}`).toEqual(zhPh);
+    }
+  });
+
+  it('localizes both legacy and split layer part labels in zh, en, and ja', () => {
     setLang('en');
     expect(partLabel('back_hair')).toBe('Back hair');
     expect(partLabel('arm_l')).toBe('Left arm');
@@ -32,22 +47,34 @@ describe('i18n dictionaries', () => {
     expect(partLabel('back_hair')).toBe('后发');
     expect(partLabel('arm_l')).toBe('左臂');
     expect(partLabel('brow_l')).toBe('左眉');
+    setLang('ja');
+    expect(partLabel('back_hair')).toBe('後ろ髪');
+    expect(partLabel('arm_l')).toBe('左腕');
+    expect(partLabel('brow_l')).toBe('左眉');
   });
 });
 
 describe('language detection and subscription', () => {
-  it('normalizes language tags', () => {
+  it('normalizes language tags and maps locales', () => {
     expect(normalizeLang('zh-CN')).toBe('zh');
     expect(normalizeLang('zh_TW')).toBe('zh');
     expect(normalizeLang('en-US')).toBe('en');
+    expect(normalizeLang('ja-JP')).toBe('ja');
+    expect(normalizeLang('ja')).toBe('ja');
     expect(normalizeLang('fr-FR')).toBeNull();
+    expect(localeOf('zh')).toBe('zh-CN');
+    expect(localeOf('ja')).toBe('ja-JP');
+    expect(localeOf('en')).toBe('en-US');
   });
 
   it('detects language with priority URL > stored > browser', () => {
     expect(detectLang({ languages: ['zh-CN'], search: '?lang=en', stored: 'zh' })).toBe('en');
+    expect(detectLang({ languages: ['en-US'], search: '?lang=ja-JP', stored: 'en' })).toBe('ja');
     expect(detectLang({ languages: ['en-US'], search: '?lang=zh-CN', stored: 'en' })).toBe('zh');
+    expect(detectLang({ languages: ['en-US'], search: '', stored: 'ja' })).toBe('ja');
     expect(detectLang({ languages: ['en-US'], search: '', stored: 'zh' })).toBe('zh');
     expect(detectLang({ languages: ['zh-CN'], search: '', stored: 'en' })).toBe('en');
+    expect(detectLang({ languages: ['ja-JP', 'en-US'], search: '', stored: null })).toBe('ja');
     expect(detectLang({ languages: ['zh-CN', 'en-US'], search: '', stored: null })).toBe('zh');
     expect(detectLang({ languages: ['en-US', 'zh-CN'], search: '', stored: null })).toBe('en');
     expect(detectLang({ languages: ['fr-FR', 'de-DE'], search: '', stored: null })).toBe('en');
@@ -58,11 +85,12 @@ describe('language detection and subscription', () => {
     setLang('en');
     const seen: string[] = [];
     const unsub = subscribeLang(() => seen.push(getLang()));
-    setLang('zh');
+    setLang('ja');
+    setLang('ja');
     setLang('zh');
     setLang('en');
     unsub();
     setLang('zh');
-    expect(seen).toEqual(['zh', 'en']);
+    expect(seen).toEqual(['ja', 'zh', 'en']);
   });
 });

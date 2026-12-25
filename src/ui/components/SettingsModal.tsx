@@ -7,6 +7,7 @@ import { useSnapshot, useStudio } from '../store.tsx';
 const LANGS: { label: string; value: Lang }[] = [
   { label: '中文', value: 'zh' },
   { label: 'English', value: 'en' },
+  { label: '日本語', value: 'ja' },
 ];
 
 /** The studio's own settings: the interface language (the theme has its own button in the top bar). */
