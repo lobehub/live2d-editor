@@ -113,7 +113,18 @@ export function LeftPanel() {
     studio.splitProvider = () => session?.exportState() ?? null;
     return () => { studio.splitProvider = null; };
   }, [session, studio]);
-  const resplit = () => { const m = s.model; if (m) { target.current = 'replace'; } if (m) rawToCanvas(m.source).toBlob((b) => { if (b) void openAi(b, m.name); }, 'image/png'); };
+  const resplit = () => {
+    const m = s.model;
+    if (!m) return;
+    target.current = 'replace';
+    // Prefer the true original artwork kept in the split session over `m.source` (which is a flattened composite of parts).
+    const original = session?.exportState().source;
+    if (original) {
+      void openAi(original, m.name);
+      return;
+    }
+    rawToCanvas(m.source).toBlob((b) => { if (b) void openAi(b, m.name); }, 'image/png');
+  };
   resplitRef.current = resplit;
   const openAi = (src: Blob | string, name = 'generated') => {
     const asLook = target.current === 'look' && !!s.model;
