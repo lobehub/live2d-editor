@@ -44,6 +44,7 @@ export {
   isDynamicVariantId,
   isLayerMisplaced,
   padAlphaEdges,
+  recoverDriftedLayerOffset,
   refinePlacedLayer,
   shrinkBackHairCrown,
   splitLeftRightCC,
