@@ -7,6 +7,7 @@ import { useState } from 'react';
 import { saveSignInIntent } from '../../lib/signInIntent.ts';
 import { signInUrl } from '../../platform/index.ts';
 import { useAccount } from '../account.tsx';
+import { TopBarSkeleton, useBooting } from './LoadingSkeleton.tsx';
 import { NameModal } from './NameModal.tsx';
 import { useSlots } from '../slots.tsx';
 
@@ -41,6 +42,7 @@ export function saveButtonState(s: Pick<Snapshot, 'projectId' | 'saving' | 'unsa
 export function TopBar() {
   const studio = useStudio();
   const s = useSnapshot();
+  const booting = useBooting();
   const audioReady = hasTouchAudio(usePack(studio.pack));
   const [setup, setSetup] = useState(false);
   const [progress, setProgress] = useState('');
@@ -64,6 +66,7 @@ export function TopBar() {
   const slots = useSlots();
   const canSave = !!s.model && !!account.user;
   const saveState = saveButtonState(s);
+  if (booting) return <TopBarSkeleton />;
   return (
     <Flexbox className={styles.top} data-top="" horizontal>
       <ToggleButton data-toggle="mesh" icon={Grid3x3} onClick={() => studio.setMesh(!s.mesh)} pressed={s.mesh} shape={'round'} size={'small'}>
