@@ -37,7 +37,7 @@ export function CharacterCard({ onEdit, onSwitch }: { onEdit: () => void; onSwit
           <Text ellipsis fontSize={13} weight={600}>{who.name}</Text>
           {/* the look on the stage: the first look is the default one */}
           <Flexbox horizontal>
-            <Tag data-testid="current-look-tag" size={'small'} style={{ maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{looks.length === 0 || looks[0].id === lookId ? 'default' : studio.currentLookName()}</Tag>
+            <Tag data-testid="current-look-tag" size={'small'} style={{ maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{looks.length === 0 || looks[0].id === lookId ? t('looks.defaultTag') : studio.currentLookName()}</Tag>
           </Flexbox>
         </Flexbox>
         <Flexbox gap={2} horizontal style={{ flex: 'none' }}>

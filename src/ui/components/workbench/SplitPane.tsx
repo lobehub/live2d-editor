@@ -28,11 +28,17 @@ const GROUPS: { id: 'hair' | 'body' | 'face' | 'eyes' | 'extra'; match: (id: str
 
 const checker = 'repeating-conic-gradient(rgba(128,128,128,.25) 0% 25%, transparent 0% 50%) 50% / 10px 10px';
 
+function layerDisplayLabel(layer: SplitLayerState, lang: string): string {
+  if (layer.label || layer.labelZh) return lang === 'zh' ? (layer.labelZh || layer.label!) : (layer.label || layer.labelZh!);
+  return t(`layer.${layer.id}`);
+}
+
 function Row({ layer, onPreview, perImage, session }: { layer: SplitLayerState; onPreview: (id: string) => void; perImage: number | undefined; session: SplitSession }) {
+  const { lang } = useSnapshot();
   const [editing, setEditing] = useState(false);
   const queued = layer.status === 'queued';
   const running = layer.status === 'running' || queued;
-  const label = layer.label ?? t(`layer.${layer.id}`);
+  const label = layerDisplayLabel(layer, lang);
   return (
     <Flexbox data-layer={layer.id} data-status={layer.status} gap={6}>
       <Flexbox align={'center'} gap={8} horizontal>
@@ -116,6 +122,7 @@ export function SplitPane({ onPick, onClose, session, wb }: { onClose: () => voi
 }
 
 function Body({ onClose, session, wb }: { onClose: () => void; session: SplitSession; wb: Workbench }) {
+  const { lang } = useSnapshot();
   const snap = useSyncExternalStore(session.subscribe, session.getSnapshot);
   const [extrasOpen, setExtrasOpen] = useState(false);
   const [previewId, setPreviewId] = useState<string | null>(null);
@@ -125,11 +132,11 @@ function Body({ onClose, session, wb }: { onClose: () => void; session: SplitSes
     if (snap.sourceUrl) items.push({ id: '__source__', label: snap.name, src: snap.sourceUrl });
     for (const g of GROUPS) {
       for (const l of snap.layers) {
-        if (l.thumb && g.match(l.id)) items.push({ id: l.id, label: l.label ?? t(`layer.${l.id}`), src: l.thumb });
+        if (l.thumb && g.match(l.id)) items.push({ id: l.id, label: layerDisplayLabel(l, lang), src: l.thumb });
       }
     }
     return items;
-  }, [snap.layers, snap.name, snap.sourceUrl]);
+  }, [lang, snap.layers, snap.name, snap.sourceUrl]);
   const priceOf = (id: string) => imageCredits(wb.pricing, { inputImages: 1, resolution: layerResolution(id) });
   const pending = snap.layers.filter((l) => l.status === 'idle' || l.status === 'error').length;
   const todo = snap.layers.filter((l) => l.status !== 'done').length;
@@ -174,7 +181,7 @@ function Body({ onClose, session, wb }: { onClose: () => void; session: SplitSes
                   onChange={(v) => session.setTier(v as 'standard' | 'fine' | 'ultra')}
                   options={TIERS.map((x) => {
                     const locked = TIERS.indexOf(x) < TIERS.findIndex((y) => y.id === snap.floorTierId);
-                    const label = `${t(`split.tier.${x.id}`).replace(/（.*）/, '')} · ${tierImages(x)}`;
+                    const label = `${t(`split.tier.${x.id}`).replace(/\s*[（(].*[）)]/, '')} · ${tierImages(x)}`;
                     return { disabled: !x.available || locked, label: locked ? <Tooltip title={t('sp.tierLocked')}><span>{label}</span></Tooltip> : label, value: x.id };
                   })}
                   size={'small'}
@@ -196,7 +203,7 @@ function Body({ onClose, session, wb }: { onClose: () => void; session: SplitSes
                       {snap.extras.map((e) => (
                         <label key={e.id} style={{ alignItems: 'center', cursor: 'pointer', display: 'flex', fontSize: 13, gap: 4 }}>
                           <input checked={e.checked} onChange={() => session.toggleExtra(e.id)} type="checkbox" />
-                          {e.nameZh || e.name}
+                          {lang === 'zh' ? (e.nameZh || e.name) : (e.name || e.nameZh)}
                         </label>
                       ))}
                     </Flexbox>

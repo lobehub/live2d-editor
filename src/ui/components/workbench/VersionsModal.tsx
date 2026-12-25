@@ -4,10 +4,10 @@ import { useCallback, useEffect, useState } from 'react';
 
 import { listVersions, noteVersion, type ProjectRow, pinVersion, projectFileUrl, removeVersion, restoreVersion, type VersionRow } from '../../../platform/index.ts';
 import { t } from '../../i18n.ts';
-import { useStudio } from '../../store.tsx';
+import { useSnapshot, useStudio } from '../../store.tsx';
 import { NameModal } from '../NameModal.tsx';
 
-const when = (iso: string) => new Date(iso).toLocaleString();
+const when = (iso: string, lang: string) => new Date(iso).toLocaleString(lang === 'zh' ? 'zh-CN' : 'en-US');
 
 /** The saved versions of one project: open any of them, make an old one the current again, pin the ones to keep, add a note. */
 export function VersionsModal({ onClose, project }: { onClose: () => void; project: ProjectRow | null }) {
@@ -21,6 +21,7 @@ export function VersionsModal({ onClose, project }: { onClose: () => void; proje
 /** The version timeline itself: shown in a dialog for any work, and inline in the panel for the work being edited. */
 export function VersionList({ maxHeight, onOpen, project, rev }: { maxHeight?: number; onOpen?: () => void; project: ProjectRow; rev?: number }) {
   const studio = useStudio();
+  const { lang } = useSnapshot();
   const [rows, setRows] = useState<VersionRow[] | null>(null);
   const [error, setError] = useState('');
   const [noting, setNoting] = useState<VersionRow | null>(null);
@@ -63,7 +64,7 @@ export function VersionList({ maxHeight, onOpen, project, rev }: { maxHeight?: n
                   {v.pinned && <Tag size={'small'}>{t('ver.pinned')}</Tag>}
                 </Flexbox>
                 {v.note && <Text ellipsis fontSize={12}>{v.note}</Text>}
-                <Text fontSize={12} type={'secondary'}>{when(v.createdAt)} · {t('proj.meta').replace('{n}', String(v.parts)).replace(' · {ago}', '')}</Text>
+                <Text fontSize={12} type={'secondary'}>{when(v.createdAt, lang)} · {t('proj.meta').replace('{n}', String(v.parts)).replace(' · {ago}', '')}</Text>
               </Flexbox>
               <Button data-testid={`open-version-${v.version}`} onClick={() => { onOpen?.(); void studio.openProject(project.id, v.version); }} size={'small'}>{t('proj.open')}</Button>
               <DropdownMenu

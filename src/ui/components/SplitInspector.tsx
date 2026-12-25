@@ -1,9 +1,10 @@
 import { Block, Button, Checkbox, Flexbox, Modal, Tabs, Text } from '@lobehub/ui';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import { prettyId } from '../../core/layers.ts';
 import { ownershipOverlay, PART_COLORS, PART_IDS } from '../../core/segmentation.ts';
 import type { Box, Layout } from '../../core/types.ts';
-import { partLabel, t } from '../i18n.ts';
+import { getLang, partLabel, t } from '../i18n.ts';
 import { rawToCanvas } from '../imageio.ts';
 import { useSnapshot, useStudio } from '../store.tsx';
 import { styles } from '../styles.ts';
@@ -48,6 +49,13 @@ function categoryOf(p: { group?: string; id: string }): Category {
   return 'other';
 }
 
+function partDisplayName(p: { id: string; name?: string; nameZh?: string }): string {
+  const labeled = partLabel(p.id);
+  if (labeled !== p.id) return labeled;
+  if (getLang() === 'zh' && p.nameZh) return p.nameZh;
+  return p.name && p.name !== p.id ? p.name : prettyId(p.id);
+}
+
 /** the split inspector: shows the detected face / eye / mouth / neck boxes, lets you drag them, and lists the parts */
 export function SplitInspector() {
   const studio = useStudio();
@@ -68,7 +76,7 @@ export function SplitInspector() {
     const items: PreviewLayerItem[] = [];
     for (const p of list) {
       const src = p.id === previewId ? (m.textures.get(p.id) ?? rawToCanvas(p.image)).toDataURL('image/png') : '';
-      items.push({ id: p.id, label: partLabel(p.id), src, subtitle: `${p.image.width}×${p.image.height}` });
+      items.push({ id: p.id, label: partDisplayName(p), src, subtitle: `${p.image.width}×${p.image.height}` });
     }
     return items;
   }, [cat, m, previewId, s.lang, s.modelId]);
@@ -213,7 +221,7 @@ export function SplitInspector() {
           <div style={{ display: 'grid', gap: 8, gridTemplateColumns: 'repeat(3, 1fr)' }}>
             {m.parts.filter((p) => cat === 'all' || categoryOf(p) === cat).map((p) => {
               const mesh = m.rig.parts.find((r) => r.id === p.id)!.mesh;
-              const label = partLabel(p.id);
+              const label = partDisplayName(p);
               return (
                 <Block data-part={p.id} gap={4} key={p.id} padding={8} variant={'filled'}>
                   <Thumb label={label} onClick={() => setPreviewId(p.id)} part={p} />

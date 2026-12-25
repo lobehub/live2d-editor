@@ -12,6 +12,7 @@ export interface SplitLayerState {
   id: SplitLayerId;
   /** name of a detected accessory, which has no built-in label */
   label?: string;
+  labelZh?: string;
   /** the layer is drawn but something about it needs a look (a front hair that covers the face) */
   warn: string;
   /** the part of the prompt a person can edit */
@@ -491,12 +492,15 @@ export class SplitSession {
 
   private refresh(): void {
     const ids = this.ids();
-    const names = new Map(this.extras.map((e) => [e.id, e.nameZh || e.name]));
+    const extrasById = new Map(this.extras.map((e) => [e.id, e]));
     this.snap = {
       ...this.snap,
       extras: this.tier.id === 'ultra' ? this.extras.map((e) => ({ checked: this.chosen.has(e.id), id: e.id, name: e.name, nameZh: e.nameZh })) : [],
       ids,
-      layers: ids.map((id) => ({ id, ...this.state(id), ...(names.has(id) ? { label: names.get(id) } : {}) })),
+      layers: ids.map((id) => {
+        const extra = extrasById.get(id);
+        return { id, ...this.state(id), ...(extra ? { label: extra.name, labelZh: extra.nameZh } : {}) };
+      }),
       tierId: this.tier.id,
       floorTierId: this.floorTier(),
     };
