@@ -1,5 +1,5 @@
 import { createImageTopic, detectFaceLayout, detectParts, fetchGeneratedBlob, generateImage, uploadReference } from '../platform/index.ts';
-import { resolveFaceLayoutFromLayers, sanitizeLayout, type FullLayerSample } from '../core/segmentation.ts';
+import { isFaceLayoutCorrupted, resolveFaceLayoutFromLayers, sanitizeLayout, type FullLayerSample } from '../core/segmentation.ts';
 import { cleanFaceBrowResidue, inferOcclusionZOrder, isLayerMisplaced, refinePlacedLayer, splitLeftRightCC, type SourceForegroundMask } from '../core/splitRefine.ts';
 import type { PartManifest } from '../core/zip.ts';
 import {
@@ -178,7 +178,7 @@ export async function refineSplitCrops(ctx: SplitCtx, done: Map<SplitLayerId, Do
   const hasAnchors = done.has('front_hair') && done.has('body');
   if (ctx.lockedLayout && !hasAnchors) return false;
   if (!ctx.lockedLayout) startVisionFaceLayout(ctx);
-  const vision = ctx.visionLayout ? await ctx.visionLayout.catch(() => null) : null;
+  let vision = ctx.visionLayout ? await ctx.visionLayout.catch(() => null) : null;
   let refined: Layout | null = null;
   if (hasAnchors) {
     const maxSide = 512;
@@ -199,12 +199,19 @@ export async function refineSplitCrops(ctx: SplitCtx, done: Map<SplitLayerId, Do
       const img = g.getImageData(0, 0, aw, ah);
       samples.push({ id, image: { data: new Uint8ClampedArray(img.data), height: ah, width: aw } });
     }
+    const wasLocked = ctx.lockedLayout;
+    if (wasLocked) {
+      if (!isFaceLayoutCorrupted(ctx.raw, samples, ctx.local.layout.face)) return false;
+      ctx.lockedLayout = false;
+      startVisionFaceLayout(ctx);
+      vision = ctx.visionLayout ? await ctx.visionLayout.catch(() => null) : null;
+    }
     refined = resolveFaceLayoutFromLayers(ctx.raw, samples, {
       existing: ctx.local.layout,
-      locked: ctx.lockedLayout,
+      locked: wasLocked,
       vision,
     });
-    if (ctx.lockedLayout && refined) ctx.lockedLayout = false;
+    if (wasLocked && !refined) ctx.lockedLayout = true;
   } else if (vision && !isSuspiciousVisionJump(ctx.local.layout, vision)) {
     refined = vision;
   }

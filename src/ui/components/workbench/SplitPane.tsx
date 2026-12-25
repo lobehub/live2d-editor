@@ -6,6 +6,7 @@ import { isInsufficientCredits } from '../../../lib/billing.ts';
 import { formatCredits, formatUsd, imageCredits } from '../../../lib/imageCost.ts';
 import { layerResolution, TIERS, tierImages } from '../../../lib/splitPlan.ts';
 import { t } from '../../i18n.ts';
+import type { SplitLayerId } from '../../nbSplit.ts';
 import type { SplitLayerState, SplitSession } from '../../splitSession.ts';
 import { useSnapshot } from '../../store.tsx';
 import { LayerPreviewModal, type PreviewLayerItem, PreviewThumbButton } from '../LayerPreviewModal.tsx';
@@ -118,6 +119,7 @@ function Body({ onClose, session, wb }: { onClose: () => void; session: SplitSes
   const snap = useSyncExternalStore(session.subscribe, session.getSnapshot);
   const [extrasOpen, setExtrasOpen] = useState(false);
   const [previewId, setPreviewId] = useState<string | null>(null);
+  const [pendingGroup, setPendingGroup] = useState<{ cost: number | undefined; ids: SplitLayerId[]; name: string; redraw: boolean } | null>(null);
   const previewItems = useMemo<PreviewLayerItem[]>(() => {
     const items: PreviewLayerItem[] = [];
     if (snap.sourceUrl) items.push({ id: '__source__', label: snap.name, src: snap.sourceUrl });
@@ -249,9 +251,40 @@ function Body({ onClose, session, wb }: { onClose: () => void; session: SplitSes
           {GROUPS.map((g) => {
             const layers = snap.layers.filter((l) => g.match(l.id));
             if (!layers.length) return null;
+            const groupRunning = layers.some((l) => l.status === 'running' || l.status === 'queued');
+            const anyDone = layers.some((l) => l.status === 'done');
+            const groupIds = layers.map((l) => l.id);
+            const groupPrices = groupIds.map(priceOf);
+            const groupCost = groupPrices.some((x) => x === undefined) ? undefined : groupPrices.reduce<number>((a, b) => a + (b ?? 0), 0);
+            const groupName = t(`sp.group.${g.id}`);
+            const tipKey = anyDone
+              ? groupCost === undefined ? 'sp.regenGroupTipNoPrice' : 'sp.regenGroupTip'
+              : groupCost === undefined ? 'sp.genGroupTipNoPrice' : 'sp.genGroupTip';
+            const tip = t(tipKey)
+              .replace('{group}', groupName)
+              .replace('{n}', String(groupIds.length))
+              .replace('{usd}', groupCost === undefined ? '' : formatUsd(groupCost));
             return (
               <Flexbox gap={8} key={g.id}>
-                <Text fontSize={12} type={'secondary'} weight={600}>{t(`sp.group.${g.id}`)}</Text>
+                <Flexbox align={'center'} horizontal justify={'space-between'}>
+                  <Text fontSize={12} type={'secondary'} weight={600}>{groupName}</Text>
+                  <Tooltip title={tip}>
+                    <Button
+                      data-testid={`regen-group-${g.id}`}
+                      disabled={groupRunning}
+                      icon={anyDone ? RefreshCw : Sparkles}
+                      onClick={() => {
+                        if (groupIds.length <= 1) session.regenerateGroup(groupIds);
+                        else setPendingGroup({ cost: groupCost, ids: groupIds, name: groupName, redraw: anyDone });
+                      }}
+                      size={'small'}
+                      style={{ fontSize: 12, height: 22, paddingInline: 6 }}
+                      variant={'text'}
+                    >
+                      {anyDone ? t('sp.regenGroup') : t('sp.genGroup')}
+                    </Button>
+                  </Tooltip>
+                </Flexbox>
                 {layers.map((l) => <Row key={l.id} layer={l} onPreview={setPreviewId} perImage={priceOf(l.id)} session={session} />)}
               </Flexbox>
             );
@@ -259,6 +292,34 @@ function Body({ onClose, session, wb }: { onClose: () => void; session: SplitSes
           <Text fontSize={12} type={'secondary'}>{t('sp.note')}</Text>
         </>
       )}
+      <Modal
+        cancelText={t('art.cancel')}
+        okText={pendingGroup?.redraw ? t('sp.regenGroupOk') : t('sp.genGroupOk')}
+        onCancel={() => setPendingGroup(null)}
+        onOk={() => {
+          if (!pendingGroup) return;
+          const ids = pendingGroup.ids;
+          setPendingGroup(null);
+          session.regenerateGroup(ids);
+        }}
+        open={!!pendingGroup}
+        title={pendingGroup ? t(pendingGroup.redraw ? 'sp.regenGroupAsk' : 'sp.genGroupAsk').replace('{group}', pendingGroup.name) : ''}
+        width={360}
+      >
+        {pendingGroup && (
+          <Text fontSize={13} type={'secondary'}>
+            {t(
+              pendingGroup.redraw
+                ? pendingGroup.cost === undefined ? 'sp.regenGroupWarnNoPrice' : 'sp.regenGroupWarn'
+                : pendingGroup.cost === undefined ? 'sp.genGroupWarnNoPrice' : 'sp.genGroupWarn',
+            )
+              .replace('{group}', pendingGroup.name)
+              .replace('{n}', String(pendingGroup.ids.length))
+              .replace('{usd}', pendingGroup.cost === undefined ? '' : formatUsd(pendingGroup.cost))
+              .replace('{credits}', pendingGroup.cost === undefined ? '' : formatCredits(pendingGroup.cost))}
+          </Text>
+        )}
+      </Modal>
       <LayerPreviewModal activeId={previewId} items={previewItems} onSelect={setPreviewId} />
     </Flexbox>
   );

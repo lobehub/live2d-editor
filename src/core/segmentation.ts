@@ -800,6 +800,22 @@ export function localizeFaceFromLayers(src: RawImage, layers: FullLayerSample[],
 }
 
 /**
+ * Checks whether an existing face box (e.g. a saved `manifest.layout` on a reopened work) is anatomically
+ * corrupted against the RGB-verified full-canvas anchors (sitting below `bodyMinY` or dominated by torso/arms).
+ */
+export function isFaceLayoutCorrupted(
+  src: RawImage,
+  layers: FullLayerSample[],
+  face: Box,
+  fgFull?: Uint8Array,
+): boolean {
+  const anchor = analyzeLayerAnchors(src, layers, fgFull);
+  if (!anchor) return false;
+  const check = checkFaceAgainstAnchor(face, anchor);
+  return check.belowBody || check.nonFaceDominated;
+}
+
+/**
  * Cross-checks candidate face layouts (`vision` from a vision LLM, `layerRefined` from uncovered full-canvas residual,
  * and `existing` from local detection or a saved manifest) against the RGB-verified full-canvas anchors (`front_hair`,
  * `hair_side_*`, `body`, `arm_*`). Prevents a hallucinated vision box or a corrupted saved chest/hands layout from
