@@ -159,4 +159,30 @@ describe('reassemble without redrawing', () => {
     expect(snap.ids).toContain('acc_soft_body_choker');
     expect(session.exportState().layers.map((l) => l.id).sort()).toEqual(['acc_hard_head_beret', 'acc_soft_body_choker', 'back_hair', 'body']);
   });
+
+  it('calls onStart immediately when generation begins (even at 0/N before any draw resolves) and never during preview only', async () => {
+    const events: string[] = [];
+    let finishLayer!: () => void;
+    drawLayerMock.mockImplementation(() => new Promise((ok) => { finishLayer = () => ok(file('back_hair')); }));
+    const session = new SplitSession(new Blob(['x']), 'work', {
+      onAssemble: (_split, first, hasDrawn) => events.push(`assemble:${first}:${hasDrawn}`),
+      onAuthError: () => {},
+      onStart: () => events.push('start'),
+    });
+    await session.init({ assemble: true });
+    await flush();
+    // Preview alone must not fire onStart
+    expect(events).toEqual(['assemble:true:false']);
+
+    // Kicking off generation fires onStart right away before the first AI layer returns
+    session.run(['back_hair']);
+    expect(events).toEqual(['assemble:true:false', 'start']);
+
+    // Subsequent runs do not fire onStart a second time
+    session.run(['front_hair']);
+    expect(events.filter((e) => e === 'start')).toHaveLength(1);
+
+    finishLayer();
+    await flush();
+  });
 });

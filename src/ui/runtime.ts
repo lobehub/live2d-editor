@@ -16,7 +16,7 @@ import { canvasToPngBytes } from './imageio.ts';
 import { deleteDraft, deleteProject, fetchProjectFile, getDraft, listDrafts, listProjects, getProject, newProjectId, saveDraft, saveProject, type SplitMeta } from '../platform/index.ts';
 import { fetchSamples, layoutHintOf, readSampleSplit, type SplitLayoutHint } from '../lib/samples.ts';
 import { PackDraft, type Tier } from './packDraft.ts';
-import { makeModel, exportPartsPsd, exportPartsZip, projectManifest, projectThumbnail, exportRigJson, importLayered, layeredModel, loadLayeredFromUrl, rebuildFromLayout, splitLocal, type Model } from './model.ts';
+import { blobThumbnail, makeModel, exportPartsPsd, exportPartsZip, projectManifest, projectThumbnail, exportRigJson, importLayered, layeredModel, loadLayeredFromUrl, rebuildFromLayout, splitLocal, type Model } from './model.ts';
 
 export type { Theme } from './themeMode.ts';
 export type StageBg = 'grid' | 'alpha' | 'green' | 'dark';
@@ -568,7 +568,10 @@ export class Studio {
     const voice = this.pack.voiceFiles();
     files.push(...sp.files, ...voice.files);
     const manifest = { ...projectManifest({ ...first, name }), ...(sp.meta ? { split: sp.meta } : {}), ...this.characterOf(), ...(voice.manifest.length ? { voice: voice.manifest } : {}), ...(looks.length ? { lookName: all[0].name, looks } : {}) };
-    return { files, manifest: manifest as never, thumb: await projectThumbnail(first) };
+    // Before any AI layer has landed (saving at 0/N when generation begins), use the clean original artwork as cover instead of the rough local cut.
+    const rawSource = sp.meta?.layers.length === 0 ? sp.files.find((f) => f.name === 'split-source.png')?.blob : undefined;
+    const thumb = rawSource ? await blobThumbnail(rawSource).catch(() => projectThumbnail(first)) : await projectThumbnail(first);
+    return { files, manifest: manifest as never, thumb };
   }
 
   /** Stores the model on the account (its part pictures and a record), as a new project or over the one it already is. */
@@ -687,6 +690,12 @@ export class Studio {
     this.draftsOn = on;
     if (!on) this.clearDraftTimer();
     else this.scheduleDraft();
+  };
+
+  /** Called the moment AI layer generation starts so a brand-new work enters the character list immediately at 0/N (with the original artwork as cover). */
+  startSplit = (): void => {
+    if (!this.draftsOn || !this.snap.model || this.snap.projectId || this.snap.saving || this.snap.model.parts.length === 0) return;
+    void this.saveProject(this.snap.projectName || this.snap.model.name);
   };
 
   /** Called right after a split batch or reassembly finishes so the result is saved immediately instead of waiting 30s. */

@@ -293,3 +293,12 @@ export async function projectThumbnail(m: Model, maxSide = 320): Promise<Blob> {
   const c = drawDownsampled(src, 0, 0, src.width, src.height, src.width * k, src.height * k);
   return new Promise((ok, bad) => c.toBlob((b) => (b ? ok(b) : bad(new Error('thumbnail failed'))), 'image/png'));
 }
+
+/** A small cover thumbnail built directly from the original artwork blob (used when a split enters the list at 0/N before AI layers arrive). */
+export async function blobThumbnail(blob: Blob, maxSide = 320): Promise<Blob> {
+  const raw = await blobToRaw(blob, 4096);
+  const src = rawToCanvas(raw);
+  const k = Math.min(1, maxSide / Math.max(src.width, src.height));
+  const c = drawDownsampled(src, 0, 0, src.width, src.height, src.width * k, src.height * k);
+  return new Promise((ok, bad) => c.toBlob((b) => (b ? ok(b) : bad(new Error('thumbnail failed'))), 'image/png'));
+}
