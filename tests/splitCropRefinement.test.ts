@@ -86,4 +86,40 @@ describe('SplitSession closeup wave gating and crop refinement', () => {
     expect((recordedDoneGeoms.get('eye_l') as { cy: number }).cy).toBe(180);
     expect((recordedDoneGeoms.get('mouth') as { cy: number }).cy).toBe(180);
   });
+
+  it('regenerateGroup redraws only the requested group on a restored work, refining crops once and settling at the end', async () => {
+    let settled = 0;
+    const session = new SplitSession(new Blob(['x']), 'work', {
+      onAssemble: () => {},
+      onAuthError: () => {},
+      onSettle: () => {
+        settled++;
+      },
+    });
+    await session.init({ assemble: false });
+    const restored = new Map(
+      (['back_hair', 'front_hair', 'body', 'arm_l', 'arm_r', 'face', 'eye_l', 'eye_r', 'mouth'] as const).map((id) => [
+        id,
+        { id, name: `${id}.png` } as unknown as File,
+      ]),
+    );
+    await session.restore(restored, { assemble: false, tierId: 'standard' });
+
+    // Regenerate only the face & mouth group (plus a non-tier id that should be ignored)
+    session.regenerateGroup(['face', 'mouth', 'nonexistent_layer' as never]);
+    await flush();
+    await flush();
+
+    expect(events.filter((e) => e.startsWith('refine:'))).toHaveLength(1);
+    expect(events.filter((e) => e.startsWith('start:'))).toEqual(['start:face', 'start:mouth']);
+
+    deferred.get('face')!();
+    deferred.get('mouth')!();
+    await flush();
+    await flush();
+
+    expect(settled).toBe(1);
+    expect((recordedDoneGeoms.get('face') as { cy: number }).cy).toBe(180);
+    expect((recordedDoneGeoms.get('mouth') as { cy: number }).cy).toBe(180);
+  });
 });

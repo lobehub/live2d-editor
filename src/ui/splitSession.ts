@@ -286,6 +286,13 @@ export class SplitSession {
     this.run([id]);
   }
 
+  /** Draws every layer in a group again (or generates them if not drawn yet), leaving other groups untouched. */
+  regenerateGroup(ids: SplitLayerId[]): void {
+    const valid = new Set(this.ids());
+    const targets = ids.filter((id) => valid.has(id));
+    if (targets.length > 0) this.run(targets);
+  }
+
   /** Re-runs placement, scaling, refinement and z-order on already-drawn layers without redrawing or spending credits. */
   reassemble(): void {
     if (!this.ctx || this.done.size === 0) return;

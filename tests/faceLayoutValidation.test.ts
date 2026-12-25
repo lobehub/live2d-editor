@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createImage } from '../src/core/image.ts';
 import type { Layout, RawImage } from '../src/core/types.ts';
+import { getPlatform, setPlatform } from '../src/platform/index.ts';
 import { refineSplitCrops, type DoneLayer, type SplitCtx } from '../src/ui/nbSplit.ts';
 
 interface PixelSurface {
@@ -364,5 +365,39 @@ describe('refineSplitCrops face layout anchor validation', () => {
     await refineSplitCrops(ctx, done);
     expect(ctx.local.layout.face.w).toBeLessThanOrEqual(realLayout.face.w * 1.35);
     expect(ctx.local.layout.face.y).toBeLessThan(90);
+  });
+
+  it('invokes vision face detection when healing a corrupted lockedLayout, but skips vision for a valid lockedLayout', async () => {
+    const prevPlatform = getPlatform();
+    const detectFaceLayout = vi.fn(async () => ({
+      eyeL: { h: 30, w: 70, x: 395, y: 192 },
+      eyeR: { h: 30, w: 70, x: 540, y: 202 },
+      face: { h: 175, w: 280, x: 360, y: 120 },
+      mouth: { h: 20, w: 60, x: 470, y: 260 },
+    }));
+    const uploadReference = vi.fn(async () => 'https://example.com/ref.png');
+    setPlatform({
+      ...prevPlatform,
+      ai: { ...prevPlatform.ai, detectFaceLayout, uploadReference },
+    });
+    try {
+      const { raw, done, realLayout, chestGapLayout } = buildHandsOnChestScene();
+
+      // Valid lockedLayout: must NOT trigger vision or uploadReference
+      const validCtx = makeCtx(raw, realLayout, { lockedLayout: true });
+      expect(await refineSplitCrops(validCtx, done)).toBe(false);
+      expect(detectFaceLayout).not.toHaveBeenCalled();
+
+      // Corrupted lockedLayout (below bodyMinY): unlocks, runs vision grounding, and snaps face back to the real head
+      const brokenCtx = makeCtx(raw, chestGapLayout, { lockedLayout: true });
+      expect(await refineSplitCrops(brokenCtx, done)).toBe(true);
+      expect(detectFaceLayout).toHaveBeenCalledTimes(1);
+      expect(brokenCtx.lockedLayout).toBe(false);
+      expect(brokenCtx.local.layout.face.y).toBeLessThan(90);
+      expect(brokenCtx.local.layout.eyeL.y).toBeGreaterThan(60);
+      expect(brokenCtx.local.layout.eyeL.y).toBeLessThan(110);
+    } finally {
+      setPlatform(prevPlatform);
+    }
   });
 });
