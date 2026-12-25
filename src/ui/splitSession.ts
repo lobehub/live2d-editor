@@ -54,6 +54,8 @@ interface Hooks {
   onAuthError: () => void;
   /** called once a batch of drawn layers or a reassembly has finished assembling on stage */
   onSettle?: () => void;
+  /** called when AI layer generation is kicked off by the user so a brand-new work can be persisted immediately at 0/N */
+  onStart?: () => void;
 }
 
 /** Five at once: the five full-canvas layers go out together, the close-ups follow while the first result is already on stage. */
@@ -87,6 +89,8 @@ export class SplitSession {
   private assembling = false;
   private batchDrew = false;
   private settlePending = false;
+  private startNotified = false;
+  private startRequested = false;
   private disposed = false;
   private readonly done = new Map<SplitLayerId, DoneLayer>();
   /** the other reading of the layers that are drawn differently in the ultra tier (the body and front hair), kept while the tier is not the one they belong to */
@@ -262,11 +266,20 @@ export class SplitSession {
   /** Draws the layers (the missing ones by default). A layer already queued or running is left alone. */
   run(ids: SplitLayerId[] = this.pending()): void {
     if (!this.ctx) return;
+    let added = 0;
     for (const id of ids) {
       const cur = this.state(id).status;
       if (cur === 'running' || cur === 'queued') continue;
       this.patch(id, { error: '', status: 'queued' });
       this.queue.push({ id, run: () => this.draw(id) });
+      added++;
+    }
+    if (added > 0 && !this.startNotified) {
+      this.startRequested = true;
+      if (this.assembledOnce) {
+        this.startNotified = true;
+        this.hooks.onStart?.();
+      }
     }
     this.pump();
   }
@@ -456,8 +469,13 @@ export class SplitSession {
             // keep the raw thumbnail if browser canvas encoding is unavailable
           }
         }
-        this.hooks.onAssemble(split, !this.assembledOnce, usable.size > 0);
+        const isFirst = !this.assembledOnce;
+        this.hooks.onAssemble(split, isFirst, usable.size > 0);
         this.assembledOnce = true;
+        if (isFirst && this.startRequested && !this.startNotified) {
+          this.startNotified = true;
+          this.hooks.onStart?.();
+        }
       } catch (e) {
         this.snap = { ...this.snap, error: (e as Error).message };
       }
