@@ -496,7 +496,7 @@ const RECT_SCHEMA = {
 
 /** Asks a vision model for exact normalised [0..1000] bounding boxes of the character's face, eyes and mouth. */
 export const FACE_LAYOUT_PROMPT =
-  'Locate the anime character\'s REAL head/face, eyes and mouth in this image. Return bounding boxes in normalised integer coordinates from 0 to 1000 relative to the full image (x and w out of 1000 of image width; y and h out of 1000 of image height; origin at top-left). "face" is the full face from upper forehead (under bangs) to chin and from left cheek/jaw to right cheek/jaw. "eyeL" is the eye on the LEFT side of the image, "eyeR" is the eye on the RIGHT side of the image, and "mouth" is the lips/mouth. Do NOT mistake raised hands, fingers, neck, collar, chest, or clothing for the face even if hands touch or partially cover the chin or mouth.';
+  'Locate the anime character\'s REAL head/face, eyes and mouth in this image. Return bounding boxes in normalised integer coordinates from 0 to 1000 relative to the full image with origin at top-left: x is the LEFT edge, y is the TOP edge, w is the WIDTH (right - left, NOT right edge), and h is the HEIGHT (bottom - top, NOT bottom edge). "face" is the full head/face framed by hair/bangs from upper forehead to chin and from left cheek/jaw to right cheek/jaw, strictly ABOVE the neck, collar, and shoulders. "eyeL" is the eye on the LEFT side of the image, "eyeR" is the eye on the RIGHT side of the image, and "mouth" is the lips/mouth. NEVER return raised hands, fingers, neck, collar, chest, clothing, or any gap between hands as the face.';
 
 export const FACE_LAYOUT_SCHEMA = {
   name: 'face_layout',
@@ -562,7 +562,7 @@ export const detectedFaceToLayout = (
   const mouth = toPx(detected.mouth);
   const fcx = face.x + face.w / 2;
   const fcy = face.y + face.h / 2;
-  if (fcx < bounds.x || fcx > bounds.x + bounds.w || fcy < bounds.y || fcy > bounds.y + bounds.h * 0.65) return null;
+  if (fcx < bounds.x || fcx > bounds.x + bounds.w || fcy < bounds.y || fcy > bounds.y + bounds.h * 0.58) return null;
   if (face.w < bounds.w * 0.08 || face.h < bounds.h * 0.05 || face.w > bounds.w * 0.9 || face.h > bounds.h * 0.6) return null;
   return { axisX: fcx, bounds, eyeL, eyeR, face, mouth, neckY: face.y + face.h };
 };
