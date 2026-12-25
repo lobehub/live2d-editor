@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { type KV, loadTurns, saveTurns, turnsToHistory } from '../src/lib/assistantChat.ts';
+import { type KV, loadTurns, saveTurns, turnsToHistory, visibleTurnNotes } from '../src/lib/assistantChat.ts';
 
 const mem = (): KV => { const m = new Map<string, string>(); return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => void m.set(k, v) }; };
 
@@ -25,5 +25,19 @@ describe('assistant chat', () => {
   });
   it('tells the model what was run in earlier turns', () => {
     expect(turnsToHistory([{ notes: ['ParamMouthOpenY = 0.60'], role: 'assistant', text: '张嘴了' }])[0]!.content).toContain('ParamMouthOpenY = 0.60');
+  });
+  it('hides parameter and action notes from users while keeping failure notices', () => {
+    expect(visibleTurnNotes({
+      notes: ['ParamBodyAngleX = 0.00', 'ParamCatEarBounce = 1.20', 'happy', 'jump', 'reset', 'physics on', '前发 redrawn'],
+      role: 'assistant',
+      text: '好的，让她轻轻跳一下～',
+    })).toEqual([]);
+
+    expect(visibleTurnNotes({
+      errors: ['有 1 个操作无法识别，已跳过。'],
+      notes: ['ParamBodyAngleX = 0.00', '✗ redraw_layer: network error'],
+      role: 'assistant',
+      text: '已尝试处理。',
+    })).toEqual(['有 1 个操作无法识别，已跳过。', '✗ redraw_layer: network error']);
   });
 });

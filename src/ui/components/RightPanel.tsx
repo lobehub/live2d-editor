@@ -21,7 +21,7 @@ import { getLang, paramLabel, partLabel, t } from '../i18n.ts';
 import { useLiveValues, useSnapshot, useStudio } from '../store.tsx';
 import { styles } from '../styles.ts';
 import { ask, runActions } from '../assistant.ts';
-import { type KV, loadTurns, saveTurns, type Turn, turnsToHistory } from '../../lib/assistantChat.ts';
+import { type KV, loadTurns, saveTurns, type Turn, turnsToHistory, visibleTurnNotes } from '../../lib/assistantChat.ts';
 
 const GROUPS = ['head', 'eyes', 'brows', 'mouth', 'body', 'physics'] as const;
 
@@ -347,8 +347,8 @@ function AssistantTab() {
     try {
       const res = await ask(studio, history, nameOf);
       const notes = await runActions(studio, res.actions, nameOf, ctl.signal, (name) => setBusy(`${t('ai.drawing')}${name}`));
-      if (res.dropped) notes.push(t('ai.dropped').replace('{n}', String(res.dropped)));
-      cur = [...cur, { notes, role: 'assistant', text: res.reply || (res.actions.length ? '✓' : '…') }];
+      const errors = res.dropped ? [t('ai.dropped').replace('{n}', String(res.dropped))] : undefined;
+      cur = [...cur, { ...(errors ? { errors } : {}), notes, role: 'assistant', text: res.reply || (res.actions.length ? '✓' : '…') }];
       void account.refreshBilling();
     } catch (e) {
       if ((e as Error).name !== 'AbortError') {
@@ -382,7 +382,7 @@ function AssistantTab() {
         {turns.map((b, i) => (
           <Flexbox align={b.role === 'user' ? 'flex-end' : 'flex-start'} gap={4} key={i}>
             <Text style={{ background: b.role === 'user' ? 'var(--lobe-color-fill-secondary, rgba(128,128,128,.15))' : undefined, borderRadius: 8, maxWidth: '92%', padding: b.role === 'user' ? '6px 10px' : 0, whiteSpace: 'pre-wrap' }}>{b.text}</Text>
-            {b.notes?.map((n, j) => <Tag className={styles.mono} key={j}>{n}</Tag>)}
+            {visibleTurnNotes(b).map((n, j) => <Text fontSize={12} key={j} type={'danger'}>{n}</Text>)}
           </Flexbox>
         ))}
         {busy && <Text fontSize={12} type={'secondary'}>{busy}</Text>}
