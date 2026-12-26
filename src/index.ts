@@ -111,6 +111,7 @@ export {
   type PointSplitOptions,
   type SplitPreviewMask,
 } from './core/layerSplit.ts';
+export { cleanReferenceBackground, detectLayout, extractForeground } from './core/segmentation.ts';
 export { checkBackboneStatus, decomposeBackbone, hasBackboneDecomposer } from './platform/index.ts';
 export { createLocalPlatform, type LocalPlatformOptions } from './platform/local.ts';
 export { indexedDb, type LocalDb, memoryDb } from './platform/localDb.ts';

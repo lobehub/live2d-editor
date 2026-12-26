@@ -354,6 +354,75 @@ export function extractForeground(img: RawImage): Uint8Array {
   return mask;
 }
 
+/**
+ * Normalizes an opaque illustration with a dark, colored, framed, or corner-watermarked background onto a
+ * clean pure-white `#ffffff` backdrop (with a 1px anti-aliased boundary feather) so AI layer splitters
+ * receive a studio-clean reference sheet. Returns the original image untouched when it already has alpha
+ * transparency or a clean plain white background.
+ */
+export function cleanReferenceBackground(img: RawImage): { changed: boolean; image: RawImage } {
+  const { width: w, height: h, data } = img;
+  let transparent = 0;
+  for (let i = 0; i < w * h; i++) if (data[i * 4 + 3] < 250) transparent++;
+  if (transparent > w * h * 0.02) return { changed: false, image: img };
+
+  const fg = extractForeground(img);
+  let fgCount = 0;
+  let bgNonWhite = 0;
+  let bgTotal = 0;
+  for (let i = 0; i < w * h; i++) {
+    if (fg[i]) {
+      fgCount++;
+    } else {
+      bgTotal++;
+      const o = i * 4;
+      if (data[o] < 240 || data[o + 1] < 240 || data[o + 2] < 240) bgNonWhite++;
+    }
+  }
+  const fgRatio = fgCount / Math.max(1, w * h);
+  // Skip edge-to-edge portraits where background removal would risk clipping real artwork,
+  // or inputs whose background is already pure white.
+  if (fgRatio < 0.08 || fgRatio > 0.90 || bgTotal === 0 || bgNonWhite / bgTotal < 0.02) {
+    return { changed: false, image: img };
+  }
+
+  const out = createImage(w, h);
+  const od = out.data;
+  for (let y = 0; y < h; y++) {
+    const row = y * w;
+    for (let x = 0; x < w; x++) {
+      const i = row + x;
+      const o = i * 4;
+      if (!fg[i]) {
+        od[o] = 255;
+        od[o + 1] = 255;
+        od[o + 2] = 255;
+        od[o + 3] = 255;
+        continue;
+      }
+      // Softly blend 1px outer silhouette pixels touching dark/colored background onto white to suppress halos
+      let bgN = 0;
+      if (x > 0 && !fg[i - 1]) bgN++;
+      if (x + 1 < w && !fg[i + 1]) bgN++;
+      if (y > 0 && !fg[i - w]) bgN++;
+      if (y + 1 < h && !fg[i + w]) bgN++;
+      if (bgN > 0) {
+        const wFg = 1 - bgN * 0.14;
+        od[o] = Math.round(data[o] * wFg + 255 * (1 - wFg));
+        od[o + 1] = Math.round(data[o + 1] * wFg + 255 * (1 - wFg));
+        od[o + 2] = Math.round(data[o + 2] * wFg + 255 * (1 - wFg));
+        od[o + 3] = 255;
+      } else {
+        od[o] = data[o];
+        od[o + 1] = data[o + 1];
+        od[o + 2] = data[o + 2];
+        od[o + 3] = 255;
+      }
+    }
+  }
+  return { changed: true, image: out };
+}
+
 // ---------------------------------------------------------------------------
 // layout detection
 // ---------------------------------------------------------------------------
@@ -440,12 +509,14 @@ export function fallbackFeatureBoxes(face: Box, axisX: number): Pick<Layout, 'ey
 
 /** Locate eyes and mouth from non-skin blobs inside `face` (in analysis-image coordinates), falling back to proportions. */
 function detectFaceFeatures(
-  aw: number,
-  ah: number,
+  a: RawImage,
   fg: Uint8Array,
   skin: Uint8Array,
   face: Box,
 ): Pick<Layout, 'eyeL' | 'eyeR' | 'mouth'> {
+  const aw = a.width;
+  const ah = a.height;
+  const data = a.data;
   const axisX = face.x + face.w / 2;
   const nonSkin = new Uint8Array(aw * ah);
   const y0 = Math.max(0, Math.floor(face.y));
@@ -458,21 +529,168 @@ function detectFaceFeatures(
       if (fg[i] && !skin[i]) nonSkin[i] = 1;
     }
   }
+
+  // Strip bangs / side-hair entering from the top or side edges of `face` via color-bounded flood-fill
+  // (protecting bright sclera and cool/vivid iris pixels) so bangs touching upper eyelashes never swallow the eyes.
+  const hair = new Uint8Array(aw * ah);
+  const isScleraPx = (o: number) => {
+    const r = data[o];
+    const g = data[o + 1];
+    const b = data[o + 2];
+    const luma = 0.299 * r + 0.587 * g + 0.114 * b;
+    return luma > 175 && Math.max(r, g, b) - Math.min(r, g, b) < 35;
+  };
+  const isVividIrisPx = (o: number) => {
+    const r = data[o];
+    const g = data[o + 1];
+    const b = data[o + 2];
+    return Math.max(r, g, b) - Math.min(r, g, b) > 38 && (b > r + 15 || g > r + 15);
+  };
+  const hQueue: number[] = [];
+  const hSeedR: number[] = [];
+  const hSeedG: number[] = [];
+  const hSeedB: number[] = [];
+  for (let y = y0; y < y1; y++) {
+    for (let x = x0; x < x1; x++) {
+      const onTop = y <= y0 + 2;
+      const onSide = x <= x0 + 1 || x >= x1 - 2;
+      const i = y * aw + x;
+      if ((onTop || onSide) && nonSkin[i] && !isScleraPx(i * 4) && !isVividIrisPx(i * 4)) {
+        hair[i] = 1;
+        hQueue.push(i);
+        hSeedR.push(data[i * 4]);
+        hSeedG.push(data[i * 4 + 1]);
+        hSeedB.push(data[i * 4 + 2]);
+      }
+    }
+  }
+  let qh = 0;
+  while (qh < hQueue.length) {
+    const i = hQueue[qh];
+    const sr = hSeedR[qh];
+    const sg = hSeedG[qh];
+    const sb = hSeedB[qh];
+    qh++;
+    const x = i % aw;
+    const y = (i / aw) | 0;
+    const curO = i * 4;
+    const tryDir = (nx: number, ny: number) => {
+      if (nx < x0 || nx >= x1 || ny < y0 || ny >= y1) return;
+      const ni = ny * aw + nx;
+      if (hair[ni] || !nonSkin[ni]) return;
+      const no = ni * 4;
+      if (isScleraPx(no) || isVividIrisPx(no)) return;
+      const dSeed = Math.hypot(data[no] - sr, data[no + 1] - sg, data[no + 2] - sb);
+      const dStep = Math.hypot(data[no] - data[curO], data[no + 1] - data[curO + 1], data[no + 2] - data[curO + 2]);
+      if (dSeed < 48 && dStep < 28) {
+        hair[ni] = 1;
+        hQueue.push(ni);
+        hSeedR.push(sr);
+        hSeedG.push(sg);
+        hSeedB.push(sb);
+      }
+    };
+    tryDir(x - 1, y);
+    tryDir(x + 1, y);
+    tryDir(x, y - 1);
+    tryDir(x, y + 1);
+  }
+
+  const featMask = new Uint8Array(aw * ah);
+  for (let y = y0; y < y1; y++) {
+    for (let x = x0; x < x1; x++) {
+      const i = y * aw + x;
+      if (nonSkin[i] && !hair[i]) featMask[i] = 1;
+    }
+  }
+
   const region: Box = { x: x0, y: y0, w: Math.max(1, x1 - x0), h: Math.max(1, y1 - y0) };
-  const blobs = components(nonSkin, aw, ah, 2, region).filter((c) => {
+  const minBlobArea = Math.max(6, face.w * face.h * 0.0015);
+  const rawBlobs = components(nonSkin, aw, ah, 2, region).filter((c) => {
     const b = c.box;
     const touchesSide = b.x <= face.x + 1 || b.x + b.w >= face.x + face.w - 1;
     const strand = touchesSide && b.h > face.h * 0.45;
-    return !strand && b.y > face.y + 1 && c.area >= Math.max(6, face.w * face.h * 0.0015);
+    return !strand && b.y > face.y + 1 && c.area >= minBlobArea;
   });
+  const strippedBlobs = components(featMask, aw, ah, 1, region).filter((c) => {
+    const b = c.box;
+    const touchesSide = b.x <= face.x + 1 || b.x + b.w >= face.x + face.w - 1;
+    const strand = touchesSide && b.h > face.h * 0.45;
+    return !strand && c.area >= minBlobArea;
+  });
+
+  // Measure eye-like contrast (dark lash/pupil + bright sclera or vivid iris) inside a blob's neighborhood
+  const eyeContrast = (c: Comp): { hasContrast: boolean; score: number } => {
+    const bx0 = Math.max(x0, Math.floor(c.box.x) - 1);
+    const by0 = Math.max(y0, Math.floor(c.box.y) - 1);
+    const bx1 = Math.min(x1, Math.ceil(c.box.x + c.box.w) + 1);
+    const by1 = Math.min(y1, Math.ceil(c.box.y + c.box.h) + 1);
+    let minLuma = 255;
+    let maxLuma = 0;
+    let vividCnt = 0;
+    let scleraCnt = 0;
+    for (let y = by0; y < by1; y++) {
+      for (let x = bx0; x < bx1; x++) {
+        const i = y * aw + x;
+        if (!featMask[i] && !nonSkin[i]) continue;
+        const o = i * 4;
+        const luma = 0.299 * data[o] + 0.587 * data[o + 1] + 0.114 * data[o + 2];
+        if (luma < minLuma) minLuma = luma;
+        if (luma > maxLuma) maxLuma = luma;
+        if (isVividIrisPx(o)) vividCnt++;
+        if (isScleraPx(o)) scleraCnt++;
+      }
+    }
+    const aspect = c.box.w / Math.max(1, c.box.h);
+    const goodShape = aspect >= 0.6 && aspect <= 3.2 && c.box.w <= face.w * 0.45 && c.box.h <= face.h * 0.35;
+    const hasContrast = goodShape && minLuma < 125 && (vividCnt >= 2 || (scleraCnt >= 2 && maxLuma - minLuma >= 65));
+    const bonus = (vividCnt >= 2 ? 2.4 : 1) * (scleraCnt >= 2 ? 1.8 : 1) * (goodShape ? 1 : 0.25);
+    return { hasContrast, score: Math.sqrt(c.area) * bonus };
+  };
+
   const rel = (c: Comp) => (c.cy - face.y) / Math.max(1, face.h);
-  const eyeCands = blobs.filter((c) => rel(c) > 0.3 && rel(c) < 0.75);
-  const pick = (left: boolean) =>
-    eyeCands
-      .filter((c) => (left ? c.cx < axisX - face.w * 0.08 : c.cx > axisX + face.w * 0.08))
-      .sort((p, q) => q.area - p.area)[0];
-  const eL = pick(true);
-  const eR = pick(false);
+
+  // Pair-based eye picker handles tilted heads, blunt bangs, and 3/4 views where eyes shift off the geometric midpoint
+  let eL: Comp | undefined;
+  let eR: Comp | undefined;
+  const pairPool = strippedBlobs
+    .filter((c) => rel(c) >= 0.04 && rel(c) <= 0.72)
+    .map((c) => ({ c, ...eyeContrast(c) }))
+    .filter((x) => x.hasContrast);
+
+  if (pairPool.length >= 2) {
+    let bestPairScore = 0;
+    for (let i = 0; i < pairPool.length; i++) {
+      for (let j = i + 1; j < pairPool.length; j++) {
+        const left = pairPool[i].c.cx < pairPool[j].c.cx ? pairPool[i] : pairPool[j];
+        const right = left === pairPool[i] ? pairPool[j] : pairPool[i];
+        const dx = right.c.cx - left.c.cx;
+        const dy = Math.abs(right.c.cy - left.c.cy);
+        if (dx < face.w * 0.16 || dx > face.w * 0.76) continue;
+        if (dy > dx * 0.92) continue;
+        const areaRatio = Math.min(left.c.area, right.c.area) / Math.max(left.c.area, right.c.area);
+        const tiltPenalty = 1 - Math.min(0.45, (dy / Math.max(1, dx)) * 0.4);
+        const pairScore = left.score * right.score * (0.4 + 0.6 * areaRatio) * tiltPenalty;
+        if (pairScore > bestPairScore) {
+          bestPairScore = pairScore;
+          eL = left.c;
+          eR = right.c;
+        }
+      }
+    }
+  }
+
+  // Fallback to symmetric axis-split eye picker (preserves flat/synthetic cartoon detection)
+  if (!eL || !eR) {
+    const eyeCands = rawBlobs.filter((c) => rel(c) > 0.3 && rel(c) < 0.75);
+    const pick = (left: boolean) =>
+      eyeCands
+        .filter((c) => (left ? c.cx < axisX - face.w * 0.08 : c.cx > axisX + face.w * 0.08))
+        .sort((p, q) => q.area - p.area)[0];
+    eL ??= pick(true);
+    eR ??= pick(false);
+  }
+
   const fb = fallbackFeatureBoxes(face, axisX);
   const inFace = (b: Box): Box => {
     const bx0 = Math.max(b.x, face.x);
@@ -482,9 +700,49 @@ function detectFaceFeatures(
     return { x: bx0, y: by0, w: Math.max(1, bx1 - bx0), h: Math.max(1, by1 - by0) };
   };
   const eyeBox = (c: Comp | undefined, fallback: Box) => (c ? inFace(padBox(c.box, 0.12, 0.2)) : fallback);
-  const mouthC = blobs
-    .filter((c) => rel(c) > 0.7 && Math.abs(c.cx - axisX) < face.w * 0.25)
-    .sort((p, q) => q.area - p.area)[0];
+
+  // Locate mouth along the downward face normal perpendicular to the detected eye line when both eyes exist
+  let mouthC: Comp | undefined;
+  if (eL && eR) {
+    const vx = eR.cx - eL.cx;
+    const vy = eR.cy - eL.cy;
+    const span = Math.hypot(vx, vy);
+    if (span >= face.w * 0.16) {
+      const mx = (eL.cx + eR.cx) / 2;
+      const my = (eL.cy + eR.cy) / 2;
+      // Unit downward normal perpendicular to eye vector (vx, vy)
+      const nx = -vy / span;
+      const ny = vx / span;
+      const ux = vx / span;
+      const uy = vy / span;
+      const expectedDist = span * 0.74;
+      const mouthPool = [...strippedBlobs, ...rawBlobs];
+      let bestMouthScore = 0;
+      for (const c of mouthPool) {
+        if (c === eL || c === eR) continue;
+        if (rel(c) > 0.88) continue;
+        const dx = c.cx - mx;
+        const dy = c.cy - my;
+        const down = dx * nx + dy * ny;
+        const lat = Math.abs(dx * ux + dy * uy);
+        if (down < span * 0.42 || down > span * 1.18) continue;
+        if (lat > span * 0.36) continue;
+        if (c.box.w > span * 0.8 || c.box.h > span * 0.5) continue;
+        const distScore = 1 / (1 + Math.abs(down - expectedDist) / Math.max(1, span * 0.25) + lat / Math.max(1, span * 0.2));
+        const sc = distScore * Math.sqrt(Math.min(c.area, span * span * 0.15));
+        if (sc > bestMouthScore) {
+          bestMouthScore = sc;
+          mouthC = c;
+        }
+      }
+    }
+  }
+  if (!mouthC) {
+    mouthC = rawBlobs
+      .filter((c) => rel(c) > 0.7 && Math.abs(c.cx - axisX) < face.w * 0.25)
+      .sort((p, q) => q.area - p.area)[0];
+  }
+
   return {
     eyeL: eyeBox(eL, fb.eyeL),
     eyeR: eyeBox(eR, fb.eyeR),
@@ -668,7 +926,7 @@ export function detectLayout(src: RawImage, fgFull?: Uint8Array): Layout | null 
   }
   const face: Box = { x: minX, y: cb.y, w: maxX - minX + 1, h: bottom - cb.y };
   const axisX = face.x + face.w / 2;
-  const feats = detectFaceFeatures(aw, ah, fg, skin, face);
+  const feats = detectFaceFeatures(a, fg, skin, face);
   const layout: Layout = {
     bounds: scaleBox(bounds, 1 / scale),
     axisX: axisX / scale,
@@ -965,7 +1223,7 @@ function localizeFaceFromAnchor(anchor: LayerAnchorInfo, srcW: number, srcH: num
   for (let i = 0; i < aw * ah; i++) {
     if (fg[i] && isSkin(a.data[i * 4], a.data[i * 4 + 1], a.data[i * 4 + 2])) skin[i] = 1;
   }
-  const feats = detectFaceFeatures(aw, ah, fg, skin, face);
+  const feats = detectFaceFeatures(a, fg, skin, face);
   const layout: Layout = {
     bounds: scaleBox(bounds, 1 / scale),
     axisX: axisX / scale,
