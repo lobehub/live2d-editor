@@ -1,5 +1,5 @@
 import { createImageTopic, decomposeBackbone, detectFaceLayout, detectParts, fetchGeneratedBlob, generateImage, uploadReference } from '../platform/index.ts';
-import { assembleHybridBackbone, type HybridBackboneStats } from '../core/hybridSplit.ts';
+import { assembleHybridBackbone, deriveProceduralLayers, extractResidualAccessories, type HybridBackboneStats, subdivideHairLayers } from '../core/hybridSplit.ts';
 import { isFaceLayoutCorrupted, resolveFaceLayoutFromLayers, sanitizeLayout, type FullLayerSample } from '../core/segmentation.ts';
 import {
   cleanFaceBrowResidue,
@@ -42,7 +42,7 @@ import {
 } from '../lib/splitPlan.ts';
 import { blobToRaw, rawToCanvas } from './imageio.ts';
 import { type Model, splitLocal } from './model.ts';
-import type { Layout, RawImage } from '../core/types.ts';
+import type { Layout, Part, RawImage } from '../core/types.ts';
 
 const MAX_REFERENCE_BYTES = 3.8 * 1024 * 1024;
 
@@ -346,8 +346,15 @@ async function fileDimensions(f: File): Promise<{ height: number; width: number 
   fileDims.set(f, dims);
   return dims;
 }
+export interface SplitEnhancementSummary {
+  proceduralParts: string[];
+  residualAccessoryParts: string[];
+  subdividedHairParts: string[];
+}
+
 export interface Assembled {
   cleanedFace?: RawImage;
+  enhancement?: SplitEnhancementSummary;
   entries: { image: RawImage; name: string }[];
   manifest: PartManifest;
   occlusionConflicts?: OcclusionConflict[];
@@ -513,8 +520,8 @@ export async function assembleSplit(ctx: SplitCtx, name: string, ids: SplitLayer
     });
   }
 
-  // pixels go straight to the assembler: no PNG is written and read back
-  const entries = parts.map((p) => ({ image: canvasToRaw(p.canvas), name: `${p.id}.png` }));
+  // Convert placed canvases to unified Part records once: no PNG is written and read back
+  const localIds = new Set<string>();
   const presentIds = new Set(parts.map((p) => p.id));
   const defaultClippingOf = (id: string): string | undefined => {
     if (id === 'blush' && presentIds.has('face')) return 'face';
@@ -525,47 +532,123 @@ export async function assembleSplit(ctx: SplitCtx, name: string, ids: SplitLayer
     }
     return undefined;
   };
-  const layerInputs = parts.map((p, i) => {
+  let assembledParts: Part[] = parts.map((p) => {
+    if (p.local) localIds.add(p.id);
     const m = p.meta ?? metaOf(p.id);
     const clippingId = m.clippingId ?? defaultClippingOf(p.id);
+    const pivot = p.meta?.pivot ?? (p.id === 'arm_l' || p.id === 'arm_r' ? shoulder(p) : undefined);
     return {
+      group: m.group,
       id: p.id,
-      image: entries[i].image,
-      restore: !p.local,
+      image: canvasToRaw(p.canvas),
+      name: m.name,
+      nameZh: m.nameZh,
       x: p.x,
       y: p.y,
       z: m.z,
+      ...(m.depth !== undefined ? { depth: m.depth } : {}),
+      ...(m.head !== undefined ? { head: m.head } : {}),
+      ...(pivot ? { pivot: { x: pivot[0], y: pivot[1] } } : {}),
       ...(clippingId ? { clippingId } : {}),
       ...(m.blendMode && m.blendMode !== 'normal' ? { blendMode: m.blendMode } : {}),
     };
   });
 
+  const scaledLayout = scaleLayout(local.layout, k);
+  const plannedIds = new Set(ids);
+  const residualIds = new Set<string>();
+  const subdividedHairParts: string[] = [];
+  const residualAccessoryParts: string[] = [];
+  const proceduralParts: string[] = [];
+
   let qa: CompositeQAReport | undefined;
   let occlusionConflicts: OcclusionConflict[] | undefined;
+  let cleanedFace: RawImage | undefined;
+
   if (drawnIds.size > 0) {
     const scaledSrc = getScaledSource();
-    // 1. Solve globally consistent occlusion DAG across all overlapping rest-pose layers
-    const dag = solveOcclusionDag(layerInputs, scaledSrc);
-    if (dag.conflicts.length > 0) occlusionConflicts = dag.conflicts;
-    // 2. Restore crisp original source pixels for every visibly exposed pixel while tone-matching occluded AI fill
-    restoreVisibleSourcePixels(layerInputs, scaledSrc);
-  }
 
-  // 3. Clean any residual eyebrow strokes on `face` after source restoration so brow rims stay clean skin
-  let cleanedFace: RawImage | undefined;
-  if (drawnIds.has('face')) {
-    const faceIdx = parts.findIndex((p) => p.id === 'face' && !p.local);
-    if (faceIdx >= 0) {
-      const browMasks = parts.flatMap((p, i) => (!p.local && /^brow(_[lr])?$/i.test(p.id) ? [{ image: entries[i].image, x: p.x, y: p.y }] : []));
-      if (browMasks.length && cleanFaceBrowResidue(entries[faceIdx].image, parts[faceIdx].x, parts[faceIdx].y, browMasks)) {
-        cleanedFace = entries[faceIdx].image;
+    // 1. Hair subdivision on tiers without dedicated AI side-hair / hair-tip layers (zero extra API calls)
+    const splitSideHair = drawnIds.has('front_hair') && !plannedIds.has('hair_side_l') && !plannedIds.has('hair_side_r');
+    const splitBackTips = drawnIds.has('back_hair') && !plannedIds.has('hair_tip_l') && !plannedIds.has('hair_tip_r');
+    if (splitSideHair || splitBackTips) {
+      const sub = subdivideHairLayers(assembledParts, scaledLayout, { splitBackTips, splitSideHair });
+      assembledParts = sub.parts;
+      subdividedHairParts.push(...sub.addedIds);
+    }
+
+    // 2. Residual accessory recovery once all planned full-canvas layers are drawn (recovers dropped bows/pins/props)
+    const plannedFullIds = ids.filter((id) => id in LAYERS || isCustomLayer(id));
+    const coreFullReady =
+      drawnIds.has('body') &&
+      drawnIds.has('front_hair') &&
+      drawnIds.has('back_hair') &&
+      plannedFullIds.every((id) => drawnIds.has(id));
+    if (coreFullReady) {
+      const extracted = extractResidualAccessories(scaledSrc, assembledParts, scaledLayout, { foreground: fgMask });
+      for (const acc of extracted) {
+        residualIds.add(acc.id);
+        residualAccessoryParts.push(acc.id);
+        assembledParts.push(acc);
       }
     }
-  }
 
-  if (drawnIds.size > 0) {
-    // 4. Static composite Auto-QA against source illustration
-    qa = evaluateCompositeQA(layerInputs, getScaledSource(), { foreground: fgMask });
+    // 3. Solve globally consistent occlusion DAG across all overlapping rest-pose layers
+    const layerInputs = assembledParts.map((p) => ({
+      id: p.id,
+      image: p.image,
+      restore: !localIds.has(p.id) && !residualIds.has(p.id),
+      x: p.x,
+      y: p.y,
+      z: p.z,
+      ...(p.clippingId ? { clippingId: p.clippingId } : {}),
+      ...(p.blendMode && p.blendMode !== 'normal' ? { blendMode: p.blendMode } : {}),
+    }));
+    const dag = solveOcclusionDag(layerInputs, scaledSrc);
+    if (dag.conflicts.length > 0) occlusionConflicts = dag.conflicts;
+    for (let i = 0; i < assembledParts.length; i++) assembledParts[i] = { ...assembledParts[i], z: layerInputs[i].z };
+
+    // 4. Restore crisp original source pixels for every visibly exposed pixel while tone-matching occluded AI fill
+    restoreVisibleSourcePixels(layerInputs, scaledSrc);
+
+    // 5. Clean any residual eyebrow strokes on `face` after source restoration so brow rims stay clean skin
+    if (drawnIds.has('face')) {
+      const facePart = assembledParts.find((p) => p.id === 'face' && !localIds.has(p.id));
+      if (facePart) {
+        const browMasks = assembledParts
+          .filter((p) => !localIds.has(p.id) && /^brow(_[lr])?$/i.test(p.id))
+          .map((p) => ({ image: p.image, x: p.x, y: p.y }));
+        if (browMasks.length && cleanFaceBrowResidue(facePart.image, facePart.x, facePart.y, browMasks)) {
+          cleanedFace = facePart.image;
+        }
+      }
+    }
+
+    // 6. Procedural commercial lighting & clipping layers (derived AFTER lossless restoration so highlights & shadows stay crisp)
+    const eyeHighlights = eyeSplitComplete && !plannedIds.has('eye_highlight');
+    const hairShadow = drawnIds.has('face') && drawnIds.has('front_hair');
+    const chinShadow = drawnIds.has('face') && drawnIds.has('body');
+    if (eyeHighlights || hairShadow || chinShadow) {
+      const proc = deriveProceduralLayers(assembledParts, scaledLayout, scaledSrc, {
+        chinShadow,
+        eyeHighlights,
+        hairShadow,
+      });
+      assembledParts = proc.parts;
+      proceduralParts.push(...proc.addedIds);
+    }
+
+    // 7. Static composite Auto-QA against source illustration
+    const qaInputs = assembledParts.map((p) => ({
+      id: p.id,
+      image: p.image,
+      x: p.x,
+      y: p.y,
+      z: p.z,
+      ...(p.clippingId ? { clippingId: p.clippingId } : {}),
+      ...(p.blendMode && p.blendMode !== 'normal' ? { blendMode: p.blendMode } : {}),
+    }));
+    qa = evaluateCompositeQA(qaInputs, scaledSrc, { foreground: fgMask });
     for (const flaggedId of qa.flaggedLayers) {
       const sourceLayerId = /^brow_[lr]$/i.test(flaggedId)
         ? 'brow'
@@ -578,35 +661,34 @@ export async function assembleSplit(ctx: SplitCtx, name: string, ids: SplitLayer
     }
   }
 
+  const entries = assembledParts.map((p) => ({ image: p.image, name: `${p.id}.png` }));
   const manifest: PartManifest = {
     canvas: { height: aiH, width: aiW },
     format: 'lobehub-live2d-studio/parts@1',
     name,
     // the positions found in the picture itself, scaled to this canvas: they do not depend on which layers happen to be drawn yet
-    layout: scaleLayout(local.layout, k),
-    parts: parts.map((p, i) => {
-      const m = p.meta ?? metaOf(p.id);
-      const li = layerInputs[i];
-      const pivot = p.meta?.pivot ?? (p.id === 'arm_l' || p.id === 'arm_r' ? shoulder(p) : undefined);
-      return {
-        file: `${p.id}.png`,
-        group: m.group,
-        id: p.id,
-        name: m.name,
-        nameZh: m.nameZh,
-        x: p.x,
-        y: p.y,
-        z: li.z,
-        ...(m.depth !== undefined ? { depth: m.depth } : {}),
-        ...(m.head !== undefined ? { head: m.head } : {}),
-        ...(pivot ? { pivot } : {}),
-        ...(li.clippingId ? { clippingId: li.clippingId } : {}),
-        ...(li.blendMode ? { blendMode: li.blendMode } : {}),
-      };
-    }),
+    layout: scaledLayout,
+    parts: assembledParts.map((p) => ({
+      file: `${p.id}.png`,
+      ...(p.group ? { group: p.group } : {}),
+      id: p.id,
+      name: p.name,
+      ...(p.nameZh ? { nameZh: p.nameZh } : {}),
+      x: p.x,
+      y: p.y,
+      z: p.z,
+      ...(p.depth !== undefined ? { depth: p.depth } : {}),
+      ...(p.head !== undefined ? { head: p.head } : {}),
+      ...(p.pivot ? { pivot: [p.pivot.x, p.pivot.y] as [number, number] } : {}),
+      ...(p.clippingId ? { clippingId: p.clippingId } : {}),
+      ...(p.blendMode && p.blendMode !== 'normal' ? { blendMode: p.blendMode } : {}),
+      ...(p.parentId ? { parentId: p.parentId } : {}),
+    })),
   };
+  const hasEnhancement = subdividedHairParts.length > 0 || residualAccessoryParts.length > 0 || proceduralParts.length > 0;
   return {
     ...(cleanedFace ? { cleanedFace } : {}),
+    ...(hasEnhancement ? { enhancement: { proceduralParts, residualAccessoryParts, subdividedHairParts } } : {}),
     entries,
     manifest,
     ...(occlusionConflicts ? { occlusionConflicts } : {}),

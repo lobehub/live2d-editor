@@ -240,19 +240,29 @@ function Body({ onClose, session, wb }: { onClose: () => void; session: SplitSes
           )}
 
           {snap.qa && (
-            <Tooltip
-              title={t('sp.qa.tip')
-                .replace('{l1}', snap.qa.meanL1.toFixed(1))
-                .replace('{hole}', (snap.qa.holeRatio * 100).toFixed(1))}
-            >
-              <Flexbox align={'center'} data-testid="split-qa" gap={6} horizontal>
-                <Tag color={snap.qa.passed ? 'success' : 'warning'} size={'small'}>
-                  {t(snap.qa.passed ? 'sp.qa.pass' : 'sp.qa.warn')
-                    .replace('{psnr}', Number.isFinite(snap.qa.psnr) ? snap.qa.psnr.toFixed(1) : '∞')
-                    .replace('{iou}', Math.round(snap.qa.fgIoU * 100).toString())}
-                </Tag>
-              </Flexbox>
-            </Tooltip>
+            <Flexbox gap={4}>
+              <Tooltip
+                title={t('sp.qa.tip')
+                  .replace('{l1}', snap.qa.meanL1.toFixed(1))
+                  .replace('{hole}', (snap.qa.holeRatio * 100).toFixed(1))}
+              >
+                <Flexbox align={'center'} data-testid="split-qa" gap={6} horizontal>
+                  <Tag color={snap.qa.passed ? 'success' : 'warning'} size={'small'}>
+                    {t(snap.qa.passed ? 'sp.qa.pass' : 'sp.qa.warn')
+                      .replace('{psnr}', Number.isFinite(snap.qa.psnr) ? snap.qa.psnr.toFixed(1) : '∞')
+                      .replace('{iou}', Math.round(snap.qa.fgIoU * 100).toString())}
+                  </Tag>
+                </Flexbox>
+              </Tooltip>
+              {snap.enhancement && (
+                <Text data-testid="split-enhancement" fontSize={12} type={'secondary'}>
+                  {t('sp.enhance.summary')
+                    .replace('{hair}', String(snap.enhancement.subdividedHairParts.length))
+                    .replace('{acc}', String(snap.enhancement.residualAccessoryParts.length))
+                    .replace('{fx}', String(snap.enhancement.proceduralParts.length))}
+                </Text>
+              )}
+            </Flexbox>
           )}
 
           <Flexbox gap={6}>

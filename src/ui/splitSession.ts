@@ -4,7 +4,7 @@ import { isInsufficientCredits } from '../lib/billing.ts';
 import { checkBackboneStatus, NotSignedInError } from '../platform/index.ts';
 import { scaleLayoutHint, type SplitLayoutHint } from '../lib/samples.ts';
 import { type DetectedPart, isCustomLayer, LAYERS, PACK_EXTRAS, TIERS, type Tier, tierForLayers } from '../lib/splitPlan.ts';
-import { type Assembled, assembleSplit, cropGeomOf, type DoneLayer, detectExtras, drawLayer, layerDefaultPrompt, type PlacedCache, prepareSplit, refineSplitCrops, runBackboneSplit, type SplitCtx, type SplitLayerId, startVisionFaceLayout } from './nbSplit.ts';
+import { type Assembled, assembleSplit, cropGeomOf, type DoneLayer, detectExtras, drawLayer, layerDefaultPrompt, type PlacedCache, prepareSplit, refineSplitCrops, runBackboneSplit, type SplitCtx, type SplitEnhancementSummary, type SplitLayerId, startVisionFaceLayout } from './nbSplit.ts';
 import { rawToCanvas } from './imageio.ts';
 
 export type LayerStatus = 'idle' | 'queued' | 'running' | 'done' | 'error';
@@ -43,6 +43,8 @@ export interface SplitSnapshot {
   billingError: unknown;
   /** a vision model is looking for accessories */
   detecting: boolean;
+  /** Zero-GPU Phase 2 automatic enhancements added during the latest Nano Banana assembly. */
+  enhancement: SplitEnhancementSummary | null;
   error: string;
   /** accessories found in the picture (ultra tier): each can be drawn as its own layer */
   extras: ExtraPart[];
@@ -138,6 +140,7 @@ export class SplitSession {
       backbone: { available: false, error: '', provider: null, stats: null, status: 'idle' },
       billingError: null,
       detecting: false,
+      enhancement: null,
       error: '',
       extras: [],
       ids: [],
@@ -608,7 +611,7 @@ export class SplitSession {
         const usable = new Map([...this.done].filter(([id]) => ids.includes(id)));
         const split = await assembleSplit(this.ctx, this.snap.name, ids, usable, this.cache);
         if (this.abort.signal.aborted) break;
-        this.snap = { ...this.snap, qa: split.qa ?? null };
+        this.snap = { ...this.snap, enhancement: split.enhancement ?? null, qa: split.qa ?? null };
         for (const id of ids) {
           const s = this.states.get(id);
           if (s && s.status === 'done') this.states.set(id, { ...s, warn: split.warnings[id] ?? '' });
