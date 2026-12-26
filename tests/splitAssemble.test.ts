@@ -525,4 +525,92 @@ describe('assembleSplit mixed 1K/2K full-canvas layers and drift warnings', () =
     expect(assembled.qa!.fgIoU).toBeGreaterThan(0.95);
     expect(assembled.qa!.passed).toBe(true);
   });
+
+  it('runs zero-GPU Phase 2 hair subdivision, residual accessory recovery, and procedural lighting on Nano Banana splits', async () => {
+    const W = 240;
+    const H = 320;
+    const raw = createImage(W, H);
+    paintRect(raw, 0, 0, W, H, [255, 255, 255, 255]);
+
+    // Long back hair extending well below chin (y=36..240)
+    paintRect(raw, 62, 36, 116, 204, [38, 42, 92, 255]);
+    // Body / torso & neck (y=98..286)
+    paintRect(raw, 80, 98, 80, 188, [68, 84, 130, 255]);
+    // Face (y=44..102, x=84..156)
+    paintRect(raw, 84, 44, 72, 58, [246, 224, 212, 255]);
+    // Front hair bangs + hanging left/right side locks extending down past chin
+    paintRect(raw, 76, 30, 88, 30, [48, 54, 118, 255]); // bangs
+    paintRect(raw, 68, 52, 20, 96, [48, 54, 118, 255]); // left side lock
+    paintRect(raw, 152, 52, 20, 96, [48, 54, 118, 255]); // right side lock
+    // Dropped bright golden chest brooch present in source ONLY (missed by Nano Banana body layer!)
+    paintRect(raw, 106, 140, 28, 24, [248, 204, 44, 255]);
+
+    const owner = new Uint8Array(W * H);
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        const o = (y * W + x) * 4;
+        if (raw.data[o] < 250 || raw.data[o + 1] < 250 || raw.data[o + 2] < 250) owner[y * W + x] = 1;
+      }
+    }
+
+    const aiBack = makeSurface(W, H);
+    paintRect(aiBack, 62, 36, 116, 204, [38, 42, 92, 255]);
+    const aiBody = makeSurface(W, H);
+    paintRect(aiBody, 80, 98, 80, 188, [68, 84, 130, 255]); // brooch painted over!
+    const aiFront = makeSurface(W, H);
+    paintRect(aiFront, 76, 30, 88, 30, [48, 54, 118, 255]);
+    paintRect(aiFront, 68, 52, 20, 96, [48, 54, 118, 255]);
+    paintRect(aiFront, 152, 52, 20, 96, [48, 54, 118, 255]);
+
+    const ctx = makeSplitCtx(raw, owner);
+    // Face close-up crop maps 1:1 to face region
+    ctx.crops.set('face', {
+      blob: new Blob(),
+      geom: { canvasH: H, canvasW: W, ch: H, cw: W, cx: 0, cy: 0, ox: 0, oy: 0, ratio: '3:4', u: 1 },
+    });
+    const aiFace = makeSurface(W, H);
+    paintRect(aiFace, 84, 44, 72, 58, [246, 224, 212, 255]);
+
+    const done = new Map<string, DoneLayer>([
+      ['back_hair', { file: makeLayerFile('back_hair.png', aiBack), version: 1 }],
+      ['body', { file: makeLayerFile('body.png', aiBody), version: 1 }],
+      ['front_hair', { file: makeLayerFile('front_hair.png', aiFront), version: 1 }],
+      ['face', { file: makeLayerFile('face.png', aiFace), version: 1 }],
+    ]);
+
+    // Standard-like tier ids (no dedicated hair_side_l/r or hair_tip_l/r layers)
+    const assembled = await assembleSplit(ctx, 'nb-phase2', ['back_hair', 'front_hair', 'body', 'face'], done, new Map());
+    const partIds = new Set(assembled.manifest.parts.map((p) => p.id));
+
+    // 1. Hair subdivision split side locks and lower back hair tips automatically
+    expect(assembled.enhancement).toBeDefined();
+    expect(assembled.enhancement!.subdividedHairParts.length).toBeGreaterThanOrEqual(2);
+    expect(partIds.has('hair_side_l') || partIds.has('hair_side_r')).toBe(true);
+    expect(partIds.has('back_hair_low')).toBe(true);
+
+    // 2. Residual accessory recovery extracted the missed golden chest brooch
+    expect(assembled.enhancement!.residualAccessoryParts.length).toBeGreaterThanOrEqual(1);
+    expect(assembled.manifest.parts.some((p) => p.id.startsWith('acc_'))).toBe(true);
+
+    // 3. Procedural lighting added multiply bangs & chin shadows clipped to face / body
+    const hairShadow = assembled.manifest.parts.find((p) => p.id === 'hair_shadow_on_face');
+    const chinShadow = assembled.manifest.parts.find((p) => p.id === 'chin_shadow_on_neck');
+    expect(hairShadow).toBeDefined();
+    expect(hairShadow!.blendMode).toBe('multiply');
+    expect(hairShadow!.clippingId).toBe('face');
+    expect(hairShadow!.parentId).toBe('face');
+    expect(chinShadow).toBeDefined();
+    expect(chinShadow!.blendMode).toBe('multiply');
+    expect(chinShadow!.clippingId).toBe('body');
+
+    // 4. Ultra-tier guard: when hair_side_l/r & hair_tip_l/r are planned in ids, hair subdivision does not duplicate them
+    const ultraAssembled = await assembleSplit(
+      ctx,
+      'nb-ultra-guard',
+      ['back_hair', 'front_hair', 'hair_side_l', 'hair_side_r', 'hair_tip_l', 'hair_tip_r', 'body', 'face'],
+      done,
+      new Map(),
+    );
+    expect(ultraAssembled.enhancement?.subdividedHairParts ?? []).toEqual([]);
+  });
 });
