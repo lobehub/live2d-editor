@@ -19,6 +19,44 @@ describe('foreground extraction', () => {
     expect(fg[(170 * SYN.width) + 200]).toBe(1);
     expect(fg[(300 * SYN.width) + 5]).toBe(0);
   });
+  it('handles bimodal framed dark-poster + white-margin backgrounds, enclosed arm loops, and corner watermarks', () => {
+    const w = 240;
+    const h = 360;
+    const data = new Uint8ClampedArray(w * h * 4);
+    const fill = (x0: number, y0: number, x1: number, y1: number, r: number, g: number, b: number) => {
+      for (let y = Math.max(0, y0); y < Math.min(h, y1); y++) {
+        for (let x = Math.max(0, x0); x < Math.min(w, x1); x++) {
+          const o = (y * w + x) * 4;
+          data[o] = r; data[o + 1] = g; data[o + 2] = b; data[o + 3] = 255;
+        }
+      }
+    };
+    // White side margins + dark black central poster backdrop
+    fill(0, 0, w, h, 224, 222, 222);
+    fill(24, 0, w - 24, h, 16, 16, 16);
+    // Red dress + pale skin legs touching bottom border
+    fill(70, 60, 170, 250, 196, 36, 46);
+    fill(85, 250, 115, 360, 215, 198, 202);
+    fill(125, 250, 155, 360, 215, 198, 202);
+    // Bent akimbo arm loop enclosing a flat black backdrop pocket
+    fill(44, 100, 72, 180, 196, 36, 46);
+    fill(54, 118, 70, 162, 16, 16, 16); // enclosed pocket
+    // Floating white corner watermark in bottom-right
+    fill(192, 332, 212, 344, 245, 245, 245);
+
+    const fg = extractForeground({ data, height: h, width: w });
+    // Both white margin and black poster are stripped
+    expect(fg[10 * w + 5]).toBe(0);
+    expect(fg[10 * w + 40]).toBe(0);
+    // Enclosed black pocket inside bent arm is stripped
+    expect(fg[140 * w + 62]).toBe(0);
+    // Floating corner watermark is stripped
+    expect(fg[338 * w + 200]).toBe(0);
+    // Dress and pale skin legs touching bottom border remain intact foreground
+    expect(fg[150 * w + 120]).toBe(1);
+    expect(fg[320 * w + 100]).toBe(1);
+    expect(fg[355 * w + 140]).toBe(1);
+  });
 });
 
 describe('skin classifier', () => {
