@@ -71,12 +71,13 @@ export function planPasses(parts: RigPart[]): PassPlan {
     }
   }
 
-  // bangs shadow
+  // bangs shadow (skip dynamic shader pass when an explicit procedural/artist `hair_shadow_on_face` layer already exists)
   const face = parts.find((p) => /^(face|face_base)$/i.test(p.id));
   const bangs = parts.filter((p) => BANG_RE.test(p.id));
+  const hasExplicitHairShadow = parts.some((p) => /^hair_shadow/i.test(p.id));
   if (face && bangs.length && bangs.every((b) => b.z > face.z)) {
     plan.face = face.id;
-    plan.bangs = bangs.map((b) => b.id);
+    if (!hasExplicitHairShadow) plan.bangs = bangs.map((b) => b.id);
     plan.maskRef.set(face.id, FACE_REF);
   }
 
