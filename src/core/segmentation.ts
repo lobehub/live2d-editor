@@ -99,7 +99,13 @@ function isVividPink(r: number, g: number, b: number): boolean {
 // foreground
 // ---------------------------------------------------------------------------
 
-/** foreground mask (1 = character). Uses alpha when present, otherwise flood-fills the border colour. */
+/**
+ * Foreground mask (`1` = character, `0` = background).
+ * Uses alpha when present; for opaque illustrations, clusters border colors (supporting both single-color
+ * backdrops and bimodal/framed backgrounds such as dark posters padded onto white canvases), flood-fills from
+ * the borders while protecting pale legs at the bottom-center, clears flat enclosed backdrop pockets (e.g.
+ * akimbo arm loops), and drops tiny disconnected corner watermark specks.
+ */
 export function extractForeground(img: RawImage): Uint8Array {
   const { width: w, height: h, data } = img;
   const mask = new Uint8Array(w * h);
@@ -109,57 +115,242 @@ export function extractForeground(img: RawImage): Uint8Array {
     for (let i = 0; i < w * h; i++) mask[i] = data[i * 4 + 3] > 24 ? 1 : 0;
     return mask;
   }
-  // opaque image: estimate background from the border (median per channel)
-  const samples: number[][] = [[], [], []];
-  const push = (x: number, y: number) => {
-    const i = (y * w + x) * 4;
-    samples[0].push(data[i]);
-    samples[1].push(data[i + 1]);
-    samples[2].push(data[i + 2]);
-  };
-  for (let x = 0; x < w; x++) {
-    push(x, 0);
-    push(x, h - 1);
-  }
-  for (let y = 0; y < h; y++) {
-    push(0, y);
-    push(w - 1, y);
-  }
-  const med = samples.map((s) => s.sort((a, b) => a - b)[s.length >> 1]);
-  const tol = 38;
-  const isBg = (i: number) => {
-    const dr = data[i * 4] - med[0];
-    const dg = data[i * 4 + 1] - med[1];
-    const db = data[i * 4 + 2] - med[2];
-    return Math.sqrt(dr * dr + dg * dg + db * db) < tol;
-  };
-  const bg = new Uint8Array(w * h);
-  const stack: number[] = [];
-  const seed = (x: number, y: number) => {
-    const i = y * w + x;
-    if (!bg[i] && isBg(i)) {
-      bg[i] = 1;
-      stack.push(i);
+
+  // 1. Cluster border pixels (top, left, right, plus outer 15% of bottom so standing legs do not skew the palette)
+  const bins = new Map<string, { n: number; sb: number; sg: number; sr: number }>();
+  let borderTotal = 0;
+  const sample = (x: number, y: number) => {
+    const o = (y * w + x) * 4;
+    const r = data[o];
+    const g = data[o + 1];
+    const b = data[o + 2];
+    const k = `${r >> 4},${g >> 4},${b >> 4}`;
+    let c = bins.get(k);
+    if (!c) {
+      c = { n: 0, sb: 0, sg: 0, sr: 0 };
+      bins.set(k, c);
     }
+    c.n++;
+    c.sr += r;
+    c.sg += g;
+    c.sb += b;
+    borderTotal++;
   };
-  for (let x = 0; x < w; x++) {
-    seed(x, 0);
-    seed(x, h - 1);
+  for (let x = 0; x < w; x++) sample(x, 0);
+  for (let y = 1; y < h - 1; y++) {
+    sample(0, y);
+    sample(w - 1, y);
   }
-  for (let y = 0; y < h; y++) {
-    seed(0, y);
-    seed(w - 1, y);
+  const bMargin = Math.max(1, Math.round(w * 0.15));
+  for (let x = 0; x < bMargin; x++) sample(x, h - 1);
+  for (let x = w - bMargin; x < w; x++) sample(x, h - 1);
+
+  const rawBins = [...bins.values()]
+    .map((c) => ({ b: c.sb / c.n, g: c.sg / c.n, n: c.n, r: c.sr / c.n }))
+    .sort((a, b) => b.n - a.n);
+
+  const merged: { b: number; g: number; n: number; r: number }[] = [];
+  for (const bin of rawBins) {
+    const hit = merged.find((m) => Math.hypot(bin.r - m.r, bin.g - m.g, bin.b - m.b) < 34);
+    if (hit) {
+      const tot = hit.n + bin.n;
+      hit.r = (hit.r * hit.n + bin.r * bin.n) / tot;
+      hit.g = (hit.g * hit.n + bin.g * bin.n) / tot;
+      hit.b = (hit.b * hit.n + bin.b * bin.n) / tot;
+      hit.n = tot;
+    } else {
+      merged.push({ ...bin });
+    }
   }
-  while (stack.length) {
-    const i = stack.pop()!;
-    const x = i % w;
-    const y = (i / w) | 0;
-    if (x > 0) seed(x - 1, y);
-    if (x < w - 1) seed(x + 1, y);
-    if (y > 0) seed(x, y - 1);
-    if (y < h - 1) seed(x, y + 1);
+  merged.sort((a, b) => b.n - a.n);
+
+  const bgClusters: { b: number; g: number; n: number; r: number }[] = [];
+  for (const c of merged) {
+    if (bgClusters.length === 0 || (bgClusters.length < 3 && c.n / Math.max(1, borderTotal) >= 0.12)) {
+      if (bgClusters.every((e) => Math.hypot(c.r - e.r, c.g - e.g, c.b - e.b) >= 42)) {
+        bgClusters.push(c);
+      }
+    }
   }
+  if (bgClusters.length === 0) return mask;
+
+  const tol = bgClusters.length > 1 ? 34 : 38;
+  const matches = (idx: number, c: { b: number; g: number; r: number }, maxDist: number): boolean => {
+    const o = idx * 4;
+    return Math.hypot(data[o] - c.r, data[o + 1] - c.g, data[o + 2] - c.b) < maxDist;
+  };
+
+  // 2. Flood-fill each dominant background cluster independently from the 4 borders so a dark backdrop
+  // adjacent to pale skin or white fur can never jump across into an unrelated bright border cluster.
+  const bg = new Uint8Array(w * h);
+  const bgClusterArea = new Int32Array(bgClusters.length);
+  const stack = new Int32Array(w * h);
+  for (let k = 0; k < bgClusters.length; k++) {
+    const c = bgClusters[k];
+    const visited = new Uint8Array(w * h);
+    let sp = 0;
+    const seed = (x: number, y: number, skipSkin = false) => {
+      const i = y * w + x;
+      if (bg[i] || visited[i]) return;
+      const o = i * 4;
+      if (skipSkin && isSkin(data[o], data[o + 1], data[o + 2])) return;
+      if (matches(i, c, tol)) {
+        visited[i] = 1;
+        bg[i] = 1;
+        bgClusterArea[k]++;
+        stack[sp++] = i;
+      }
+    };
+    for (let x = 0; x < w; x++) {
+      seed(x, 0);
+      // Avoid seeding upward through pale skin/leg highlights touching the bottom-center border
+      seed(x, h - 1, x > w * 0.12 && x < w * 0.88);
+    }
+    for (let y = 0; y < h; y++) {
+      seed(0, y);
+      seed(w - 1, y);
+    }
+    while (sp > 0) {
+      const i = stack[--sp];
+      const x = i % w;
+      const y = (i / w) | 0;
+      if (x > 0) seed(x - 1, y);
+      if (x < w - 1) seed(x + 1, y);
+      if (y > 0) seed(x, y - 1);
+      if (y < h - 1) seed(x, y + 1);
+    }
+  }
+
+  // 2b. Clean 1-2px anti-aliased transition seams sandwiched between dual background colors (e.g. white frame | black poster)
+  if (bgClusters.length > 1) {
+    const seamBg = new Uint8Array(bg);
+    for (let y = 1; y < h - 1; y++) {
+      const row = y * w;
+      for (let x = 1; x < w - 1; x++) {
+        const i = row + x;
+        if (bg[i]) continue;
+        let bgN = 0;
+        if (bg[i - 1]) bgN++;
+        if (bg[i + 1]) bgN++;
+        if (bg[i - w]) bgN++;
+        if (bg[i + w]) bgN++;
+        if (bgN >= 3) seamBg[i] = 1;
+      }
+    }
+    bg.set(seamBg);
+  }
+
+  // 3. Detect enclosed neutral backdrop pockets (e.g. akimbo arm loop, hair gaps, leg gaps)
+  const majorBg = bgClusters
+    .map((c, k) => ({ area: bgClusterArea[k], c, k }))
+    .filter((x) => x.area >= w * h * 0.08);
+  if (majorBg.length > 0) {
+    const seen = new Uint8Array(w * h);
+    const minPocket = Math.max(64, Math.round(w * h * 0.00025));
+    for (const { c } of majorBg) {
+      const chroma = Math.max(c.r, c.g, c.b) - Math.min(c.r, c.g, c.b);
+      if (chroma > 28) continue;
+      for (let start = 0; start < w * h; start++) {
+        if (bg[start] || seen[start]) continue;
+        const o0 = start * 4;
+        if (Math.hypot(data[o0] - c.r, data[o0 + 1] - c.g, data[o0 + 2] - c.b) > 12) continue;
+        let qh = 0;
+        const comp: number[] = [];
+        seen[start] = 1;
+        stack[qh++] = start;
+        let sr = 0;
+        let sg = 0;
+        let sb = 0;
+        while (qh > 0) {
+          const i = stack[--qh];
+          comp.push(i);
+          const o = i * 4;
+          sr += data[o];
+          sg += data[o + 1];
+          sb += data[o + 2];
+          const x = i % w;
+          const y = (i / w) | 0;
+          const tryN = (ni: number) => {
+            if (bg[ni] || seen[ni]) return;
+            const no = ni * 4;
+            if (Math.hypot(data[no] - c.r, data[no + 1] - c.g, data[no + 2] - c.b) <= 12) {
+              seen[ni] = 1;
+              stack[qh++] = ni;
+            }
+          };
+          if (x > 0) tryN(i - 1);
+          if (x < w - 1) tryN(i + 1);
+          if (y > 0) tryN(i - w);
+          if (y < h - 1) tryN(i + w);
+        }
+        if (comp.length >= minPocket) {
+          const mr = sr / comp.length;
+          const mg = sg / comp.length;
+          const mb = sb / comp.length;
+          if (Math.hypot(mr - c.r, mg - c.g, mb - c.b) <= 6) {
+            for (const idx of comp) bg[idx] = 1;
+          }
+        }
+      }
+    }
+  }
+
   for (let i = 0; i < w * h; i++) mask[i] = bg[i] ? 0 : 1;
+
+  // 4. Drop tiny disconnected corner watermark/signature specks (< 0.4% of main character area)
+  const seenFg = new Uint8Array(w * h);
+  const fgComps: number[][] = [];
+  for (let start = 0; start < w * h; start++) {
+    if (!mask[start] || seenFg[start]) continue;
+    let qh = 0;
+    const pixels: number[] = [];
+    seenFg[start] = 1;
+    stack[qh++] = start;
+    while (qh > 0) {
+      const i = stack[--qh];
+      pixels.push(i);
+      const x = i % w;
+      const y = (i / w) | 0;
+      const tryN = (ni: number) => {
+        if (mask[ni] && !seenFg[ni]) {
+          seenFg[ni] = 1;
+          stack[qh++] = ni;
+        }
+      };
+      if (x > 0) tryN(i - 1);
+      if (x < w - 1) tryN(i + 1);
+      if (y > 0) tryN(i - w);
+      if (y < h - 1) tryN(i + w);
+    }
+    fgComps.push(pixels);
+  }
+  if (fgComps.length > 1) {
+    fgComps.sort((a, b) => b.length - a.length);
+    const mainArea = fgComps[0].length;
+    for (let k = 1; k < fgComps.length; k++) {
+      const comp = fgComps[k];
+      let minX = w;
+      let maxX = 0;
+      let minY = h;
+      let maxY = 0;
+      for (const idx of comp) {
+        const x = idx % w;
+        const y = (idx / w) | 0;
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+      const inCorner =
+        (maxX < w * 0.25 || minX > w * 0.75) &&
+        (maxY < h * 0.25 || minY > h * 0.75);
+      const limit = inCorner ? Math.max(64, mainArea * 0.015) : Math.max(64, mainArea * 0.004);
+      if (comp.length < limit) {
+        for (const idx of comp) mask[idx] = 0;
+      }
+    }
+  }
+
   return mask;
 }
 
