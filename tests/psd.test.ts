@@ -400,4 +400,41 @@ describe('PSD writer and See-through / Live2D Studio PSD export', () => {
     expect(byId.get('arm_r')!.x).toBe(150);
     expect(byId.get('front_hair')!.depth!).toBeGreaterThan(byId.get('back_hair')!.depth!);
   });
+
+  it('round-trips Cubism clipping masks, Multiply/Add blend modes, and folder groups through PSD export & import', () => {
+    const parts: Part[] = [
+      { id: 'face', name: 'Face', group: 'head', image: solid(80, 90, [255, 224, 205, 255]), x: 60, y: 40, z: 7 },
+      { id: 'hair_shadow', name: 'Hair Shadow', group: 'head', clippingId: 'face', blendMode: 'multiply', image: solid(70, 30, [140, 120, 160, 180]), x: 65, y: 40, z: 10.5 },
+      { id: 'eye_l_sclera', name: 'Left Sclera', group: 'face', image: solid(20, 14, [255, 255, 255, 255]), x: 72, y: 70, z: 9 },
+      { id: 'eye_l_iris', name: 'Left Iris', group: 'face', clippingId: 'eye_l_sclera', image: solid(12, 12, [60, 120, 230, 255]), x: 76, y: 71, z: 9.1 },
+      { id: 'eye_l_highlight', name: 'Left Highlight', group: 'face', clippingId: 'eye_l_sclera', blendMode: 'add', image: solid(4, 4, [255, 255, 255, 255]), x: 79, y: 73, z: 9.2 },
+      { id: 'front_hair', name: 'Front Hair', group: 'hair', image: solid(100, 60, [70, 60, 130, 255]), x: 50, y: 20, z: 11 },
+    ];
+
+    const psd = buildPartsPsd(parts, { width: 200, height: 200 }, { groupFolders: true });
+    const doc = readPsd(psd);
+
+    // Clipped hair_shadow was automatically placed immediately after its base target `face` with clipping=true & blendMode='multiply'
+    const names = doc.layers.map((l) => l.name);
+    expect(names.indexOf('hair_shadow')).toBe(names.indexOf('face') + 1);
+    expect(doc.layers.find((l) => l.name === 'hair_shadow')!.clipping).toBe(true);
+    expect(doc.layers.find((l) => l.name === 'hair_shadow')!.blendMode).toBe('multiply');
+    expect(doc.layers.find((l) => l.name === 'hair_shadow')!.blendKey).toBe('mul ');
+    expect(doc.layers.find((l) => l.name === 'eye_l_highlight')!.clipping).toBe(true);
+    expect(doc.layers.find((l) => l.name === 'eye_l_highlight')!.blendMode).toBe('add');
+    expect(doc.layers.find((l) => l.name === 'eye_l_highlight')!.blendKey).toBe('lddg');
+    expect(doc.layers.find((l) => l.name === 'face')!.folder).toBe('head');
+    expect(doc.layers.find((l) => l.name === 'front_hair')!.folder).toBe('hair');
+
+    // Lossless re-assembly restores clippingId, blendMode, and parentId
+    const reassembled = assemblePsdLayers(doc);
+    const byId = new Map(reassembled.parts.map((p) => [p.id, p]));
+    expect(byId.get('hair_shadow')!.clippingId).toBe('face');
+    expect(byId.get('hair_shadow')!.blendMode).toBe('multiply');
+    expect(byId.get('hair_shadow')!.parentId).toBe('head');
+    expect(byId.get('eye_l_iris')!.clippingId).toBe('eye_l_sclera');
+    expect(byId.get('eye_l_highlight')!.clippingId).toBe('eye_l_sclera');
+    expect(byId.get('eye_l_highlight')!.blendMode).toBe('add');
+    expect(byId.get('front_hair')!.parentId).toBe('hair');
+  });
 });

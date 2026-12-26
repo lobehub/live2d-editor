@@ -1,6 +1,17 @@
 import { createImageTopic, detectFaceLayout, detectParts, fetchGeneratedBlob, generateImage, uploadReference } from '../platform/index.ts';
 import { isFaceLayoutCorrupted, resolveFaceLayoutFromLayers, sanitizeLayout, type FullLayerSample } from '../core/segmentation.ts';
-import { cleanFaceBrowResidue, inferOcclusionZOrder, isLayerMisplaced, refinePlacedLayer, splitLeftRightCC, type SourceForegroundMask } from '../core/splitRefine.ts';
+import {
+  cleanFaceBrowResidue,
+  type CompositeQAReport,
+  evaluateCompositeQA,
+  isLayerMisplaced,
+  type OcclusionConflict,
+  refinePlacedLayer,
+  restoreVisibleSourcePixels,
+  solveOcclusionDag,
+  splitLeftRightCC,
+  type SourceForegroundMask,
+} from '../core/splitRefine.ts';
 import type { PartManifest } from '../core/zip.ts';
 import {
   CLOSEUPS,
@@ -269,7 +280,14 @@ async function fileDimensions(f: File): Promise<{ height: number; width: number 
   fileDims.set(f, dims);
   return dims;
 }
-export interface Assembled { cleanedFace?: RawImage; entries: { image: RawImage; name: string }[]; manifest: PartManifest; warnings: Record<string, string> }
+export interface Assembled {
+  cleanedFace?: RawImage;
+  entries: { image: RawImage; name: string }[];
+  manifest: PartManifest;
+  occlusionConflicts?: OcclusionConflict[];
+  qa?: CompositeQAReport;
+  warnings: Record<string, string>;
+}
 type Placed = { parts: PlacedLayer[]; warn?: string };
 /** Layers already cut and placed, so reassembling after one layer changes does not redo the others. */
 export type PlacedCache = Map<string, Placed>;
@@ -431,6 +449,43 @@ export async function assembleSplit(ctx: SplitCtx, name: string, ids: SplitLayer
 
   // pixels go straight to the assembler: no PNG is written and read back
   const entries = parts.map((p) => ({ image: canvasToRaw(p.canvas), name: `${p.id}.png` }));
+  const presentIds = new Set(parts.map((p) => p.id));
+  const defaultClippingOf = (id: string): string | undefined => {
+    if (id === 'blush' && presentIds.has('face')) return 'face';
+    const eyeMatch = /^eye_([lr])_(iris|highlight\w*)$/i.exec(id);
+    if (eyeMatch) {
+      const scleraId = `eye_${eyeMatch[1].toLowerCase()}_sclera`;
+      if (presentIds.has(scleraId)) return scleraId;
+    }
+    return undefined;
+  };
+  const layerInputs = parts.map((p, i) => {
+    const m = p.meta ?? metaOf(p.id);
+    const clippingId = m.clippingId ?? defaultClippingOf(p.id);
+    return {
+      id: p.id,
+      image: entries[i].image,
+      restore: !p.local,
+      x: p.x,
+      y: p.y,
+      z: m.z,
+      ...(clippingId ? { clippingId } : {}),
+      ...(m.blendMode && m.blendMode !== 'normal' ? { blendMode: m.blendMode } : {}),
+    };
+  });
+
+  let qa: CompositeQAReport | undefined;
+  let occlusionConflicts: OcclusionConflict[] | undefined;
+  if (drawnIds.size > 0) {
+    const scaledSrc = getScaledSource();
+    // 1. Solve globally consistent occlusion DAG across all overlapping rest-pose layers
+    const dag = solveOcclusionDag(layerInputs, scaledSrc);
+    if (dag.conflicts.length > 0) occlusionConflicts = dag.conflicts;
+    // 2. Restore crisp original source pixels for every visibly exposed pixel while tone-matching occluded AI fill
+    restoreVisibleSourcePixels(layerInputs, scaledSrc);
+  }
+
+  // 3. Clean any residual eyebrow strokes on `face` after source restoration so brow rims stay clean skin
   let cleanedFace: RawImage | undefined;
   if (drawnIds.has('face')) {
     const faceIdx = parts.findIndex((p) => p.id === 'face' && !p.local);
@@ -441,17 +496,22 @@ export async function assembleSplit(ctx: SplitCtx, name: string, ids: SplitLayer
       }
     }
   }
-  const layerInputs = parts.map((p, i) => ({
-    id: p.id,
-    image: entries[i].image,
-    restore: !p.local,
-    x: p.x,
-    y: p.y,
-    z: (p.meta ?? metaOf(p.id)).z,
-  }));
+
   if (drawnIds.size > 0) {
-    inferOcclusionZOrder(layerInputs, getScaledSource());
+    // 4. Static composite Auto-QA against source illustration
+    qa = evaluateCompositeQA(layerInputs, getScaledSource(), { foreground: fgMask });
+    for (const flaggedId of qa.flaggedLayers) {
+      const sourceLayerId = /^brow_[lr]$/i.test(flaggedId)
+        ? 'brow'
+        : /^eye_[lr]_(\w+)$/i.test(flaggedId)
+          ? `eye_${flaggedId.replace(/^eye_[lr]_/i, '')}`
+          : flaggedId;
+      if (drawnIds.has(sourceLayerId) && !warnings[sourceLayerId]) {
+        warnings[sourceLayerId] = 'misplaced';
+      }
+    }
   }
+
   const manifest: PartManifest = {
     canvas: { height: aiH, width: aiW },
     format: 'lobehub-live2d-studio/parts@1',
@@ -460,11 +520,33 @@ export async function assembleSplit(ctx: SplitCtx, name: string, ids: SplitLayer
     layout: scaleLayout(local.layout, k),
     parts: parts.map((p, i) => {
       const m = p.meta ?? metaOf(p.id);
+      const li = layerInputs[i];
       const pivot = p.meta?.pivot ?? (p.id === 'arm_l' || p.id === 'arm_r' ? shoulder(p) : undefined);
-      return { file: `${p.id}.png`, group: m.group, id: p.id, name: m.name, nameZh: m.nameZh, x: p.x, y: p.y, z: layerInputs[i].z, ...(m.depth !== undefined ? { depth: m.depth } : {}), ...(m.head !== undefined ? { head: m.head } : {}), ...(pivot ? { pivot } : {}) };
+      return {
+        file: `${p.id}.png`,
+        group: m.group,
+        id: p.id,
+        name: m.name,
+        nameZh: m.nameZh,
+        x: p.x,
+        y: p.y,
+        z: li.z,
+        ...(m.depth !== undefined ? { depth: m.depth } : {}),
+        ...(m.head !== undefined ? { head: m.head } : {}),
+        ...(pivot ? { pivot } : {}),
+        ...(li.clippingId ? { clippingId: li.clippingId } : {}),
+        ...(li.blendMode ? { blendMode: li.blendMode } : {}),
+      };
     }),
   };
-  return { ...(cleanedFace ? { cleanedFace } : {}), entries, manifest, warnings };
+  return {
+    ...(cleanedFace ? { cleanedFace } : {}),
+    entries,
+    manifest,
+    ...(occlusionConflicts ? { occlusionConflicts } : {}),
+    ...(qa ? { qa } : {}),
+    warnings,
+  };
 }
 
 /** A full-canvas layer the model returned, trimmed and rescaled onto the model canvas when its resolution differs (e.g. 1K ornaments on a 2K canvas). */
@@ -509,7 +591,7 @@ const canvasToRaw = (c: HTMLCanvasElement): RawImage => {
 
 interface PlacedLayer { canvas: HTMLCanvasElement; h: number; id: string; local?: boolean; meta?: Meta & { depth?: number; head?: boolean; pivot?: [number, number] }; w: number; x: number; y: number }
 
-type Meta = { depth?: number; group: string; head?: boolean; name: string; nameZh: string; z: number };
+type Meta = { blendMode?: 'normal' | 'multiply' | 'add'; clippingId?: string; depth?: number; group: string; head?: boolean; name: string; nameZh: string; z: number };
 
 /** z order, labels and group of each part, as the sample model declares them */
 const BASE_META: Record<string, Meta> = {

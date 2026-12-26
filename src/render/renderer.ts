@@ -1,16 +1,23 @@
 import { deformPart, makeCtx, transformPoint } from '../core/deform.ts';
 import type { Values } from '../core/params.ts';
 import { partAlpha, visibility } from '../core/variants.ts';
-import type { Rig } from '../core/types.ts';
+import type { BlendMode, Rig } from '../core/types.ts';
+import { planPasses, type PassPlan } from './passes.ts';
 import { fitViewFor, type DrawOptions, type MeshRenderer, type View } from './types.ts';
+
+const compositeOpFor = (mode?: BlendMode): GlobalCompositeOperation =>
+  mode === 'multiply' ? 'multiply' : mode === 'add' ? 'lighter' : 'source-over';
 
 /** Canvas2D mesh renderer: every triangle of every deformed part is drawn with an affine texture map. */
 export class Renderer implements MeshRenderer {
   readonly kind = 'canvas2d' as const;
   readonly ctx: CanvasRenderingContext2D;
   private rig: Rig | null = null;
+  private plan: PassPlan | null = null;
   private textures = new Map<string, HTMLCanvasElement>();
   private buffers = new Map<string, Float32Array>();
+  private scratch: HTMLCanvasElement | null = null;
+  private maskCanvas: HTMLCanvasElement | null = null;
   triangleCount = 0;
 
   constructor(readonly canvas: HTMLCanvasElement) {
@@ -21,6 +28,7 @@ export class Renderer implements MeshRenderer {
 
   setRig(rig: Rig | null, textures: Map<string, HTMLCanvasElement>): void {
     this.rig = rig;
+    this.plan = planPasses(rig?.parts ?? []);
     this.textures = textures;
     this.buffers.clear();
   }
@@ -45,6 +53,23 @@ export class Renderer implements MeshRenderer {
     this.triangleCount = 0;
 
     const vis = visibility(values, new Set(rig.parts.map((p) => p.id)));
+    const plan = this.plan ?? planPasses(rig.parts);
+    const byId = new Map(rig.parts.map((p) => [p.id, p]));
+    let lastMaskId: string | null = null;
+    const ensureScratch = (w: number, h: number) => {
+      if (!this.scratch) this.scratch = document.createElement('canvas');
+      if (this.scratch.width !== w || this.scratch.height !== h) {
+        this.scratch.width = w;
+        this.scratch.height = h;
+      }
+      if (!this.maskCanvas) this.maskCanvas = document.createElement('canvas');
+      if (this.maskCanvas.width !== w || this.maskCanvas.height !== h) {
+        this.maskCanvas.width = w;
+        this.maskCanvas.height = h;
+        lastMaskId = null;
+      }
+    };
+
     for (const part of rig.parts) {
       const tex = this.textures.get(part.id);
       if (!tex) continue;
@@ -53,9 +78,48 @@ export class Renderer implements MeshRenderer {
       let buf = this.buffers.get(part.id);
       buf = deformPart(fctx, part, buf);
       this.buffers.set(part.id, buf);
-      c.globalAlpha = alpha;
-      if (!opt.hidden.has(part.id)) this.drawMesh(part.mesh.triangles, part.mesh.uvs, buf, tex, k, ox, oy);
-      c.globalAlpha = 1;
+      if (!opt.hidden.has(part.id)) {
+        const clipTargetId = !opt.solo ? plan.clipTarget.get(part.id) : undefined;
+        const targetPart = clipTargetId ? byId.get(clipTargetId) : undefined;
+        const targetTex = clipTargetId ? this.textures.get(clipTargetId) : undefined;
+        if (clipTargetId && (!targetPart || !targetTex || opt.hidden.has(clipTargetId))) {
+          // Clipped child is invisible when its base mask is hidden
+        } else if (clipTargetId && targetPart && targetTex) {
+          ensureScratch(canvas.width, canvas.height);
+          const sctx = this.scratch!.getContext('2d')!;
+          sctx.setTransform(1, 0, 0, 1, 0, 0);
+          sctx.clearRect(0, 0, canvas.width, canvas.height);
+          this.drawMesh(sctx, part.mesh.triangles, part.mesh.uvs, buf, tex, k, ox, oy);
+          if (lastMaskId !== clipTargetId) {
+            let tbuf = this.buffers.get(clipTargetId);
+            if (!tbuf) {
+              tbuf = deformPart(fctx, targetPart, tbuf);
+              this.buffers.set(clipTargetId, tbuf);
+            }
+            const mctx = this.maskCanvas!.getContext('2d')!;
+            mctx.setTransform(1, 0, 0, 1, 0, 0);
+            mctx.clearRect(0, 0, canvas.width, canvas.height);
+            this.drawMesh(mctx, targetPart.mesh.triangles, targetPart.mesh.uvs, tbuf, targetTex, k, ox, oy);
+            lastMaskId = clipTargetId;
+          }
+          sctx.setTransform(1, 0, 0, 1, 0, 0);
+          sctx.globalCompositeOperation = 'destination-in';
+          sctx.drawImage(this.maskCanvas!, 0, 0);
+          sctx.globalCompositeOperation = 'source-over';
+          c.setTransform(1, 0, 0, 1, 0, 0);
+          c.globalAlpha = alpha;
+          c.globalCompositeOperation = compositeOpFor(part.blendMode);
+          c.drawImage(this.scratch!, 0, 0);
+          c.globalCompositeOperation = 'source-over';
+          c.globalAlpha = 1;
+        } else {
+          c.globalAlpha = alpha;
+          c.globalCompositeOperation = compositeOpFor(part.blendMode);
+          this.drawMesh(c, part.mesh.triangles, part.mesh.uvs, buf, tex, k, ox, oy);
+          c.globalCompositeOperation = 'source-over';
+          c.globalAlpha = 1;
+        }
+      }
       if (part.id === 'face' || part.id === 'face_base') this.drawBlush(fctx, rig, values, k, ox, oy);
     }
 
@@ -106,8 +170,7 @@ export class Renderer implements MeshRenderer {
     }
   }
 
-  private drawMesh(tri: number[], uvs: number[], pos: Float32Array, tex: HTMLCanvasElement, k: number, ox: number, oy: number): void {
-    const c = this.ctx;
+  private drawMesh(c: CanvasRenderingContext2D, tri: number[], uvs: number[], pos: Float32Array, tex: HTMLCanvasElement, k: number, ox: number, oy: number): void {
     for (let i = 0; i < tri.length; i += 3) {
       const ia = tri[i] * 2;
       const ib = tri[i + 1] * 2;

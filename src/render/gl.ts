@@ -3,7 +3,7 @@ import { partAlpha, visibility } from '../core/variants.ts';
 import { deformPart, makeCtx, transformPoint } from '../core/deform.ts';
 import { blushCenters } from '../core/rig.ts';
 import type { Values } from '../core/params.ts';
-import type { Rig } from '../core/types.ts';
+import type { BlendMode, Rig } from '../core/types.ts';
 import { planPasses, shadowOffset, type PassPlan } from './passes.ts';
 import { fitViewFor, makeBlushSprite, type DrawOptions, type Explode, type MeshRenderer, type View } from './types.ts';
 
@@ -244,8 +244,62 @@ export class GLRenderer implements MeshRenderer {
     gl.clear(gl.STENCIL_BUFFER_BIT);
     gl.uniform2f(uOff, 0, 0);
 
-    /** draw one part with the given stencil mode */
-    const drawPart = (part: (typeof rig.parts)[number], alpha: number, mode: 'plain' | 'write' | 'clip' | 'shadow', ref = 0, offset: [number, number] = [0, 0]) => {
+    const setBlendMode = (mode?: BlendMode) => {
+      if (mode === 'multiply') {
+        // Exact premultiplied-alpha Multiply over opaque target, leaving transparent background untouched.
+        gl.blendFuncSeparate(gl.DST_COLOR, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
+      } else if (mode === 'add') {
+        gl.blendFuncSeparate(gl.ONE, gl.ONE, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      } else {
+        gl.blendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      }
+    };
+    setBlendMode('normal');
+    const maskWrittenAt = new Map<string, number>();
+    let writeSeq = 0;
+    let scratchTarget: string | null = null;
+
+    /** Stamp a clipping base part into stencil bit 0x80 without writing color, for arbitrary interleaved clipping masks. */
+    const stampScratchMask = (target: (typeof rig.parts)[number]) => {
+      const g = this.gpu.get(target.id);
+      if (!g) return;
+      gl.stencilMask(0x80);
+      gl.clearStencil(0);
+      gl.clear(gl.STENCIL_BUFFER_BIT);
+      gl.colorMask(false, false, false, false);
+      gl.uniform1f(uZLoc, zOf.get(target.id) ?? 0);
+      deformPart(fctx, target, g.data);
+      gl.bindBuffer(gl.ARRAY_BUFFER, g.pos);
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, g.data);
+      gl.bindVertexArray(g.vao);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, g.tex);
+      gl.enable(gl.STENCIL_TEST);
+      gl.stencilFunc(gl.ALWAYS, 0x80, 0x80);
+      gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE);
+      gl.uniform1f(uLed, 0);
+      gl.uniform1f(uSpark, 0);
+      gl.uniform1f(uCut, 0.08);
+      gl.uniform1f(uShadow, 0);
+      gl.uniform2f(uOff, 0, 0);
+      gl.uniform1f(uAlpha, 1);
+      gl.drawElements(gl.TRIANGLES, g.nIdx, gl.UNSIGNED_SHORT, 0);
+      gl.uniform1f(uCut, 0);
+      gl.disable(gl.STENCIL_TEST);
+      gl.colorMask(true, true, true, true);
+      gl.stencilMask(0xff);
+      scratchTarget = target.id;
+    };
+
+    /** draw one part with the given stencil mode and blend mode */
+    const drawPart = (
+      part: (typeof rig.parts)[number],
+      alpha: number,
+      mode: 'plain' | 'write' | 'clip' | 'shadow',
+      ref = 0,
+      offset: [number, number] = [0, 0],
+      stencilMaskBits = 0x7f,
+    ) => {
       const g = this.gpu.get(part.id)!;
       gl.uniform1f(uZLoc, zOf.get(part.id) ?? 0);
       deformPart(fctx, part, g.data);
@@ -256,13 +310,17 @@ export class GLRenderer implements MeshRenderer {
       gl.bindTexture(gl.TEXTURE_2D, g.tex);
       if (mode === 'write') {
         gl.enable(gl.STENCIL_TEST);
-        gl.stencilFunc(gl.ALWAYS, ref, 0xff);
+        gl.stencilMask(0x7f);
+        gl.stencilFunc(gl.ALWAYS, ref & 0x7f, 0x7f);
         gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE);
+        maskWrittenAt.set(part.id, ++writeSeq);
       } else if (mode === 'clip' || mode === 'shadow') {
         gl.enable(gl.STENCIL_TEST);
-        gl.stencilFunc(gl.EQUAL, ref, 0xff);
+        gl.stencilMask(0x00);
+        gl.stencilFunc(gl.EQUAL, ref, stencilMaskBits);
         gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP);
       } else gl.disable(gl.STENCIL_TEST);
+      setBlendMode(mode === 'shadow' ? 'normal' : part.blendMode);
       const fx = mode === 'shadow' ? { led: 0, sparkle: 0 } : partEffects(part.id, values);
       gl.uniform1f(uLed, fx.led);
       gl.uniform1f(uSpark, fx.sparkle);
@@ -271,9 +329,11 @@ export class GLRenderer implements MeshRenderer {
       gl.uniform2f(uOff, offset[0], offset[1]);
       gl.uniform1f(uAlpha, alpha);
       gl.drawElements(gl.TRIANGLES, g.nIdx, gl.UNSIGNED_SHORT, 0);
+      if (part.blendMode && part.blendMode !== 'normal' && mode !== 'shadow') setBlendMode('normal');
       gl.uniform2f(uOff, 0, 0);
       gl.uniform1f(uShadow, 0);
       gl.uniform1f(uCut, 0);
+      gl.stencilMask(0xff);
       gl.disable(gl.STENCIL_TEST);
       this.triangleCount += g.nIdx / 3;
     };
@@ -298,22 +358,34 @@ export class GLRenderer implements MeshRenderer {
       const alpha = alphaOf(part);
       if (alpha < 0.003 || (opt.solo && opt.solo !== part.id)) continue;
       if (!opt.hidden.has(part.id)) {
-        const sRef = plan.scleraRef.get(part.id);
+        const mRef = plan.maskRef.get(part.id);
         const cRef = plan.clipTo.get(part.id);
+        const cTarget = plan.clipTarget.get(part.id);
         if (part.id === plan.face) {
-          drawPart(part, alpha, 'write', 3); // the face marks its pixels so the bangs' shadow stays on the skin
+          drawPart(part, alpha, 'write', mRef ?? 3); // the face marks its pixels so the bangs' shadow & face-clipped layers stay on the skin
           // dynamic bangs shadow, right after the face and before the eyes
           const faceW = rig.layout.face.w;
           const off = shadowOffset(values, faceW);
           for (const bid of plan.bangs) {
             const bp = byId.get(bid)!;
             const ba = alphaOf(bp);
-            if (!skip(bp, ba)) drawPart(bp, ba * 0.3, 'shadow', 3, off);
+            if (!skip(bp, ba)) drawPart(bp, ba * 0.3, 'shadow', mRef ?? 3, off, 0x7f);
           }
-        } else if (sRef !== undefined) drawPart(part, alpha, 'write', sRef);
-        else if (cRef !== undefined && fctx.stencil) drawPart(part, alpha, 'clip', cRef);
-        else drawPart(part, alpha, 'plain');
-        this.triangleCount += 0;
+        } else if (cTarget !== undefined && (part.clippingId !== undefined || fctx.stencil) && !opt.solo) {
+          const targetPart = byId.get(cTarget);
+          if (targetPart && !opt.hidden.has(cTarget) && this.gpu.has(cTarget)) {
+            if (cRef !== undefined && cRef < 0x80 && maskWrittenAt.get(cTarget) === writeSeq) {
+              drawPart(part, alpha, 'clip', cRef, [0, 0], 0x7f);
+            } else {
+              if (scratchTarget !== cTarget) stampScratchMask(targetPart);
+              drawPart(part, alpha, 'clip', 0x80, [0, 0], 0x80);
+            }
+          }
+        } else if (mRef !== undefined && mRef < 0x80) {
+          drawPart(part, alpha, 'write', mRef);
+        } else {
+          drawPart(part, alpha, 'plain');
+        }
       }
       if (part.id === 'face' || part.id === 'face_base') {
         gl.uniform1f(uLed, 0);
@@ -357,7 +429,8 @@ export class GLRenderer implements MeshRenderer {
     gl.uniform1f(uAlpha, Math.min(0.75, extra * 1.4));
     if (clipFace) {
       gl.enable(gl.STENCIL_TEST);
-      gl.stencilFunc(gl.EQUAL, 3, 0xff);
+      gl.stencilMask(0x00);
+      gl.stencilFunc(gl.EQUAL, 3, 0x7f);
       gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP);
     }
     for (const [cx, cy] of centers) {
@@ -367,7 +440,10 @@ export class GLRenderer implements MeshRenderer {
       gl.bufferData(gl.ARRAY_BUFFER, q, gl.DYNAMIC_DRAW);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     }
-    if (clipFace) gl.disable(gl.STENCIL_TEST);
+    if (clipFace) {
+      gl.stencilMask(0xff);
+      gl.disable(gl.STENCIL_TEST);
+    }
     gl.uniform1f(uAlpha, 1);
   }
 }

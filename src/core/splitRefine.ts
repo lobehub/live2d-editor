@@ -1,5 +1,5 @@
 import { createImage } from './image.ts';
-import type { Box, RawImage } from './types.ts';
+import type { BlendMode, Box, RawImage } from './types.ts';
 import { trimTransparent } from './zip.ts';
 
 export interface TrimmedPiece {
@@ -9,6 +9,8 @@ export interface TrimmedPiece {
 }
 
 export interface AlignOptions {
+  /** Optional foreground mask in source coordinates so white-padded canvas backgrounds never attract pale layers. */
+  foreground?: SourceForegroundMask | null;
   /** Maximum pixel shift to search in each axis (default 10). */
   maxShift?: number;
   /** Minimum layer alpha to include as an alignment anchor pixel (default 180). */
@@ -33,6 +35,115 @@ export interface RestoreLayerInput {
   z: number;
   /** Set false for local fallback parts that already came directly from source. */
   restore?: boolean;
+  /** Optional Live2D clipping target ID (enforces child > target in occlusion DAG and skips occlusion writes). */
+  clippingId?: string;
+  /** Optional compositing blend mode (multiply/add layers do not occlude layers underneath). */
+  blendMode?: BlendMode;
+}
+
+export interface ScaleAlignOptions extends AlignOptions {
+  /** Minimum isotropic scale factor to search around opaque centroid (default 0.94). */
+  minScale?: number;
+  /** Maximum isotropic scale factor to search around opaque centroid (default 1.06). */
+  maxScale?: number;
+  /** Coarse scale step (default 0.02). */
+  coarseScaleStep?: number;
+  /** Fine scale step (default 0.005). */
+  fineScaleStep?: number;
+}
+
+export interface ScaleAlignResult {
+  dx: number;
+  dy: number;
+  scale: number;
+  /** Scaling pivot in canvas coordinates (opaque centroid of the layer). */
+  cx: number;
+  cy: number;
+  improved: boolean;
+}
+
+export interface OcclusionDagOptions {
+  /** Minimum pixel alpha in both overlapping layers and source (default 190). */
+  alphaThreshold?: number;
+  /** Minimum RGB difference between two layers to treat an overlap pixel as informative (default 18). */
+  minLayerDiff?: number;
+  /** Minimum error margin between the two layers against source to cast a vote (default 10). */
+  minErrorMargin?: number;
+  /** Minimum informative overlap pixels to assert an ordering edge (default 28). */
+  minVotes?: number;
+  /** Minimum win rate for one layer to be proven in front of another (default 0.64). */
+  minWinRate?: number;
+  /** Minimum informative pixels on BOTH sides to report mutual/crossing occlusion (default 24). */
+  minMutualVotes?: number;
+}
+
+export interface OcclusionConflict {
+  a: string;
+  b: string;
+  reason: 'mutual_overlap' | 'cycle_broken';
+  aVotes: number;
+  bVotes: number;
+}
+
+export interface OcclusionDagResult {
+  /** Map of layer IDs whose z-order changed to their new z value. */
+  changed: Record<string, number>;
+  /** Solved bottom-to-top order of all rest-pose layers. */
+  order: string[];
+  /** Number of evidence-backed directed edges kept in the DAG. */
+  edgeCount: number;
+  /** Mutual-occlusion or cycle conflicts detected and resolved. */
+  conflicts: OcclusionConflict[];
+}
+
+export interface RestoreSourceOptions {
+  /** Minimum layer alpha to participate in source RGB restoration (default 16). */
+  minAlpha?: number;
+  /** Minimum source alpha to sample RGB from (default 200). */
+  sourceAlphaThreshold?: number;
+  /** Mean per-channel RGB diff below which visible opaque pixels get 100% source restoration (default 28). */
+  fullMatchDiff?: number;
+  /** Mean per-channel RGB diff above which pixels are left untouched to protect against misaligned stamps (default 64). */
+  maxMatchDiff?: number;
+  /** Overall restoration blend strength in [0, 1] (default 1). */
+  strength?: number;
+  /** Match occluded/inpainted region exposure & color temperature to visible source delta (default true). */
+  matchOccludedTone?: boolean;
+  /** Maximum per-channel RGB shift applied to occluded regions during tone matching (default 18). */
+  maxToneShift?: number;
+}
+
+export interface RestoreSourceStats {
+  layersProcessed: number;
+  restoredPixels: number;
+  toneMatchedPixels: number;
+}
+
+export interface LayerQAMetrics {
+  fgOverlap: number;
+  rgbMatch: number;
+  meanL1: number;
+  visiblePixels: number;
+  conflictRatio: number;
+}
+
+export interface CompositeQAReport {
+  /** Foreground PSNR in dB (capped at 60 dB when error is ~0). */
+  psnr: number;
+  /** Mean per-channel L1 RGB error [0..255] over covered foreground pixels. */
+  meanL1: number;
+  /** Foreground silhouette IoU between rest-pose composite (alpha >= 128) and source foreground. */
+  fgIoU: number;
+  /** Fraction of source foreground pixels missing coverage (composite alpha < 128). */
+  holeRatio: number;
+  /** Fraction of composite opaque pixels spilling outside source foreground. */
+  overflowRatio: number;
+  /** True when composite meets Phase 1 static reconstruction thresholds. */
+  passed: boolean;
+  /** Per-layer visibility & visible-pixel error metrics. */
+  perLayer: Record<string, LayerQAMetrics>;
+  /** Rest-pose layer IDs flagged for high visible reconstruction error. */
+  flaggedLayers: string[];
 }
 
 export interface OcclusionZOptions {
@@ -622,9 +733,12 @@ export function alignLayerToSource(
   const minSamples = opts.minSamples ?? 24;
   const minMatchRatio = opts.minMatchRatio ?? 0.12;
   const maxSamples = opts.maxSamples ?? 2400;
+  const fg = opts.foreground;
 
   const { width: lw, height: lh, data: ld } = layer;
   const { width: sw, height: sh, data: sd } = source;
+  const fgScaleX = fg ? fg.width / Math.max(1, sw) : 1;
+  const fgScaleY = fg ? fg.height / Math.max(1, sh) : 1;
   const ox = Math.round(lx);
   const oy = Math.round(ly);
 
@@ -669,7 +783,10 @@ export function alignLayerToSource(
         continue;
       }
       const so = (py * sw + px) * 4;
-      if (sd[so + 3] < 128) {
+      const inFg = fg
+        ? fg.data[Math.min(fg.height - 1, Math.max(0, Math.floor(py * fgScaleY))) * fg.width + Math.min(fg.width - 1, Math.max(0, Math.floor(px * fgScaleX)))] > 0
+        : sd[so + 3] >= 128;
+      if (!inFg) {
         sum += cap;
         continue;
       }
@@ -729,6 +846,288 @@ export function alignLayerToSource(
     return { dx: bestDx, dy: bestDy, improved: true };
   }
   return { dx: 0, dy: 0, improved: false };
+}
+
+/**
+ * Joint isotropic scale + translation registration of an AI-generated layer back onto `source`.
+ * Uses truncated L1 RGB loss around the layer's opaque centroid so occluded/inpainted zones exert zero pull.
+ * Only adopts a non-unit scale when it beats the best pure-translation fit by a decisive margin, preventing
+ * unnecessary resampling of already accurately scaled layers.
+ */
+export function alignLayerScaleAndTranslate(
+  layer: RawImage,
+  lx: number,
+  ly: number,
+  source: RawImage,
+  opts: ScaleAlignOptions = {},
+): ScaleAlignResult {
+  const maxShift = Math.max(0, Math.round(opts.maxShift ?? 10));
+  const alphaThreshold = opts.alphaThreshold ?? 180;
+  const cap = opts.cap ?? 48;
+  const matchTol = opts.matchTolerance ?? 36;
+  const minSamples = opts.minSamples ?? 24;
+  const minMatchRatio = opts.minMatchRatio ?? 0.12;
+  const maxSamples = opts.maxSamples ?? 2400;
+  const minScale = opts.minScale ?? 0.94;
+  const maxScale = opts.maxScale ?? 1.06;
+  const coarseScaleStep = opts.coarseScaleStep ?? 0.02;
+  const fineScaleStep = opts.fineScaleStep ?? 0.005;
+  const fg = opts.foreground;
+
+  const { width: lw, height: lh, data: ld } = layer;
+  const { width: sw, height: sh, data: sd } = source;
+  const fgScaleX = fg ? fg.width / Math.max(1, sw) : 1;
+  const fgScaleY = fg ? fg.height / Math.max(1, sh) : 1;
+  const ox = Math.round(lx);
+  const oy = Math.round(ly);
+
+  let opaqueCount = 0;
+  let sumX = 0;
+  let sumY = 0;
+  for (let y = 0; y < lh; y++) {
+    const row = y * lw;
+    for (let x = 0; x < lw; x++) {
+      if (ld[(row + x) * 4 + 3] >= alphaThreshold) {
+        opaqueCount++;
+        sumX += ox + x;
+        sumY += oy + y;
+      }
+    }
+  }
+  if (opaqueCount < minSamples) {
+    return { dx: 0, dy: 0, scale: 1, cx: ox + lw / 2, cy: oy + lh / 2, improved: false };
+  }
+  const cx = sumX / opaqueCount;
+  const cy = sumY / opaqueCount;
+
+  const step = Math.max(1, Math.floor(Math.sqrt(opaqueCount / maxSamples)));
+  const maxCap = Math.ceil(lw / step) * Math.ceil(lh / step);
+  const sDX = new Float32Array(maxCap);
+  const sDY = new Float32Array(maxCap);
+  const sR = new Uint8Array(maxCap);
+  const sG = new Uint8Array(maxCap);
+  const sB = new Uint8Array(maxCap);
+
+  let count = 0;
+  for (let y = 0; y < lh; y += step) {
+    const row = y * lw;
+    for (let x = 0; x < lw; x += step) {
+      const o = (row + x) * 4;
+      if (ld[o + 3] < alphaThreshold) continue;
+      sDX[count] = ox + x - cx;
+      sDY[count] = oy + y - cy;
+      sR[count] = ld[o];
+      sG[count] = ld[o + 1];
+      sB[count] = ld[o + 2];
+      count++;
+    }
+  }
+  if (count < minSamples) return { dx: 0, dy: 0, scale: 1, cx, cy, improved: false };
+
+  const evalTransform = (dx: number, dy: number, scale: number) => {
+    let sum = 0;
+    let matches = 0;
+    const baseX = cx + dx;
+    const baseY = cy + dy;
+    for (let i = 0; i < count; i++) {
+      const px = Math.round(baseX + sDX[i] * scale);
+      const py = Math.round(baseY + sDY[i] * scale);
+      if (px < 0 || px >= sw || py < 0 || py >= sh) {
+        sum += cap;
+        continue;
+      }
+      const so = (py * sw + px) * 4;
+      const inFg = fg
+        ? fg.data[Math.min(fg.height - 1, Math.max(0, Math.floor(py * fgScaleY))) * fg.width + Math.min(fg.width - 1, Math.max(0, Math.floor(px * fgScaleX)))] > 0
+        : sd[so + 3] >= 128;
+      if (!inFg) {
+        sum += cap;
+        continue;
+      }
+      const diff = (Math.abs(sR[i] - sd[so]) + Math.abs(sG[i] - sd[so + 1]) + Math.abs(sB[i] - sd[so + 2])) / 3;
+      if (diff < matchTol) matches++;
+      sum += diff < cap ? diff : cap;
+    }
+    const avgCost = sum / count;
+    const regCost = avgCost + 0.06 * (Math.abs(dx) + Math.abs(dy)) + 32 * Math.abs(scale - 1);
+    return { avgCost, matches, regCost };
+  };
+
+  // Step 1: pure translation baseline (scale = 1)
+  const zero = evalTransform(0, 0, 1);
+  let transDx = 0;
+  let transDy = 0;
+  let transBest = zero;
+  if (maxShift > 0) {
+    const coarseStep = maxShift >= 4 ? 2 : 1;
+    for (let dy = -maxShift; dy <= maxShift; dy += coarseStep) {
+      for (let dx = -maxShift; dx <= maxShift; dx += coarseStep) {
+        if (dx === 0 && dy === 0) continue;
+        const cur = evalTransform(dx, dy, 1);
+        if (cur.regCost < transBest.regCost) {
+          transBest = cur;
+          transDx = dx;
+          transDy = dy;
+        }
+      }
+    }
+    if (coarseStep > 1) {
+      const sx0 = Math.max(-maxShift, transDx - coarseStep);
+      const sx1 = Math.min(maxShift, transDx + coarseStep);
+      const sy0 = Math.max(-maxShift, transDy - coarseStep);
+      const sy1 = Math.min(maxShift, transDy + coarseStep);
+      for (let dy = sy0; dy <= sy1; dy++) {
+        for (let dx = sx0; dx <= sx1; dx++) {
+          if (dx === transDx && dy === transDy) continue;
+          const cur = evalTransform(dx, dy, 1);
+          if (cur.regCost < transBest.regCost) {
+            transBest = cur;
+            transDx = dx;
+            transDy = dy;
+          }
+        }
+      }
+    }
+  }
+
+  // Step 2: coarse scale + local shift search (only worth running on layers with span >= 16px)
+  let bestScale = 1;
+  let bestDx = transDx;
+  let bestDy = transDy;
+  let best = transBest;
+  if (Math.max(lw, lh) >= 16 && maxScale > minScale) {
+    const localR = Math.min(4, Math.max(2, Math.floor(maxShift / 2)));
+    for (let s = minScale; s <= maxScale + 1e-6; s += coarseScaleStep) {
+      const sc = Number(s.toFixed(4));
+      if (Math.abs(sc - 1) < 1e-4) continue;
+      for (let dy = transDy - localR; dy <= transDy + localR; dy += 2) {
+        for (let dx = transDx - localR; dx <= transDx + localR; dx += 2) {
+          const cur = evalTransform(dx, dy, sc);
+          if (cur.regCost < best.regCost) {
+            best = cur;
+            bestScale = sc;
+            bestDx = dx;
+            bestDy = dy;
+          }
+        }
+      }
+    }
+    // Step 3: fine scale + 1px shift refinement around the winning coarse scale
+    if (bestScale !== 1) {
+      const sLo = Math.max(minScale, bestScale - coarseScaleStep);
+      const sHi = Math.min(maxScale, bestScale + coarseScaleStep);
+      const cdx = bestDx;
+      const cdy = bestDy;
+      for (let s = sLo; s <= sHi + 1e-6; s += fineScaleStep) {
+        const sc = Number(s.toFixed(4));
+        for (let dy = cdy - 2; dy <= cdy + 2; dy++) {
+          for (let dx = cdx - 2; dx <= cdx + 2; dx++) {
+            const cur = evalTransform(dx, dy, sc);
+            if (cur.regCost < best.regCost) {
+              best = cur;
+              bestScale = sc;
+              bestDx = dx;
+              bestDy = dy;
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // Decide whether scale change is truly warranted over pure translation
+  const scaleEnoughMatches = best.matches >= minSamples && best.matches / count >= minMatchRatio;
+  const scaleMeaningfulGain =
+    bestScale !== 1 &&
+    scaleEnoughMatches &&
+    transBest.avgCost - best.avgCost > Math.max(1.2, transBest.avgCost * 0.06) &&
+    best.matches >= transBest.matches * 0.96;
+
+  if (scaleMeaningfulGain) {
+    return { dx: bestDx, dy: bestDy, scale: bestScale, cx, cy, improved: true };
+  }
+
+  const transEnoughMatches = transBest.matches >= minSamples && transBest.matches / count >= minMatchRatio;
+  const transMeaningfulGain = zero.avgCost - transBest.avgCost > Math.max(0.8, zero.avgCost * 0.03);
+  if ((transDx !== 0 || transDy !== 0) && transEnoughMatches && transMeaningfulGain) {
+    return { dx: transDx, dy: transDy, scale: 1, cx, cy, improved: true };
+  }
+  return { dx: 0, dy: 0, scale: 1, cx, cy, improved: false };
+}
+
+/**
+ * Bilinearly resamples `layer` by isotropic `scale` about canvas pivot `(cx, cy)` and shifts by `(dx, dy)`.
+ * Interpolates in premultiplied RGB space to avoid dark fringes along semi-transparent silhouettes.
+ */
+export function applyScaleToLayer(
+  layer: RawImage,
+  lx: number,
+  ly: number,
+  scale: number,
+  cx: number,
+  cy: number,
+  dx = 0,
+  dy = 0,
+): TrimmedPiece {
+  if (Math.abs(scale - 1) < 1e-4) {
+    return { image: layer, x: Math.round(lx + dx), y: Math.round(ly + dy) };
+  }
+  const { width: lw, height: lh, data: ld } = layer;
+  const newX0 = Math.floor(cx + dx + (lx - cx) * scale);
+  const newY0 = Math.floor(cy + dy + (ly - cy) * scale);
+  const newX1 = Math.ceil(cx + dx + (lx + lw - cx) * scale);
+  const newY1 = Math.ceil(cy + dy + (ly + lh - cy) * scale);
+  const nw = Math.max(1, newX1 - newX0);
+  const nh = Math.max(1, newY1 - newY0);
+  const out = createImage(nw, nh);
+  const od = out.data;
+  const invScale = 1 / scale;
+
+  for (let y = 0; y < nh; y++) {
+    const sy = (newY0 + y + 0.5 - (cy + dy)) * invScale + cy - ly - 0.5;
+    const y0 = Math.floor(sy);
+    const y1 = y0 + 1;
+    const fy = sy - y0;
+    const rowOut = y * nw;
+    for (let x = 0; x < nw; x++) {
+      const sx = (newX0 + x + 0.5 - (cx + dx)) * invScale + cx - lx - 0.5;
+      const x0 = Math.floor(sx);
+      const x1 = x0 + 1;
+      const fx = sx - x0;
+
+      let pr = 0;
+      let pg = 0;
+      let pb = 0;
+      let pa = 0;
+      const sample = (ix: number, iy: number, w: number) => {
+        if (ix < 0 || ix >= lw || iy < 0 || iy >= lh || w <= 0) return;
+        const o = (iy * lw + ix) * 4;
+        const a = ld[o + 3] / 255;
+        if (a <= 0) return;
+        pr += ld[o] * a * w;
+        pg += ld[o + 1] * a * w;
+        pb += ld[o + 2] * a * w;
+        pa += a * w;
+      };
+      sample(x0, y0, (1 - fx) * (1 - fy));
+      sample(x1, y0, fx * (1 - fy));
+      sample(x0, y1, (1 - fx) * fy);
+      sample(x1, y1, fx * fy);
+
+      if (pa > 1e-4) {
+        const doff = (rowOut + x) * 4;
+        const invA = 1 / pa;
+        od[doff] = Math.max(0, Math.min(255, Math.round(pr * invA)));
+        od[doff + 1] = Math.max(0, Math.min(255, Math.round(pg * invA)));
+        od[doff + 2] = Math.max(0, Math.min(255, Math.round(pb * invA)));
+        od[doff + 3] = Math.max(0, Math.min(255, Math.round(pa * 255)));
+      }
+    }
+  }
+
+  const trimmed = trimTransparent(out);
+  if (!trimmed) return { image: layer, x: Math.round(lx + dx), y: Math.round(ly + dy) };
+  return { image: trimmed.image, x: newX0 + trimmed.dx, y: newY0 + trimmed.dy };
 }
 
 export interface WideAlignOptions {
@@ -931,7 +1330,7 @@ function compareLayerOverlap(
   alphaThreshold: number,
   minLayerDiff: number,
   minErrorMargin: number,
-): { informative: number; aWins: number } {
+): { informative: number; aWins: number; aWinErrSum: number; bWinErrSum: number } {
   const ax0 = Math.round(a.x);
   const ay0 = Math.round(a.y);
   const bx0 = Math.round(b.x);
@@ -940,10 +1339,12 @@ function compareLayerOverlap(
   const y0 = Math.max(0, ay0, by0);
   const x1 = Math.min(source.width, ax0 + a.image.width, bx0 + b.image.width);
   const y1 = Math.min(source.height, ay0 + a.image.height, by0 + b.image.height);
-  if (x1 <= x0 || y1 <= y0) return { informative: 0, aWins: 0 };
+  if (x1 <= x0 || y1 <= y0) return { informative: 0, aWins: 0, aWinErrSum: 0, bWinErrSum: 0 };
 
   let informative = 0;
   let aWins = 0;
+  let aWinErrSum = 0;
+  let bWinErrSum = 0;
   const ad = a.image.data;
   const bd = b.image.data;
   const sd = source.data;
@@ -969,10 +1370,15 @@ function compareLayerOverlap(
       const errB = (Math.abs(bd[bo] - sd[so]) + Math.abs(bd[bo + 1] - sd[so + 1]) + Math.abs(bd[bo + 2] - sd[so + 2])) / 3;
       if (Math.abs(errA - errB) < minErrorMargin) continue;
       informative++;
-      if (errA < errB) aWins++;
+      if (errA < errB) {
+        aWins++;
+        aWinErrSum += errA;
+      } else {
+        bWinErrSum += errB;
+      }
     }
   }
-  return { informative, aWins };
+  return { informative, aWins, aWinErrSum, bWinErrSum };
 }
 
 /**
@@ -1033,6 +1439,675 @@ export function inferOcclusionZOrder(
   }
 
   return promoted;
+}
+
+const ANATOMICAL_HARD_PAIRS: [RegExp, RegExp][] = [
+  [/^back_hair$/i, /^(face|face_base|front_hair|body|skirt|arm_[lr]|leg_[lr]|hair_side_[lr]|headwear|chest_bow|waist_ornament|ahoge)$/i],
+  [/^(face|face_base)$/i, /^(front_hair|hair_bangs|mouth|mouth_cavity|mouth_lip|nose_shadow|blush|brow_[lr]|eye_[lr](?:_\w+)?)$/i],
+  [/^eye_l_sclera$/i, /^eye_l_(iris|highlight\w*|lashes\w*)$/i],
+  [/^eye_r_sclera$/i, /^eye_r_(iris|highlight\w*|lashes\w*)$/i],
+  [/^eye_l_iris$/i, /^eye_l_(highlight\w*|lashes\w*)$/i],
+  [/^eye_r_iris$/i, /^eye_r_(highlight\w*|lashes\w*)$/i],
+  [/^mouth_cavity$/i, /^mouth_lip$/i],
+];
+
+function hasAnatomicalPrior(lowerId: string, upperId: string): boolean {
+  for (const [lo, hi] of ANATOMICAL_HARD_PAIRS) {
+    if (lo.test(lowerId) && hi.test(upperId)) return true;
+  }
+  return false;
+}
+
+function variantAnchorBase(id: string): RegExp | null {
+  if (/^eye_l_/i.test(id)) return /^eye_l(?:_(sclera|iris|highlight\w*|lashes\w*))?$/i;
+  if (/^eye_r_/i.test(id)) return /^eye_r(?:_(sclera|iris|highlight\w*|lashes\w*))?$/i;
+  if (/^mouth_/i.test(id)) return /^(mouth|mouth_lip|mouth_cavity)$/i;
+  return null;
+}
+
+/**
+ * Global Occlusion DAG solver for Live2D layer stacking order.
+ * Replaces static hardcoded `z` tables with a globally consistent directed acyclic graph built from:
+ * 1. Hard anatomical & clipping invariants (e.g. `eye_*_sclera < eye_*_iris < eye_*_highlight`, `clippingTarget < child`)
+ * 2. All-pairs pixel-level overlap voting against the original illustration (`source`)
+ * 3. Mutual-occlusion detection & deterministic minimum-feedback-arc cycle breaking
+ * 4. Stable priority-queue topological sort preserving base `z` order whenever no occlusion evidence conflicts
+ *
+ * Mutates `layer.z` in place (only changing order where backed by evidence) and keeps dynamic expression variants
+ * anchored right above their rest-pose feature while below any layer proven to occlude it (e.g. raised hand over mouth).
+ */
+export function solveOcclusionDag(
+  layers: RestoreLayerInput[],
+  source: RawImage,
+  opts: OcclusionDagOptions = {},
+): OcclusionDagResult {
+  const alphaThreshold = opts.alphaThreshold ?? 190;
+  const minLayerDiff = opts.minLayerDiff ?? 18;
+  const minErrorMargin = opts.minErrorMargin ?? 10;
+  const resScaleVotes = Math.round((source.width * source.height) / 40000);
+  const minVotes = opts.minVotes ?? Math.max(28, resScaleVotes);
+  const minWinRate = opts.minWinRate ?? 0.64;
+  const minMutualVotes = opts.minMutualVotes ?? Math.max(24, resScaleVotes);
+
+  const rest = layers
+    .map((layer, origIdx) => ({ layer, origIdx, baseZ: layer.z }))
+    .filter((x) => !isDynamicVariantId(x.layer.id));
+  const variants = layers.filter((l) => isDynamicVariantId(l.id));
+  const n = rest.length;
+  if (n <= 1) {
+    return { changed: {}, order: rest.map((r) => r.layer.id), edgeCount: 0, conflicts: [] };
+  }
+
+  interface Edge {
+    from: number; // behind
+    to: number; // in front
+    weight: number;
+    hard: boolean;
+    aVotes: number;
+    bVotes: number;
+  }
+
+  const byId = new Map<string, number>();
+  rest.forEach((r, i) => byId.set(r.layer.id, i));
+  const hardSet = new Set<string>();
+  const edges: Edge[] = [];
+  const conflicts: OcclusionConflict[] = [];
+
+  const addHard = (from: number, to: number) => {
+    if (from === to) return;
+    const key = `${from}->${to}`;
+    if (hardSet.has(key) || hardSet.has(`${to}->${from}`)) return;
+    hardSet.add(key);
+    edges.push({ from, to, weight: Infinity, hard: true, aVotes: 0, bVotes: 0 });
+  };
+
+  // 1. Hard anatomical & clipping constraints
+  for (let i = 0; i < n; i++) {
+    const a = rest[i].layer;
+    if (a.clippingId) {
+      const targetIdx = byId.get(a.clippingId);
+      if (targetIdx !== undefined) addHard(targetIdx, i);
+    }
+    for (let j = 0; j < n; j++) {
+      if (i === j) continue;
+      if (hasAnatomicalPrior(a.id, rest[j].layer.id)) addHard(i, j);
+    }
+  }
+
+  // 2. All-pairs occlusion evidence voting
+  for (let i = 0; i < n; i++) {
+    for (let j = i + 1; j < n; j++) {
+      if (hardSet.has(`${i}->${j}`) || hardSet.has(`${j}->${i}`)) continue;
+      const a = rest[i].layer;
+      const b = rest[j].layer;
+      if (a.restore === false && b.restore === false) continue;
+      // Non-normal blend layers (multiply/add) and clipped overlays don't replace pixels underneath
+      if ((a.blendMode && a.blendMode !== 'normal') || (b.blendMode && b.blendMode !== 'normal')) continue;
+      if (a.clippingId || b.clippingId) continue;
+
+      const { informative, aWins, aWinErrSum, bWinErrSum } = compareLayerOverlap(
+        a,
+        b,
+        source,
+        alphaThreshold,
+        minLayerDiff,
+        minErrorMargin,
+      );
+      if (informative < minVotes) continue;
+      const bWins = informative - aWins;
+      const winRateA = aWins / informative;
+
+      // Detect bidirectional / crossing occlusion (e.g. hair strand weaving in front of and behind a collar/arm)
+      if (aWins >= minMutualVotes && bWins >= minMutualVotes && winRateA > 0.2 && winRateA < 0.8) {
+        conflicts.push({ a: a.id, b: b.id, reason: 'mutual_overlap', aVotes: aWins, bVotes: bWins });
+      }
+
+      if (winRateA >= minWinRate) {
+        const avgWinErr = aWinErrSum / Math.max(1, aWins);
+        const flipsBase = rest[i].baseZ < rest[j].baseZ;
+        if (!flipsBase || avgWinErr < 34) {
+          edges.push({ from: j, to: i, weight: informative * (winRateA - 0.5) * 2, hard: false, aVotes: aWins, bVotes: bWins });
+        }
+      } else if (1 - winRateA >= minWinRate) {
+        const avgWinErr = bWinErrSum / Math.max(1, bWins);
+        const flipsBase = rest[j].baseZ < rest[i].baseZ;
+        if (!flipsBase || avgWinErr < 34) {
+          edges.push({ from: i, to: j, weight: informative * (0.5 - winRateA) * 2, hard: false, aVotes: aWins, bVotes: bWins });
+        }
+      }
+    }
+  }
+
+  // 3. Cycle detection & deterministic minimum-feedback-arc removal
+  const findCycleEdgeIndices = (activeEdges: Edge[]): number[] | null => {
+    const adj: { to: number; edgeIdx: number }[][] = Array.from({ length: n }, () => []);
+    activeEdges.forEach((e, idx) => adj[e.from].push({ to: e.to, edgeIdx: idx }));
+    const color = new Uint8Array(n); // 0=unvisited, 1=visiting, 2=done
+    const parentNode = new Int32Array(n).fill(-1);
+    const parentEdge = new Int32Array(n).fill(-1);
+
+    const dfs = (u: number): number[] | null => {
+      color[u] = 1;
+      for (const { to: v, edgeIdx } of adj[u]) {
+        if (color[v] === 1) {
+          const cycle: number[] = [edgeIdx];
+          let cur = u;
+          while (cur !== v && cur !== -1) {
+            if (parentEdge[cur] >= 0) cycle.push(parentEdge[cur]);
+            cur = parentNode[cur];
+          }
+          return cycle;
+        }
+        if (color[v] === 0) {
+          parentNode[v] = u;
+          parentEdge[v] = edgeIdx;
+          const found = dfs(v);
+          if (found) return found;
+        }
+      }
+      color[u] = 2;
+      return null;
+    };
+
+    for (let i = 0; i < n; i++) {
+      if (color[i] === 0) {
+        const found = dfs(i);
+        if (found) return found;
+      }
+    }
+    return null;
+  };
+
+  let activeEdges = edges;
+  for (let guard = 0; guard < edges.length; guard++) {
+    const cycle = findCycleEdgeIndices(activeEdges);
+    if (!cycle) break;
+    // Drop the weakest soft edge in the cycle (fallback to weakest edge if all hard)
+    let dropIdx = -1;
+    let minW = Infinity;
+    for (const ei of cycle) {
+      const e = activeEdges[ei];
+      if (!e.hard && e.weight < minW) {
+        minW = e.weight;
+        dropIdx = ei;
+      }
+    }
+    if (dropIdx < 0) dropIdx = cycle[0];
+    const dropped = activeEdges[dropIdx];
+    conflicts.push({
+      a: rest[dropped.to].layer.id,
+      b: rest[dropped.from].layer.id,
+      reason: 'cycle_broken',
+      aVotes: dropped.aVotes,
+      bVotes: dropped.bVotes,
+    });
+    activeEdges = activeEdges.filter((_, i) => i !== dropIdx);
+  }
+
+  // 4. Priority-queue Kahn's topological sort keyed by (baseZ, origIdx) so uncontested order stays 100% stable
+  const inDeg = new Int32Array(n);
+  const adj: number[][] = Array.from({ length: n }, () => []);
+  for (const e of activeEdges) {
+    adj[e.from].push(e.to);
+    inDeg[e.to]++;
+  }
+  const available: number[] = [];
+  for (let i = 0; i < n; i++) {
+    if (inDeg[i] === 0) available.push(i);
+  }
+  const cmpRest = (a: number, b: number) => rest[a].baseZ - rest[b].baseZ || rest[a].origIdx - rest[b].origIdx;
+  const topoIdx: number[] = [];
+  while (available.length > 0) {
+    available.sort(cmpRest);
+    const u = available.shift()!;
+    topoIdx.push(u);
+    for (const v of adj[u]) {
+      inDeg[v]--;
+      if (inDeg[v] === 0) available.push(v);
+    }
+  }
+  // Defensive fallback if any node remained
+  if (topoIdx.length < n) {
+    const seen = new Set(topoIdx);
+    for (let i = 0; i < n; i++) if (!seen.has(i)) topoIdx.push(i);
+  }
+
+  const order = topoIdx.map((i) => rest[i].layer.id);
+  const initialOrder = [...rest.keys()].sort(cmpRest).map((i) => rest[i].layer.id);
+  const orderChanged = order.some((id, idx) => id !== initialOrder[idx]);
+  const changed: Record<string, number> = {};
+
+  if (orderChanged) {
+    // Assign clean monotonic z values preserving natural spacing while guaranteeing strict topological order
+    const newZById = new Map<string, number>();
+    for (let pos = 0; pos < topoIdx.length; pos++) {
+      const r = rest[topoIdx[pos]];
+      const targetZ = Number(((pos + 1) * 1.0).toFixed(2));
+      if (r.layer.z !== targetZ) {
+        r.layer.z = targetZ;
+      }
+      if (order[pos] !== initialOrder[pos]) {
+        changed[r.layer.id] = targetZ;
+      }
+      newZById.set(r.layer.id, targetZ);
+    }
+    // Anchor dynamic expression variants right above their base feature (and strictly below the next rest layer)
+    for (const v of variants) {
+      const baseRe = variantAnchorBase(v.id);
+      if (!baseRe) continue;
+      let maxBaseZ = -Infinity;
+      for (const r of rest) {
+        if (baseRe.test(r.layer.id) && r.layer.z > maxBaseZ) maxBaseZ = r.layer.z;
+      }
+      if (maxBaseZ > -Infinity) {
+        const targetZ = Number((maxBaseZ + 0.15).toFixed(2));
+        if (v.z !== targetZ) {
+          v.z = targetZ;
+          changed[v.id] = targetZ;
+        }
+      }
+    }
+  }
+
+  return {
+    changed,
+    order,
+    edgeCount: activeEdges.filter((e) => !e.hard).length,
+    conflicts,
+  };
+}
+
+const SKIP_SOURCE_RESTORE_PARTS = new Set(['blush']);
+
+/**
+ * Pixel-Preserving Source Restoration (Phase 1 core upgrade).
+ * Walks rest-pose layers top-to-bottom by `z`, restoring 100% crisp original `source` RGB pixels wherever a layer
+ * is visibly exposed in the original illustration (guarded by color agreement and smooth anti-aliased edge ramp),
+ * while keeping AI-inpainted hidden pixels intact and gently matching their color temperature/exposure to `source`.
+ * Re-runs WebGL2 alpha-bleed edge padding after restoration.
+ */
+export function restoreVisibleSourcePixels(
+  layers: RestoreLayerInput[],
+  source: RawImage,
+  opts: RestoreSourceOptions = {},
+): RestoreSourceStats {
+  const minAlpha = opts.minAlpha ?? 16;
+  const sourceAlphaThreshold = opts.sourceAlphaThreshold ?? 200;
+  const fullMatchDiff = opts.fullMatchDiff ?? 42;
+  const maxMatchDiff = opts.maxMatchDiff ?? 80;
+  const strength = Math.max(0, Math.min(1, opts.strength ?? 1));
+  const matchOccludedTone = opts.matchOccludedTone ?? true;
+  const maxToneShift = opts.maxToneShift ?? 18;
+
+  const { width: sw, height: sh, data: sd } = source;
+  const occludedCov = new Float32Array(sw * sh); // 0 = visible, 1 = completely covered by higher-z layers
+
+  const topDown = layers
+    .map((layer, idx) => ({ layer, idx }))
+    .filter(({ layer }) => !isDynamicVariantId(layer.id))
+    .sort((a, b) => b.layer.z - a.layer.z || b.idx - a.idx);
+
+  let layersProcessed = 0;
+  let restoredPixels = 0;
+  let toneMatchedPixels = 0;
+
+  const clampByte = (v: number) => (v < 0 ? 0 : v > 255 ? 255 : Math.round(v));
+
+  for (const { layer } of topDown) {
+    const isBlend = layer.blendMode !== undefined && layer.blendMode !== 'normal';
+    const isClipped = layer.clippingId !== undefined;
+    const ox = Math.round(layer.x);
+    const oy = Math.round(layer.y);
+    const { width: lw, height: lh, data: ld } = layer.image;
+
+    const shouldRestore =
+      layer.restore !== false &&
+      !isBlend &&
+      !SKIP_SOURCE_RESTORE_PARTS.has(layer.id) &&
+      strength > 0;
+
+    if (shouldRestore) {
+      // Pass 1: estimate per-layer exposure/color-temperature delta from cleanly visible matching pixels
+      let sumDR = 0;
+      let sumDG = 0;
+      let sumDB = 0;
+      let toneSamples = 0;
+      if (matchOccludedTone) {
+        for (let y = 0; y < lh; y++) {
+          const sy = oy + y;
+          if (sy < 0 || sy >= sh) continue;
+          const lRow = y * lw;
+          const sRow = sy * sw;
+          for (let x = 0; x < lw; x++) {
+            const sx = ox + x;
+            if (sx < 0 || sx >= sw) continue;
+            const lo = (lRow + x) * 4;
+            if (ld[lo + 3] < 192) continue;
+            const sIdx = sRow + sx;
+            if (occludedCov[sIdx] > 0.35) continue;
+            const so = sIdx * 4;
+            if (sd[so + 3] < sourceAlphaThreshold) continue;
+            const dr = sd[so] - ld[lo];
+            const dg = sd[so + 1] - ld[lo + 1];
+            const db = sd[so + 2] - ld[lo + 2];
+            const diff = (Math.abs(dr) + Math.abs(dg) + Math.abs(db)) / 3;
+            if (diff <= maxMatchDiff) {
+              sumDR += dr;
+              sumDG += dg;
+              sumDB += db;
+              toneSamples++;
+            }
+          }
+        }
+      }
+      const hasToneShift = matchOccludedTone && toneSamples >= 24;
+      const clampShift = (v: number) => Math.max(-maxToneShift, Math.min(maxToneShift, v));
+      const dR = hasToneShift ? clampShift((sumDR / toneSamples) * 0.7) : 0;
+      const dG = hasToneShift ? clampShift((sumDG / toneSamples) * 0.7) : 0;
+      const dB = hasToneShift ? clampShift((sumDB / toneSamples) * 0.7) : 0;
+      const toneSignificant = hasToneShift && (Math.abs(dR) >= 1 || Math.abs(dG) >= 1 || Math.abs(dB) >= 1);
+
+      // Pass 2: restore crisp visible source RGB and tone-match occluded AI-inpainted pixels
+      let touched = false;
+      const diffSpan = Math.max(1, maxMatchDiff - fullMatchDiff);
+      const alphaSpan = Math.max(1, 192 - minAlpha);
+      for (let y = 0; y < lh; y++) {
+        const sy = oy + y;
+        const lRow = y * lw;
+        const sRow = sy * sw;
+        for (let x = 0; x < lw; x++) {
+          const lo = (lRow + x) * 4;
+          const la = ld[lo + 3];
+          if (la < minAlpha) continue;
+          const sx = ox + x;
+          const inBounds = sx >= 0 && sx < sw && sy >= 0 && sy < sh;
+          const sIdx = inBounds ? sRow + sx : -1;
+          const vis = inBounds ? Math.max(0, 1 - occludedCov[sIdx]) : 0;
+
+          const baseR = toneSignificant ? clampByte(ld[lo] + dR) : ld[lo];
+          const baseG = toneSignificant ? clampByte(ld[lo + 1] + dG) : ld[lo + 1];
+          const baseB = toneSignificant ? clampByte(ld[lo + 2] + dB) : ld[lo + 2];
+
+          let restored = false;
+          if (inBounds && vis > 0.02) {
+            const so = sIdx * 4;
+            if (sd[so + 3] >= sourceAlphaThreshold) {
+              const diff = (Math.abs(ld[lo] - sd[so]) + Math.abs(ld[lo + 1] - sd[so + 1]) + Math.abs(ld[lo + 2] - sd[so + 2])) / 3;
+              if (diff < maxMatchDiff) {
+                const wColor = diff <= fullMatchDiff ? 1 : (maxMatchDiff - diff) / diffSpan;
+                // Ramp alpha weight across anti-aliased edges [minAlpha..192] so edge pixels never pick up background halo
+                const wAlpha = la >= 192 ? 1 : (la - minAlpha) / alphaSpan;
+                const w = vis * wColor * wAlpha * strength;
+                if (w > 0.01) {
+                  ld[lo] = clampByte(baseR * (1 - w) + sd[so] * w);
+                  ld[lo + 1] = clampByte(baseG * (1 - w) + sd[so + 1] * w);
+                  ld[lo + 2] = clampByte(baseB * (1 - w) + sd[so + 2] * w);
+                  restoredPixels++;
+                  restored = true;
+                  touched = true;
+                }
+              }
+            }
+          }
+          if (!restored && toneSignificant) {
+            ld[lo] = baseR;
+            ld[lo + 1] = baseG;
+            ld[lo + 2] = baseB;
+            toneMatchedPixels++;
+            touched = true;
+          }
+        }
+      }
+
+      if (touched) {
+        padAlphaEdges(layer.image, 4, Math.min(24, minAlpha));
+        layersProcessed++;
+      }
+    }
+
+    // Update front-to-back coverage for all layers below this one
+    if (!isBlend && !isClipped && !SKIP_SOURCE_RESTORE_PARTS.has(layer.id)) {
+      for (let y = 0; y < lh; y++) {
+        const sy = oy + y;
+        if (sy < 0 || sy >= sh) continue;
+        const lRow = y * lw;
+        const sRow = sy * sw;
+        for (let x = 0; x < lw; x++) {
+          const sx = ox + x;
+          if (sx < 0 || sx >= sw) continue;
+          const la = ld[(lRow + x) * 4 + 3];
+          if (la < minAlpha) continue;
+          const sIdx = sRow + sx;
+          const a = la / 255;
+          occludedCov[sIdx] = occludedCov[sIdx] + (1 - occludedCov[sIdx]) * a;
+        }
+      }
+    }
+  }
+
+  return { layersProcessed, restoredPixels, toneMatchedPixels };
+}
+
+/**
+ * Static Composite Auto-QA: flattens all rest-pose layers (respecting `z`, `blendMode`, and `clippingId`)
+ * and compares the reconstructed character against `source`, reporting foreground PSNR, mean L1, silhouette IoU,
+ * hole ratio, overflow ratio, and per-layer visible reconstruction diagnostics.
+ */
+export function evaluateCompositeQA(
+  layers: RestoreLayerInput[],
+  source: RawImage,
+  opts: { foreground?: SourceForegroundMask | null; matchTolerance?: number } = {},
+): CompositeQAReport {
+  const { width: sw, height: sh, data: sd } = source;
+  const fg = opts.foreground;
+  const matchTol = opts.matchTolerance ?? 36;
+  const comp = createImage(sw, sh);
+  const cd = comp.data;
+
+  const restSorted = layers
+    .map((layer, idx) => ({ layer, idx }))
+    .filter(({ layer }) => !isDynamicVariantId(layer.id))
+    .sort((a, b) => a.layer.z - b.layer.z || a.idx - b.idx)
+    .map((x) => x.layer);
+
+  const byId = new Map(restSorted.map((l) => [l.id, l]));
+
+  // Track which layer owns the top visible pixel at each canvas coordinate for per-layer visible QA
+  const topOwner = new Int32Array(sw * sh).fill(-1);
+
+  for (let li = 0; li < restSorted.length; li++) {
+    const layer = restSorted[li];
+    const ox = Math.round(layer.x);
+    const oy = Math.round(layer.y);
+    const { width: lw, height: lh, data: ld } = layer.image;
+    const mode = layer.blendMode ?? 'normal';
+    const clipBase = layer.clippingId ? byId.get(layer.clippingId) : undefined;
+    const bx0 = clipBase ? Math.round(clipBase.x) : 0;
+    const by0 = clipBase ? Math.round(clipBase.y) : 0;
+    const bw = clipBase ? clipBase.image.width : 0;
+    const bh = clipBase ? clipBase.image.height : 0;
+    const bd = clipBase?.image.data;
+
+    for (let y = 0; y < lh; y++) {
+      const sy = oy + y;
+      if (sy < 0 || sy >= sh) continue;
+      const lRow = y * lw;
+      const sRow = sy * sw;
+      for (let x = 0; x < lw; x++) {
+        const sx = ox + x;
+        if (sx < 0 || sx >= sw) continue;
+        const lo = (lRow + x) * 4;
+        let sa = ld[lo + 3] / 255;
+        if (sa <= 0) continue;
+        if (clipBase && bd) {
+          const cx = sx - bx0;
+          const cy = sy - by0;
+          if (cx < 0 || cy < 0 || cx >= bw || cy >= bh) continue;
+          const ba = bd[(cy * bw + cx) * 4 + 3] / 255;
+          if (ba <= 0) continue;
+          sa *= ba;
+        }
+        const di = (sRow + sx) * 4;
+        const da = cd[di + 3] / 255;
+        if (mode === 'multiply') {
+          if (da <= 0) continue;
+          cd[di] = Math.round(cd[di] * (1 - sa) + ((ld[lo] * cd[di]) / 255) * sa);
+          cd[di + 1] = Math.round(cd[di + 1] * (1 - sa) + ((ld[lo + 1] * cd[di + 1]) / 255) * sa);
+          cd[di + 2] = Math.round(cd[di + 2] * (1 - sa) + ((ld[lo + 2] * cd[di + 2]) / 255) * sa);
+        } else if (mode === 'add') {
+          const outA = Math.min(1, sa + da * (1 - sa));
+          const denom = Math.max(1e-6, outA);
+          cd[di] = Math.min(255, Math.round((cd[di] * da + ld[lo] * sa) / denom));
+          cd[di + 1] = Math.min(255, Math.round((cd[di + 1] * da + ld[lo + 1] * sa) / denom));
+          cd[di + 2] = Math.min(255, Math.round((cd[di + 2] * da + ld[lo + 2] * sa) / denom));
+          cd[di + 3] = Math.round(outA * 255);
+        } else {
+          const outA = sa + da * (1 - sa);
+          if (outA <= 0) continue;
+          const inv = 1 / outA;
+          cd[di] = Math.round((ld[lo] * sa + cd[di] * da * (1 - sa)) * inv);
+          cd[di + 1] = Math.round((ld[lo + 1] * sa + cd[di + 1] * da * (1 - sa)) * inv);
+          cd[di + 2] = Math.round((ld[lo + 2] * sa + cd[di + 2] * da * (1 - sa)) * inv);
+          cd[di + 3] = Math.round(outA * 255);
+          if (sa >= 0.5) topOwner[sRow + sx] = li;
+        }
+      }
+    }
+  }
+
+  const fgScaleX = fg ? fg.width / Math.max(1, sw) : 1;
+  const fgScaleY = fg ? fg.height / Math.max(1, sh) : 1;
+  const isSrcFg = (x: number, y: number): boolean => {
+    if (fg) {
+      const fx = Math.min(fg.width - 1, Math.max(0, Math.floor(x * fgScaleX)));
+      const fy = Math.min(fg.height - 1, Math.max(0, Math.floor(y * fgScaleY)));
+      return fg.data[fy * fg.width + fx] > 0;
+    }
+    const o = (y * sw + x) * 4;
+    if (sd[o + 3] < 128) return false;
+    // Treat pure near-white canvas background as non-foreground only when source is opaque everywhere
+    return true;
+  };
+
+  // Detect if source is an opaque white-padded reference canvas (when no explicit foreground mask is provided)
+  let opaqueWhiteBg = false;
+  if (!fg) {
+    const corners = [0, sw - 1, (sh - 1) * sw, (sh - 1) * sw + (sw - 1)];
+    opaqueWhiteBg = corners.every((idx) => {
+      const o = idx * 4;
+      return sd[o + 3] >= 250 && sd[o] >= 248 && sd[o + 1] >= 248 && sd[o + 2] >= 248;
+    });
+  }
+  const inSourceFg = (x: number, y: number): boolean => {
+    if (!isSrcFg(x, y)) return false;
+    if (!opaqueWhiteBg) return true;
+    const o = (y * sw + x) * 4;
+    return !(sd[o] >= 250 && sd[o + 1] >= 250 && sd[o + 2] >= 250);
+  };
+
+  let srcFgCount = 0;
+  let compFgCount = 0;
+  let interCount = 0;
+  let holeCount = 0;
+  let overflowCount = 0;
+  let l1Sum = 0;
+  let mseSum = 0;
+  let evalPixels = 0;
+
+  const layerVisCount = new Int32Array(restSorted.length);
+  const layerL1Sum = new Float64Array(restSorted.length);
+  const layerConflict = new Int32Array(restSorted.length);
+  const layerFgOk = new Int32Array(restSorted.length);
+  const layerRgbOk = new Int32Array(restSorted.length);
+
+  for (let y = 0; y < sh; y++) {
+    const row = y * sw;
+    for (let x = 0; x < sw; x++) {
+      const idx = row + x;
+      const o = idx * 4;
+      const sFg = inSourceFg(x, y);
+      const cFg = cd[o + 3] >= 128;
+      if (sFg) {
+        srcFgCount++;
+        if (cFg) {
+          interCount++;
+          const dr = Math.abs(cd[o] - sd[o]);
+          const dg = Math.abs(cd[o + 1] - sd[o + 1]);
+          const db = Math.abs(cd[o + 2] - sd[o + 2]);
+          l1Sum += (dr + dg + db) / 3;
+          mseSum += (dr * dr + dg * dg + db * db) / 3;
+          evalPixels++;
+        } else {
+          holeCount++;
+        }
+      }
+      if (cFg) {
+        compFgCount++;
+        if (!sFg) overflowCount++;
+      }
+      const owner = topOwner[idx];
+      if (owner >= 0) {
+        layerVisCount[owner]++;
+        if (sFg) {
+          layerFgOk[owner]++;
+          const dr = Math.abs(cd[o] - sd[o]);
+          const dg = Math.abs(cd[o + 1] - sd[o + 1]);
+          const db = Math.abs(cd[o + 2] - sd[o + 2]);
+          const diff = (dr + dg + db) / 3;
+          layerL1Sum[owner] += diff;
+          if (diff < matchTol) layerRgbOk[owner]++;
+          else if (diff > 55) layerConflict[owner]++;
+        } else {
+          layerConflict[owner]++;
+        }
+      }
+    }
+  }
+
+  const unionCount = srcFgCount + compFgCount - interCount;
+  const fgIoU = unionCount > 0 ? interCount / unionCount : 1;
+  const holeRatio = srcFgCount > 0 ? holeCount / srcFgCount : 0;
+  const overflowRatio = compFgCount > 0 ? overflowCount / compFgCount : 0;
+  const meanL1 = evalPixels > 0 ? l1Sum / evalPixels : 0;
+  const mse = evalPixels > 0 ? mseSum / evalPixels : 0;
+  const psnr = mse <= 1e-4 ? 60 : Math.min(60, 10 * Math.log10((255 * 255) / mse));
+
+  const perLayer: Record<string, LayerQAMetrics> = {};
+  const flaggedLayers: string[] = [];
+  for (let i = 0; i < restSorted.length; i++) {
+    const id = restSorted[i].id;
+    const vis = layerVisCount[i];
+    const fgOverlap = vis > 0 ? layerFgOk[i] / vis : 1;
+    const rgbMatch = vis > 0 ? layerRgbOk[i] / vis : 1;
+    const l1 = layerFgOk[i] > 0 ? layerL1Sum[i] / layerFgOk[i] : 0;
+    const conflictRatio = vis > 0 ? layerConflict[i] / vis : 0;
+    perLayer[id] = {
+      fgOverlap: Number(fgOverlap.toFixed(4)),
+      rgbMatch: Number(rgbMatch.toFixed(4)),
+      meanL1: Number(l1.toFixed(2)),
+      visiblePixels: vis,
+      conflictRatio: Number(conflictRatio.toFixed(4)),
+    };
+    if (
+      vis >= 64 &&
+      !SKIP_DRIFT_WARN_PARTS.has(id) &&
+      (fgOverlap < 0.55 || (conflictRatio > 0.45 && l1 > 42))
+    ) {
+      flaggedLayers.push(id);
+    }
+  }
+
+  const passed = fgIoU >= 0.85 && holeRatio <= 0.1 && meanL1 <= 18 && flaggedLayers.length === 0;
+  return {
+    psnr: Number(psnr.toFixed(2)),
+    meanL1: Number(meanL1.toFixed(2)),
+    fgIoU: Number(fgIoU.toFixed(4)),
+    holeRatio: Number(holeRatio.toFixed(4)),
+    overflowRatio: Number(overflowRatio.toFixed(4)),
+    passed,
+    perLayer,
+    flaggedLayers,
+  };
 }
 
 /**
@@ -1475,7 +2550,7 @@ export function refinePlacedLayer(
   img: RawImage,
   x: number,
   y: number,
-  ctx: { face?: Box; foreground?: SourceForegroundMask | null; source?: RawImage; noiseAlpha?: number; align?: boolean | number } = {},
+  ctx: { face?: Box; foreground?: SourceForegroundMask | null; source?: RawImage; noiseAlpha?: number; align?: boolean | number; scaleAlign?: boolean } = {},
 ): TrimmedPiece | null {
   const noiseAlpha = ctx.noiseAlpha ?? DEFAULT_ALPHA;
   if (SINGLE_MASS_PARTS.has(id)) {
@@ -1486,6 +2561,7 @@ export function refinePlacedLayer(
     dropStrayNoise(img, { alphaThreshold: noiseAlpha, minArea: 24, minRatio: 0.001, mode: 'small' });
   }
 
+  let curImg = img;
   let px = x;
   let py = y;
   const shouldAlign =
@@ -1496,18 +2572,38 @@ export function refinePlacedLayer(
   if (shouldAlign && ctx.source) {
     let recoveredWide = false;
     if (typeof ctx.align !== 'number' && isWideAlignEligible(id)) {
-      const wide = recoverDriftedLayerOffset(img, px, py, ctx.source, { foreground: ctx.foreground });
+      const wide = recoverDriftedLayerOffset(curImg, px, py, ctx.source, { foreground: ctx.foreground });
       if (wide.improved) {
         px += wide.dx;
         py += wide.dy;
         recoveredWide = true;
       }
     }
-    if (!recoveredWide) {
-      const isSmall = TINY_PARTS.has(id) || id.startsWith('eye_') || id.startsWith('brow_');
-      const maxShift = typeof ctx.align === 'number' ? ctx.align : isSmall ? 6 : 12;
-      const shift = alignLayerToSource(img, px, py, ctx.source, {
+    const isSmall = TINY_PARTS.has(id) || id.startsWith('eye_') || id.startsWith('brow_');
+    const maxShift = typeof ctx.align === 'number' ? ctx.align : recoveredWide ? 4 : isSmall ? 6 : 12;
+    const useScale = ctx.scaleAlign !== false && !TINY_PARTS.has(id) && Math.max(curImg.width, curImg.height) >= 24;
+    if (useScale) {
+      const fit = alignLayerScaleAndTranslate(curImg, px, py, ctx.source, {
+        alphaThreshold: 180,
+        foreground: ctx.foreground,
+        maxShift,
+        minSamples: 24,
+      });
+      if (fit.improved) {
+        if (Math.abs(fit.scale - 1) >= 1e-4) {
+          const scaled = applyScaleToLayer(curImg, px, py, fit.scale, fit.cx, fit.cy, fit.dx, fit.dy);
+          curImg = scaled.image;
+          px = scaled.x;
+          py = scaled.y;
+        } else {
+          px += fit.dx;
+          py += fit.dy;
+        }
+      }
+    } else if (!recoveredWide) {
+      const shift = alignLayerToSource(curImg, px, py, ctx.source, {
         alphaThreshold: TINY_PARTS.has(id) ? 64 : 180,
+        foreground: ctx.foreground,
         maxShift,
         minSamples: TINY_PARTS.has(id) ? 6 : 24,
       });
@@ -1519,18 +2615,18 @@ export function refinePlacedLayer(
   }
 
   if (ctx.source && SOURCE_RGB_PARTS.has(id)) {
-    transferSourceRgb(img, px, py, ctx.source);
+    transferSourceRgb(curImg, px, py, ctx.source);
   }
 
   if (id === 'back_hair' && ctx.face) {
-    shrinkBackHairCrown(img, px, py, ctx.face);
+    shrinkBackHairCrown(curImg, px, py, ctx.face);
   }
 
   if ((id === 'front_hair' || id === 'headwear') && ctx.source && ctx.face) {
-    carveFrontHairFaceHole(img, px, py, ctx.source, ctx.face, id === 'headwear' ? { minAreaRatio: 0.03 } : undefined);
+    carveFrontHairFaceHole(curImg, px, py, ctx.source, ctx.face, id === 'headwear' ? { minAreaRatio: 0.03 } : undefined);
   }
 
-  const trimmed = trimTransparent(img);
+  const trimmed = trimTransparent(curImg);
   if (!trimmed) return null;
   padAlphaEdges(trimmed.image, 4, TINY_PARTS.has(id) ? 12 : noiseAlpha);
   return { image: trimmed.image, x: px + trimmed.dx, y: py + trimmed.dy };

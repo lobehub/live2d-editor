@@ -193,12 +193,14 @@ export function buildPhysics(ids: Iterable<string>): PhysicsDef[] {
 
 /** whether the renderer will clip this part with its eyeball's stencil mask (see render/passes.ts) */
 function clippedByEyeball(id: string, parts: Part[]): boolean {
+  const me = parts.find((q) => q.id === id);
+  if (!me) return false;
+  if (me.clippingId && /^eye_[lr]_sclera$/i.test(me.clippingId) && parts.some((q) => q.id === me.clippingId)) return true;
   const m = /^eye_([lr])_(iris|highlight\w*|starry)$/i.exec(id);
   if (!m) return false;
   const side = m[1].toLowerCase();
   const sclera = parts.find((q) => new RegExp(`^eye_${side}_sclera$`, 'i').test(q.id));
-  const me = parts.find((q) => q.id === id);
-  if (!sclera || !me) return false;
+  if (!sclera) return false;
   if (/starry/i.test(m[2]) && (me.image.width > sclera.image.width * 1.3 || me.image.height > sclera.image.height * 1.6)) return false;
   return true;
 }
@@ -423,8 +425,27 @@ export function buildRig(parts: Part[], layout: Layout, canvas: { width: number;
     if (/^(body|jacket_torso)$/i.test(id) && !(k === 'body' && idSet.has('jacket_torso'))) add(id, { id: `bust_${id}`, type: 'bust', physics: 'bust', part: id });
   }
 
+  const byId = new Map(sorted.map((p) => [p.id, p]));
+  const resolveHead = (p: Part): boolean => {
+    if (p.head !== undefined) return p.head;
+    if (isHeadPart(p.id)) return true;
+    const seen = new Set<string>([p.id]);
+    let cur = p.parentId ? byId.get(p.parentId) : undefined;
+    while (cur && !seen.has(cur.id)) {
+      seen.add(cur.id);
+      if (cur.head !== undefined) return cur.head;
+      if (isHeadPart(cur.id)) return true;
+      cur = cur.parentId ? byId.get(cur.parentId) : undefined;
+    }
+    if (p.clippingId) {
+      const target = byId.get(p.clippingId);
+      if (target) return target.head ?? isHeadPart(target.id);
+    }
+    return false;
+  };
+
   const rigParts: RigPart[] = sorted.map((p) => {
-    const head = p.head ?? isHeadPart(p.id);
+    const head = resolveHead(p);
     const chain = [...(own[p.id] ?? [])];
     if (head) chain.push('headTurn');
     chain.push('breath', 'bodyRotate');
@@ -446,6 +467,9 @@ export function buildRig(parts: Part[], layout: Layout, canvas: { width: number;
       head,
       ...(p.nameZh ? { nameZh: p.nameZh } : {}),
       ...(p.group ? { group: p.group } : {}),
+      ...(p.clippingId ? { clippingId: p.clippingId } : {}),
+      ...(p.blendMode && p.blendMode !== 'normal' ? { blendMode: p.blendMode } : {}),
+      ...(p.parentId ? { parentId: p.parentId } : {}),
     };
   });
 

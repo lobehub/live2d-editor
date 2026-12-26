@@ -1,6 +1,6 @@
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { PART_IDS, PART_NAMES, PART_Z } from './segmentation.ts';
-import type { AnyPartId, Layout, Part, PartId, RawImage, Rig } from './types.ts';
+import type { AnyPartId, BlendMode, Layout, Part, PartId, RawImage, Rig } from './types.ts';
 import { createImage } from './image.ts';
 
 export interface PartManifest {
@@ -9,7 +9,22 @@ export interface PartManifest {
   name?: string;
   canvas: { width: number; height: number };
   layout?: Layout;
-  parts: { id: AnyPartId; file: string; x: number; y: number; z: number; depth?: number; head?: boolean; pivot?: [number, number]; name?: string; nameZh?: string; group?: string }[];
+  parts: {
+    id: AnyPartId;
+    file: string;
+    x: number;
+    y: number;
+    z: number;
+    depth?: number;
+    head?: boolean;
+    pivot?: [number, number];
+    name?: string;
+    nameZh?: string;
+    group?: string;
+    clippingId?: AnyPartId;
+    blendMode?: BlendMode;
+    parentId?: AnyPartId;
+  }[];
 }
 
 export const PART_ALIASES: Record<PartId, string[]> = {
@@ -97,7 +112,22 @@ export function assembleLayered(entries: LayeredEntry[], manifest?: PartManifest
         warnings.push(`manifest part ${m.id}: file ${m.file} not found`);
         continue;
       }
-      parts.push({ id: m.id, name: PART_NAMES[m.id as PartId] ?? m.name ?? m.id, image: e.image, x: m.x, y: m.y, z: m.z ?? PART_Z[m.id as PartId] ?? 10, ...(m.depth !== undefined ? { depth: m.depth } : {}), ...(m.head !== undefined ? { head: m.head } : {}), ...(m.pivot ? { pivot: { x: m.pivot[0], y: m.pivot[1] } } : {}), ...(m.nameZh ? { nameZh: m.nameZh } : {}), ...(m.group ? { group: m.group } : {}) });
+      parts.push({
+        id: m.id,
+        name: PART_NAMES[m.id as PartId] ?? m.name ?? m.id,
+        image: e.image,
+        x: m.x,
+        y: m.y,
+        z: m.z ?? PART_Z[m.id as PartId] ?? 10,
+        ...(m.depth !== undefined ? { depth: m.depth } : {}),
+        ...(m.head !== undefined ? { head: m.head } : {}),
+        ...(m.pivot ? { pivot: { x: m.pivot[0], y: m.pivot[1] } } : {}),
+        ...(m.nameZh ? { nameZh: m.nameZh } : {}),
+        ...(m.group ? { group: m.group } : {}),
+        ...(m.clippingId ? { clippingId: m.clippingId } : {}),
+        ...(m.blendMode && m.blendMode !== 'normal' ? { blendMode: m.blendMode } : {}),
+        ...(m.parentId ? { parentId: m.parentId } : {}),
+      });
       seen.add(m.id as PartId);
     }
     return { parts, canvas: manifest.canvas, layout: manifest.layout, warnings };
@@ -164,7 +194,16 @@ export function makeManifest(parts: Part[], canvas: { width: number; height: num
     format: 'lobehub-live2d-studio/parts@1',
     canvas,
     layout,
-    parts: parts.map((p) => ({ id: p.id, file: `parts/${p.id}.png`, x: p.x, y: p.y, z: p.z })),
+    parts: parts.map((p) => ({
+      id: p.id,
+      file: `parts/${p.id}.png`,
+      x: p.x,
+      y: p.y,
+      z: p.z,
+      ...(p.clippingId ? { clippingId: p.clippingId } : {}),
+      ...(p.blendMode && p.blendMode !== 'normal' ? { blendMode: p.blendMode } : {}),
+      ...(p.parentId ? { parentId: p.parentId } : {}),
+    })),
   };
 }
 

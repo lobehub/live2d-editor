@@ -1,17 +1,22 @@
 import { describe, expect, it } from 'vitest';
 import { createImage } from '../src/core/image.ts';
 import {
+  alignLayerScaleAndTranslate,
   alignLayerToSource,
+  applyScaleToLayer,
   carveFrontHairFaceHole,
   cleanFaceBrowResidue,
   dropStrayNoise,
+  evaluateCompositeQA,
   evaluateSourceAlignment,
   inferOcclusionZOrder,
   isDynamicVariantId,
   isLayerMisplaced,
   padAlphaEdges,
   refinePlacedLayer,
+  restoreVisibleSourcePixels,
   shrinkBackHairCrown,
+  solveOcclusionDag,
   splitLeftRightCC,
   transferSourceRgb,
 } from '../src/core/splitRefine.ts';
@@ -467,5 +472,173 @@ describe('splitRefine (See-through post-processing)', () => {
     expect(stayed!.x).toBe(170);
     expect(stayed!.y).toBe(210);
     expect(isLayerMisplaced('skirt', stayed!.image, stayed!.x, stayed!.y, source, { foreground })).toBe(true);
+  });
+
+  it('alignLayerScaleAndTranslate recovers a 5% scale drift + shift while keeping properly scaled layers at scale=1', () => {
+    const W = 200;
+    const H = 200;
+    const source = createImage(W, H);
+    fillRect(source, 0, 0, W, H, [255, 255, 255, 255]);
+    // Textured badge at (50..150, 40..160) with distinct internal bands & border
+    fillRect(source, 50, 40, 100, 120, [50, 60, 120, 255]);
+    fillRect(source, 50, 40, 100, 5, [20, 20, 30, 255]);
+    fillRect(source, 50, 155, 100, 5, [20, 20, 30, 255]);
+    fillRect(source, 50, 40, 5, 120, [20, 20, 30, 255]);
+    fillRect(source, 145, 40, 5, 120, [20, 20, 30, 255]);
+    fillRect(source, 66, 60, 68, 12, [230, 180, 70, 255]);
+    fillRect(source, 72, 118, 56, 14, [210, 70, 110, 255]);
+
+    // Build an AI layer shrunk by ~0.95x (so recovering to source needs scale ~1.05x) and shifted by (+4, -3)
+    const exact = createImage(100, 120);
+    for (let y = 0; y < 120; y++) {
+      for (let x = 0; x < 100; x++) {
+        const so = ((40 + y) * W + (50 + x)) * 4;
+        exact.data.set(source.data.subarray(so, so + 4), (y * 100 + x) * 4);
+      }
+    }
+    const shrunk = applyScaleToLayer(exact, 50, 40, 0.95, 100, 100, 4, -3);
+    const fit = alignLayerScaleAndTranslate(shrunk.image, shrunk.x, shrunk.y, source, { maxShift: 10 });
+    expect(fit.improved).toBe(true);
+    expect(fit.scale).toBeGreaterThan(1.03);
+    expect(fit.scale).toBeLessThan(1.07);
+    const fixed = applyScaleToLayer(shrunk.image, shrunk.x, shrunk.y, fit.scale, fit.cx, fit.cy, fit.dx, fit.dy);
+    expect(Math.abs(fixed.x - 50)).toBeLessThanOrEqual(2);
+    expect(Math.abs(fixed.y - 40)).toBeLessThanOrEqual(2);
+    expect(Math.abs(fixed.image.width - 100)).toBeLessThanOrEqual(3);
+
+    // An already accurately scaled layer (only pure shift) stays at scale = 1
+    const shiftedOnly = alignLayerScaleAndTranslate(exact, 54, 37, source, { maxShift: 10 });
+    expect(shiftedOnly.improved).toBe(true);
+    expect(shiftedOnly.scale).toBe(1);
+    expect(shiftedOnly.dx).toBe(-4);
+    expect(shiftedOnly.dy).toBe(3);
+  });
+
+  it('solveOcclusionDag reorders arbitrary cross-occluding layers globally, anchors variants, and breaks cycles deterministically', () => {
+    const source = createImage(120, 120);
+    fillRect(source, 0, 0, 120, 120, [255, 255, 255, 255]);
+    // Scenario:
+    // - face (20..90, 10..70) skin
+    // - mouth (45..65, 48..56) red
+    // - hair_side_l (15..45, 20..95) dark blue — sits BEHIND chest_bow (25..75, 72..98) crimson in source!
+    // - arm_l (42..58, 44..105) warm beige — raised IN FRONT OF mouth & face, BEHIND front_hair (15..95, 10..32)!
+    fillRect(source, 20, 10, 70, 60, [240, 220, 210, 255]);
+    fillRect(source, 45, 48, 20, 8, [200, 60, 80, 255]);
+    fillRect(source, 15, 20, 30, 75, [30, 45, 110, 255]);
+    fillRect(source, 25, 72, 50, 26, [195, 35, 65, 255]); // chest_bow visibly ON TOP of hair_side_l
+    fillRect(source, 42, 44, 16, 61, [242, 200, 180, 255]); // arm_l visibly ON TOP of mouth & chest_bow
+    fillRect(source, 15, 10, 80, 22, [28, 42, 108, 255]); // front_hair on top of forehead
+
+    const makeSolid = (w: number, h: number, rgba: [number, number, number, number]) => {
+      const im = createImage(w, h);
+      fillRect(im, 0, 0, w, h, rgba);
+      return im;
+    };
+
+    const layers = [
+      { id: 'face', image: makeSolid(70, 60, [240, 220, 210, 255]), x: 20, y: 10, z: 7 },
+      { id: 'mouth', image: makeSolid(20, 8, [200, 60, 80, 255]), x: 45, y: 48, z: 9 },
+      { id: 'mouth_open', image: makeSolid(20, 12, [170, 40, 60, 255]), x: 45, y: 47, z: 10 },
+      { id: 'hair_side_l', image: makeSolid(30, 75, [30, 45, 110, 255]), x: 15, y: 20, z: 10.5 },
+      { id: 'chest_bow', image: makeSolid(50, 26, [195, 35, 65, 255]), x: 25, y: 72, z: 5 },
+      { id: 'arm_l', image: makeSolid(16, 61, [242, 200, 180, 255]), x: 42, y: 44, z: 4.5 },
+      { id: 'front_hair', image: makeSolid(80, 22, [28, 42, 108, 255]), x: 15, y: 10, z: 11 },
+    ];
+
+    const res = solveOcclusionDag(layers, source);
+    const zOf = (id: string) => layers.find((l) => l.id === id)!.z;
+    // chest_bow promoted above hair_side_l (even though chest_bow isn't arm/acc!)
+    expect(zOf('chest_bow')).toBeGreaterThan(zOf('hair_side_l'));
+    // arm_l promoted above mouth, mouth_open variant, and chest_bow
+    expect(zOf('arm_l')).toBeGreaterThan(zOf('mouth'));
+    expect(zOf('arm_l')).toBeGreaterThan(zOf('mouth_open'));
+    expect(zOf('arm_l')).toBeGreaterThan(zOf('chest_bow'));
+    // Anatomical priors preserved: face < mouth < front_hair
+    expect(zOf('face')).toBeLessThan(zOf('mouth'));
+    expect(zOf('face')).toBeLessThan(zOf('front_hair'));
+    expect(res.edgeCount).toBeGreaterThanOrEqual(3);
+
+    // Cycle test: A covers B, B covers C, C covers A -> breaks weakest edge and still returns valid total order
+    const cycSrc = createImage(90, 90);
+    fillRect(cycSrc, 0, 0, 90, 90, [255, 255, 255, 255]);
+    // Overlap AB (10..30, 10..30): A (red) wins strongly (400 px)
+    fillRect(cycSrc, 10, 10, 20, 20, [220, 40, 40, 255]);
+    // Overlap BC (40..60, 10..30): B (green) wins strongly (400 px)
+    fillRect(cycSrc, 40, 10, 20, 20, [40, 210, 50, 255]);
+    // Overlap CA (10..20, 40..50): C (blue) wins weakly (100 px)
+    fillRect(cycSrc, 10, 40, 10, 10, [40, 70, 230, 255]);
+
+    const lA = createImage(30, 50);
+    fillRect(lA, 0, 0, 20, 20, [220, 40, 40, 255]);
+    fillRect(lA, 0, 30, 10, 10, [220, 40, 40, 255]);
+    const lB = createImage(50, 20);
+    fillRect(lB, 0, 0, 50, 20, [40, 210, 50, 255]);
+    const lC = createImage(50, 50);
+    fillRect(lC, 30, 0, 20, 20, [40, 70, 230, 255]);
+    fillRect(lC, 0, 30, 10, 10, [40, 70, 230, 255]);
+
+    const cycLayers = [
+      { id: 'acc_hard_body_a', image: lA, x: 10, y: 10, z: 1 },
+      { id: 'acc_hard_body_b', image: lB, x: 10, y: 10, z: 2 },
+      { id: 'acc_hard_body_c', image: lC, x: 10, y: 10, z: 3 },
+    ];
+    const cycRes = solveOcclusionDag(cycLayers, cycSrc);
+    expect(cycRes.conflicts.some((c) => c.reason === 'cycle_broken')).toBe(true);
+    expect(cycRes.order).toHaveLength(3);
+    // Strong edges (A > B > C) survive while the weakest edge (C > A) is dropped
+    expect(cycRes.order.indexOf('acc_hard_body_a')).toBeGreaterThan(cycRes.order.indexOf('acc_hard_body_b'));
+    expect(cycRes.order.indexOf('acc_hard_body_b')).toBeGreaterThan(cycRes.order.indexOf('acc_hard_body_c'));
+  });
+
+  it('restoreVisibleSourcePixels restores crisp original source RGB on visible pixels, tone-matches occluded inpainting, and lifts QA PSNR', () => {
+    const W = 80;
+    const H = 80;
+    const source = createImage(W, H);
+    fillRect(source, 0, 0, W, H, [255, 255, 255, 255]);
+    // Crisp face (15..65, 20..70) with fine blush/shading detail
+    fillRect(source, 15, 20, 50, 50, [248, 220, 206, 255]);
+    fillRect(source, 30, 52, 20, 4, [235, 195, 185, 255]); // subtle nose/cheek shading visible below bangs
+    // Crisp bangs (12..68, 12..36) covering the top of the face
+    fillRect(source, 12, 12, 56, 24, [62, 50, 125, 255]);
+    fillRect(source, 24, 18, 12, 6, [110, 95, 180, 255]); // crisp hair highlight on bangs
+
+    const fgData = new Uint8Array(W * H);
+    for (let y = 12; y < 70; y++) for (let x = 12; x < 68; x++) fgData[y * W + x] = 1;
+    const foreground = { data: fgData, width: W, height: H };
+
+    // AI face: slightly warmer/dimmer color drift (-14, -12, -10) everywhere, including AI-inpainted forehead under bangs
+    const aiFace = createImage(50, 50);
+    fillRect(aiFace, 0, 0, 50, 50, [234, 208, 196, 255]);
+    // AI front_hair: softened/blurred bangs without the crisp highlight
+    const aiBangs = createImage(56, 24);
+    fillRect(aiBangs, 0, 0, 56, 24, [72, 60, 134, 255]);
+
+    const layers = [
+      { id: 'face', image: aiFace, x: 15, y: 20, z: 7 },
+      { id: 'front_hair', image: aiBangs, x: 12, y: 12, z: 11 },
+    ];
+
+    const qaBefore = evaluateCompositeQA(layers, source, { foreground });
+    const stats = restoreVisibleSourcePixels(layers, source);
+    const qaAfter = evaluateCompositeQA(layers, source, { foreground });
+
+    expect(stats.layersProcessed).toBe(2);
+    expect(stats.restoredPixels).toBeGreaterThan(2000);
+    // Visible face detail at global (35, 53) -> local (20, 33) is restored 100% crisply from source
+    const visFace = (33 * 50 + 20) * 4;
+    expect([...aiFace.data.slice(visFace, visFace + 4)]).toEqual([235, 195, 185, 255]);
+    // Occluded forehead under bangs at global (35, 24) -> local (20, 4) stays skin (NOT overwritten by purple bangs!)
+    // AND was gently tone-matched closer to source skin (R > 234)!
+    const occFace = (4 * 50 + 20) * 4;
+    expect(aiFace.data[occFace]).toBeGreaterThan(240);
+    expect(aiFace.data[occFace + 2]).toBeGreaterThan(198);
+    // Visible bangs highlight at global (28, 20) -> local (16, 8) is restored crisply from source
+    const visHair = (8 * 56 + 16) * 4;
+    expect([...aiBangs.data.slice(visHair, visHair + 4)]).toEqual([110, 95, 180, 255]);
+
+    // QA metrics show dramatic improvement in PSNR and L1
+    expect(qaAfter.psnr).toBeGreaterThan(qaBefore.psnr + 10);
+    expect(qaAfter.meanL1).toBeLessThan(qaBefore.meanL1 * 0.2);
+    expect(qaAfter.passed).toBe(true);
   });
 });
