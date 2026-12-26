@@ -1,6 +1,6 @@
 import { createImageTopic, decomposeBackbone, detectFaceLayout, detectParts, fetchGeneratedBlob, generateImage, uploadReference } from '../platform/index.ts';
 import { assembleHybridBackbone, deriveProceduralLayers, extractResidualAccessories, type HybridBackboneStats, subdivideHairLayers } from '../core/hybridSplit.ts';
-import { isFaceLayoutCorrupted, resolveFaceLayoutFromLayers, sanitizeLayout, type FullLayerSample } from '../core/segmentation.ts';
+import { cleanReferenceBackground, isFaceLayoutCorrupted, resolveFaceLayoutFromLayers, sanitizeLayout, type FullLayerSample } from '../core/segmentation.ts';
 import {
   cleanFaceBrowResidue,
   type CompositeQAReport,
@@ -57,13 +57,25 @@ export async function prepareReference(source: Blob): Promise<{ blob: Blob; heig
   const c = document.createElement('canvas');
   c.width = canvasW;
   c.height = canvasH;
-  const g = c.getContext('2d')!;
+  const g = c.getContext('2d', { willReadFrequently: true })!;
   g.fillStyle = '#fff';
   g.fillRect(0, 0, canvasW, canvasH);
   const w = bmp.width * scale;
   const h = bmp.height * scale;
-  g.drawImage(bmp, (canvasW - w) / 2, (canvasH - h) / 2, w, h);
+  // Normalize opaque dark/framed/watermarked inputs onto a clean studio white background before padding
+  const srcCanvas = document.createElement('canvas');
+  srcCanvas.width = Math.max(1, Math.round(w));
+  srcCanvas.height = Math.max(1, Math.round(h));
+  const sg = srcCanvas.getContext('2d', { willReadFrequently: true })!;
+  sg.imageSmoothingQuality = 'high';
+  sg.drawImage(bmp, 0, 0, srcCanvas.width, srcCanvas.height);
   bmp.close();
+  const srcImg = sg.getImageData(0, 0, srcCanvas.width, srcCanvas.height);
+  const cleaned = cleanReferenceBackground({ data: srcImg.data, height: srcCanvas.height, width: srcCanvas.width });
+  if (cleaned.changed) {
+    sg.putImageData(new ImageData(new Uint8ClampedArray(cleaned.image.data), cleaned.image.width, cleaned.image.height), 0, 0);
+  }
+  g.drawImage(srcCanvas, (canvasW - srcCanvas.width) / 2, (canvasH - srcCanvas.height) / 2);
   let blob = await toBlob(c, 'image/png');
   if (blob.size > MAX_REFERENCE_BYTES) blob = await toBlob(c, 'image/jpeg', 0.92);
   return { blob, height: canvasH, ratio, width: canvasW };

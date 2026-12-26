@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { iou } from '../src/core/image.ts';
-import { PART_IDS, autoSplit, buildParts, detectLayout, extractForeground, fallbackFeatureBoxes, isSkin, localizeFaceFromLayers } from '../src/core/segmentation.ts';
+import { PART_IDS, autoSplit, buildParts, cleanReferenceBackground, detectLayout, extractForeground, fallbackFeatureBoxes, isSkin, localizeFaceFromLayers } from '../src/core/segmentation.ts';
 import { SYN, syntheticCharacter } from './fixtures.ts';
 
 describe('foreground extraction', () => {
@@ -56,6 +56,13 @@ describe('foreground extraction', () => {
     expect(fg[150 * w + 120]).toBe(1);
     expect(fg[320 * w + 100]).toBe(1);
     expect(fg[355 * w + 140]).toBe(1);
+
+    // cleanReferenceBackground normalizes the dark-poster background & watermark cleanly to pure white
+    const cleaned = cleanReferenceBackground({ data, height: h, width: w });
+    expect(cleaned.changed).toBe(true);
+    expect([...cleaned.image.data.slice((10 * w + 40) * 4, (10 * w + 40) * 4 + 3)]).toEqual([255, 255, 255]);
+    expect([...cleaned.image.data.slice((338 * w + 200) * 4, (338 * w + 200) * 4 + 3)]).toEqual([255, 255, 255]);
+    expect([...cleaned.image.data.slice((150 * w + 120) * 4, (150 * w + 120) * 4 + 3)]).toEqual([196, 36, 46]);
   });
 });
 
@@ -151,6 +158,47 @@ describe('layout detection', () => {
     expect(det.face.y).toBeGreaterThanOrEqual(50);
     expect(det.face.y).toBeLessThan(70);
     expect(det.face.y + det.face.h).toBeLessThan(118);
+  });
+  it('locates tilted eyes and mouth even when bangs touch the upper eyelashes', () => {
+    const w = 300;
+    const h = 420;
+    const data = new Uint8ClampedArray(w * h * 4);
+    const fill = (x0: number, y0: number, x1: number, y1: number, r: number, g: number, b: number) => {
+      for (let y = Math.max(0, y0); y < Math.min(h, y1); y++) {
+        for (let x = Math.max(0, x0); x < Math.min(w, x1); x++) {
+          const o = (y * w + x) * 4;
+          data[o] = r; data[o + 1] = g; data[o + 2] = b; data[o + 3] = 255;
+        }
+      }
+    };
+    fill(0, 0, w, h, 255, 255, 255);
+    // Hair & outfit silhouette
+    fill(60, 20, 240, 410, 150, 62, 48);
+    // Skin face (x=95..205, y=60..190)
+    fill(95, 60, 205, 190, 236, 214, 206);
+    // Red-brown bangs overlapping the top of face and directly touching the upper eyelashes
+    fill(95, 58, 205, 96, 150, 62, 48);
+    // Tilted left eye (center ~132, 104) with lash touching y=96 bangs, sclera + vivid blue iris
+    fill(120, 96, 144, 102, 30, 24, 28); // upper lash touching bangs
+    fill(122, 102, 142, 112, 240, 242, 248); // sclera
+    fill(127, 102, 137, 111, 52, 128, 224); // blue iris
+    // Tilted right eye lower & rightward (center ~180, 124) with lash, sclera + vivid blue iris
+    fill(168, 116, 192, 122, 30, 24, 28);
+    fill(170, 122, 190, 132, 240, 242, 248);
+    fill(175, 122, 185, 131, 52, 128, 224);
+    // Mouth along downward perpendicular normal (~146, 148)
+    fill(138, 145, 154, 151, 148, 86, 82);
+
+    const det = detectLayout({ data, height: h, width: w })!;
+    expect(det).not.toBeNull();
+    // Both tilted eyes found near true centers (132,104) and (180,124)
+    expect(Math.abs(det.eyeL.x + det.eyeL.w / 2 - 132)).toBeLessThan(16);
+    expect(Math.abs(det.eyeL.y + det.eyeL.h / 2 - 104)).toBeLessThan(16);
+    expect(Math.abs(det.eyeR.x + det.eyeR.w / 2 - 180)).toBeLessThan(16);
+    expect(Math.abs(det.eyeR.y + det.eyeR.h / 2 - 124)).toBeLessThan(16);
+    // Mouth found along perpendicular face normal near (146, 148)
+    expect(Math.abs(det.mouth.x + det.mouth.w / 2 - 146)).toBeLessThan(18);
+    expect(Math.abs(det.mouth.y + det.mouth.h / 2 - 148)).toBeLessThan(18);
   });
 });
 
