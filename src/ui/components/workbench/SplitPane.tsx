@@ -1,5 +1,5 @@
 import { Button, Flexbox, Modal, Segmented, Tag, Text, TextArea, Tooltip } from '@lobehub/ui';
-import { AlertTriangle, Check, ChevronDown, ChevronRight, Clock, Layers, Loader2, Pencil, Plus, RefreshCw, Sparkles, Square, X } from 'lucide-react';
+import { AlertTriangle, Check, ChevronDown, ChevronRight, Clock, Cpu, Layers, Loader2, Pencil, Plus, RefreshCw, Sparkles, Square, X } from 'lucide-react';
 import { useMemo, useState, useSyncExternalStore } from 'react';
 
 import { creditsUrl, formatBalanceUsd, isInsufficientCredits, plansUrl } from '../../../lib/billing.ts';
@@ -189,6 +189,72 @@ function Body({ onClose, session, wb }: { onClose: () => void; session: SplitSes
       )}
       {snap.phase === 'ready' && (
         <>
+          {(snap.backbone.available || snap.backbone.status === 'running' || snap.backbone.status === 'done') && (
+            <Flexbox
+              data-testid="split-backbone"
+              gap={6}
+              style={{
+                border: '1px solid var(--lobe-color-border-secondary, rgba(128,128,128,.22))',
+                borderRadius: 8,
+                padding: 10,
+              }}
+            >
+              <Flexbox align={'center'} gap={6} horizontal justify={'space-between'}>
+                <Flexbox align={'center'} gap={6} horizontal>
+                  <Cpu size={14} />
+                  <Text fontSize={13} weight={600}>{t('sp.backbone.title')}</Text>
+                </Flexbox>
+                {snap.backbone.provider && <Tag size={'small'}>{snap.backbone.provider}</Tag>}
+              </Flexbox>
+              <Text fontSize={12} type={'secondary'}>{t('sp.backbone.desc')}</Text>
+              {snap.backbone.status === 'running' ? (
+                <Button block data-testid="split-backbone-stop" icon={Square} onClick={() => session.stopBackbone()} size={'small'}>
+                  {t('sp.backbone.stop')}
+                </Button>
+              ) : (
+                <Button
+                  block
+                  data-testid="split-backbone-run"
+                  disabled={running > 0}
+                  icon={Sparkles}
+                  onClick={() => void session.runBackbone()}
+                  size={'small'}
+                  variant={'primary'}
+                >
+                  {t('sp.backbone.run')}
+                </Button>
+              )}
+              {snap.backbone.stats && (
+                <Text data-testid="split-backbone-stats" fontSize={12} type={'success'}>
+                  {t('sp.backbone.done')
+                    .replace('{total}', String(snap.backbone.stats.totalPartCount))
+                    .replace('{hair}', String(snap.backbone.stats.subdividedHairParts.length))
+                    .replace('{acc}', String(snap.backbone.stats.residualAccessoryParts.length))
+                    .replace('{fx}', String(snap.backbone.stats.proceduralParts.length))}
+                </Text>
+              )}
+              {snap.backbone.status === 'error' && snap.backbone.error && (
+                <Text fontSize={12} type={'danger'}>{snap.backbone.error}</Text>
+              )}
+            </Flexbox>
+          )}
+
+          {snap.qa && (
+            <Tooltip
+              title={t('sp.qa.tip')
+                .replace('{l1}', snap.qa.meanL1.toFixed(1))
+                .replace('{hole}', (snap.qa.holeRatio * 100).toFixed(1))}
+            >
+              <Flexbox align={'center'} data-testid="split-qa" gap={6} horizontal>
+                <Tag color={snap.qa.passed ? 'success' : 'warning'} size={'small'}>
+                  {t(snap.qa.passed ? 'sp.qa.pass' : 'sp.qa.warn')
+                    .replace('{psnr}', Number.isFinite(snap.qa.psnr) ? snap.qa.psnr.toFixed(1) : '∞')
+                    .replace('{iou}', Math.round(snap.qa.fgIoU * 100).toString())}
+                </Tag>
+              </Flexbox>
+            </Tooltip>
+          )}
+
           <Flexbox gap={6}>
             <Tooltip title={`${t('sp.tier')}\n${t(`split.tier.${tier.id}.body`)}`}>
               <div>

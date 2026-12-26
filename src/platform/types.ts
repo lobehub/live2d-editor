@@ -6,7 +6,7 @@
 import type { ModelPricing } from '../lib/imageCost.ts';
 import type { DetectedFaceLayout, DetectedPart } from '../lib/splitPlan.ts';
 import type {
-  AccountBilling, BackboneDecomposeRequest, BackboneDecomposeResult, DraftDetail, DraftRow, GalleryItem, GenerateRequest, GeneratedImage, ProjectDetail, ProjectRow, SaveInput,
+  AccountBilling, BackboneDecomposeRequest, BackboneDecomposeResult, BackboneStatus, DraftDetail, DraftRow, GalleryItem, GenerateRequest, GeneratedImage, ProjectDetail, ProjectRow, SaveInput,
   SessionInfo, SpeechOptions, StorePublishInput, StorePublishResult, StoreSubmission, SubmitInput, VersionRow, WorkshopItem, WorkshopTerms,
 } from './contract.ts';
 
@@ -26,6 +26,8 @@ export interface PlatformServices {
     createImageTopic(): Promise<string>;
     /** Optional dedicated multi-layer decomposition backbone (e.g. See-through V3 GPU endpoint). Returns null when unconfigured. */
     decomposeBackbone?(req: BackboneDecomposeRequest, opts?: { onStatus?: (s: string) => void; signal?: AbortSignal }): Promise<BackboneDecomposeResult | null>;
+    /** Optional probe reporting whether the host has a configured multi-layer backbone service ready. */
+    checkBackboneStatus?(): Promise<BackboneStatus>;
     detectFaceLayout?(imageUrl: string): Promise<DetectedFaceLayout | null>;
     detectParts(imageUrl: string): Promise<DetectedPart[]>;
     fetchGeneratedBlob(url: string): Promise<Blob>;

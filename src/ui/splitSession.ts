@@ -1,9 +1,10 @@
+import type { HybridBackboneStats } from '../core/hybridSplit.ts';
 import type { CompositeQAReport } from '../core/splitRefine.ts';
 import { isInsufficientCredits } from '../lib/billing.ts';
-import { NotSignedInError } from '../platform/index.ts';
+import { checkBackboneStatus, NotSignedInError } from '../platform/index.ts';
 import { scaleLayoutHint, type SplitLayoutHint } from '../lib/samples.ts';
 import { type DetectedPart, isCustomLayer, LAYERS, PACK_EXTRAS, TIERS, type Tier, tierForLayers } from '../lib/splitPlan.ts';
-import { type Assembled, assembleSplit, cropGeomOf, type DoneLayer, detectExtras, drawLayer, layerDefaultPrompt, type PlacedCache, prepareSplit, refineSplitCrops, type SplitCtx, type SplitLayerId, startVisionFaceLayout } from './nbSplit.ts';
+import { type Assembled, assembleSplit, cropGeomOf, type DoneLayer, detectExtras, drawLayer, layerDefaultPrompt, type PlacedCache, prepareSplit, refineSplitCrops, runBackboneSplit, type SplitCtx, type SplitLayerId, startVisionFaceLayout } from './nbSplit.ts';
 import { rawToCanvas } from './imageio.ts';
 
 export type LayerStatus = 'idle' | 'queued' | 'running' | 'done' | 'error';
@@ -26,8 +27,18 @@ export interface SplitLayerState {
 
 export interface ExtraPart { checked: boolean; id: string; name: string; nameZh: string }
 
+export interface BackboneRunState {
+  available: boolean;
+  error: string;
+  provider: string | null;
+  stats: HybridBackboneStats | null;
+  status: 'idle' | 'running' | 'done' | 'error' | 'unavailable';
+}
+
 export interface SplitSnapshot {
   assembling: boolean;
+  /** Dedicated multi-layer GPU backbone (See-through V3 + hybrid assembly) state. */
+  backbone: BackboneRunState;
   /** Structured billing/quota error that paused the split batch, cleared on next run. */
   billingError: unknown;
   /** a vision model is looking for accessories */
@@ -91,6 +102,7 @@ const customExtraOf = (id: string): DetectedPart | null => {
  */
 export class SplitSession {
   private abort = new AbortController();
+  private backboneAbort: AbortController | null = null;
   private readonly cache: PlacedCache = new Map();
   private ctx: SplitCtx | null = null;
   private dirty = false;
@@ -121,7 +133,22 @@ export class SplitSession {
   private muted = false;
 
   constructor(private readonly source: Blob, name: string, private readonly hooks: Hooks) {
-    this.snap = { assembling: false, billingError: null, detecting: false, error: '', extras: [], ids: [], layers: [], name, phase: 'preparing', qa: null, sourceUrl: URL.createObjectURL(source), tierId: this.tier.id, floorTierId: 'standard' };
+    this.snap = {
+      assembling: false,
+      backbone: { available: false, error: '', provider: null, stats: null, status: 'idle' },
+      billingError: null,
+      detecting: false,
+      error: '',
+      extras: [],
+      ids: [],
+      layers: [],
+      name,
+      phase: 'preparing',
+      qa: null,
+      sourceUrl: URL.createObjectURL(source),
+      tierId: this.tier.id,
+      floorTierId: 'standard',
+    };
     this.refresh();
   }
 
@@ -134,8 +161,22 @@ export class SplitSession {
   /** Reads the picture and puts the local split on the stage, so there is something to see before anything is drawn. */
   async init(opts: { assemble?: boolean; layout?: SplitLayoutHint } = {}): Promise<void> {
     try {
-      this.ctx = await prepareSplit(this.source, opts.layout ? scaleLayoutHint(opts.layout, (await sourceSize(this.source)).width) : undefined);
-      this.snap = { ...this.snap, phase: 'ready' };
+      const [ctx, bbStatus] = await Promise.all([
+        prepareSplit(this.source, opts.layout ? scaleLayoutHint(opts.layout, (await sourceSize(this.source)).width) : undefined),
+        checkBackboneStatus().catch(() => ({ available: false, provider: null })),
+      ]);
+      if (this.disposed) return;
+      this.ctx = ctx;
+      this.snap = {
+        ...this.snap,
+        backbone: {
+          ...this.snap.backbone,
+          available: bbStatus.available,
+          provider: bbStatus.provider,
+          status: bbStatus.available ? 'idle' : 'unavailable',
+        },
+        phase: 'ready',
+      };
       this.refresh();
       if (opts.assemble !== false) void this.assemble();
     } catch (e) {
@@ -177,6 +218,8 @@ export class SplitSession {
   dispose(): void {
     this.disposed = true;
     this.abort.abort();
+    this.backboneAbort?.abort();
+    this.backboneAbort = null;
     this.queue.length = 0;
     for (const s of this.states.values()) if (s.thumb) URL.revokeObjectURL(s.thumb);
     URL.revokeObjectURL(this.snap.sourceUrl);
@@ -310,9 +353,100 @@ export class SplitSession {
   stop(): void {
     this.abort.abort();
     this.abort = new AbortController();
+    this.stopBackbone();
     this.queue.length = 0;
     for (const [id, st] of [...this.states]) {
       if (st.status === 'running' || st.status === 'queued') this.patch(id, { status: this.done.has(id) ? 'done' : 'idle' });
+    }
+  }
+
+  /** Cancels an in-flight hybrid backbone decomposition. */
+  stopBackbone(): void {
+    if (!this.backboneAbort) return;
+    this.backboneAbort.abort();
+    this.backboneAbort = null;
+    if (this.snap.backbone.status === 'running') {
+      this.snap = {
+        ...this.snap,
+        backbone: { ...this.snap.backbone, error: '', status: this.snap.backbone.stats ? 'done' : 'idle' },
+      };
+      this.refresh();
+    }
+  }
+
+  /**
+   * Runs one-click hybrid backbone decomposition (See-through V3 + hair subdivision + residual accessories +
+   * occlusion DAG + lossless source restoration + procedural lighting) and applies the assembled rig to stage.
+   * Returns `true` when applied, or `false` when cancelled/unavailable/failed.
+   */
+  async runBackbone(): Promise<boolean> {
+    if (!this.ctx || this.disposed || this.snap.backbone.status === 'running') return false;
+    this.backboneAbort?.abort();
+    const ctl = new AbortController();
+    this.backboneAbort = ctl;
+    this.snap = {
+      ...this.snap,
+      backbone: { ...this.snap.backbone, error: '', status: 'running' },
+      billingError: null,
+    };
+    this.refresh();
+
+    if (!this.startNotified) {
+      this.startRequested = true;
+      if (this.assembledOnce) {
+        this.startNotified = true;
+        this.hooks.onStart?.();
+      }
+    }
+
+    try {
+      const split = await runBackboneSplit(this.ctx, this.snap.name, ctl.signal);
+      if (ctl.signal.aborted || this.disposed) return false;
+      if (!split) {
+        this.snap = {
+          ...this.snap,
+          backbone: { ...this.snap.backbone, available: false, error: '', status: 'unavailable' },
+        };
+        this.refresh();
+        return false;
+      }
+      const isFirst = !this.assembledOnce;
+      this.snap = {
+        ...this.snap,
+        backbone: {
+          available: true,
+          error: '',
+          provider: split.provider ?? this.snap.backbone.provider,
+          stats: split.stats,
+          status: 'done',
+        },
+        qa: split.qa ?? null,
+      };
+      this.hooks.onAssemble(split, isFirst, true);
+      this.assembledOnce = true;
+      if (isFirst && this.startRequested && !this.startNotified) {
+        this.startNotified = true;
+        this.hooks.onStart?.();
+      }
+      this.refresh();
+      this.hooks.onSettle?.();
+      return true;
+    } catch (e) {
+      if ((e as Error).name === 'AbortError' || this.disposed) return false;
+      if (e instanceof NotSignedInError) {
+        this.hooks.onAuthError();
+      } else if (isInsufficientCredits(e)) {
+        this.snap = { ...this.snap, billingError: e };
+        this.hooks.onBillingError?.(e);
+      }
+      this.snap = {
+        ...this.snap,
+        backbone: { ...this.snap.backbone, error: (e as Error).message, status: 'error' },
+      };
+      this.refresh();
+      return false;
+    } finally {
+      if (this.backboneAbort === ctl) this.backboneAbort = null;
     }
   }
 

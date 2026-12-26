@@ -39,6 +39,17 @@ export const generateImage: PlatformServices['ai']['generateImage'] = ((...args:
 export const uploadReference: PlatformServices['ai']['uploadReference'] = ((...args: never[]) => (platform().ai.uploadReference as (...a: never[]) => unknown)(...args)) as never;
 export const createImageTopic: PlatformServices['ai']['createImageTopic'] = ((...args: never[]) => (platform().ai.createImageTopic as (...a: never[]) => unknown)(...args)) as never;
 export const hasBackboneDecomposer = (): boolean => typeof platform().ai.decomposeBackbone === 'function';
+export const checkBackboneStatus = async (): Promise<{ available: boolean; provider: string | null }> => {
+  const ai = platform().ai;
+  if (typeof ai.checkBackboneStatus === 'function') {
+    try {
+      return await ai.checkBackboneStatus();
+    } catch {
+      return { available: false, provider: null };
+    }
+  }
+  return { available: typeof ai.decomposeBackbone === 'function', provider: null };
+};
 export const decomposeBackbone = (
   req: Parameters<NonNullable<PlatformServices['ai']['decomposeBackbone']>>[0],
   opts?: Parameters<NonNullable<PlatformServices['ai']['decomposeBackbone']>>[1],
