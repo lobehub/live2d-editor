@@ -62,3 +62,35 @@ describe('gaze reach with a stencil mask', () => {
     expect(masked('eye_l_sclera')).toBe(false);
   });
 });
+
+describe('generalized clippingId, blendMode, and parentId support', () => {
+  it('allocates stencil mask refs for arbitrary clippingId targets and preserves blendMode & parentId in the rig', () => {
+    const extended: Part[] = [
+      ...parts,
+      { ...part('hair_shadow', 120, 80, 140, 60, 7.4), clippingId: 'face', blendMode: 'multiply', parentId: 'face' },
+      { ...part('mouth_cavity', 185, 220, 30, 14, 8.8), parentId: 'face' },
+      { ...part('teeth_upper', 188, 220, 24, 6, 8.9), clippingId: 'mouth_cavity', parentId: 'mouth_cavity' },
+      { ...part('eye_l_glow', 152, 150, 12, 12, 9.25), clippingId: 'eye_l_sclera', blendMode: 'add' },
+    ];
+    const rig = buildRig(extended, layout, { width: 400, height: 600 });
+    const plan = planPasses(rig.parts);
+
+    // hair_shadow shares face's stencil ref (3) and keeps multiply blendMode
+    expect(plan.maskRef.get('face')).toBe(3);
+    expect(plan.clipTo.get('hair_shadow')).toBe(3);
+    expect(plan.clipTarget.get('hair_shadow')).toBe('face');
+    expect(rig.parts.find((p) => p.id === 'hair_shadow')?.blendMode).toBe('multiply');
+
+    // teeth_upper triggers dynamic stencil ref allocation (>= 4) for mouth_cavity
+    const cavityRef = plan.maskRef.get('mouth_cavity');
+    expect(cavityRef).toBeGreaterThanOrEqual(4);
+    expect(plan.clipTo.get('teeth_upper')).toBe(cavityRef);
+    expect(plan.clipTarget.get('teeth_upper')).toBe('mouth_cavity');
+    // teeth_upper inherits head=true from its parent/clipping target
+    expect(rig.parts.find((p) => p.id === 'teeth_upper')?.head).toBe(true);
+
+    // eye_l_glow explicitly clipped to eye_l_sclera shares sclera ref 1 and keeps add blendMode
+    expect(plan.clipTo.get('eye_l_glow')).toBe(1);
+    expect(rig.parts.find((p) => p.id === 'eye_l_glow')?.blendMode).toBe('add');
+  });
+});

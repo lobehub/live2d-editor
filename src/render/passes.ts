@@ -2,15 +2,20 @@ import type { RigPart } from '../core/types.ts';
 
 /**
  * Which layers take part in the extra render passes (anime conventions, as used by commercial rigs):
- *  - stencil masks: the eyeball clips the iris / highlights / sparkles that move inside it
+ *  - stencil masks: the eyeball clips the iris / highlights / sparkles that move inside it,
+ *    plus explicit Live2D `clippingId` masks targeting any part (face, skin, mouth cavity, clothing, etc.)
  *  - the bangs cast a soft shadow onto the face
  *  - "see-through" second pass: upper lashes and brows are drawn once more over the bangs so the expression reads through hair
  */
 export interface PassPlan {
-  /** eyeball part id → stencil reference */
+  /** eyeball part id → stencil reference (1 = left, 2 = right) */
   scleraRef: Map<string, number>;
-  /** part id → stencil reference of the eyeball it is clipped to */
+  /** every mask-target part id (eyeballs, face, explicit clippingId targets) → stencil reference (1..127, or 128 for scratch-only) */
+  maskRef: Map<string, number>;
+  /** part id → stencil reference of the mask it is clipped to */
   clipTo: Map<string, number>;
+  /** part id → target part id it is clipped to */
+  clipTarget: Map<string, string>;
   /** face base part id, if it can receive the bangs' shadow */
   face: string | null;
   /** bangs part ids that cast the shadow */
@@ -20,19 +25,69 @@ export interface PassPlan {
 }
 
 const SIDE_REF: Record<string, number> = { l: 1, r: 2 };
+const FACE_REF = 3;
+const FIRST_DYNAMIC_REF = 4;
+const MAX_STATIC_REF = 127; // bit 7 (0x80) is reserved for the WebGL2 on-demand scratch stencil mask
+const SCRATCH_REF = 0x80;
 const BANG_RE = /^(front_hair|hair_bangs)$/i;
 const OVERLAY_LASH_ALPHA = 0.28;
 const OVERLAY_BROW_ALPHA = 0.26;
 
 export function planPasses(parts: RigPart[]): PassPlan {
-  const plan: PassPlan = { scleraRef: new Map(), clipTo: new Map(), face: null, bangs: [], overlay: new Map() };
+  const plan: PassPlan = {
+    scleraRef: new Map(),
+    maskRef: new Map(),
+    clipTo: new Map(),
+    clipTarget: new Map(),
+    face: null,
+    bangs: [],
+    overlay: new Map(),
+  };
+  const byId = new Map(parts.map((p) => [p.id, p]));
+  let nextRef = FIRST_DYNAMIC_REF;
+
+  const ensureMaskRef = (targetId: string): number => {
+    const existing = plan.maskRef.get(targetId);
+    if (existing !== undefined) return existing;
+    let ref: number;
+    if (/^(face|face_base)$/i.test(targetId)) {
+      ref = FACE_REF;
+    } else if (nextRef <= MAX_STATIC_REF) {
+      ref = nextRef++;
+    } else {
+      ref = SCRATCH_REF;
+    }
+    plan.maskRef.set(targetId, ref);
+    return ref;
+  };
+
   // eyeballs
   for (const p of parts) {
     const m = /^eye_([lr])_sclera$/i.exec(p.id);
-    if (m) plan.scleraRef.set(p.id, SIDE_REF[m[1].toLowerCase()]);
+    if (m) {
+      const ref = SIDE_REF[m[1].toLowerCase()];
+      plan.scleraRef.set(p.id, ref);
+      plan.maskRef.set(p.id, ref);
+    }
   }
-  // things that live inside an eyeball
+
+  // bangs shadow
+  const face = parts.find((p) => /^(face|face_base)$/i.test(p.id));
+  const bangs = parts.filter((p) => BANG_RE.test(p.id));
+  if (face && bangs.length && bangs.every((b) => b.z > face.z)) {
+    plan.face = face.id;
+    plan.bangs = bangs.map((b) => b.id);
+    plan.maskRef.set(face.id, FACE_REF);
+  }
+
+  // explicit Live2D clipping masks + implicit eyeball clipping convention
   for (const p of parts) {
+    if (p.clippingId && p.clippingId !== p.id && byId.has(p.clippingId)) {
+      const ref = ensureMaskRef(p.clippingId);
+      plan.clipTo.set(p.id, ref);
+      plan.clipTarget.set(p.id, p.clippingId);
+      continue;
+    }
     const m = /^eye_([lr])_(iris|highlight\w*|starry)$/i.exec(p.id);
     if (!m) continue;
     const side = m[1].toLowerCase();
@@ -40,15 +95,11 @@ export function planPasses(parts: RigPart[]): PassPlan {
     if (!sclera) continue;
     // a "starry" layer that is a whole replacement eye (bigger than the eyeball) is not clipped
     if (/starry/i.test(m[2]) && (p.bounds.w > sclera.bounds.w * 1.3 || p.bounds.h > sclera.bounds.h * 1.6)) continue;
-    plan.clipTo.set(p.id, SIDE_REF[side]);
+    const ref = SIDE_REF[side];
+    plan.clipTo.set(p.id, ref);
+    plan.clipTarget.set(p.id, sclera.id);
   }
-  // bangs shadow
-  const face = parts.find((p) => /^(face|face_base)$/i.test(p.id));
-  const bangs = parts.filter((p) => BANG_RE.test(p.id));
-  if (face && bangs.length && bangs.every((b) => b.z > face.z)) {
-    plan.face = face.id;
-    plan.bangs = bangs.map((b) => b.id);
-  }
+
   // see-through second pass: only worth it when something (hair) is drawn above them
   const topHairZ = Math.max(-Infinity, ...parts.filter((p) => /^(front_hair|hair_bangs|hair_side_[lr])$/i.test(p.id)).map((p) => p.z));
   for (const p of parts) {

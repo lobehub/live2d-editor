@@ -39,6 +39,9 @@ export type VariantPartId = 'eye_l_closed' | 'eye_l_smile' | 'eye_r_closed' | 'e
 /** rig parts: the 9 base parts plus optional expression layers cross-faded by parameters */
 export type AnyPartId = string;
 
+/** Layer compositing blend mode supported by WebGL2, Canvas2D, and PSD import/export. */
+export type BlendMode = 'normal' | 'multiply' | 'add';
+
 export interface Part {
   id: AnyPartId;
   /** head-turn parallax depth override (otherwise a per-id default) */
@@ -50,6 +53,12 @@ export interface Part {
   /** display names / category from the layer set's manifest */
   nameZh?: string;
   group?: string;
+  /** target part id whose alpha clips this layer (Live2D Clipping Mask) */
+  clippingId?: AnyPartId;
+  /** compositing blend mode (default 'normal') */
+  blendMode?: BlendMode;
+  /** optional parent layer / group id for hierarchical organization */
+  parentId?: AnyPartId;
   name: string;
   /** cropped texture (RGBA) */
   image: RawImage;
@@ -94,6 +103,9 @@ export interface RigPart {
   head?: boolean;
   nameZh?: string;
   group?: string;
+  clippingId?: AnyPartId;
+  blendMode?: BlendMode;
+  parentId?: AnyPartId;
   mesh: MeshData;
   /** ordered deformer ids applied to this part's vertices */
   deformers: string[];

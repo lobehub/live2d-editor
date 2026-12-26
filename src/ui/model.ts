@@ -36,7 +36,28 @@ function composite(parts: Part[], canvas: { width: number; height: number }): Ra
   c.width = canvas.width;
   c.height = canvas.height;
   const ctx = c.getContext('2d', { willReadFrequently: true })!;
-  for (const p of [...parts].sort((a, b) => a.z - b.z)) ctx.drawImage(rawToCanvas(p.image), p.x, p.y);
+  const sorted = [...parts].sort((a, b) => a.z - b.z);
+  const byId = new Map(sorted.map((p) => [p.id, p]));
+  for (const p of sorted) {
+    const op = p.blendMode === 'multiply' ? 'multiply' : p.blendMode === 'add' ? 'lighter' : 'source-over';
+    const target = p.clippingId ? byId.get(p.clippingId) : undefined;
+    if (target) {
+      const tmp = document.createElement('canvas');
+      tmp.width = canvas.width;
+      tmp.height = canvas.height;
+      const tg = tmp.getContext('2d')!;
+      tg.drawImage(rawToCanvas(p.image), p.x, p.y);
+      tg.globalCompositeOperation = 'destination-in';
+      tg.drawImage(rawToCanvas(target.image), target.x, target.y);
+      ctx.globalCompositeOperation = op;
+      ctx.drawImage(tmp, 0, 0);
+      ctx.globalCompositeOperation = 'source-over';
+    } else {
+      ctx.globalCompositeOperation = op;
+      ctx.drawImage(rawToCanvas(p.image), p.x, p.y);
+      ctx.globalCompositeOperation = 'source-over';
+    }
+  }
   const d = ctx.getImageData(0, 0, c.width, c.height);
   return { width: c.width, height: c.height, data: d.data };
 }
@@ -182,6 +203,9 @@ export function projectManifest(m: Model): PartManifest {
       ...(p.name ? { name: p.name } : {}),
       ...(p.nameZh ? { nameZh: p.nameZh } : {}),
       ...(p.group ? { group: p.group } : {}),
+      ...(p.clippingId ? { clippingId: p.clippingId } : {}),
+      ...(p.blendMode && p.blendMode !== 'normal' ? { blendMode: p.blendMode } : {}),
+      ...(p.parentId ? { parentId: p.parentId } : {}),
     })),
   };
 }

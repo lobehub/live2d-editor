@@ -1,3 +1,4 @@
+import type { CompositeQAReport } from '../core/splitRefine.ts';
 import { isInsufficientCredits } from '../lib/billing.ts';
 import { NotSignedInError } from '../platform/index.ts';
 import { scaleLayoutHint, type SplitLayoutHint } from '../lib/samples.ts';
@@ -39,6 +40,8 @@ export interface SplitSnapshot {
   layers: SplitLayerState[];
   name: string;
   phase: 'preparing' | 'ready' | 'error';
+  /** Latest static composite Auto-QA report across assembled rest-pose layers. */
+  qa: CompositeQAReport | null;
   sourceUrl: string;
   tierId: Tier['id'];
   /** the lowest tier this split can still be switched to: what is drawn already belongs to it or a higher one */
@@ -118,7 +121,7 @@ export class SplitSession {
   private muted = false;
 
   constructor(private readonly source: Blob, name: string, private readonly hooks: Hooks) {
-    this.snap = { assembling: false, billingError: null, detecting: false, error: '', extras: [], ids: [], layers: [], name, phase: 'preparing', sourceUrl: URL.createObjectURL(source), tierId: this.tier.id, floorTierId: 'standard' };
+    this.snap = { assembling: false, billingError: null, detecting: false, error: '', extras: [], ids: [], layers: [], name, phase: 'preparing', qa: null, sourceUrl: URL.createObjectURL(source), tierId: this.tier.id, floorTierId: 'standard' };
     this.refresh();
   }
 
@@ -471,6 +474,7 @@ export class SplitSession {
         const usable = new Map([...this.done].filter(([id]) => ids.includes(id)));
         const split = await assembleSplit(this.ctx, this.snap.name, ids, usable, this.cache);
         if (this.abort.signal.aborted) break;
+        this.snap = { ...this.snap, qa: split.qa ?? null };
         for (const id of ids) {
           const s = this.states.get(id);
           if (s && s.status === 'done') this.states.set(id, { ...s, warn: split.warnings[id] ?? '' });

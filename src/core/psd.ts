@@ -2,7 +2,7 @@ import { deflateSync, inflateSync } from 'fflate';
 import { createImage } from './image.ts';
 import { depthOf } from './rig.ts';
 import { isDynamicVariantId, padAlphaEdges, splitLeftRightCC } from './splitRefine.ts';
-import type { Layout, Part, RawImage } from './types.ts';
+import type { BlendMode, Layout, Part, RawImage } from './types.ts';
 import { layoutFromParts, resolvePartId, trimTransparent } from './zip.ts';
 
 export interface PsdLayer {
@@ -13,6 +13,14 @@ export interface PsdLayer {
   height: number;
   opacity: number;
   visible: boolean;
+  /** True when PSD clipping flag is set (clipped to the nearest preceding non-clipped layer). */
+  clipping: boolean;
+  /** Normalized blend mode ('normal' | 'multiply' | 'add'). */
+  blendMode: BlendMode;
+  /** Raw 4-character Photoshop blend mode key (e.g. 'norm', 'mul ', 'lddg'). */
+  blendKey: string;
+  /** Enclosing folder name if the layer sits inside a PSD group folder. */
+  folder?: string;
   image: RawImage;
 }
 
@@ -29,6 +37,12 @@ export interface PsdWriteLayer {
   image: RawImage;
   opacity?: number;
   visible?: boolean;
+  /** When true, marks this layer as a Photoshop/Cubism Clipping Mask onto the layer below it. */
+  clipping?: boolean;
+  /** Layer blend mode ('normal' | 'multiply' | 'add', default 'normal'). */
+  blendMode?: BlendMode;
+  /** Optional PSD folder divider marker (1 = open folder header, 2 = closed folder header, 3 = hidden folder end). */
+  dividerType?: 1 | 2 | 3;
 }
 
 export interface PsdWriteDocument {
@@ -52,6 +66,8 @@ export interface BuildPartsPsdOptions {
   padToCanvas?: boolean;
   /** Hide dynamic expression variants (e.g. eye_l_closed, mouth_open) by default so the PSD opens as the clean resting character. Defaults to true. */
   hideDynamicVariants?: boolean;
+  /** Wrap contiguous layers sharing a `group` / `parentId` into Photoshop / Live2D Cubism folder groups (`lsct`). Defaults to false for flat compatibility. */
+  groupFolders?: boolean;
   /** Channel compression: 0 = Raw, 1 = PackBits RLE (default), 2 = ZIP. */
   compression?: 0 | 1 | 2;
 }
@@ -72,10 +88,25 @@ interface RawLayerRecord {
   bottom: number;
   right: number;
   channels: RawChannelSpec[];
+  blendKey: string;
   opacity: number;
+  clipping: boolean;
   visible: boolean;
   isDivider: boolean;
+  dividerType: number;
   name: string;
+}
+
+function blendKeyToMode(key: string): BlendMode {
+  if (key === 'mul ') return 'multiply';
+  if (key === 'lddg' || key === 'add ' || key === 'scrn') return 'add';
+  return 'normal';
+}
+
+function blendModeToKey(mode?: BlendMode): string {
+  if (mode === 'multiply') return 'mul ';
+  if (mode === 'add') return 'lddg';
+  return 'norm';
 }
 
 function readU16(v: DataView, o: number): number { return v.getUint16(o, false); }
@@ -222,7 +253,9 @@ export function readPsd(bytes: Uint8Array): PsdDocument {
     }
 
     // blend sig (4) + blend key (4) + opacity (1) + clipping (1) + flags (1) + filler (1)
+    const blendKey = readAscii(bytes, pos + 4, 4);
     const opacity = bytes[pos + 8];
+    const clipping = bytes[pos + 9] !== 0;
     const flags = bytes[pos + 10];
     const visible = (flags & 0x02) === 0;
     pos += 12;
@@ -243,6 +276,7 @@ export function readPsd(bytes: Uint8Array): PsdDocument {
 
     // Additional layer info blocks (Unicode name `luni`, group divider `lsct` / `lsdk`)
     let isDivider = false;
+    let dividerType = 0;
     while (pos + 12 <= extraEnd) {
       const sig = readAscii(bytes, pos, 4);
       if (sig !== '8BIM' && sig !== '8B64') break;
@@ -255,7 +289,7 @@ export function readPsd(bytes: Uint8Array): PsdDocument {
           name = decodeUtf16BE(bytes, dataStart + 4, charCount);
         }
       } else if ((key === 'lsct' || key === 'lsdk') && dataLen >= 4) {
-        const dividerType = readU32(view, dataStart);
+        dividerType = readU32(view, dataStart);
         if (dividerType >= 1 && dividerType <= 3) isDivider = true;
       }
       const nextEven = dataStart + ((dataLen + 1) & ~1);
@@ -270,11 +304,28 @@ export function readPsd(bytes: Uint8Array): PsdDocument {
     }
 
     pos = extraEnd;
-    records.push({ top, left, bottom, right, channels, opacity, visible, isDivider, name });
+    records.push({ top, left, bottom, right, channels, blendKey, opacity, clipping, visible, isDivider, dividerType, name });
+  }
+
+  // Resolve folder names by walking top-to-bottom (in PSD bottom-to-top order, type 1/2 opens a group above its children and type 3 closes it below).
+  const folderOfRecord: (string | undefined)[] = new Array(records.length);
+  const folderStack: string[] = [];
+  for (let i = records.length - 1; i >= 0; i--) {
+    const rec = records[i];
+    if (rec.isDivider) {
+      if (rec.dividerType === 1 || rec.dividerType === 2) {
+        folderStack.push(rec.name);
+      } else if (rec.dividerType === 3) {
+        folderStack.pop();
+      }
+    } else if (folderStack.length > 0) {
+      folderOfRecord[i] = folderStack[folderStack.length - 1];
+    }
   }
 
   const layers: PsdLayer[] = [];
-  for (const rec of records) {
+  for (let rIdx = 0; rIdx < records.length; rIdx++) {
+    const rec = records[rIdx];
     const w = Math.max(0, rec.right - rec.left);
     const h = Math.max(0, rec.bottom - rec.top);
     let rCh: Uint8Array | null = null;
@@ -308,6 +359,7 @@ export function readPsd(bytes: Uint8Array): PsdDocument {
       img.data[o + 3] = rec.opacity < 255 ? Math.round(a * opScale) : a;
     }
 
+    const folder = folderOfRecord[rIdx];
     layers.push({
       name: rec.name,
       left: rec.left,
@@ -316,6 +368,10 @@ export function readPsd(bytes: Uint8Array): PsdDocument {
       height: h,
       opacity: rec.opacity,
       visible: rec.visible,
+      clipping: rec.clipping,
+      blendMode: blendKeyToMode(rec.blendKey),
+      blendKey: rec.blendKey,
+      ...(folder ? { folder } : {}),
       image: img,
     });
   }
@@ -485,8 +541,9 @@ export function assemblePsdLayers(doc: PsdDocument, sidecar?: SeeThroughSidecar 
 
   const parts: Part[] = [];
   const usedIds = new Set<string>();
+  let currentClipBaseId: string | undefined;
 
-  const pushPart = (p: Part) => {
+  const pushPart = (p: Part, layer: PsdLayer): string => {
     let id = p.id;
     if (usedIds.has(id)) {
       let n = 2;
@@ -496,7 +553,18 @@ export function assemblePsdLayers(doc: PsdDocument, sidecar?: SeeThroughSidecar 
     usedIds.add(id);
     padAlphaEdges(p.image, 4, 16);
     const pivot = p.pivot ?? armPivot(id, p.x, p.y, p.image.width, p.image.height);
-    parts.push({ ...p, id, ...(pivot ? { pivot } : {}) });
+    const clippingId = layer.clipping && currentClipBaseId && currentClipBaseId !== id ? currentClipBaseId : p.clippingId;
+    const blendMode = layer.blendMode && layer.blendMode !== 'normal' ? layer.blendMode : p.blendMode;
+    const parentId = layer.folder || p.parentId;
+    parts.push({
+      ...p,
+      id,
+      ...(pivot ? { pivot } : {}),
+      ...(clippingId ? { clippingId } : {}),
+      ...(blendMode && blendMode !== 'normal' ? { blendMode } : {}),
+      ...(parentId ? { parentId } : {}),
+    });
+    return id;
   };
 
   for (let idx = 0; idx < visibleLayers.length; idx++) {
@@ -512,12 +580,13 @@ export function assemblePsdLayers(doc: PsdDocument, sidecar?: SeeThroughSidecar 
 
     const parsed = parseSeeThroughTag(layer.name);
     const mapped = SEETHROUGH_MAP[parsed.base];
+    let emittedBaseId: string | undefined;
 
     if (mapped) {
       if (mapped.pair && !parsed.side && !parsed.subIndex) {
         const [left, right] = splitLeftRightCC(img, x, y, axisX);
         if (left) {
-          pushPart({
+          emittedBaseId = pushPart({
             id: mapped.pair.leftId,
             name: mapped.pair.leftName,
             nameZh: mapped.pair.leftZh,
@@ -528,10 +597,10 @@ export function assemblePsdLayers(doc: PsdDocument, sidecar?: SeeThroughSidecar 
             y: left.y,
             z,
             ...(depth !== undefined ? { depth } : {}),
-          });
+          }, layer);
         }
         if (right) {
-          pushPart({
+          emittedBaseId = pushPart({
             id: mapped.pair.rightId,
             name: mapped.pair.rightName,
             nameZh: mapped.pair.rightZh,
@@ -542,8 +611,9 @@ export function assemblePsdLayers(doc: PsdDocument, sidecar?: SeeThroughSidecar 
             y: right.y,
             z: z + 0.01,
             ...(depth !== undefined ? { depth } : {}),
-          });
+          }, layer);
         }
+        if (!layer.clipping) currentClipBaseId = emittedBaseId;
         continue;
       }
 
@@ -555,7 +625,7 @@ export function assemblePsdLayers(doc: PsdDocument, sidecar?: SeeThroughSidecar 
         const id = isViewerLeft ? mapped.pair.leftId : mapped.pair.rightId;
         const name = isViewerLeft ? mapped.pair.leftName : mapped.pair.rightName;
         const nameZh = isViewerLeft ? mapped.pair.leftZh : mapped.pair.rightZh;
-        pushPart({
+        emittedBaseId = pushPart({
           id,
           name,
           nameZh,
@@ -566,12 +636,13 @@ export function assemblePsdLayers(doc: PsdDocument, sidecar?: SeeThroughSidecar 
           y,
           z,
           ...(depth !== undefined ? { depth } : {}),
-        });
+        }, layer);
+        if (!layer.clipping) currentClipBaseId = emittedBaseId;
         continue;
       }
 
       const id = parsed.subIndex ? `${mapped.id}_${parsed.subIndex}` : mapped.id;
-      pushPart({
+      emittedBaseId = pushPart({
         id,
         name: parsed.subIndex ? `${mapped.name} ${parsed.subIndex}` : mapped.name,
         nameZh: parsed.subIndex ? `${mapped.nameZh} ${parsed.subIndex}` : mapped.nameZh,
@@ -582,14 +653,15 @@ export function assemblePsdLayers(doc: PsdDocument, sidecar?: SeeThroughSidecar 
         y,
         z,
         ...(depth !== undefined ? { depth } : {}),
-      });
+      }, layer);
+      if (!layer.clipping) currentClipBaseId = emittedBaseId;
       continue;
     }
 
     // Standard Live2D Studio alias or generic Photoshop layer
     const knownId = resolvePartId(layer.name);
     const id = knownId && !usedIds.has(knownId) ? knownId : sanitizeCustomId(layer.name, usedIds);
-    pushPart({
+    emittedBaseId = pushPart({
       id,
       name: layer.name.trim() || id,
       nameZh: layer.name.trim() || id,
@@ -598,7 +670,8 @@ export function assemblePsdLayers(doc: PsdDocument, sidecar?: SeeThroughSidecar 
       y,
       z,
       ...(depth !== undefined ? { depth } : {}),
-    });
+    }, layer);
+    if (!layer.clipping) currentClipBaseId = emittedBaseId;
   }
 
   if (parts.length === 0) throw new Error('PSD layers are all empty');
@@ -784,36 +857,85 @@ function encodeResolutionResource(): Uint8Array {
   return buf;
 }
 
-/** Alpha-composites visible layers bottom-to-top onto a canvas-sized straight-RGBA image. */
+function encodeDividerBlock(dividerType: 1 | 2 | 3): Uint8Array {
+  // 8BIM + 'lsct' + len(4) + dividerType(u32)
+  const buf = new Uint8Array(16);
+  buf.set([0x38, 0x42, 0x49, 0x4d, 0x6c, 0x73, 0x63, 0x74], 0); // 8BIMlsct
+  const dv = new DataView(buf.buffer);
+  dv.setUint32(8, 4, false);
+  dv.setUint32(12, dividerType, false);
+  return buf;
+}
+
+/** Alpha-composites visible layers bottom-to-top onto a canvas-sized straight-RGBA image, respecting blendMode & clipping. */
 function compositeLayers(width: number, height: number, layers: PsdWriteLayer[]): RawImage {
   const out = createImage(width, height);
   const dst = out.data;
+  let clipBase: PsdWriteLayer | null = null;
   for (const layer of layers) {
+    if (layer.dividerType) continue;
+    if (!layer.clipping) clipBase = layer;
     if (layer.visible === false) continue;
+    if (layer.clipping && (!clipBase || clipBase.visible === false)) continue;
     const opacity = Math.max(0, Math.min(255, Math.round(layer.opacity ?? 255))) / 255;
     if (opacity <= 0) continue;
     const lw = layer.image.width;
     const lh = layer.image.height;
     const src = layer.image.data;
+    const mode = layer.blendMode ?? 'normal';
     const x0 = Math.max(0, -layer.left);
     const y0 = Math.max(0, -layer.top);
     const x1 = Math.min(lw, width - layer.left);
     const y1 = Math.min(lh, height - layer.top);
+    const base = layer.clipping ? clipBase : null;
+    const baseOpacity = base ? Math.max(0, Math.min(255, Math.round(base.opacity ?? 255))) / 255 : 1;
     for (let ly = y0; ly < y1; ly++) {
       const dy = ly + layer.top;
       for (let lx = x0; lx < x1; lx++) {
+        const dx = lx + layer.left;
         const si = (ly * lw + lx) * 4;
-        const sa = (src[si + 3] / 255) * opacity;
+        let sa = (src[si + 3] / 255) * opacity;
         if (sa <= 0) continue;
-        const di = (dy * width + (lx + layer.left)) * 4;
+        if (base) {
+          const bx = dx - base.left;
+          const by = dy - base.top;
+          if (bx < 0 || by < 0 || bx >= base.image.width || by >= base.image.height) continue;
+          const ba = (base.image.data[(by * base.image.width + bx) * 4 + 3] / 255) * baseOpacity;
+          if (ba <= 0) continue;
+          sa *= ba;
+        }
+        const di = (dy * width + dx) * 4;
         const da = dst[di + 3] / 255;
-        const outA = sa + da * (1 - sa);
-        if (outA <= 0) continue;
-        const inv = 1 / outA;
-        dst[di] = Math.round((src[si] * sa + dst[di] * da * (1 - sa)) * inv);
-        dst[di + 1] = Math.round((src[si + 1] * sa + dst[di + 1] * da * (1 - sa)) * inv);
-        dst[di + 2] = Math.round((src[si + 2] * sa + dst[di + 2] * da * (1 - sa)) * inv);
-        dst[di + 3] = Math.round(outA * 255);
+        const sr = src[si];
+        const sg = src[si + 1];
+        const sb = src[si + 2];
+        if (mode === 'multiply') {
+          if (da <= 0) continue;
+          const dr = dst[di];
+          const dg = dst[di + 1];
+          const db = dst[di + 2];
+          const mr = (sr * dr) / 255;
+          const mg = (sg * dg) / 255;
+          const mb = (sb * db) / 255;
+          dst[di] = Math.round(dr * (1 - sa) + mr * sa);
+          dst[di + 1] = Math.round(dg * (1 - sa) + mg * sa);
+          dst[di + 2] = Math.round(db * (1 - sa) + mb * sa);
+        } else if (mode === 'add') {
+          const outA = Math.min(1, sa + da * (1 - sa));
+          const denom = Math.max(1e-6, outA);
+          dst[di] = Math.min(255, Math.round((dst[di] * da + sr * sa) / denom));
+          dst[di + 1] = Math.min(255, Math.round((dst[di + 1] * da + sg * sa) / denom));
+          dst[di + 2] = Math.min(255, Math.round((dst[di + 2] * da + sb * sa) / denom));
+          dst[di + 3] = Math.round(outA * 255);
+        } else {
+          const outA = sa + da * (1 - sa);
+          if (outA <= 0) continue;
+          const inv = 1 / outA;
+          dst[di] = Math.round((sr * sa + dst[di] * da * (1 - sa)) * inv);
+          dst[di + 1] = Math.round((sg * sa + dst[di + 1] * da * (1 - sa)) * inv);
+          dst[di + 2] = Math.round((sb * sa + dst[di + 2] * da * (1 - sa)) * inv);
+          dst[di + 3] = Math.round(outA * 255);
+        }
       }
     }
   }
@@ -883,13 +1005,15 @@ export function writePsd(doc: PsdWriteDocument): Uint8Array {
   const chIds = [-1, 0, 1, 2]; // Transparency, R, G, B
 
   const encodedLayers = doc.layers.map((layer) => {
-    const left = Math.round(layer.left);
-    const top = Math.round(layer.top);
-    const w = layer.image.width;
-    const h = layer.image.height;
+    const isDivider = layer.dividerType !== undefined;
+    const left = isDivider ? 0 : Math.round(layer.left);
+    const top = isDivider ? 0 : Math.round(layer.top);
+    const w = isDivider ? 0 : layer.image.width;
+    const h = isDivider ? 0 : layer.image.height;
     const total = w * h;
     const src = layer.image.data;
     const chPayloads = chIds.map((chId) => {
+      if (isDivider || total === 0) return u16be(0);
       const plane = new Uint8Array(total);
       const srcIdx = chId === -1 ? 3 : chId;
       for (let i = 0; i < total; i++) plane[i] = src[i * 4 + srcIdx];
@@ -914,12 +1038,14 @@ export function writePsd(doc: PsdWriteDocument): Uint8Array {
       for (let i = 0; i < chIds.length; i++) {
         infoParts.push(i16be(chIds[i]), u32be(chPayloads[i].length));
       }
-      infoParts.push(asciiBytes('8BIMnorm'));
+      const blendKey = layer.dividerType ? 'pass' : blendModeToKey(layer.blendMode);
+      infoParts.push(asciiBytes(`8BIM${blendKey}`));
       const opacity = Math.max(0, Math.min(255, Math.round(layer.opacity ?? 255)));
+      const clipping = layer.clipping && !layer.dividerType ? 1 : 0;
       const flags = layer.visible === false ? 0x02 : 0x00;
-      infoParts.push(new Uint8Array([opacity, 0, flags, 0]));
+      infoParts.push(new Uint8Array([opacity, clipping, flags, 0]));
 
-      // Extra data: mask(4) + blending ranges(4) + Pascal ASCII name (4-byte padded) + 8BIMluni Unicode name
+      // Extra data: mask(4) + blending ranges(4) + Pascal ASCII name (4-byte padded) + 8BIMluni + optional 8BIMlsct
       const rawName = layer.name || 'layer';
       const asciiSafe = rawName.slice(0, 255).replace(/[^\x20-\x7e]/g, '?');
       const paddedNameLen = (1 + asciiSafe.length + 3) & ~3;
@@ -927,12 +1053,14 @@ export function writePsd(doc: PsdWriteDocument): Uint8Array {
       pascalName[0] = asciiSafe.length;
       for (let i = 0; i < asciiSafe.length; i++) pascalName[1 + i] = asciiSafe.charCodeAt(i);
 
-      const extraBytes = concatBytes([
+      const extraChunks: Uint8Array[] = [
         new Uint8Array(4), // layer mask data length = 0
         new Uint8Array(4), // layer blending ranges length = 0
         pascalName,
         encodeUnicodeNameBlock(rawName),
-      ]);
+      ];
+      if (layer.dividerType) extraChunks.push(encodeDividerBlock(layer.dividerType));
+      const extraBytes = concatBytes(extraChunks);
       infoParts.push(u32be(extraBytes.length), extraBytes);
     }
 
@@ -1018,15 +1146,43 @@ export function buildPartsPsd(
 ): Uint8Array {
   const naming = options.naming ?? 'id';
   const hideDynamicVariants = options.hideDynamicVariants ?? true;
-  const sorted = parts
+  const sortedBase = parts
     .map((part, idx) => ({ part, idx }))
     .sort((a, b) => a.part.z - b.part.z || a.idx - b.idx)
     .map((x) => x.part);
 
-  const usedNames = new Set<string>();
-  const layers: PsdWriteLayer[] = [];
+  // In Photoshop/Cubism PSDs, clipping layers must sit immediately above their clipping target.
+  const idSet = new Set(sortedBase.map((p) => p.id));
+  const clippedChildren = new Map<string, Part[]>();
+  const roots: Part[] = [];
+  for (const p of sortedBase) {
+    if (p.clippingId && p.clippingId !== p.id && idSet.has(p.clippingId)) {
+      const list = clippedChildren.get(p.clippingId) ?? [];
+      list.push(p);
+      clippedChildren.set(p.clippingId, list);
+    } else {
+      roots.push(p);
+    }
+  }
+  const ordered: { part: Part; isClipped: boolean }[] = [];
+  const emitted = new Set<string>();
+  const emitWithClipped = (p: Part, isClipped: boolean) => {
+    if (emitted.has(p.id)) return;
+    emitted.add(p.id);
+    ordered.push({ part: p, isClipped });
+    const kids = clippedChildren.get(p.id);
+    if (kids) {
+      for (const kid of kids) emitWithClipped(kid, true);
+    }
+  };
+  for (const r of roots) emitWithClipped(r, false);
+  // Cycle safeguard: emit any remaining parts unclipped
+  for (const p of sortedBase) emitWithClipped(p, false);
 
-  for (const part of sorted) {
+  const usedNames = new Set<string>();
+  const pixelEntries: { folder?: string; layer: PsdWriteLayer }[] = [];
+
+  for (const { part, isClipped } of ordered) {
     const trimmed = trimTransparent(part.image);
     if (!trimmed) continue;
     const left = Math.round(part.x + trimmed.dx);
@@ -1037,25 +1193,56 @@ export function buildPartsPsd(
     const hiddenByUser = options.hidden?.has(part.id) ?? false;
     const hiddenAsVariant = hideDynamicVariants && isDynamicVariantId(part.id);
     const visible = !hiddenByUser && !hiddenAsVariant;
+    const blendMode = part.blendMode && part.blendMode !== 'normal' ? part.blendMode : undefined;
+    const folder = options.groupFolders ? (part.parentId || part.group || undefined) : undefined;
 
-    if (options.padToCanvas) {
-      layers.push({
-        name,
-        left: 0,
-        top: 0,
-        image: padImageToCanvas(trimmed.image, left, top, canvas),
-        opacity,
-        visible,
-      });
-    } else {
-      layers.push({
-        name,
-        left,
-        top,
-        image: trimmed.image,
-        opacity,
-        visible,
-      });
+    pixelEntries.push({
+      folder,
+      layer: options.padToCanvas
+        ? {
+            name,
+            left: 0,
+            top: 0,
+            image: padImageToCanvas(trimmed.image, left, top, canvas),
+            opacity,
+            visible,
+            ...(isClipped ? { clipping: true } : {}),
+            ...(blendMode ? { blendMode } : {}),
+          }
+        : {
+            name,
+            left,
+            top,
+            image: trimmed.image,
+            opacity,
+            visible,
+            ...(isClipped ? { clipping: true } : {}),
+            ...(blendMode ? { blendMode } : {}),
+          },
+    });
+  }
+
+  let layers: PsdWriteLayer[];
+  if (!options.groupFolders) {
+    layers = pixelEntries.map((e) => e.layer);
+  } else {
+    layers = [];
+    const emptyImg = createImage(0, 0);
+    let i = 0;
+    while (i < pixelEntries.length) {
+      const folder = pixelEntries[i].folder;
+      if (!folder) {
+        layers.push(pixelEntries[i].layer);
+        i++;
+        continue;
+      }
+      let j = i;
+      while (j < pixelEntries.length && pixelEntries[j].folder === folder) j++;
+      // PSD bottom-to-top folder encoding: hidden end divider (3) -> children -> open folder header (1)
+      layers.push({ name: '</Layer group>', left: 0, top: 0, image: emptyImg, dividerType: 3 });
+      for (let k = i; k < j; k++) layers.push(pixelEntries[k].layer);
+      layers.push({ name: folder, left: 0, top: 0, image: emptyImg, dividerType: 1 });
+      i = j;
     }
   }
 

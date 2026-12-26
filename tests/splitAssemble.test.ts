@@ -462,4 +462,67 @@ describe('assembleSplit mixed 1K/2K full-canvas layers and drift warnings', () =
     expect(Math.abs(skirtPart.y - 180)).toBeLessThanOrEqual(1);
     expect(assembled.warnings.skirt).toBeUndefined();
   });
+
+  it('runs Phase 1 source restoration, global occlusion DAG, default clipping metadata, and composite Auto-QA during assembly', async () => {
+    const W = 160;
+    const H = 200;
+    const raw = createImage(W, H);
+    paintRect(raw, 0, 0, W, H, [255, 255, 255, 255]);
+    // Crisp face (44..116, 30..100) with subtle warm tint & cheek detail
+    paintRect(raw, 44, 30, 72, 70, [246, 222, 210, 255]);
+    paintRect(raw, 60, 72, 40, 8, [238, 198, 190, 255]);
+    // Crisp front hair bangs (40..120, 20..52) with bright highlight streak
+    paintRect(raw, 40, 20, 80, 32, [55, 45, 115, 255]);
+    paintRect(raw, 64, 28, 24, 8, [105, 90, 175, 255]);
+    // Side hair behind chest_bow in source
+    paintRect(raw, 36, 52, 28, 70, [55, 45, 115, 255]);
+    paintRect(raw, 44, 96, 68, 28, [205, 45, 75, 255]); // chest_bow on top of hair_side_l
+
+    const owner = new Uint8Array(W * H);
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        const o = (y * W + x) * 4;
+        if (raw.data[o] < 252 || raw.data[o + 1] < 252 || raw.data[o + 2] < 252) owner[y * W + x] = 1;
+      }
+    }
+
+    // Slightly shifted/blurred AI layers
+    const aiFace = makeSurface(W, H);
+    paintRect(aiFace, 44, 30, 72, 70, [234, 210, 198, 255]); // 12 units dimmer than source
+    const aiFront = makeSurface(W, H);
+    paintRect(aiFront, 40, 20, 80, 32, [65, 55, 125, 255]); // missing highlight
+    const aiSideL = makeSurface(W, H);
+    paintRect(aiSideL, 36, 52, 28, 70, [55, 45, 115, 255]);
+    const aiBow = makeSurface(W, H);
+    paintRect(aiBow, 44, 96, 68, 28, [205, 45, 75, 255]);
+
+    const ctx = makeSplitCtx(raw, owner);
+    const done = new Map<string, DoneLayer>([
+      ['body', { file: makeLayerFile('body.png', aiFace), version: 1 }],
+      ['front_hair', { file: makeLayerFile('front_hair.png', aiFront), version: 1 }],
+      ['hair_side_l', { file: makeLayerFile('hair_side_l.png', aiSideL), version: 1 }],
+      ['chest_bow', { file: makeLayerFile('chest_bow.png', aiBow), version: 1 }],
+    ]);
+
+    const assembled = await assembleSplit(ctx, 'phase1-test', ['body', 'front_hair', 'hair_side_l', 'chest_bow'], done, new Map());
+
+    // 1. Global occlusion DAG promoted chest_bow above hair_side_l
+    const bowZ = assembled.manifest.parts.find((p) => p.id === 'chest_bow')!.z;
+    const sideZ = assembled.manifest.parts.find((p) => p.id === 'hair_side_l')!.z;
+    expect(bowZ).toBeGreaterThan(sideZ);
+
+    // 2. Visible highlight on front_hair restored crisply from source
+    const fhPart = assembled.manifest.parts.find((p) => p.id === 'front_hair')!;
+    const fhImg = assembled.entries.find((e) => e.name === 'front_hair.png')!.image;
+    const hx = 72 - fhPart.x;
+    const hy = 31 - fhPart.y;
+    const ho = (hy * fhImg.width + hx) * 4;
+    expect([...fhImg.data.slice(ho, ho + 3)]).toEqual([105, 90, 175]);
+
+    // 3. Static composite Auto-QA populated and reports high fidelity
+    expect(assembled.qa).toBeDefined();
+    expect(assembled.qa!.psnr).toBeGreaterThan(35);
+    expect(assembled.qa!.fgIoU).toBeGreaterThan(0.95);
+    expect(assembled.qa!.passed).toBe(true);
+  });
 });
