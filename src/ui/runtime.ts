@@ -4,6 +4,7 @@ import { autoZones } from '../core/touchZones.ts';
 import { Controller, type ExpressionId, type MotionId } from '../core/controller.ts';
 import { PhysicsSimulator } from '../core/physics.ts';
 import { detectLayout } from '../core/segmentation.ts';
+import { splitPartAtPoint, splitPartByLine, type LineSplitOptions, type LocalSplitResult, type PointSplitOptions } from '../core/layerSplit.ts';
 import type { Layout, RawImage } from '../core/types.ts';
 import type { PartManifest } from '../core/zip.ts';
 import { GLRenderer } from '../render/gl.ts';
@@ -971,7 +972,7 @@ export class Studio {
     if (!m) return;
     try {
       const name = `${m.name}.psd`;
-      const psd = exportPartsPsd(m, { hidden: this.snap.hidden, opacity: this.snap.opacity });
+      const psd = exportPartsPsd(m, { groupFolders: true, hidden: this.snap.hidden, opacity: this.snap.opacity });
       downloadBytes(psd, name, 'image/vnd.adobe.photoshop');
       if (!this.snap.projectId) this.set({ unsaved: false });
       const size = psd.length >= 1024 * 1024 ? `${(psd.length / (1024 * 1024)).toFixed(1)} MB` : `${(psd.length / 1024).toFixed(0)} KB`;
@@ -996,6 +997,39 @@ export class Studio {
     if (!m) return;
     const parts = m.parts.map((p) => (p.id === id ? { ...p, image } : p));
     this.setModel(makeModel(m.name, m.source, parts, m.layout, m.owner, m.mode, m.notes), false, true, true);
+  };
+
+  /** Replaces a single part with a locally split `{ parent, child }` pair and rebuilds the rig without disturbing camera or pose. */
+  applyLocalPartSplit = (id: string, result: LocalSplitResult): boolean => {
+    const m = this.snap.model;
+    if (!m) return false;
+    const idx = m.parts.findIndex((p) => p.id === id);
+    if (idx < 0) return false;
+    const parts = [...m.parts.slice(0, idx), result.parent, result.child, ...m.parts.slice(idx + 1)];
+    this.setModel(makeModel(m.name, m.source, parts, m.layout, m.owner, m.mode, m.notes), false, true, true);
+    return true;
+  };
+
+  /** Splits one layer into two by clicking a part-local coordinate (island or edge-aware color region). */
+  splitPartByPoint = (id: string, localX: number, localY: number, opts?: PointSplitOptions): LocalSplitResult | null => {
+    const m = this.snap.model;
+    const part = m?.parts.find((p) => p.id === id);
+    if (!m || !part) return null;
+    const res = splitPartAtPoint(part, localX, localY, { ...opts, existingIds: m.parts.map((p) => p.id) });
+    if (!res) return null;
+    this.applyLocalPartSplit(id, res);
+    return res;
+  };
+
+  /** Splits one layer into two along a part-local cut line with zero-gap asymmetric crossfade feathering. */
+  splitPartByLine = (id: string, p0: { x: number; y: number }, p1: { x: number; y: number }, opts?: LineSplitOptions): LocalSplitResult | null => {
+    const m = this.snap.model;
+    const part = m?.parts.find((p) => p.id === id);
+    if (!m || !part) return null;
+    const res = splitPartByLine(part, p0, p1, { ...opts, existingIds: m.parts.map((p) => p.id) });
+    if (!res) return null;
+    this.applyLocalPartSplit(id, res);
+    return res;
   };
 
   // inspector

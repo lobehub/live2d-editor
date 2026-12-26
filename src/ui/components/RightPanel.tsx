@@ -2,7 +2,8 @@ import { ActionIcon, Button, Flexbox, Input, Segmented, Slider, Switch, Tabs, Ta
 import { RightSkeleton, useBooting } from './LoadingSkeleton.tsx';
 import { PanelBlock } from './PanelBlock';
 import { LayerPreviewModal, type PreviewLayerItem, PreviewThumbButton } from './LayerPreviewModal.tsx';
-import { Camera, ChevronDown, Eraser, Layers, Send, Square, Trash2, Eye, FileArchive, FileJson, EyeOff, RotateCcw, ScanSearch } from 'lucide-react';
+import { LayerSplitModal } from './LayerSplitModal.tsx';
+import { Camera, ChevronDown, Eraser, Layers, Scissors, Send, Square, Trash2, Eye, FileArchive, FileJson, EyeOff, RotateCcw, ScanSearch } from 'lucide-react';
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { Controller } from '../../core/controller.ts';
@@ -125,7 +126,15 @@ function LayersTab() {
   const s = useSnapshot();
   const [filter, setFilter] = useState<LayerGroup | 'all'>('all');
   const [previewId, setPreviewId] = useState<string | null>(null);
+  const [splitId, setSplitId] = useState<string | null>(null);
   const parts = s.model ? [...s.model.rig.parts].reverse() : [];
+  const splitTarget = useMemo(() => (splitId && s.model ? s.model.parts.find((p) => p.id === splitId) ?? null : null), [s.model, s.modelId, splitId]);
+  const splitTargetLabel = useMemo(() => {
+    if (!splitId || !s.model) return '';
+    const rp = s.model.rig.parts.find((p) => p.id === splitId);
+    return rp ? layerName(rp) : splitId;
+  }, [s.lang, s.model, s.modelId, splitId]);
+  const existingIds = useMemo(() => (s.model ? s.model.parts.map((p) => p.id) : []), [s.model, s.modelId]);
   const filteredParts = parts.filter((rp) => filter === 'all' || layerGroup(rp.id, rp.group) === filter);
   const hasBrows = parts.some((rp) => /^brow_[lr]$/i.test(rp.id));
   const previewItems = useMemo<PreviewLayerItem[]>(() => {
@@ -158,15 +167,21 @@ function LayersTab() {
           const op = s.opacity.get(rp.id) ?? 1;
           const visible = !s.hidden.has(rp.id);
           const name = layerName(rp);
+          const blendBadge = rp.blendMode === 'multiply' ? t('layerBadge.multiply') : rp.blendMode === 'add' ? t('layerBadge.add') : null;
           return (
             <PanelBlock data-part={rp.id} gap={8} key={rp.id} padding={'8px 12px'} variant={s.solo === rp.id ? 'filled' : 'outlined'}>
               <Flexbox align={'center'} gap={8} horizontal>
                 <Thumb label={name} onClick={() => setPreviewId(rp.id)} part={rp} />
                 <Flexbox flex={1} style={{ minWidth: 0 }}>
                   <Text ellipsis weight={600}>{name}</Text>
-                  <Text className={styles.mono} fontSize={12} type={'secondary'}>{rp.mesh.cols}×{rp.mesh.rows}</Text>
+                  <Flexbox align={'center'} gap={4} horizontal wrap={'wrap'}>
+                    <Text className={styles.mono} fontSize={12} type={'secondary'}>{rp.mesh.cols}×{rp.mesh.rows}</Text>
+                    {rp.clippingId && <Tag size={'small'}>{t('layerBadge.clip')}</Tag>}
+                    {blendBadge && <Tag size={'small'}>{blendBadge}</Tag>}
+                  </Flexbox>
                 </Flexbox>
                 <Text className={styles.mono} fontSize={12} type={'secondary'}>Z{rp.z}</Text>
+                <ActionIcon data-split-part={rp.id} icon={Scissors} onClick={() => setSplitId(rp.id)} size={'small'} title={t('layerSplit.open')} />
                 <ActionIcon active={s.solo === rp.id} data-solo={rp.id} icon={ScanSearch} onClick={() => studio.setSolo(s.solo === rp.id ? null : rp.id)} size={'small'} title={t('solo')} />
                 <ActionIcon active={visible} data-layer={rp.id} icon={visible ? Eye : EyeOff} onClick={() => studio.toggleHidden(rp.id)} size={'small'} title={t('visible')} />
               </Flexbox>
@@ -176,6 +191,18 @@ function LayersTab() {
         })}
       </Flexbox>
       <LayerPreviewModal activeId={previewId} items={previewItems} onSelect={setPreviewId} />
+      <LayerSplitModal
+        existingIds={existingIds}
+        label={splitTargetLabel}
+        onApply={(res) => {
+          if (!splitTarget) return;
+          if (studio.applyLocalPartSplit(splitTarget.id, res)) {
+            studio.say(t('layerSplit.done').replace('{name}', splitTargetLabel));
+          }
+        }}
+        onClose={() => setSplitId(null)}
+        part={splitTarget}
+      />
     </Flexbox>
   );
 }

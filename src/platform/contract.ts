@@ -100,6 +100,12 @@ export interface BackboneDecomposeResult {
   provider?: string;
 }
 
+/** Availability probe returned by the host platform for the dedicated multi-layer backbone service. */
+export interface BackboneStatus {
+  available: boolean;
+  provider: string | null;
+}
+
 // ---- prototypes and the user's creations ------------------------------------------------------------------------------
 
 const PROMPT_HEAD = 'A single anime character, full body, standing, front view, facing the viewer.';

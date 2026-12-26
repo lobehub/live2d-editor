@@ -86,6 +86,18 @@ export {
   type ProceduralEffectsOptions,
   type ResidualAccessoryOptions,
 } from './core/hybridSplit.ts';
-export { decomposeBackbone, hasBackboneDecomposer } from './platform/index.ts';
+export {
+  computeLineSplitMask,
+  computePointSplitMask,
+  nextSplitPartId,
+  splitPartAtPoint,
+  splitPartByLine,
+  type LineSplitOptions,
+  type LocalSplitMode,
+  type LocalSplitResult,
+  type PointSplitOptions,
+  type SplitPreviewMask,
+} from './core/layerSplit.ts';
+export { checkBackboneStatus, decomposeBackbone, hasBackboneDecomposer } from './platform/index.ts';
 export { createLocalPlatform, type LocalPlatformOptions } from './platform/local.ts';
 export { indexedDb, type LocalDb, memoryDb } from './platform/localDb.ts';

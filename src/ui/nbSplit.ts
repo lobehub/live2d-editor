@@ -1,4 +1,5 @@
-import { createImageTopic, detectFaceLayout, detectParts, fetchGeneratedBlob, generateImage, uploadReference } from '../platform/index.ts';
+import { createImageTopic, decomposeBackbone, detectFaceLayout, detectParts, fetchGeneratedBlob, generateImage, uploadReference } from '../platform/index.ts';
+import { assembleHybridBackbone, type HybridBackboneStats } from '../core/hybridSplit.ts';
 import { isFaceLayoutCorrupted, resolveFaceLayoutFromLayers, sanitizeLayout, type FullLayerSample } from '../core/segmentation.ts';
 import {
   cleanFaceBrowResidue,
@@ -248,6 +249,71 @@ const referenceUrl = (ctx: SplitCtx, which: 'full' | CropId): Promise<string> =>
   }
   return p;
 };
+
+export interface BackboneAssembled extends Assembled {
+  provider?: string;
+  stats: HybridBackboneStats;
+}
+
+/**
+ * Runs a single-pass multi-layer decomposition through the platform's dedicated GPU backbone
+ * (e.g. See-through V3) and post-processes it with Phase 2 hybrid assembly (upscale to source,
+ * hair subdivision, residual accessory recovery, global occlusion DAG, lossless source restore,
+ * and procedural lighting). Returns `null` when no backbone is configured.
+ */
+export async function runBackboneSplit(
+  ctx: SplitCtx,
+  name: string,
+  signal: AbortSignal,
+  onStatus?: (s: string) => void,
+): Promise<BackboneAssembled | null> {
+  const imageUrl = await referenceUrl(ctx, 'full');
+  if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
+  const res = await decomposeBackbone({ imageUrl, resolution: 1024, splitLeftRight: true }, { onStatus, signal });
+  if (!res) return null;
+  if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
+
+  const fgMask: SourceForegroundMask | null = ctx.local.owner
+    ? { data: ctx.local.owner, height: ctx.raw.height, width: ctx.raw.width }
+    : null;
+  const hybrid = assembleHybridBackbone(ctx.raw, res.psdBytes, {
+    foreground: fgMask,
+    sidecar: res.sidecar ?? undefined,
+  });
+
+  const entries = hybrid.parts.map((p) => ({ image: p.image, name: `${p.id}.png` }));
+  const manifest: PartManifest = {
+    canvas: hybrid.canvas,
+    format: 'lobehub-live2d-studio/parts@1',
+    layout: hybrid.layout,
+    name,
+    parts: hybrid.parts.map((p) => ({
+      file: `${p.id}.png`,
+      id: p.id,
+      x: p.x,
+      y: p.y,
+      z: p.z,
+      ...(p.group ? { group: p.group } : {}),
+      ...(p.name ? { name: p.name } : {}),
+      ...(p.nameZh ? { nameZh: p.nameZh } : {}),
+      ...(p.depth !== undefined ? { depth: p.depth } : {}),
+      ...(p.head !== undefined ? { head: p.head } : {}),
+      ...(p.pivot ? { pivot: [p.pivot.x, p.pivot.y] as [number, number] } : {}),
+      ...(p.clippingId ? { clippingId: p.clippingId } : {}),
+      ...(p.blendMode && p.blendMode !== 'normal' ? { blendMode: p.blendMode } : {}),
+      ...(p.parentId ? { parentId: p.parentId } : {}),
+    })),
+  };
+
+  return {
+    entries,
+    manifest,
+    ...(res.provider ? { provider: res.provider } : {}),
+    qa: hybrid.qa,
+    stats: hybrid.stats,
+    warnings: {},
+  };
+}
 
 /** Draws one layer with Nano Banana 3 (one billed generation) and returns it as a PNG file. */
 export async function drawLayer(ctx: SplitCtx, id: SplitLayerId, prompt: string, signal: AbortSignal, onStatus?: (s: string) => void): Promise<File> {
