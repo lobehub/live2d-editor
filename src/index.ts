@@ -87,6 +87,19 @@ export {
   type ResidualAccessoryOptions,
 } from './core/hybridSplit.ts';
 export {
+  applyBrushStroke,
+  deletePart,
+  findMergeDownTarget,
+  mergeParts,
+  reorderPartZ,
+  updatePartProps,
+  wouldCreateClipCycle,
+  type BrushMode,
+  type BrushPoint,
+  type BrushStroke,
+  type PartPropsPatch,
+} from './core/layerEdit.ts';
+export {
   computeLineSplitMask,
   computePointSplitMask,
   nextSplitPartId,

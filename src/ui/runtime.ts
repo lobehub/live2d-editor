@@ -4,8 +4,9 @@ import { autoZones } from '../core/touchZones.ts';
 import { Controller, type ExpressionId, type MotionId } from '../core/controller.ts';
 import { PhysicsSimulator } from '../core/physics.ts';
 import { detectLayout } from '../core/segmentation.ts';
+import { deletePart, findMergeDownTarget, mergeParts, reorderPartZ, updatePartProps, type PartPropsPatch } from '../core/layerEdit.ts';
 import { splitPartAtPoint, splitPartByLine, type LineSplitOptions, type LocalSplitResult, type PointSplitOptions } from '../core/layerSplit.ts';
-import type { Layout, RawImage } from '../core/types.ts';
+import type { Layout, Part, RawImage } from '../core/types.ts';
 import type { PartManifest } from '../core/zip.ts';
 import { GLRenderer } from '../render/gl.ts';
 import { Renderer } from '../render/renderer.ts';
@@ -79,6 +80,8 @@ export interface Snapshot {
   hidden: ReadonlySet<string>;
   opacity: ReadonlyMap<string, number>;
   solo: string | null;
+  canUndo: boolean;
+  canRedo: boolean;
   rev: number;
   /** the looks of the character when she has more than the one she is made of, and the one on the stage */
   looks: { id: string; name: string }[];
@@ -114,6 +117,8 @@ export class Studio {
   private hidden = new Set<string>();
   private opacity = new Map<string, number>();
   private solo: string | null = null;
+  private undoStack: { layout: Layout; parts: Part[] }[] = [];
+  private redoStack: { layout: Layout; parts: Part[] }[] = [];
   private listeners = new Set<() => void>();
   private valueListeners = new Set<() => void>();
   private raf = 0;
@@ -139,7 +144,7 @@ export class Studio {
     this.snap = {
       lang: getLang(), theme: resolveTheme(mode), themeMode: mode, model: null, modelId: 0, toggles: { ...this.controller.toggles }, mesh: false, browOverlay: true, explode: false, explodeAmount: 0.6, framing: 'full', touch: true, touchVoice: false, touchTier: 'mid', bubble: null, stageBg: 'grid',
       expression: 'normal', playing: [], fps: 0, triangles: 0, loading: false, message: null, inspector: false, unsaved: false, loadRev: 0, projectId: null, projectName: '', draftId: null, draftAt: null, saving: null, projectsRev: 0, confirmLoad: false,
-      hidden: this.hidden, opacity: this.opacity, solo: null, rev: 0, looks: [], lookId: 'main',
+      hidden: this.hidden, opacity: this.opacity, solo: null, canUndo: false, canRedo: false, rev: 0, looks: [], lookId: 'main',
     };
   }
 
@@ -178,7 +183,19 @@ export class Studio {
       this.resize();
       if (this.snap.model) this.fitView();
     };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.altKey) return;
+      const el = e.target as HTMLElement | null;
+      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable)) return;
+      const key = e.key.toLowerCase();
+      if (key === 'z' && !e.shiftKey) {
+        if (this.undo()) e.preventDefault();
+      } else if ((key === 'z' && e.shiftKey) || (key === 'y' && !e.shiftKey)) {
+        if (this.redo()) e.preventDefault();
+      }
+    };
     window.addEventListener('resize', onResize);
+    window.addEventListener('keydown', onKeyDown);
     let last = performance.now();
     this.fpsAt = last;
     const loop = (now: number) => {
@@ -223,6 +240,7 @@ export class Studio {
       this.disposed = true;
       cancelAnimationFrame(this.raf);
       window.removeEventListener('resize', onResize);
+      window.removeEventListener('keydown', onKeyDown);
     };
   }
 
@@ -353,9 +371,11 @@ export class Studio {
       this.hidden = new Set();
       this.opacity = new Map();
       this.solo = null;
+      this.undoStack = [];
+      this.redoStack = [];
     }
     // any change makes the stored draft out of date until the next autosave
-    this.set({ model: m, modelId: ++this.modelId, unsaved, draftAt: null, ...(keepState ? {} : { expression: 'normal', hidden: this.hidden, opacity: this.opacity, solo: null, projectId: null, projectName: '', draftId: null, draftAt: null }) });
+    this.set({ model: m, modelId: ++this.modelId, unsaved, draftAt: null, canUndo: this.undoStack.length > 0, canRedo: this.redoStack.length > 0, ...(keepState ? {} : { expression: 'normal', hidden: this.hidden, opacity: this.opacity, solo: null, projectId: null, projectName: '', draftId: null, draftAt: null }) });
     // the view fits the model that is now on the stage
     if (resetView) this.fitView();
     this.scheduleDraft();
@@ -826,7 +846,9 @@ export class Studio {
     this.hidden = new Set();
     this.opacity = new Map();
     this.solo = null;
-    this.set({ draftAt: null, draftId: null, hidden: this.hidden, model: null, modelId: ++this.modelId, opacity: this.opacity, projectId: null, projectName: '', solo: null, unsaved: false });
+    this.undoStack = [];
+    this.redoStack = [];
+    this.set({ canRedo: false, canUndo: false, draftAt: null, draftId: null, hidden: this.hidden, model: null, modelId: ++this.modelId, opacity: this.opacity, projectId: null, projectName: '', solo: null, unsaved: false });
   }
 
   /** Opens a saved project: its pictures come back from the account and the model is rebuilt from them. */
@@ -991,12 +1013,97 @@ export class Studio {
     this.say(`${t('saved')}: ${name} (${(z.length / 1024).toFixed(0)} KB)`);
   };
 
+  private pushUndo(m: Model): void {
+    this.undoStack.push({ layout: m.layout, parts: m.parts });
+    if (this.undoStack.length > 25) this.undoStack.shift();
+    this.redoStack = [];
+  }
+
+  private commitPartsEdit(parts: Part[]): boolean {
+    const m = this.snap.model;
+    if (!m) return false;
+    this.pushUndo(m);
+    this.setModel(makeModel(m.name, m.source, parts, m.layout, m.owner, m.mode, m.notes), false, true, true);
+    return true;
+  }
+
+  /** Undoes the last layer edit (split, paint/heal, reorder, clipping/blend change, merge, or delete). */
+  undo = (): boolean => {
+    const m = this.snap.model;
+    const prev = this.undoStack.pop();
+    if (!m || !prev) return false;
+    this.redoStack.push({ layout: m.layout, parts: m.parts });
+    this.setModel(makeModel(m.name, m.source, prev.parts, prev.layout, m.owner, m.mode, m.notes), false, true, true);
+    return true;
+  };
+
+  /** Redoes the most recently undone layer edit. */
+  redo = (): boolean => {
+    const m = this.snap.model;
+    const next = this.redoStack.pop();
+    if (!m || !next) return false;
+    this.undoStack.push({ layout: m.layout, parts: m.parts });
+    this.setModel(makeModel(m.name, m.source, next.parts, next.layout, m.owner, m.mode, m.notes), false, true, true);
+    return true;
+  };
+
   /** Puts a new picture on one layer (same place, size and order), keeping the view and the controls as they are. */
   replacePartImage = (id: string, image: RawImage): void => {
     const m = this.snap.model;
     if (!m) return;
     const parts = m.parts.map((p) => (p.id === id ? { ...p, image } : p));
-    this.setModel(makeModel(m.name, m.source, parts, m.layout, m.owner, m.mode, m.notes), false, true, true);
+    this.commitPartsEdit(parts);
+  };
+
+  /** Replaces a single part with a painted/healed version (which may have updated bounds) and rebuilds the rig. */
+  applyPartEdit = (id: string, nextPart: Part): boolean => {
+    const m = this.snap.model;
+    if (!m || !m.parts.some((p) => p.id === id)) return false;
+    return this.commitPartsEdit(m.parts.map((p) => (p.id === id ? nextPart : p)));
+  };
+
+  /** Moves one layer up (toward front) or down (toward back) by swapping Z with its adjacent neighbor. */
+  reorderPart = (id: string, direction: 'up' | 'down'): boolean => {
+    const m = this.snap.model;
+    if (!m) return false;
+    const next = reorderPartZ(m.parts, id, direction);
+    if (!next) return false;
+    return this.commitPartsEdit(next);
+  };
+
+  /** Updates blend mode, clipping mask target, or display name on one layer. */
+  updatePartProps = (id: string, patch: PartPropsPatch): boolean => {
+    const m = this.snap.model;
+    if (!m) return false;
+    const next = updatePartProps(m.parts, id, patch);
+    if (!next) return false;
+    return this.commitPartsEdit(next);
+  };
+
+  /** Merges one layer down onto the layer directly beneath it in Z order. */
+  mergePartDown = (id: string): boolean => {
+    const m = this.snap.model;
+    if (!m) return false;
+    const target = findMergeDownTarget(m.parts, id);
+    if (!target) return false;
+    const next = mergeParts(m.parts, id, target.id);
+    if (!next) return false;
+    if (this.solo === id) this.solo = target.id;
+    this.hidden.delete(id);
+    this.opacity.delete(id);
+    return this.commitPartsEdit(next);
+  };
+
+  /** Removes a layer from the model (refuses if it is the last remaining layer). */
+  deletePart = (id: string): boolean => {
+    const m = this.snap.model;
+    if (!m) return false;
+    const next = deletePart(m.parts, id);
+    if (!next) return false;
+    if (this.solo === id) this.solo = null;
+    this.hidden.delete(id);
+    this.opacity.delete(id);
+    return this.commitPartsEdit(next);
   };
 
   /** Replaces a single part with a locally split `{ parent, child }` pair and rebuilds the rig without disturbing camera or pose. */
@@ -1006,8 +1113,7 @@ export class Studio {
     const idx = m.parts.findIndex((p) => p.id === id);
     if (idx < 0) return false;
     const parts = [...m.parts.slice(0, idx), result.parent, result.child, ...m.parts.slice(idx + 1)];
-    this.setModel(makeModel(m.name, m.source, parts, m.layout, m.owner, m.mode, m.notes), false, true, true);
-    return true;
+    return this.commitPartsEdit(parts);
   };
 
   /** Splits one layer into two by clicking a part-local coordinate (island or edge-aware color region). */

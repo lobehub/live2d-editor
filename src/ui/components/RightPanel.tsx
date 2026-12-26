@@ -2,16 +2,18 @@ import { ActionIcon, Button, Flexbox, Input, Segmented, Slider, Switch, Tabs, Ta
 import { RightSkeleton, useBooting } from './LoadingSkeleton.tsx';
 import { PanelBlock } from './PanelBlock';
 import { LayerPreviewModal, type PreviewLayerItem, PreviewThumbButton } from './LayerPreviewModal.tsx';
+import { LayerPaintModal } from './LayerPaintModal.tsx';
 import { LayerSplitModal } from './LayerSplitModal.tsx';
-import { Camera, ChevronDown, Eraser, Layers, Scissors, Send, Square, Trash2, Eye, FileArchive, FileJson, EyeOff, RotateCcw, ScanSearch } from 'lucide-react';
+import { ArrowDown, ArrowUp, Camera, ChevronDown, Eraser, Layers, Merge, Paintbrush, Redo2, Scissors, Send, SlidersHorizontal, Square, Trash2, Undo2, Eye, FileArchive, FileJson, EyeOff, RotateCcw, ScanSearch } from 'lucide-react';
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { Controller } from '../../core/controller.ts';
 import { formatParam } from '../../core/format.ts';
+import { findMergeDownTarget, wouldCreateClipCycle } from '../../core/layerEdit.ts';
 import { LAYER_GROUPS, layerGroup, prettyId, type LayerGroup } from '../../core/layers.ts';
 import { PARAMS } from '../../core/params.ts';
 import { DEFAULT_SETTINGS, type PhysicsSettings } from '../../core/physics.ts';
-import type { ParamDef, RigPart } from '../../core/types.ts';
+import type { BlendMode, ParamDef, RigPart } from '../../core/types.ts';
 import { isInsufficientCredits } from '../../lib/billing.ts';
 import { listProjects, NotSignedInError, type ProjectRow, renameProject } from '../../platform/index.ts';
 import { useAccount } from '../account.tsx';
@@ -127,6 +129,8 @@ function LayersTab() {
   const [filter, setFilter] = useState<LayerGroup | 'all'>('all');
   const [previewId, setPreviewId] = useState<string | null>(null);
   const [splitId, setSplitId] = useState<string | null>(null);
+  const [paintId, setPaintId] = useState<string | null>(null);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
   const parts = s.model ? [...s.model.rig.parts].reverse() : [];
   const splitTarget = useMemo(() => (splitId && s.model ? s.model.parts.find((p) => p.id === splitId) ?? null : null), [s.model, s.modelId, splitId]);
   const splitTargetLabel = useMemo(() => {
@@ -134,6 +138,12 @@ function LayersTab() {
     const rp = s.model.rig.parts.find((p) => p.id === splitId);
     return rp ? layerName(rp) : splitId;
   }, [s.lang, s.model, s.modelId, splitId]);
+  const paintTarget = useMemo(() => (paintId && s.model ? s.model.parts.find((p) => p.id === paintId) ?? null : null), [s.model, s.modelId, paintId]);
+  const paintTargetLabel = useMemo(() => {
+    if (!paintId || !s.model) return '';
+    const rp = s.model.rig.parts.find((p) => p.id === paintId);
+    return rp ? layerName(rp) : paintId;
+  }, [s.lang, s.model, s.modelId, paintId]);
   const existingIds = useMemo(() => (s.model ? s.model.parts.map((p) => p.id) : []), [s.model, s.modelId]);
   const filteredParts = parts.filter((rp) => filter === 'all' || layerGroup(rp.id, rp.group) === filter);
   const hasBrows = parts.some((rp) => /^brow_[lr]$/i.test(rp.id));
@@ -153,7 +163,11 @@ function LayersTab() {
     <Flexbox gap={8}>
       <Flexbox align={'center'} horizontal justify={'space-between'} style={{ paddingInline: 4 }}>
         <Text weight={600}>{t('layers')} ({parts.length})</Text>
-        <Button data-testid="layers-export-psd" disabled={!s.model} icon={Layers} onClick={studio.exportPsd} size={'small'} variant={'outline'}>{t('exportPsdShort')}</Button>
+        <Flexbox align={'center'} gap={4} horizontal>
+          <ActionIcon data-testid="layers-undo" disabled={!s.canUndo} icon={Undo2} onClick={() => studio.undo()} size={'small'} title={t('layerEdit.undo')} />
+          <ActionIcon data-testid="layers-redo" disabled={!s.canRedo} icon={Redo2} onClick={() => studio.redo()} size={'small'} title={t('layerEdit.redo')} />
+          <Button data-testid="layers-export-psd" disabled={!s.model} icon={Layers} onClick={studio.exportPsd} size={'small'} variant={'outline'}>{t('exportPsdShort')}</Button>
+        </Flexbox>
       </Flexbox>
       <Segmented block data-filters onChange={(v) => setFilter(v as LayerGroup | 'all')} options={options} size={'small'} value={filter} />
       {hasBrows && (
@@ -168,9 +182,16 @@ function LayersTab() {
           const visible = !s.hidden.has(rp.id);
           const name = layerName(rp);
           const blendBadge = rp.blendMode === 'multiply' ? t('layerBadge.multiply') : rp.blendMode === 'add' ? t('layerBadge.add') : null;
+          const expanded = expandedId === rp.id;
+          const modelParts = s.model?.parts ?? [];
+          const canMergeDown = !!findMergeDownTarget(modelParts, rp.id);
+          const canDelete = modelParts.length > 1;
+          const clipCandidates = expanded
+            ? parts.filter((other) => other.id !== rp.id && !wouldCreateClipCycle(modelParts, rp.id, other.id))
+            : [];
           return (
             <PanelBlock data-part={rp.id} gap={8} key={rp.id} padding={'8px 12px'} variant={s.solo === rp.id ? 'filled' : 'outlined'}>
-              <Flexbox align={'center'} gap={8} horizontal>
+              <Flexbox align={'center'} gap={6} horizontal>
                 <Thumb label={name} onClick={() => setPreviewId(rp.id)} part={rp} />
                 <Flexbox flex={1} style={{ minWidth: 0 }}>
                   <Text ellipsis weight={600}>{name}</Text>
@@ -181,11 +202,86 @@ function LayersTab() {
                   </Flexbox>
                 </Flexbox>
                 <Text className={styles.mono} fontSize={12} type={'secondary'}>Z{rp.z}</Text>
+                <ActionIcon data-paint-part={rp.id} icon={Paintbrush} onClick={() => setPaintId(rp.id)} size={'small'} title={t('layerPaint.open')} />
                 <ActionIcon data-split-part={rp.id} icon={Scissors} onClick={() => setSplitId(rp.id)} size={'small'} title={t('layerSplit.open')} />
+                <ActionIcon active={expanded} data-props-part={rp.id} icon={SlidersHorizontal} onClick={() => setExpandedId(expanded ? null : rp.id)} size={'small'} title={t('layerEdit.props')} />
                 <ActionIcon active={s.solo === rp.id} data-solo={rp.id} icon={ScanSearch} onClick={() => studio.setSolo(s.solo === rp.id ? null : rp.id)} size={'small'} title={t('solo')} />
                 <ActionIcon active={visible} data-layer={rp.id} icon={visible ? Eye : EyeOff} onClick={() => studio.toggleHidden(rp.id)} size={'small'} title={t('visible')} />
               </Flexbox>
               <Slider data-opacity={rp.id} max={100} min={0} onChange={(v) => studio.setOpacity(rp.id, v / 100)} step={1} unit={'%'} value={Math.round(op * 100)} />
+              {expanded && (
+                <Flexbox gap={8} style={{ borderBlockStart: '1px solid var(--lobe-color-border-secondary, rgba(128,128,128,.2))', paddingBlockStart: 8 }}>
+                  <Flexbox align={'center'} gap={4} horizontal justify={'space-between'}>
+                    <Flexbox align={'center'} gap={4} horizontal>
+                      <Button icon={ArrowUp} onClick={() => studio.reorderPart(rp.id, 'up')} size={'small'} title={t('layerEdit.moveUp')} variant={'outline'} />
+                      <Button icon={ArrowDown} onClick={() => studio.reorderPart(rp.id, 'down')} size={'small'} title={t('layerEdit.moveDown')} variant={'outline'} />
+                      <Button
+                        disabled={!canMergeDown}
+                        icon={Merge}
+                        onClick={() => {
+                          if (studio.mergePartDown(rp.id)) {
+                            setExpandedId(null);
+                            studio.say(t('layerEdit.merged').replace('{name}', name));
+                          }
+                        }}
+                        size={'small'}
+                        title={t('layerEdit.mergeDown')}
+                        variant={'outline'}
+                      />
+                    </Flexbox>
+                    <Button
+                      danger
+                      disabled={!canDelete}
+                      icon={Trash2}
+                      onClick={() => {
+                        if (studio.deletePart(rp.id)) {
+                          setExpandedId(null);
+                          studio.say(t('layerEdit.deleted').replace('{name}', name));
+                        }
+                      }}
+                      size={'small'}
+                      title={t('layerEdit.delete')}
+                      variant={'text'}
+                    />
+                  </Flexbox>
+                  <Flexbox gap={4}>
+                    <Text fontSize={12} type={'secondary'}>{t('layerEdit.blendMode')}</Text>
+                    <Segmented
+                      block
+                      onChange={(v) => studio.updatePartProps(rp.id, { blendMode: v as BlendMode })}
+                      options={[
+                        { label: t('layerEdit.blend.normal'), value: 'normal' },
+                        { label: t('layerBadge.multiply'), value: 'multiply' },
+                        { label: t('layerBadge.add'), value: 'add' },
+                      ]}
+                      size={'small'}
+                      value={rp.blendMode ?? 'normal'}
+                    />
+                  </Flexbox>
+                  <Flexbox align={'center'} gap={8} horizontal justify={'space-between'}>
+                    <Text fontSize={12} type={'secondary'}>{t('layerEdit.clipping')}</Text>
+                    <select
+                      aria-label={t('layerEdit.clipping')}
+                      onChange={(e) => studio.updatePartProps(rp.id, { clippingId: e.target.value || null })}
+                      style={{
+                        background: 'var(--lobe-color-bg-container, transparent)',
+                        border: '1px solid var(--lobe-color-border-secondary, rgba(128,128,128,.3))',
+                        borderRadius: 6,
+                        color: 'inherit',
+                        fontSize: 12,
+                        maxWidth: 168,
+                        padding: '3px 6px',
+                      }}
+                      value={rp.clippingId ?? ''}
+                    >
+                      <option value="">{t('layerEdit.clippingNone')}</option>
+                      {clipCandidates.map((other) => (
+                        <option key={other.id} value={other.id}>{layerName(other)}</option>
+                      ))}
+                    </select>
+                  </Flexbox>
+                </Flexbox>
+              )}
             </PanelBlock>
           );
         })}
@@ -202,6 +298,19 @@ function LayersTab() {
         }}
         onClose={() => setSplitId(null)}
         part={splitTarget}
+      />
+      <LayerPaintModal
+        canvasSize={s.model?.canvas ?? { height: 1, width: 1 }}
+        label={paintTargetLabel}
+        onApply={(nextPart) => {
+          if (!paintTarget) return;
+          if (studio.applyPartEdit(paintTarget.id, nextPart)) {
+            studio.say(t('layerPaint.done').replace('{name}', paintTargetLabel));
+          }
+        }}
+        onClose={() => setPaintId(null)}
+        part={paintTarget}
+        source={s.model?.source ?? null}
       />
     </Flexbox>
   );
