@@ -38,6 +38,12 @@ export const fetchGeneratedBlob: PlatformServices['ai']['fetchGeneratedBlob'] = 
 export const generateImage: PlatformServices['ai']['generateImage'] = ((...args: never[]) => (platform().ai.generateImage as (...a: never[]) => unknown)(...args)) as never;
 export const uploadReference: PlatformServices['ai']['uploadReference'] = ((...args: never[]) => (platform().ai.uploadReference as (...a: never[]) => unknown)(...args)) as never;
 export const createImageTopic: PlatformServices['ai']['createImageTopic'] = ((...args: never[]) => (platform().ai.createImageTopic as (...a: never[]) => unknown)(...args)) as never;
+export const hasBackboneDecomposer = (): boolean => typeof platform().ai.decomposeBackbone === 'function';
+export const decomposeBackbone = (
+  req: Parameters<NonNullable<PlatformServices['ai']['decomposeBackbone']>>[0],
+  opts?: Parameters<NonNullable<PlatformServices['ai']['decomposeBackbone']>>[1],
+): Promise<Awaited<ReturnType<NonNullable<PlatformServices['ai']['decomposeBackbone']>>>> =>
+  platform().ai.decomposeBackbone?.(req, opts) ?? Promise.resolve(null);
 export const detectFaceLayout = (imageUrl: string): Promise<Awaited<ReturnType<NonNullable<PlatformServices['ai']['detectFaceLayout']>>>> =>
   platform().ai.detectFaceLayout?.(imageUrl) ?? Promise.resolve(null);
 export const detectParts: PlatformServices['ai']['detectParts'] = ((...args: never[]) => (platform().ai.detectParts as (...a: never[]) => unknown)(...args)) as never;

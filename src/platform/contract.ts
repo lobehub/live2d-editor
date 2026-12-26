@@ -83,6 +83,23 @@ export interface GeneratedImage {
   url: string;
 }
 
+/** Input for a dedicated multi-layer anime decomposition backbone (e.g. See-through V3). */
+export interface BackboneDecomposeRequest {
+  imageUrl: string;
+  /** Target backbone square resolution (default 1024). */
+  resolution?: number;
+  seed?: number;
+  /** Request left/right split for paired parts (arms, eyes, brows, ears). Defaults to true. */
+  splitLeftRight?: boolean;
+}
+
+/** Output returned by a dedicated multi-layer decomposition backbone: a layered PSD + optional depth sidecar. */
+export interface BackboneDecomposeResult {
+  psdBytes: Uint8Array;
+  sidecar?: { frame_size?: [number, number]; parts?: Record<string, { depth_median?: number; xyxy?: [number, number, number, number] }> } | null;
+  provider?: string;
+}
+
 // ---- prototypes and the user's creations ------------------------------------------------------------------------------
 
 const PROMPT_HEAD = 'A single anime character, full body, standing, front view, facing the viewer.';

@@ -1,0 +1,270 @@
+import { describe, expect, it } from 'vitest';
+import {
+  assembleHybridBackbone,
+  deriveProceduralLayers,
+  extractResidualAccessories,
+  rescaleBackbonePartsToSource,
+  subdivideHairLayers,
+} from '../src/core/hybridSplit.ts';
+import { createImage } from '../src/core/image.ts';
+import { buildPartsPsd, readPsd, writePsd } from '../src/core/psd.ts';
+import { buildRig } from '../src/core/rig.ts';
+import type { Layout, Part, RawImage } from '../src/core/types.ts';
+import { planPasses } from '../src/render/passes.ts';
+
+function fillRect(img: RawImage, x0: number, y0: number, w: number, h: number, rgba: [number, number, number, number]) {
+  const rx0 = Math.max(0, Math.round(x0));
+  const ry0 = Math.max(0, Math.round(y0));
+  const rx1 = Math.min(img.width, Math.round(x0 + w));
+  const ry1 = Math.min(img.height, Math.round(y0 + h));
+  for (let y = ry0; y < ry1; y++) {
+    for (let x = rx0; x < rx1; x++) img.data.set(rgba, (y * img.width + x) * 4);
+  }
+}
+
+function solid(w: number, h: number, rgba: [number, number, number, number]): RawImage {
+  const img = createImage(w, h);
+  fillRect(img, 0, 0, w, h, rgba);
+  return img;
+}
+
+describe('Phase 2 hybrid backbone pipeline', () => {
+  it('rescaleBackbonePartsToSource un-pads square-letterboxed 1024x1024 backbone parts accurately onto a 2:3 source canvas', () => {
+    // Source canvas: 200x300 (2:3). Square 150x150 backbone has fitScale=0.5, padX=25, padY=0.
+    // A part at source (40..120, 60..140) lands at backbone (45..85, 30..70).
+    const backboneParts: Part[] = [
+      { id: 'face', name: 'Face', image: solid(40, 40, [245, 220, 205, 255]), x: 45, y: 30, z: 7 },
+      { id: 'arm_l', name: 'Left Arm', image: solid(15, 40, [210, 210, 230, 255]), x: 30, y: 70, z: 5, pivot: { x: 44, y: 73 } },
+    ];
+    const backboneLayout: Layout = {
+      bounds: { x: 30, y: 10, w: 90, h: 130 },
+      axisX: 75,
+      face: { x: 45, y: 30, w: 40, h: 40 },
+      eyeL: { x: 52, y: 45, w: 10, h: 8 },
+      eyeR: { x: 68, y: 45, w: 10, h: 8 },
+      mouth: { x: 60, y: 60, w: 10, h: 4 },
+      neckY: 70,
+    };
+
+    const res = rescaleBackbonePartsToSource(backboneParts, backboneLayout, { width: 150, height: 150 }, { width: 200, height: 300 });
+    const face = res.parts.find((p) => p.id === 'face')!;
+    const armL = res.parts.find((p) => p.id === 'arm_l')!;
+
+    expect(face.x).toBe(40);
+    expect(face.y).toBe(60);
+    expect(face.image.width).toBe(80);
+    expect(face.image.height).toBe(80);
+    expect(armL.x).toBe(10);
+    expect(armL.y).toBe(140);
+    expect(armL.pivot).toEqual({ x: 38, y: 146 });
+    expect(res.layout.axisX).toBeCloseTo(100, 1);
+    expect(res.layout.neckY).toBeCloseTo(140, 1);
+  });
+
+  it('subdivideHairLayers splits coarse front_hair into bangs + hair_side_l/r and long back_hair into back_hair_low with zero seam dip', () => {
+    const layout: Layout = {
+      bounds: { x: 20, y: 10, w: 160, h: 260 },
+      axisX: 100,
+      face: { x: 60, y: 40, w: 80, h: 80 },
+      eyeL: { x: 72, y: 72, w: 16, h: 12 },
+      eyeR: { x: 112, y: 72, w: 16, h: 12 },
+      mouth: { x: 92, y: 104, w: 16, h: 6 },
+      neckY: 120,
+    };
+
+    // Single coarse front_hair covering crown/bangs (40..160, 20..75) + long left/right side locks dropping to y=170
+    const fhImg = createImage(140, 150);
+    fillRect(fhImg, 10, 0, 120, 55, [220, 220, 245, 255]); // crown + bangs at canvas (40..160, 20..75)
+    fillRect(fhImg, 0, 25, 36, 125, [220, 220, 245, 255]); // left side hair at canvas (30..66, 45..170)
+    fillRect(fhImg, 104, 25, 36, 125, [220, 220, 245, 255]); // right side hair at canvas (134..170, 45..170)
+
+    // Long back_hair extending from y=20 down to y=240 (120px below neckY)
+    const bhImg = solid(120, 220, [200, 200, 235, 255]);
+
+    const parts: Part[] = [
+      { id: 'back_hair', name: 'Back Hair', group: 'hair', head: true, image: bhImg, x: 40, y: 20, z: 1 },
+      { id: 'front_hair', name: 'Front Hair', group: 'hair', head: true, image: fhImg, x: 30, y: 20, z: 11 },
+    ];
+
+    const sub = subdivideHairLayers(parts, layout);
+    expect(sub.addedIds).toEqual(expect.arrayContaining(['hair_side_l', 'hair_side_r', 'back_hair_low']));
+
+    const bhUp = sub.parts.find((p) => p.id === 'back_hair')!;
+    const bhLow = sub.parts.find((p) => p.id === 'back_hair_low')!;
+    // Check seam row between back_hair and back_hair_low: composite alpha stays ~255 (no translucent stripe!)
+    const seamCanvasY = Math.round((bhUp.y + bhUp.image.height + bhLow.y) / 2);
+    const aUp = bhUp.image.data[((seamCanvasY - bhUp.y) * bhUp.image.width + 60) * 4 + 3] / 255;
+    const aLow = bhLow.image.data[((seamCanvasY - bhLow.y) * bhLow.image.width + 60) * 4 + 3] / 255;
+    const compAlpha = aLow + aUp * (1 - aLow);
+    expect(compAlpha).toBeGreaterThan(0.98);
+
+    // Rig automatically attaches chained physics to back_hair_low and independent sway to hair_side_l/r
+    const rig = buildRig(sub.parts, layout, { width: 200, height: 300 });
+    expect(rig.physics.some((p) => p.id === 'hair_side_l')).toBe(true);
+    expect(rig.physics.some((p) => p.id === 'hair_side_r')).toBe(true);
+    expect(rig.physics.some((p) => p.id === 'hair_back_low' && p.parent === 'hair_back')).toBe(true);
+  });
+
+  it('extractResidualAccessories recovers painted-over hair ornaments & missing cape charms while ignoring thin 2px boundary jitter', () => {
+    const W = 240;
+    const H = 320;
+    const source = createImage(W, H);
+    fillRect(source, 0, 0, W, H, [255, 255, 255, 255]);
+    // White hair (50..190, 20..160) & dark cape (50..190, 160..280)
+    fillRect(source, 50, 20, 140, 140, [235, 235, 248, 255]);
+    fillRect(source, 50, 160, 140, 120, [35, 40, 80, 255]);
+    // Dropped hair ornament: navy bow + gold crescent on top-right hair (145..185, 36..82)
+    fillRect(source, 145, 36, 40, 46, [30, 38, 95, 255]);
+    fillRect(source, 155, 46, 18, 18, [230, 210, 140, 255]);
+    // Missing protruding cape charm outside backbone silhouette at bottom-right (196..220, 260..286)
+    fillRect(source, 196, 260, 24, 26, [120, 190, 245, 255]);
+
+    // Backbone has ONLY hair (with 2px jitter at left edge x=52 instead of 50!) + cape — NO bow, NO charm!
+    const backboneParts: Part[] = [
+      { id: 'body', name: 'Body', image: solid(138, 120, [35, 40, 80, 255]), x: 52, y: 160, z: 3 },
+      { id: 'front_hair', name: 'Front Hair', image: solid(138, 140, [235, 235, 248, 255]), x: 52, y: 20, z: 11 },
+    ];
+    const layout: Layout = {
+      bounds: { x: 50, y: 20, w: 170, h: 266 },
+      axisX: 120,
+      face: { x: 80, y: 60, w: 80, h: 70 },
+      eyeL: { x: 92, y: 86, w: 16, h: 12 },
+      eyeR: { x: 132, y: 86, w: 16, h: 12 },
+      mouth: { x: 112, y: 116, w: 16, h: 6 },
+      neckY: 136,
+    };
+
+    const accessories = extractResidualAccessories(source, backboneParts, layout, { coreRadius: 3, minCorePixels: 12, minArea: 80 });
+    // Exactly 2 true accessories recovered (head ornament + body charm); the 2px left-edge jitter ribbon is completely ignored!
+    expect(accessories).toHaveLength(2);
+    const headAcc = accessories.find((a) => a.head === true)!;
+    const bodyAcc = accessories.find((a) => a.head === false)!;
+    expect(headAcc).toBeDefined();
+    expect(bodyAcc).toBeDefined();
+    expect(headAcc.id).toBe('hair_ornament');
+    expect(headAcc.x).toBeGreaterThanOrEqual(142);
+    expect(headAcc.x).toBeLessThanOrEqual(148);
+    expect(bodyAcc.x).toBeGreaterThanOrEqual(193);
+    expect(bodyAcc.y).toBeGreaterThanOrEqual(257);
+  });
+
+  it('deriveProceduralLayers extracts clipped Add eye highlights and Multiply shadows without double-casting shader bangs shadow', () => {
+    const W = 200;
+    const H = 240;
+    const source = createImage(W, H);
+    fillRect(source, 0, 0, W, H, [255, 255, 255, 255]);
+    // Face + eyes with bright white specular highlight spots inside iris
+    fillRect(source, 60, 40, 80, 90, [248, 222, 208, 255]);
+    fillRect(source, 72, 76, 18, 16, [60, 80, 180, 255]); // iris L
+    fillRect(source, 75, 78, 5, 5, [252, 252, 255, 255]); // crisp specular highlight L
+    fillRect(source, 110, 76, 18, 16, [60, 80, 180, 255]); // iris R
+    fillRect(source, 113, 78, 5, 5, [252, 252, 255, 255]); // crisp specular highlight R
+
+    const layout: Layout = {
+      bounds: { x: 40, y: 20, w: 120, h: 200 },
+      axisX: 100,
+      face: { x: 60, y: 40, w: 80, h: 90 },
+      eyeL: { x: 70, y: 74, w: 22, h: 20 },
+      eyeR: { x: 108, y: 74, w: 22, h: 20 },
+      mouth: { x: 92, y: 114, w: 16, h: 6 },
+      neckY: 130,
+    };
+
+    const baseParts: Part[] = [
+      { id: 'neck', name: 'Neck', group: 'body', head: false, image: solid(30, 30, [242, 214, 198, 255]), x: 85, y: 122, z: 5 },
+      { id: 'face', name: 'Face', group: 'head', head: true, image: solid(80, 90, [248, 222, 208, 255]), x: 60, y: 40, z: 7 },
+      { id: 'eye_l_sclera', name: 'L Sclera', group: 'face', head: true, image: solid(22, 20, [255, 255, 255, 255]), x: 70, y: 74, z: 9 },
+      { id: 'eye_l_iris', name: 'L Iris', group: 'face', head: true, image: solid(18, 16, [60, 80, 180, 255]), x: 72, y: 76, z: 9.1 },
+      { id: 'eye_r_sclera', name: 'R Sclera', group: 'face', head: true, image: solid(22, 20, [255, 255, 255, 255]), x: 108, y: 74, z: 9 },
+      { id: 'eye_r_iris', name: 'R Iris', group: 'face', head: true, image: solid(18, 16, [60, 80, 180, 255]), x: 110, y: 76, z: 9.1 },
+      { id: 'front_hair', name: 'Front Hair', group: 'hair', head: true, image: solid(100, 48, [80, 70, 140, 255]), x: 50, y: 20, z: 11 },
+    ];
+
+    const derived = deriveProceduralLayers(baseParts, layout, source);
+    expect(derived.addedIds).toEqual(
+      expect.arrayContaining(['eye_l_highlight', 'eye_r_highlight', 'hair_shadow_on_face', 'chin_shadow_on_neck']),
+    );
+
+    const hlL = derived.parts.find((p) => p.id === 'eye_l_highlight')!;
+    const hairSh = derived.parts.find((p) => p.id === 'hair_shadow_on_face')!;
+    const chinSh = derived.parts.find((p) => p.id === 'chin_shadow_on_neck')!;
+    expect(hlL.clippingId).toBe('eye_l_sclera');
+    expect(hlL.blendMode).toBe('add');
+    expect(hairSh.clippingId).toBe('face');
+    expect(hairSh.blendMode).toBe('multiply');
+    expect(chinSh.clippingId).toBe('neck');
+    expect(chinSh.blendMode).toBe('multiply');
+
+    // Pass planner skips duplicate shader bangs shadow when explicit hair_shadow_on_face exists
+    const rig = buildRig(derived.parts, layout, { width: W, height: H });
+    const plan = planPasses(rig.parts);
+    expect(plan.bangs).toEqual([]);
+    expect(plan.clipTo.get('hair_shadow_on_face')).toBe(3);
+    expect(plan.clipTo.get('eye_l_highlight')).toBe(1);
+    expect(plan.clipTo.get('chin_shadow_on_neck')).toBeGreaterThanOrEqual(4);
+  });
+
+  it('assembleHybridBackbone runs end-to-end from a See-through PSD to a high-PSNR Cubism-exportable rig', () => {
+    const W = 200;
+    const H = 300;
+    const source = createImage(W, H);
+    fillRect(source, 0, 0, W, H, [255, 255, 255, 255]);
+    // Full-res source character: back hair, body, face, eyes w/ highlights, front hair + dropped navy bow ornament
+    fillRect(source, 40, 20, 120, 210, [195, 195, 235, 255]); // back hair
+    fillRect(source, 55, 130, 90, 130, [50, 60, 110, 255]); // body
+    fillRect(source, 60, 40, 80, 90, [248, 222, 208, 255]); // face
+    fillRect(source, 72, 76, 18, 16, [70, 90, 190, 255]); // eye L
+    fillRect(source, 76, 79, 5, 5, [252, 252, 255, 255]); // highlight L
+    fillRect(source, 110, 76, 18, 16, [70, 90, 190, 255]); // eye R
+    fillRect(source, 114, 79, 5, 5, [252, 252, 255, 255]); // highlight R
+    fillRect(source, 36, 20, 128, 48, [220, 220, 246, 255]); // bangs
+    fillRect(source, 36, 48, 28, 110, [220, 220, 246, 255]); // side hair L
+    fillRect(source, 136, 48, 28, 110, [220, 220, 246, 255]); // side hair R
+    // Dropped hair bow ornament on top-right bangs
+    fillRect(source, 132, 26, 28, 28, [30, 35, 90, 255]);
+
+    // Build a synthetic square 150x150 See-through PSD (missing the bow & highlights, slightly color-shifted)
+    // fitScale = 0.5, padX = 25, padY = 0
+    const fhBackbone = createImage(64, 70);
+    fillRect(fhBackbone, 0, 0, 64, 24, [208, 208, 236, 255]);
+    fillRect(fhBackbone, 0, 14, 14, 56, [208, 208, 236, 255]);
+    fillRect(fhBackbone, 50, 14, 14, 56, [208, 208, 236, 255]);
+
+    const psd = writePsd({
+      width: 150,
+      height: 150,
+      layers: [
+        { name: 'back hair', left: 45, top: 10, image: solid(60, 105, [185, 185, 225, 255]) },
+        { name: 'topwear', left: 53, top: 65, image: solid(45, 65, [45, 55, 100, 255]) },
+        { name: 'face', left: 55, top: 20, image: solid(40, 45, [238, 212, 198, 255]) },
+        { name: 'eyewhite-r', left: 61, top: 38, image: solid(9, 8, [255, 255, 255, 255]) },
+        { name: 'eyewhite-l', left: 80, top: 38, image: solid(9, 8, [255, 255, 255, 255]) },
+        { name: 'irides-r', left: 61, top: 38, image: solid(9, 8, [65, 85, 180, 255]) },
+        { name: 'irides-l', left: 80, top: 38, image: solid(9, 8, [65, 85, 180, 255]) },
+        { name: 'front hair', left: 43, top: 10, image: fhBackbone },
+      ],
+    });
+
+    const result = assembleHybridBackbone(source, psd, {
+      residual: { coreRadius: 2, minCorePixels: 8, minArea: 50 },
+    });
+
+    // Backbone (8) -> subdivided (+hair_side_l, +hair_side_r, +back_hair_low) + residual bow + procedural highlights/shadows
+    expect(result.stats.backbonePartCount).toBe(8);
+    expect(result.stats.subdividedHairParts).toEqual(expect.arrayContaining(['hair_side_l', 'hair_side_r', 'back_hair_low']));
+    expect(result.stats.residualAccessoryParts).toContain('hair_ornament');
+    expect(result.stats.proceduralParts).toEqual(expect.arrayContaining(['eye_l_highlight', 'eye_r_highlight', 'hair_shadow_on_face']));
+    expect(result.stats.totalPartCount).toBeGreaterThanOrEqual(15);
+    expect(result.qa.fgIoU).toBeGreaterThan(0.95);
+    expect(result.qa.psnr).toBeGreaterThan(22);
+
+    // Full rig + Cubism grouped PSD export round-trips cleanly
+    const rig = buildRig(result.parts, result.layout, result.canvas);
+    expect(rig.parts.length).toBe(result.parts.length);
+    const outPsd = buildPartsPsd(result.parts, result.canvas, { groupFolders: true });
+    const parsedOut = readPsd(outPsd);
+    expect(parsedOut.layers.some((l) => l.name === 'hair_ornament')).toBe(true);
+    expect(parsedOut.layers.some((l) => l.name === 'hair_shadow_on_face' && l.clipping && l.blendMode === 'multiply')).toBe(true);
+    expect(parsedOut.layers.some((l) => l.name === 'eye_l_highlight' && l.clipping && l.blendMode === 'add')).toBe(true);
+  });
+});
