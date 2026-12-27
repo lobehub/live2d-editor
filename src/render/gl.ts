@@ -388,9 +388,12 @@ export class GLRenderer implements MeshRenderer {
         }
       }
       if (part.id === 'face' || part.id === 'face_base') {
-        gl.uniform1f(uLed, 0);
-        gl.uniform1f(uSpark, 0);
-        this.blush(fctx, values, uAlpha, part.id === plan.face && !opt.hidden.has(part.id));
+        const hasDedicatedBlush = rig.parts.some((p) => p.id === 'blush' && !opt.hidden.has('blush') && this.gpu.has('blush'));
+        if (!hasDedicatedBlush) {
+          gl.uniform1f(uLed, 0);
+          gl.uniform1f(uSpark, 0);
+          this.blush(fctx, values, uAlpha, part.id === plan.face && !opt.hidden.has(part.id));
+        }
       }
     }
     // see-through pass: upper lashes and brows once more over the hair so the expression reads through the bangs
@@ -426,7 +429,7 @@ export class GLRenderer implements MeshRenderer {
     const { centers, radius: r } = blushCenters(rig, face.bounds);
     gl.bindVertexArray(this.quadVao);
     gl.bindTexture(gl.TEXTURE_2D, this.blushTex);
-    gl.uniform1f(uAlpha, Math.min(0.75, extra * 1.4));
+    gl.uniform1f(uAlpha, Math.min(0.5, extra * 0.9));
     if (clipFace) {
       gl.enable(gl.STENCIL_TEST);
       gl.stencilMask(0x00);

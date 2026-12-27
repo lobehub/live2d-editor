@@ -148,6 +148,60 @@ describe('Phase 2 hybrid backbone pipeline', () => {
     expect(bodyAcc.y).toBeGreaterThanOrEqual(257);
   });
 
+  it('extractResidualAccessories ignores enclosed pure-white studio background pockets even when foreground mask leaks into them', () => {
+    const W = 240;
+    const H = 320;
+    const source = createImage(W, H);
+    fillRect(source, 0, 0, W, H, [255, 255, 255, 255]);
+    // Red dress & arm loop enclosing a pure-white background pocket at (48..76, 165..195)
+    // plus a second pure-white background gap between hair strands at (182..204, 105..140)
+    fillRect(source, 36, 150, 12, 60, [190, 28, 36, 255]); // outer sleeve
+    fillRect(source, 76, 140, 84, 120, [190, 28, 36, 255]); // dress torso
+    fillRect(source, 48, 150, 28, 15, [190, 28, 36, 255]); // upper sleeve bridge
+    fillRect(source, 48, 195, 28, 15, [190, 28, 36, 255]); // lower sleeve bridge
+    // Genuine dropped gold star charm on the dress (96..118, 175..197)
+    fillRect(source, 96, 175, 22, 22, [238, 196, 72, 255]);
+
+    // Simulate local foreground floodfill missing the enclosed white pockets (marking them as foreground = 1!)
+    const leakedFg = new Uint8Array(W * H);
+    for (let y = 140; y < 260; y++) {
+      for (let x = 36; x < 160; x++) leakedFg[y * W + x] = 1;
+    }
+    for (let y = 105; y < 140; y++) {
+      for (let x = 182; x < 204; x++) leakedFg[y * W + x] = 1;
+    }
+
+    // Backbone accurately left the enclosed white pockets transparent (alpha=0) and only painted over the gold star
+    const armImg = createImage(40, 60);
+    fillRect(armImg, 0, 0, 12, 60, [190, 28, 36, 255]); // outer sleeve
+    fillRect(armImg, 12, 0, 28, 15, [190, 28, 36, 255]); // upper sleeve bridge
+    fillRect(armImg, 12, 45, 28, 15, [190, 28, 36, 255]); // lower sleeve bridge
+    const backboneParts: Part[] = [
+      { id: 'arm_l', name: 'Left Arm', image: armImg, x: 36, y: 150, z: 4 },
+      { id: 'body', name: 'Body', image: solid(84, 120, [190, 28, 36, 255]), x: 76, y: 140, z: 3 },
+    ];
+    const layout: Layout = {
+      bounds: { x: 36, y: 20, w: 168, h: 240 },
+      axisX: 118,
+      face: { x: 88, y: 40, w: 60, h: 64 },
+      eyeL: { x: 96, y: 64, w: 14, h: 10 },
+      eyeR: { x: 124, y: 64, w: 14, h: 10 },
+      mouth: { x: 112, y: 90, w: 12, h: 6 },
+      neckY: 110,
+    };
+
+    const accessories = extractResidualAccessories(source, backboneParts, layout, {
+      coreRadius: 2,
+      foreground: { data: leakedFg, height: H, width: W },
+      minArea: 60,
+      minCorePixels: 10,
+    });
+    // Only the genuine gold star charm is recovered; neither pure-white background pocket becomes a fake floating accessory!
+    expect(accessories).toHaveLength(1);
+    expect(accessories[0].x).toBeGreaterThanOrEqual(92);
+    expect(accessories[0].x).toBeLessThanOrEqual(100);
+  });
+
   it('deriveProceduralLayers extracts clipped Add eye highlights and Multiply shadows without double-casting shader bangs shadow', () => {
     const W = 200;
     const H = 240;

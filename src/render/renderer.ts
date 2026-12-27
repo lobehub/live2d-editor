@@ -120,7 +120,10 @@ export class Renderer implements MeshRenderer {
           c.globalAlpha = 1;
         }
       }
-      if (part.id === 'face' || part.id === 'face_base') this.drawBlush(fctx, rig, values, k, ox, oy);
+      if (part.id === 'face' || part.id === 'face_base') {
+        const hasDedicatedBlush = rig.parts.some((p) => p.id === 'blush' && !opt.hidden.has('blush') && this.textures.has('blush'));
+        if (!hasDedicatedBlush) this.drawBlush(fctx, rig, values, k, ox, oy);
+      }
     }
 
     if (opt.mesh) {
@@ -160,7 +163,7 @@ export class Renderer implements MeshRenderer {
       const p = transformPoint(fctx, facePart, rig.layout.axisX + side * b.w * 0.27, b.y + b.h * 0.72);
       const r = b.w * 0.17 * k;
       const g = c.createRadialGradient(p[0] * k + ox, p[1] * k + oy, 0, p[0] * k + ox, p[1] * k + oy, r);
-      g.addColorStop(0, `rgba(255,110,140,${Math.min(0.75, extra * 1.4)})`);
+      g.addColorStop(0, `rgba(255,110,140,${Math.min(0.5, extra * 0.9)})`);
       g.addColorStop(1, 'rgba(255,110,140,0)');
       c.setTransform(1, 0, 0, 1, 0, 0);
       c.fillStyle = g;
