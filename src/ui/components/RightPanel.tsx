@@ -375,6 +375,7 @@ function SettingsTab() {
     return () => { live = false; };
   }, [s.projectId, s.projectsRev]);
   const [confirming, setConfirming] = useState(false);
+  const [removing, setRemoving] = useState(false);
   const [name, setName] = useState('');
   const [renaming, setRenaming] = useState(false);
   useEffect(() => { setName(project?.name ?? ''); }, [project?.id, project?.name]);
@@ -424,8 +425,19 @@ function SettingsTab() {
             <Flexbox align={'center'} data-testid="confirm-delete-project" gap={6} horizontal justify={'space-between'}>
               <Text fontSize={12}>{t('proj.deleteAsk')}</Text>
               <Flexbox gap={6} horizontal>
-                <Button onClick={() => setConfirming(false)} size={'small'}>{t('art.cancel')}</Button>
-                <Button danger onClick={async () => { await (s.projectId ? studio.removeProject(currentId) : studio.removeDraft(currentId)).catch((e: Error) => studio.say(e.message)); setConfirming(false); }} size={'small'} variant={'primary'}>{t('wb.confirmDelete')}</Button>
+                <Button disabled={removing} onClick={() => setConfirming(false)} size={'small'}>{t('art.cancel')}</Button>
+                <Button danger loading={removing} onClick={async () => {
+                  if (removing) return;
+                  setRemoving(true);
+                  try {
+                    await (s.projectId ? studio.removeProject(currentId) : studio.removeDraft(currentId));
+                    setConfirming(false);
+                  } catch (e) {
+                    studio.say((e as Error).message);
+                  } finally {
+                    setRemoving(false);
+                  }
+                }} size={'small'} variant={'primary'}>{t('wb.confirmDelete')}</Button>
               </Flexbox>
             </Flexbox>
           ) : (

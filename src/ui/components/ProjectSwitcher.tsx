@@ -1,7 +1,7 @@
 import { ActionIcon, Block, Button, DropdownMenu, Flexbox, Input, Modal, Skeleton, Tag, Text, Tooltip } from '@lobehub/ui';
 import { LobeHub } from '@lobehub/icons';
 import { Check, MoreHorizontal, Pencil, Plus, Search, Trash2 } from 'lucide-react';
-import { type ReactNode, useCallback, useEffect, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 
 import { fetchSamples, type SampleEntry } from '../../lib/samples.ts';
 import { type DraftRow, getProject, type ProjectDetail, listDrafts, listProjects, type ProjectRow, projectFileUrl, renameProject } from '../../platform/index.ts';
@@ -94,18 +94,21 @@ export function WorksPane({ cards = false, onEdit, onNew, onPicked, wb }: { card
   const [samples, setSamples] = useState<SampleEntry[] | null>(null);
   const [renaming, setRenaming] = useState<ProjectRow | null>(null);
   const [deleting, setDeleting] = useState<{ id: string; label: string } | null>(null);
+  const [removing, setRemoving] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [query, setQuery] = useState('');
   const [picked, setPicked] = useState<string | null>(null);
   const [details, setDetails] = useState<Record<string, ProjectDetail>>({});
+  const loadSeqRef = useRef(0);
   const live = usePack(studio.pack);
   const usable = !!wb.user;
 
   useEffect(() => { void fetchSamples().then(setSamples, () => setSamples([])); }, []);
   const load = useCallback(() => {
-    const p = listProjects().then(setItems, () => setItems([]));
-    const d = listDrafts().then(setDrafts, () => setDrafts([]));
-    void Promise.all([p, d]).then(() => setLoaded(true));
+    const seq = ++loadSeqRef.current;
+    const p = listProjects().then((rows) => { if (loadSeqRef.current === seq) setItems(rows); }, () => { if (loadSeqRef.current === seq) setItems([]); });
+    const d = listDrafts().then((rows) => { if (loadSeqRef.current === seq) setDrafts(rows); }, () => { if (loadSeqRef.current === seq) setDrafts([]); });
+    void Promise.all([p, d]).then(() => { if (loadSeqRef.current === seq) setLoaded(true); });
   }, []);
   useEffect(() => { if (usable) load(); }, [usable, load, projectsRev]);
 
@@ -337,15 +340,30 @@ export function WorksPane({ cards = false, onEdit, onNew, onPicked, wb }: { card
         </>
       ) : null}
       <Modal
+        cancelButtonProps={{ disabled: removing }}
         cancelText={t('art.cancel')}
+        closable={!removing}
+        confirmLoading={removing}
+        maskClosable={!removing}
         okButtonProps={{ danger: true }}
         okText={t('wb.confirmDelete')}
-        onCancel={() => setDeleting(null)}
+        onCancel={() => { if (!removing) setDeleting(null); }}
         onOk={async () => {
           const d = deleting;
-          setDeleting(null);
-          if (!d) return;
-          await (ids.has(d.id) ? studio.removeProject(d.id) : studio.removeDraft(d.id)).catch((e: Error) => studio.say(e.message));
+          if (!d || removing) return;
+          setRemoving(true);
+          try {
+            await (ids.has(d.id) ? studio.removeProject(d.id) : studio.removeDraft(d.id));
+            // Drop the deleted character immediately from local state so it never lingers while listProjects refetches.
+            setItems((prev) => prev.filter((p) => p.id !== d.id));
+            setDrafts((prev) => prev.filter((dr) => dr.id !== d.id));
+            setPicked((cur) => (cur === d.id ? null : cur));
+            setDeleting(null);
+          } catch (e) {
+            studio.say((e as Error).message);
+          } finally {
+            setRemoving(false);
+          }
         }}
         open={deleting !== null}
         title={t('proj.deleteAsk')}
