@@ -12,6 +12,7 @@ import { GLRenderer } from '../render/gl.ts';
 import { Renderer } from '../render/renderer.ts';
 import type { MeshRenderer, View } from '../render/types.ts';
 import { getLang, initLang, setLang, t, type Lang } from './i18n.ts';
+import { forgetLastWork, readLastLook, readLastWork, writeLastWork } from './lastWork.ts';
 import { readThemeMode, rememberThemeMode, resolveTheme, type Theme, type ThemeMode } from './themeMode.ts';
 import { blobToRaw, downloadBytes } from './imageio.ts';
 import { canvasToPngBytes } from './imageio.ts';
@@ -413,6 +414,8 @@ export class Studio {
 
   private async guard(label: string, fn: () => Promise<Model> | Model, openInspector: boolean, pristine = false, after?: (m: Model) => void): Promise<void> {
     this.heldSplit = null;
+    this.pendingLooks = [];
+    this.pendingLookName = '';
     this.set({ loading: true });
     this.say(t('loading'));
     await new Promise((r) => setTimeout(r, 30));
@@ -421,7 +424,7 @@ export class Studio {
       this.setModel(m, true, !pristine);
       this.set({ loadRev: this.snap.loadRev + 1 });
       this.pack.reset();
-      this.resetLooks();
+      this.resetLooks(false);
       after?.(m);
       this.say(`${t('done')}: ${label || m.name} (${m.parts.length} ${t('parts')})`);
       if (openInspector) this.set({ inspector: true });
@@ -434,19 +437,24 @@ export class Studio {
   }
 
   loadSample = (id?: string): Promise<void> =>
-    this.guardUnsaved(() =>
-      this.guard('sample', async () => {
+    this.guardUnsaved(() => {
+      let resolvedId: string | null = null;
+      return this.guard('sample', async () => {
         const samples = await fetchSamples();
         const entry = samples.find((x) => x.id === id) ?? samples[0];
+        resolvedId = entry.id;
         // the split kept with the pack is read alongside its parts, so the layer list is there once the sample is open
         const manifest = await fetch(`${entry.base}manifest.json`).then((r) => (r.ok ? r.json() : null)).catch(() => null);
         const [model, split] = await Promise.all([loadLayeredFromUrl(entry.id, entry.base), readSampleSplit(entry.base, manifest)]);
         this.holdSplit(split);
         return model;
-      }, false, true),
-    );
-  loadImageFile = (f: File): Promise<void> => this.ask(() => this.guard(f.name, async () => splitLocal(f.name.replace(/\.[^.]+$/, ''), await blobToRaw(f)), true));
-  loadLayered = (files: File[]): Promise<void> => this.ask(() => this.guard(files[0].name, () => importLayered(files), true));
+      }, false, true, () => {
+        this.loadedSampleId = resolvedId;
+        this.rememberCurrentWork();
+      });
+    });
+  loadImageFile = (f: File): Promise<void> => this.ask(() => this.guard(f.name, async () => { this.loadedSampleId = null; return splitLocal(f.name.replace(/\.[^.]+$/, ''), await blobToRaw(f)); }, true));
+  loadLayered = (files: File[]): Promise<void> => this.ask(() => this.guard(files[0].name, () => { this.loadedSampleId = null; return importLayered(files); }, true));
 
   // ---- several looks under one character ---------------------------------------------------------------------------------
   /** the looks of the character: the first is the model the project is made of, the others are stored beside it; the one on the stage has no model here (it is the stage's) */
@@ -454,9 +462,12 @@ export class Studio {
   private pendingLooks: { id: string; model: Model; name: string }[] = [];
   private pendingLookName = '';
 
-  private resetLooks(): void {
+  private resetLooks(clearPending = true): void {
     this.lookSet = [];
-    this.pendingLooks = [];
+    if (clearPending) {
+      this.pendingLooks = [];
+      this.pendingLookName = '';
+    }
     this.set({ lookId: 'main', looks: [] });
   }
   private publishLooks(): void {
@@ -513,6 +524,7 @@ export class Studio {
     to.model = null;
     this.set({ lookId: id });
     this.showLook(next);
+    this.rememberCurrentWork();
   };
   /** Adds a model as another look of the character and shows it. */
   addLook = (m: Model, name?: string): void => {
@@ -526,6 +538,7 @@ export class Studio {
     this.set({ lookId: id, unsaved: true });
     this.publishLooks();
     this.showLook(m);
+    this.rememberCurrentWork();
     this.scheduleDraft();
   };
   addLookFromImage = (f: File): Promise<void> => this.addLookFrom(f.name, async () => splitLocal(f.name.replace(/\.[^.]+$/, ''), await blobToRaw(f)));
@@ -642,6 +655,8 @@ export class Studio {
           saving: null,
           ...(changed ? {} : { draftAt: null, draftId: null, unsaved: false }),
         });
+        this.loadedSampleId = null;
+        this.rememberCurrentWork();
         if (changed) {
           if (this.flushAfterSave) {
             this.flushAfterSave = false;
@@ -725,6 +740,76 @@ export class Studio {
   private flushAfterSave = false;
   /** ids deleted in this session; guards against in-flight saves/autosaves resurrecting a character after deletion */
   private deletedIds = new Set<string>();
+  /** signed-in user id (null when signed out), used to scope remembered last character & look in localStorage */
+  private activeUserId: string | null = null;
+  /** sample id currently previewed on stage (null when a project, draft, or uploaded work is open) */
+  private loadedSampleId: string | null = null;
+
+  setActiveUser = (userId: string | null): void => {
+    this.activeUserId = userId;
+  };
+
+  setBootLoading = (loading: boolean): void => {
+    if (!this.snap.model && this.snap.loading !== loading) this.set({ loading });
+  };
+
+  private rememberCurrentWork(): void {
+    const lookId = this.snap.lookId || 'main';
+    if (this.snap.projectId) {
+      writeLastWork(this.activeUserId, { id: this.snap.projectId, kind: 'project', lookId });
+    } else if (this.snap.draftId) {
+      writeLastWork(this.activeUserId, { id: this.snap.draftId, kind: 'draft', lookId });
+    } else if (this.loadedSampleId) {
+      writeLastWork(this.activeUserId, { id: this.loadedSampleId, kind: 'sample', lookId });
+    }
+  }
+
+  /**
+   * Restores the character and look the user was last editing.
+   * When signed in with no saved preference (or if the remembered work was removed elsewhere), opens their most recently updated character;
+   * falls back to the default built-in sample if none exist or loading fails.
+   */
+  restoreLastWork = async (userId: string | null): Promise<void> => {
+    this.activeUserId = userId;
+    this.setBootLoading(true);
+    const saved = readLastWork(userId);
+    try {
+      if (userId) {
+        if (saved?.kind === 'sample') {
+          await this.loadSample(saved.id);
+          if (this.snap.model) return;
+        } else {
+          const [projects, drafts] = await Promise.all([
+            listProjects().catch(() => []),
+            listDrafts().catch(() => []),
+          ]);
+          const projIds = new Set(projects.map((p) => p.id));
+          const draftIds = new Set(drafts.map((d) => d.id));
+          if (saved && (saved.kind === 'project' || saved.kind === 'draft')) {
+            if (draftIds.has(saved.id)) await this.openDraft(saved.id, projIds.has(saved.id), saved.lookId);
+            else if (projIds.has(saved.id)) await this.openProject(saved.id, undefined, saved.lookId);
+          }
+          if (this.snap.model) return;
+          const newest = [
+            ...projects.map((p) => ({ at: p.updatedAt, draft: draftIds.has(p.id), id: p.id, project: true })),
+            ...drafts.filter((d) => !projIds.has(d.id)).map((d) => ({ at: d.updatedAt, draft: true, id: d.id, project: false })),
+          ].sort((a, b) => (a.at < b.at ? 1 : -1))[0];
+          if (newest) {
+            const lookId = readLastLook(userId, newest.id);
+            if (newest.draft) await this.openDraft(newest.id, newest.project, lookId);
+            else await this.openProject(newest.id, undefined, lookId);
+            if (this.snap.model) return;
+          }
+        }
+      } else if (saved?.kind === 'sample') {
+        await this.loadSample(saved.id);
+        if (this.snap.model) return;
+      }
+    } catch (e) {
+      console.warn('[live2d-studio] could not restore last character', e);
+    }
+    await this.loadSample();
+  };
 
   /** Autosave runs only for a signed-in account in a space it may write to. */
   setDraftsEnabled = (on: boolean): void => {
@@ -799,6 +884,8 @@ export class Studio {
           // changed again while this ran: it stays unsaved and the next autosave follows
           const changed = this.editRev !== editRev;
           this.set({ projectId: row.id, projectName: row.name, projectsRev: this.snap.projectsRev + 1, ...(changed ? {} : { draftAt: null, draftId: null, unsaved: false }) });
+          this.loadedSampleId = null;
+          this.rememberCurrentWork();
           return;
         }
         await saveDraft({ ...c, id, name });
@@ -813,7 +900,11 @@ export class Studio {
           return;
         }
         // saved explicitly while this ran: the draft was just deleted by that save, so it must not be marked as stored
-        if (this.snap.unsaved) this.set({ draftAt: this.editRev === editRev ? Date.now() : null, draftId: this.snap.projectId ?? id, projectsRev: this.snap.projectsRev + 1 });
+        if (this.snap.unsaved) {
+          this.set({ draftAt: this.editRev === editRev ? Date.now() : null, draftId: this.snap.projectId ?? id, projectsRev: this.snap.projectsRev + 1 });
+          this.loadedSampleId = null;
+          this.rememberCurrentWork();
+        }
       } catch (e) {
         console.warn('[live2d-studio] autosave failed', e);
       } finally {
@@ -839,7 +930,7 @@ export class Studio {
   };
 
   /** Opens an autosaved draft so work can go on from where it stopped. */
-  openDraft = (id: string, ofProject = false): Promise<void> =>
+  openDraft = (id: string, ofProject = false, lookId?: string): Promise<void> =>
     this.guardUnsaved(() => this.guard('', async () => {
       const detail = await getDraft(id);
       this.pendingCharacter = (detail.manifest as { character?: unknown }).character;
@@ -848,7 +939,16 @@ export class Studio {
       await this.readLooks(id, detail.manifest, undefined, true);
       const entries = await Promise.all(detail.manifest.parts.map(async (p) => ({ image: await blobToRaw(await fetchProjectFile(id, p.file, undefined, true), 4096), name: p.file })));
       return layeredModel(detail.name, entries, detail.manifest as unknown as PartManifest);
-    }, false, false, (m) => { this.restoreLooks(); this.pack.restore(this.pendingCharacter); void this.pendingVoice.then((l) => { if (this.snap.model === m && l.length) this.pack.restoreLines(l); }); this.set({ draftAt: Date.now(), draftId: id, inspector: false, projectName: m.name, ...(ofProject ? { projectId: id } : {}) }); }).then(() => this.hintNoSplit()));
+    }, false, false, (m) => {
+      this.loadedSampleId = null;
+      this.restoreLooks();
+      this.pack.restore(this.pendingCharacter);
+      void this.pendingVoice.then((l) => { if ((this.snap.draftId === id || this.snap.projectId === id) && l.length) this.pack.restoreLines(l); });
+      this.set({ draftAt: Date.now(), draftId: id, inspector: false, projectName: m.name, ...(ofProject ? { projectId: id } : {}) });
+      const targetLook = lookId ?? readLastLook(this.activeUserId, id);
+      if (targetLook && targetLook !== 'main') this.switchLook(targetLook);
+      this.rememberCurrentWork();
+    }).then(() => this.hintNoSplit()));
 
   removeDraft = async (id: string): Promise<void> => {
     this.clearDraftTimer();
@@ -861,6 +961,7 @@ export class Studio {
         throw e;
       }
     }
+    forgetLastWork(this.activeUserId, id);
     const wasOnStage = this.snap.draftId === id || this.snap.projectId === id;
     if (wasOnStage) this.clearStage();
     // Refresh character lists right away instead of blocking behind downloading the next character on stage.
@@ -894,6 +995,7 @@ export class Studio {
   private blank = false;
   private clearStage(): void {
     this.blank = true;
+    this.loadedSampleId = null;
     this.clearDraftTimer();
     this.renderer?.setRig(null, new Map());
     this.pendingSplit = null;
@@ -908,7 +1010,7 @@ export class Studio {
   }
 
   /** Opens a saved project: its pictures come back from the account and the model is rebuilt from them. */
-  openProject = (id: string, version?: number): Promise<void> =>
+  openProject = (id: string, version?: number, lookId?: string): Promise<void> =>
     this.guardUnsaved(() => this.guard('', async () => {
       const detail = await getProject(id, version);
       this.pendingCharacter = (detail.manifest as { character?: unknown }).character;
@@ -918,7 +1020,16 @@ export class Studio {
       const entries = await Promise.all(detail.manifest.parts.map(async (p) => ({ image: await blobToRaw(await fetchProjectFile(id, p.file, version), 4096), name: p.file })));
       const model = layeredModel(detail.name, entries, detail.manifest as unknown as PartManifest);
       return model;
-    }, false, true, (m) => { this.restoreLooks(); this.pack.restore(this.pendingCharacter); void this.pendingVoice.then((l) => { if (this.snap.model === m && l.length) this.pack.restoreLines(l); }); this.set({ inspector: false, projectId: id, projectName: m.name }); }).then(() => this.hintNoSplit()));
+    }, false, true, (m) => {
+      this.loadedSampleId = null;
+      this.restoreLooks();
+      this.pack.restore(this.pendingCharacter);
+      void this.pendingVoice.then((l) => { if (this.snap.projectId === id && l.length) this.pack.restoreLines(l); });
+      this.set({ inspector: false, projectId: id, projectName: m.name });
+      const targetLook = lookId ?? readLastLook(this.activeUserId, id);
+      if (targetLook && targetLook !== 'main') this.switchLook(targetLook);
+      this.rememberCurrentWork();
+    }).then(() => this.hintNoSplit()));
 
   removeProject = async (id: string): Promise<void> => {
     this.clearDraftTimer();
@@ -933,6 +1044,7 @@ export class Studio {
     }
     // an autosave that was already running when the work was deleted would store it again; the draft of this id goes too
     await deleteDraft(id).catch(() => undefined);
+    forgetLastWork(this.activeUserId, id);
     const wasOnStage = this.snap.projectId === id || this.snap.draftId === id;
     if (wasOnStage) this.clearStage();
     // Refresh character lists right away instead of blocking behind downloading the next character on stage.
