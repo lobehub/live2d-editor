@@ -15,7 +15,10 @@ import { getLang, initLang, setLang, t, type Lang } from './i18n.ts';
 import { readThemeMode, rememberThemeMode, resolveTheme, type Theme, type ThemeMode } from './themeMode.ts';
 import { blobToRaw, downloadBytes } from './imageio.ts';
 import { canvasToPngBytes } from './imageio.ts';
-import { deleteDraft, deleteProject, fetchProjectFile, getDraft, listDrafts, listProjects, getProject, newProjectId, saveDraft, saveProject, type SplitMeta } from '../platform/index.ts';
+import { deleteDraft, deleteProject, fetchProjectFile, getDraft, listDrafts, listProjects, getProject, newProjectId, ProjectError, saveDraft, saveProject, type SplitMeta } from '../platform/index.ts';
+
+const isNotFoundError = (e: unknown): boolean =>
+  (e instanceof ProjectError && e.status === 404) || (typeof e === 'object' && e !== null && (e as { status?: unknown }).status === 404);
 import { fetchSamples, layoutHintOf, readSampleSplit, type SplitLayoutHint } from '../lib/samples.ts';
 import { PackDraft, type Tier } from './packDraft.ts';
 import { blobThumbnail, makeModel, exportPartsPsd, exportPartsZip, projectManifest, projectThumbnail, exportRigJson, importLayered, layeredModel, loadLayeredFromUrl, rebuildFromLayout, splitLocal, type Model } from './model.ts';
@@ -600,23 +603,38 @@ export class Studio {
     const m = this.snap.model;
     if (!m || this.snap.saving) return false;
     const editRev = this.editRev;
+    const targetId = this.snap.projectId ?? this.snap.draftId ?? undefined;
+    if (targetId && this.deletedIds.has(targetId)) return false;
     this.set({ saving: { done: 0, total: this.looksWithModels().reduce((n, l) => n + l.model.parts.length + 1, 0) } });
     const job = (async (): Promise<boolean> => {
       try {
         const c = await this.compose(name);
+        if (targetId && this.deletedIds.has(targetId)) {
+          this.set({ saving: null });
+          return false;
+        }
         const row = await saveProject({
           ...c,
-          id: this.snap.projectId ?? this.snap.draftId ?? undefined,
+          id: targetId,
           name,
           note,
           onProgress: (done, total) => this.set({ saving: { done, total } }),
         });
         this.clearDraftTimer();
-        if (!this.snap.model) {
+        // If the work was deleted while this save was in flight (even if another work has since opened on stage), clean it up so it does not resurrect.
+        if (this.deletedIds.has(row.id) || (targetId && this.deletedIds.has(targetId)) || !this.snap.model) {
+          await deleteProject(row.id).catch(() => undefined);
+          await deleteDraft(row.id).catch(() => undefined);
           this.set({ projectsRev: this.snap.projectsRev + 1, saving: null });
           return false;
         }
-        const changed = this.editRev !== editRev || this.snap.model !== m;
+        // User switched to another character while this explicit save ran: keep the saved record but do not overwrite the new stage's identity.
+        if (this.snap.model !== m) {
+          this.set({ projectsRev: this.snap.projectsRev + 1, saving: null });
+          this.say(`${t('projectSaved')}: ${row.name}`);
+          return true;
+        }
+        const changed = this.editRev !== editRev;
         this.set({
           projectId: row.id,
           projectName: row.name,
@@ -705,6 +723,8 @@ export class Studio {
   private activeSave: Promise<unknown> | null = null;
   private activeDraft: Promise<void> | null = null;
   private flushAfterSave = false;
+  /** ids deleted in this session; guards against in-flight saves/autosaves resurrecting a character after deletion */
+  private deletedIds = new Set<string>();
 
   /** Autosave runs only for a signed-in account in a space it may write to. */
   setDraftsEnabled = (on: boolean): void => {
@@ -755,25 +775,45 @@ export class Studio {
     this.drafting = true;
     const editRev = this.editRev;
     const id = this.snap.projectId ?? this.snap.draftId ?? newProjectId();
+    const isProject = !!this.snap.projectId;
     const name = this.snap.projectName || m.name;
     const job = (async () => {
       try {
+        if (this.deletedIds.has(id)) return;
         const c = await this.compose(name);
+        if (this.deletedIds.has(id)) return;
         // a work that is already saved is kept up to date in the work itself: the autosave replaces the autosave before it, never an explicit version
-        if (this.snap.projectId) {
+        if (isProject) {
           const row = await saveProject({ ...c, auto: true, id, name });
           // the work was deleted while this was saving: the autosave must not bring it back
-          if (!this.snap.model) { await deleteProject(id).catch(() => undefined); this.set({ projectsRev: this.snap.projectsRev + 1 }); return; }
+          if (!this.snap.model || this.deletedIds.has(id)) {
+            await deleteProject(id).catch(() => undefined);
+            await deleteDraft(id).catch(() => undefined);
+            this.set({ projectsRev: this.snap.projectsRev + 1 });
+            return;
+          }
+          if (this.snap.model !== m) {
+            this.set({ projectsRev: this.snap.projectsRev + 1 });
+            return;
+          }
           // changed again while this ran: it stays unsaved and the next autosave follows
-          const changed = this.editRev !== editRev || this.snap.model !== m;
+          const changed = this.editRev !== editRev;
           this.set({ projectId: row.id, projectName: row.name, projectsRev: this.snap.projectsRev + 1, ...(changed ? {} : { draftAt: null, draftId: null, unsaved: false }) });
           return;
         }
         await saveDraft({ ...c, id, name });
         // the work was deleted while this was saving: the draft just stored must not bring it back
-        if (!this.snap.model) { await deleteDraft(id).catch(() => undefined); this.set({ projectsRev: this.snap.projectsRev + 1 }); return; }
+        if (!this.snap.model || this.deletedIds.has(id)) {
+          await deleteDraft(id).catch(() => undefined);
+          this.set({ projectsRev: this.snap.projectsRev + 1 });
+          return;
+        }
+        if (this.snap.model !== m) {
+          this.set({ projectsRev: this.snap.projectsRev + 1 });
+          return;
+        }
         // saved explicitly while this ran: the draft was just deleted by that save, so it must not be marked as stored
-        if (this.snap.unsaved) this.set({ draftAt: this.editRev === editRev && this.snap.model === m ? Date.now() : null, draftId: this.snap.projectId ?? id, projectsRev: this.snap.projectsRev + 1 });
+        if (this.snap.unsaved) this.set({ draftAt: this.editRev === editRev ? Date.now() : null, draftId: this.snap.projectId ?? id, projectsRev: this.snap.projectsRev + 1 });
       } catch (e) {
         console.warn('[live2d-studio] autosave failed', e);
       } finally {
@@ -812,19 +852,35 @@ export class Studio {
 
   removeDraft = async (id: string): Promise<void> => {
     this.clearDraftTimer();
-    await deleteDraft(id);
-    if (this.snap.draftId === id || this.snap.projectId === id) await this.afterRemoval(id);
+    this.deletedIds.add(id);
+    try {
+      await deleteDraft(id);
+    } catch (e) {
+      if (!isNotFoundError(e)) {
+        this.deletedIds.delete(id);
+        throw e;
+      }
+    }
+    const wasOnStage = this.snap.draftId === id || this.snap.projectId === id;
+    if (wasOnStage) this.clearStage();
+    // Refresh character lists right away instead of blocking behind downloading the next character on stage.
     this.set({ projectsRev: this.snap.projectsRev + 1 });
+    if (wasOnStage) void this.afterRemoval(id, this.modelId);
   };
 
   /** The work on the stage is gone: the stage shows the most recent of the others, and is empty only when none is left. */
-  private async afterRemoval(removed: string): Promise<void> {
-    this.clearStage();
+  private async afterRemoval(removed: string, stageRev = this.modelId): Promise<void> {
+    if (this.snap.model) {
+      this.clearStage();
+      stageRev = this.modelId;
+    }
     try {
       const [projects, drafts] = await Promise.all([listProjects(), listDrafts()]);
+      // User already picked another character (or started creating one) while we were listing; do not overwrite their choice.
+      if (this.modelId !== stageRev || this.snap.model) return;
       const ids = new Set(projects.map((p) => p.id));
       const next = [...projects.map((p) => ({ at: p.updatedAt, draft: drafts.some((d) => d.id === p.id), id: p.id, project: true })), ...drafts.filter((d) => !ids.has(d.id)).map((d) => ({ at: d.updatedAt, draft: true, id: d.id, project: false }))]
-        .filter((x) => x.id !== removed)
+        .filter((x) => x.id !== removed && !this.deletedIds.has(x.id))
         .sort((a, b) => (a.at < b.at ? 1 : -1))[0];
       if (!next) return;
       if (next.draft) await this.openDraft(next.id, next.project);
@@ -866,11 +922,22 @@ export class Studio {
 
   removeProject = async (id: string): Promise<void> => {
     this.clearDraftTimer();
-    await deleteProject(id);
+    this.deletedIds.add(id);
+    try {
+      await deleteProject(id);
+    } catch (e) {
+      if (!isNotFoundError(e)) {
+        this.deletedIds.delete(id);
+        throw e;
+      }
+    }
     // an autosave that was already running when the work was deleted would store it again; the draft of this id goes too
     await deleteDraft(id).catch(() => undefined);
-    if (this.snap.projectId === id || this.snap.draftId === id) await this.afterRemoval(id);
+    const wasOnStage = this.snap.projectId === id || this.snap.draftId === id;
+    if (wasOnStage) this.clearStage();
+    // Refresh character lists right away instead of blocking behind downloading the next character on stage.
     this.set({ projectsRev: this.snap.projectsRev + 1 });
+    if (wasOnStage) void this.afterRemoval(id, this.modelId);
   };
 
   /** Tells the lists a project changed (a version was added, restored or removed). */
