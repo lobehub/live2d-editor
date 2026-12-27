@@ -4,7 +4,7 @@ import { LazyMotion, domAnimation } from 'motion/react';
 import * as m from 'motion/react-m';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
-import { AccountProvider } from './account.tsx';
+import { AccountProvider, useAccount } from './account.tsx';
 import { StageSkeleton } from './components/LoadingSkeleton.tsx';
 import { LeftPanel } from './components/LeftPanel.tsx';
 import { RightPanel } from './components/RightPanel.tsx';
@@ -19,24 +19,36 @@ import { styles } from './styles.ts';
 
 function Shell({ studio }: { studio: Studio }) {
   const s = useSnapshot();
+  const account = useAccount();
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const bootedRef = useRef(false);
   const [dragging, setDragging] = useState(false);
   // phones: the stage is full screen and one panel at a time slides up from the bottom
   const [sheet, setSheet] = useState<'left' | 'right' | null>(null);
   const toggle = (k: 'left' | 'right') => setSheet((cur) => (cur === k ? null : k));
 
-  // renderer + loop + the first model
+  // renderer + loop
   useEffect(() => {
     const canvas = canvasRef.current!;
     const detach = studio.attach(canvas);
     const wheel = (e: WheelEvent) => { e.preventDefault(); studio.onWheel(e); };
     canvas.addEventListener('wheel', wheel, { passive: false });
-    void studio.loadSample();
+    if (!bootedRef.current) studio.setBootLoading(true);
     return () => {
       canvas.removeEventListener('wheel', wheel);
       detach();
     };
   }, [studio]);
+
+  // Wait for account session once, then restore the user's last edited character & look (or fall back to the default sample).
+  useEffect(() => {
+    if (account.session === 'loading') return;
+    const userId = account.user?.id ?? null;
+    studio.setActiveUser(userId);
+    if (bootedRef.current) return;
+    bootedRef.current = true;
+    void studio.restoreLastWork(userId);
+  }, [studio, account.session, account.user?.id]);
 
   // theme follows the studio state (Lobe UI reads `data-theme` on any ancestor)
   useEffect(() => {
