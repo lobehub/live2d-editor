@@ -145,6 +145,33 @@ export type CloseupId = keyof typeof CLOSEUPS;
 export type CropId = 'eyes' | 'face';
 
 /**
+ * Dynamic expression variants that a single static illustration (and therefore See-through V3) does not contain,
+ * generated on demand via Nano Banana 3 (1K closeups) and merged directly onto the cached backbone rig.
+ */
+export const BACKBONE_EXPRESSION_IDS: readonly CloseupId[] = [
+  'eyes_closed',
+  'eyes_smile',
+  'eyes_starry',
+  'mouth_open',
+  'mouth_smile',
+  'mouth_a',
+  'mouth_i',
+  'mouth_o',
+  'blush',
+] as const;
+
+/** Maps a backbone manifest part id to its matching Nano Banana redrawable layer id, or `null` for procedural/residual parts. */
+export function backboneRedrawIdOf(partId: string): string | null {
+  if (partId in LAYERS) return partId;
+  if (partId in CLOSEUPS) return partId;
+  if (/^brow_[lr]$/i.test(partId)) return 'brow';
+  const eye = /^eye_[lr]_(sclera|iris|lashes|highlight)$/i.exec(partId);
+  if (eye) return `eye_${eye[1].toLowerCase()}`;
+  if (partId === 'nose') return 'nose_shadow';
+  return null;
+}
+
+/**
  * The resolution a layer is drawn at. Full-canvas layers (hair, body, arms) are the main pieces and keep 2K; a close-up (face,
  * eyes, mouth) is a small part that ends up a few hundred pixels wide, so 1K is plenty and costs and waits much less.
  */

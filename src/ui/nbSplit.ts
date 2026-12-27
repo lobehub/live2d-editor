@@ -15,6 +15,8 @@ import {
 } from '../core/splitRefine.ts';
 import type { PartManifest } from '../core/zip.ts';
 import {
+  BACKBONE_EXPRESSION_IDS,
+  backboneRedrawIdOf,
   CLOSEUPS,
   detectedFaceToLayout,
   type DetectedPart,
@@ -262,9 +264,23 @@ const referenceUrl = (ctx: SplitCtx, which: 'full' | CropId): Promise<string> =>
   return p;
 };
 
+export { BACKBONE_EXPRESSION_IDS, backboneRedrawIdOf };
+
 export interface BackboneAssembled extends Assembled {
   provider?: string;
   stats: HybridBackboneStats;
+}
+
+/**
+ * Synchronises `ctx`'s face/eye closeup crops to an exact backbone layout so subsequent Nano Banana expression
+ * add-ons (`eyes_closed`, `mouth_open`, etc.) crop tightly around the real face/eyes of the backbone rig.
+ */
+export async function syncCtxLayout(ctx: SplitCtx, layout: Layout): Promise<void> {
+  if (!ctx?.local || !ctx.raw || typeof document === 'undefined') return;
+  ctx.local.layout = structuredClone(layout);
+  ctx.crops = await buildCrops(ctx.raw, layout);
+  ctx.uploads.delete('face');
+  ctx.uploads.delete('eyes');
 }
 
 /**
@@ -279,10 +295,16 @@ export async function runBackboneSplit(
   signal: AbortSignal,
   onStatus?: (s: string) => void,
 ): Promise<BackboneAssembled | null> {
+  onStatus?.('uploading');
   const imageUrl = await referenceUrl(ctx, 'full');
   if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
   const res = await decomposeBackbone({ imageUrl, resolution: 1024, splitLeftRight: true }, { onStatus, signal });
   if (!res) return null;
+  if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
+
+  onStatus?.('assembling');
+  // Yield one tick so the UI can paint the assembling stage before synchronous pixel work runs.
+  await new Promise((r) => setTimeout(r, 0));
   if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
 
   const fgMask: SourceForegroundMask | null = ctx.local.owner
@@ -388,6 +410,194 @@ const SUPERSEDES: Record<string, string[]> = {
   mouth_lip: ['mouth'],
 };
 
+interface PlaceContext {
+  aiH: number;
+  aiW: number;
+  axisX: number;
+  cache: PlacedCache;
+  ctx: SplitCtx;
+  faceRect: Rect;
+  fgMask: SourceForegroundMask | null;
+  getScaledSource: () => RawImage;
+  k: number;
+}
+
+const toPlaced = (id: string, piece: { image: RawImage; x: number; y: number }): PlacedLayer => ({
+  canvas: rawToCanvas(piece.image),
+  h: piece.image.height,
+  id,
+  w: piece.image.width,
+  x: piece.x,
+  y: piece.y,
+});
+
+async function placeDrawnLayer(id: SplitLayerId, entry: DoneLayer, pctx: PlaceContext): Promise<Placed> {
+  const { aiH, aiW, axisX, cache, ctx, faceRect, fgMask, getScaledSource, k } = pctx;
+  const isFull = id in LAYERS || isCustomLayer(id);
+  const cropGeom = isFull ? undefined : (entry.geom ?? ctx.crops.get(CLOSEUPS[id as CloseupId].crop)!.geom);
+  const geomKey = cropGeom ? `:${Math.round(cropGeom.cx)},${Math.round(cropGeom.cy)},${Math.round(cropGeom.cw)},${Math.round(cropGeom.ch)}` : '';
+  const faceKey = id === 'front_hair' || id === 'back_hair' || id === 'headwear' ? `:f${Math.round(faceRect.x)},${Math.round(faceRect.y)},${Math.round(faceRect.w)},${Math.round(faceRect.h)}` : '';
+  const key = `${id}:${fileKey(entry.file)}:${aiW}x${aiH}${geomKey}${faceKey}`;
+  const hit = cache.get(key);
+  if (hit) return hit;
+  const bmp = await createImageBitmap(entry.file);
+  const parts: PlacedLayer[] = [];
+  let warn: string | undefined;
+  const refineCtx = { face: faceRect, foreground: fgMask, source: getScaledSource() };
+  if (isFull) {
+    const t = placeFull(bmp, aiW, aiH);
+    if (t) {
+      const refined = refinePlacedLayer(id, canvasToRaw(t.canvas), t.x, t.y, refineCtx);
+      if (refined) {
+        const placed = toPlaced(id, refined);
+        parts.push(placed);
+        if (id === 'front_hair') {
+          if (opaqueShare(refined.image.data, refined.image.width, refined.image.height, { h: faceRect.h, w: faceRect.w, x: faceRect.x - refined.x, y: faceRect.y - refined.y }) > FACE_COVER_LIMIT) warn = 'faceCovered';
+        }
+        if (!warn && isLayerMisplaced(id, refined.image, refined.x, refined.y, getScaledSource(), { foreground: fgMask })) {
+          warn = 'misplaced';
+        }
+      }
+    }
+  } else {
+    const spec: CloseupSpec = CLOSEUPS[id as CloseupId];
+    const placed = placeCloseup(bmp, cropGeom!, k);
+    if (placed && spec.split) {
+      const [left, right] = splitLeftRightCC(canvasToRaw(placed.canvas), placed.x, placed.y, axisX);
+      const name = (side: 'l' | 'r') => (spec.split!.part === 'brow' ? `brow_${side}` : `eye_${side}_${spec.split!.role}`);
+      if (left) {
+        const r = refinePlacedLayer(name('l'), left.image, left.x, left.y, refineCtx);
+        if (r) parts.push(toPlaced(name('l'), r));
+      }
+      if (right) {
+        const r = refinePlacedLayer(name('r'), right.image, right.x, right.y, refineCtx);
+        if (r) parts.push(toPlaced(name('r'), r));
+      }
+    } else if (placed) {
+      const refined = refinePlacedLayer(id, canvasToRaw(placed.canvas), placed.x, placed.y, refineCtx);
+      if (refined) parts.push(toPlaced(id, refined));
+    }
+  }
+  bmp.close();
+  const out = { parts, ...(warn ? { warn } : {}) };
+  cache.set(key, out);
+  return out;
+}
+
+/**
+ * Merges Nano Banana 3 dynamic expression variants (`eyes_closed`, `mouth_open`, etc.) and single-layer
+ * redraws cleanly on top of a cached `BackboneAssembled` rig without disturbing the remaining backbone layers.
+ */
+export async function mergeBackboneOverlays(
+  ctx: SplitCtx,
+  base: BackboneAssembled,
+  overlays: Map<SplitLayerId, DoneLayer>,
+  cache: PlacedCache,
+): Promise<BackboneAssembled> {
+  if (overlays.size === 0) return base;
+  const aiW = base.manifest.canvas.width;
+  const aiH = base.manifest.canvas.height;
+  const k = aiW / Math.max(1, ctx.raw.width);
+  const lay = base.manifest.layout ?? ctx.local.layout;
+  const axisX = lay.axisX * (base.manifest.layout ? 1 : k);
+  const faceRect: Rect = base.manifest.layout
+    ? { h: lay.face.h, w: lay.face.w, x: lay.face.x, y: lay.face.y }
+    : { h: lay.face.h * k, w: lay.face.w * k, x: lay.face.x * k, y: lay.face.y * k };
+  const fgMask: SourceForegroundMask | null = ctx.local.owner
+    ? { data: ctx.local.owner, height: ctx.raw.height, width: ctx.raw.width }
+    : null;
+  let scaledSource: RawImage | null = null;
+  const getScaledSource = (): RawImage => {
+    if (scaledSource) return scaledSource;
+    if (aiW === ctx.raw.width && aiH === ctx.raw.height) {
+      scaledSource = ctx.raw;
+      return ctx.raw;
+    }
+    const sc = document.createElement('canvas');
+    sc.width = aiW;
+    sc.height = aiH;
+    const sg = sc.getContext('2d', { willReadFrequently: true })!;
+    sg.imageSmoothingQuality = 'high';
+    sg.drawImage(rawToCanvas(ctx.raw), 0, 0, aiW, aiH);
+    scaledSource = canvasToRaw(sc);
+    return scaledSource;
+  };
+  const pctx: PlaceContext = { aiH, aiW, axisX, cache, ctx, faceRect, fgMask, getScaledSource, k };
+
+  const entries = base.entries.map((e) => ({ ...e }));
+  const manifestParts = base.manifest.parts.map((p) => ({ ...p }));
+  const byId = new Map<string, number>();
+  for (let i = 0; i < manifestParts.length; i++) byId.set(manifestParts[i].id, i);
+
+  const warnings: Record<string, string> = {};
+  let staticTouched = false;
+
+  for (const [id, entry] of overlays) {
+    const placed = await placeDrawnLayer(id, entry, pctx);
+    if (placed.warn) warnings[id] = placed.warn;
+    for (const piece of placed.parts) {
+      const image = canvasToRaw(piece.canvas);
+      const existingIdx = byId.get(piece.id);
+      if (existingIdx !== undefined) {
+        entries[existingIdx] = { image, name: `${piece.id}.png` };
+        manifestParts[existingIdx] = { ...manifestParts[existingIdx], x: piece.x, y: piece.y };
+        if (!/^eye_[lr]_(closed|smile|starry)$|^mouth_(open|smile|a|i|o)$/.test(piece.id)) staticTouched = true;
+      } else {
+        const m = metaOf(piece.id);
+        let clippingId = m.clippingId;
+        if (!clippingId && piece.id === 'blush' && byId.has('face')) clippingId = 'face';
+        if (!clippingId) {
+          const eyeMatch = /^eye_([lr])_(iris|highlight\w*)$/i.exec(piece.id);
+          if (eyeMatch && byId.has(`eye_${eyeMatch[1].toLowerCase()}_sclera`)) {
+            clippingId = `eye_${eyeMatch[1].toLowerCase()}_sclera`;
+          }
+        }
+        const pivot = piece.id === 'arm_l' || piece.id === 'arm_r' ? shoulder(piece) : undefined;
+        byId.set(piece.id, manifestParts.length);
+        entries.push({ image, name: `${piece.id}.png` });
+        manifestParts.push({
+          file: `${piece.id}.png`,
+          ...(m.group ? { group: m.group } : {}),
+          id: piece.id,
+          name: m.name,
+          ...(m.nameZh ? { nameZh: m.nameZh } : {}),
+          x: piece.x,
+          y: piece.y,
+          z: m.z,
+          ...(m.depth !== undefined ? { depth: m.depth } : {}),
+          ...(m.head !== undefined ? { head: m.head } : {}),
+          ...(pivot ? { pivot } : {}),
+          ...(clippingId ? { clippingId } : {}),
+          ...(m.blendMode && m.blendMode !== 'normal' ? { blendMode: m.blendMode } : {}),
+        });
+      }
+    }
+  }
+
+  let qa = base.qa;
+  if (staticTouched) {
+    const qaInputs = manifestParts.map((p, idx) => ({
+      id: p.id,
+      image: entries[idx].image,
+      x: p.x,
+      y: p.y,
+      z: p.z,
+      ...(p.clippingId ? { clippingId: p.clippingId } : {}),
+      ...(p.blendMode && p.blendMode !== 'normal' ? { blendMode: p.blendMode } : {}),
+    }));
+    qa = evaluateCompositeQA(qaInputs, getScaledSource(), { foreground: fgMask });
+  }
+
+  return {
+    entries,
+    manifest: { ...base.manifest, parts: manifestParts },
+    ...(base.provider ? { provider: base.provider } : {}),
+    ...(qa ? { qa } : {}),
+    stats: { ...base.stats, totalPartCount: manifestParts.length },
+    warnings,
+  };
+}
+
 /**
  * Builds the layer set from whatever has been drawn so far: drawn layers where there are some, the local split's pieces where there
  * are not yet. So the picture is always a complete (if rougher) model, and gets better as each layer arrives.
@@ -431,67 +641,8 @@ export async function assembleSplit(ctx: SplitCtx, name: string, ids: SplitLayer
     scaledSource = canvasToRaw(sc);
     return scaledSource;
   };
-  const toPlaced = (id: string, piece: { image: RawImage; x: number; y: number }): PlacedLayer => ({
-    canvas: rawToCanvas(piece.image),
-    h: piece.image.height,
-    id,
-    w: piece.image.width,
-    x: piece.x,
-    y: piece.y,
-  });
-
-  const placeLayer = async (id: SplitLayerId): Promise<Placed> => {
-    const entry = done.get(id)!;
-    const isFull = id in LAYERS || isCustomLayer(id);
-    const cropGeom = isFull ? undefined : (entry.geom ?? ctx.crops.get(CLOSEUPS[id as CloseupId].crop)!.geom);
-    const geomKey = cropGeom ? `:${Math.round(cropGeom.cx)},${Math.round(cropGeom.cy)},${Math.round(cropGeom.cw)},${Math.round(cropGeom.ch)}` : '';
-    const faceKey = id === 'front_hair' || id === 'back_hair' || id === 'headwear' ? `:f${Math.round(faceRect.x)},${Math.round(faceRect.y)},${Math.round(faceRect.w)},${Math.round(faceRect.h)}` : '';
-    const key = `${id}:${fileKey(entry.file)}:${aiW}x${aiH}${geomKey}${faceKey}`;
-    const hit = cache.get(key);
-    if (hit) return hit;
-    const bmp = await createImageBitmap(entry.file);
-    const parts: PlacedLayer[] = [];
-    let warn: string | undefined;
-    const refineCtx = { face: faceRect, foreground: fgMask, source: getScaledSource() };
-    if (isFull) {
-      const t = placeFull(bmp, aiW, aiH);
-      if (t) {
-        const refined = refinePlacedLayer(id, canvasToRaw(t.canvas), t.x, t.y, refineCtx);
-        if (refined) {
-          const placed = toPlaced(id, refined);
-          parts.push(placed);
-          if (id === 'front_hair') {
-            if (opaqueShare(refined.image.data, refined.image.width, refined.image.height, { h: faceRect.h, w: faceRect.w, x: faceRect.x - refined.x, y: faceRect.y - refined.y }) > FACE_COVER_LIMIT) warn = 'faceCovered';
-          }
-          if (!warn && isLayerMisplaced(id, refined.image, refined.x, refined.y, getScaledSource(), { foreground: fgMask })) {
-            warn = 'misplaced';
-          }
-        }
-      }
-    } else {
-      const spec: CloseupSpec = CLOSEUPS[id as CloseupId];
-      const placed = placeCloseup(bmp, cropGeom!, k);
-      if (placed && spec.split) {
-        const [left, right] = splitLeftRightCC(canvasToRaw(placed.canvas), placed.x, placed.y, axisX);
-        const name = (side: 'l' | 'r') => (spec.split!.part === 'brow' ? `brow_${side}` : `eye_${side}_${spec.split!.role}`);
-        if (left) {
-          const r = refinePlacedLayer(name('l'), left.image, left.x, left.y, refineCtx);
-          if (r) parts.push(toPlaced(name('l'), r));
-        }
-        if (right) {
-          const r = refinePlacedLayer(name('r'), right.image, right.x, right.y, refineCtx);
-          if (r) parts.push(toPlaced(name('r'), r));
-        }
-      } else if (placed) {
-        const refined = refinePlacedLayer(id, canvasToRaw(placed.canvas), placed.x, placed.y, refineCtx);
-        if (refined) parts.push(toPlaced(id, refined));
-      }
-    }
-    bmp.close();
-    const out = { parts, ...(warn ? { warn } : {}) };
-    cache.set(key, out);
-    return out;
-  };
+  const pctx: PlaceContext = { aiH, aiW, axisX, cache, ctx, faceRect, fgMask, getScaledSource, k };
+  const placeLayer = (id: SplitLayerId): Promise<Placed> => placeDrawnLayer(id, done.get(id)!, pctx);
 
   const has = (id: string) => done.has(id);
   const eyeSplitComplete = EYE_SPLIT_BASE.every(has);
