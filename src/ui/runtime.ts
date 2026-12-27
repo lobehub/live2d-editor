@@ -1104,6 +1104,11 @@ export class Studio {
         this.addLook(layeredModel(split.manifest.name ?? 'split', split.entries, split.manifest), name);
         return;
       }
+      if (first) {
+        this.loadedSampleId = null;
+        this.pack.reset();
+        this.resetLooks();
+      }
       // The view is fitted once, on the first assembly. Later assemblies may change the canvas size (the image model answers at its own
       // size) and the extent of the drawing; fitting again would make the character jump in size and position every time a layer lands.
       // So the view is only compensated for the canvas size change, and the character stays where it is on the screen.
