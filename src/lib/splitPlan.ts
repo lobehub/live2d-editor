@@ -160,6 +160,28 @@ export const BACKBONE_EXPRESSION_IDS: readonly CloseupId[] = [
   'blush',
 ] as const;
 
+/** Dynamic expression add-ons automatically chained after See-through backbone for each quality tier. */
+export const BACKBONE_TIER_EXPRESSIONS: Record<Tier['id'], readonly CloseupId[]> = {
+  standard: [],
+  fine: ['eyes_closed', 'eyes_smile', 'mouth_open', 'mouth_smile'],
+  ultra: BACKBONE_EXPRESSION_IDS,
+};
+
+export const backboneTierExpressions = (tierId: Tier['id']): readonly CloseupId[] => BACKBONE_TIER_EXPRESSIONS[tierId];
+
+/** Estimated Nano Banana credits for the dynamic expression add-ons included in a See-through tier (0 for basic). */
+export const backboneTierCredits = (tierId: Tier['id'], pricing: ModelPricing | null | undefined): number | undefined => {
+  const ids = BACKBONE_TIER_EXPRESSIONS[tierId];
+  if (ids.length === 0) return pricing ? 0 : undefined;
+  let total = 0;
+  for (const id of ids) {
+    const each = imageCredits(pricing, { inputImages: 1, resolution: layerResolution(id) });
+    if (each === undefined) return undefined;
+    total += each;
+  }
+  return total;
+};
+
 /** Maps a backbone manifest part id to its matching Nano Banana redrawable layer id, or `null` for procedural/residual parts. */
 export function backboneRedrawIdOf(partId: string): string | null {
   if (partId in LAYERS) return partId;
