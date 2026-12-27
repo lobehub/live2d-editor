@@ -12,12 +12,14 @@ import { ProjectSwitcher, WorksPane } from './ProjectSwitcher.tsx';
 import { AccountMenu } from './AccountMenu.tsx';
 import { CreateModal, type CreateTarget } from './workbench/CreateModal.tsx';
 import { SplitPane } from './workbench/SplitPane.tsx';
+import { SplitWizardModal, type WizardTarget } from './workbench/SplitWizardModal.tsx';
 import { LeftSkeleton, useBooting } from './LoadingSkeleton.tsx';
 import { LooksPane } from './LooksPane.tsx';
 import { CharacterCard } from './pack/CharacterCard.tsx';
 import { CharacterPanel } from './pack/CharacterPanel.tsx';
 import { useAccount } from '../account.tsx';
-import { type SplitSession as SplitSessionType, SplitSession } from '../splitSession.ts';
+import { type SplitMode, type SplitSession as SplitSessionType, SplitSession } from '../splitSession.ts';
+import type { Tier } from '../../lib/splitPlan.ts';
 import { useWorkbench } from './workbench/useWorkbench.ts';
 
 import { EXPRESSIONS, MOTION_DURATION, type ExpressionId, type MotionId } from '../../core/controller.ts';
@@ -107,6 +109,8 @@ export function LeftPanel() {
   const aiRef = useRef<HTMLInputElement>(null);
   // the split in progress: kept while the page is open, so it can be looked at and changed
   const [session, setSession] = useState<SplitSessionType | null>(null);
+  // pre-editor split wizard: lets the user pick See-through vs Nano Banana and Basic / Standard / Fine before entering the editor
+  const [wizard, setWizard] = useState<{ name: string; session: SplitSessionType; started: boolean; target: WizardTarget } | null>(null);
   const wb = useWorkbench(true);
   useEffect(() => () => session?.dispose(), [session]);
   // a project, draft, sample or file opened on the stage replaces what the split was showing: drop the old session instead of listing its layers
@@ -114,6 +118,10 @@ export function LeftPanel() {
   useEffect(() => {
     if (s.loadRev === loadRev.current) return;
     loadRev.current = s.loadRev;
+    setWizard((cur) => {
+      if (cur && !cur.started) cur.session.dispose();
+      return null;
+    });
     setSession(null);
     // a work saved with its split goes back to the layer list; its fine-tuned model on the stage is left as it is
     const pending = studio.pendingSplit;
@@ -152,32 +160,60 @@ export function LeftPanel() {
     rawToCanvas(m.source).toBlob((b) => { if (b) void openAi(b, m.name); }, 'image/png');
   };
   resplitRef.current = resplit;
-  const openAi = (src: Blob | string, name = 'generated') => {
-    const asLook = target.current === 'look' && !!s.model;
-    const asReplace = target.current === 'replace' && !!s.model;
+  const openAi = async (src: Blob | string, name = 'generated') => {
+    const nextTarget: WizardTarget = target.current;
     target.current = 'character';
-    // a new look adds to the character on the stage, and a re-split was confirmed already: there is nothing to ask about replacing
-    const begin = asLook || asReplace ? async (run: () => Promise<void>) => run() : studio.startNewWork;
-    return begin(async () => {
-      studio.expectLook(asLook ? (src instanceof File ? src.name.replace(/\.[^.]+$/, '') : name) : null, asReplace);
-      let blob: Blob;
-      try {
-        blob = typeof src === 'string' ? await fetchGeneratedBlob(src) : src;
-      } catch (e) {
-        studio.say(`${t('failed')}: ${(e as Error).message}`);
-        return;
-      }
-      const next = new SplitSession(blob, src instanceof File ? src.name.replace(/\.[^.]+$/, '') : name, {
-        onAssemble: (split, first, hasDrawn) => studio.applySplit(split, first, hasDrawn),
-        onAuthError: wb.expire,
-        onBillingError: () => { void account.refreshBilling(); },
-        onSettle: () => { studio.settleSplit(); void account.refreshBilling(); },
-        onStart: () => studio.startSplit(),
-      });
-      setSession(next);
-      setTab('split');
-      void next.init();
+    let blob: Blob;
+    try {
+      blob = typeof src === 'string' ? await fetchGeneratedBlob(src) : src;
+    } catch (e) {
+      studio.say(`${t('failed')}: ${(e as Error).message}`);
+      return;
+    }
+    const workName = src instanceof File ? src.name.replace(/\.[^.]+$/, '') : name;
+    const next = new SplitSession(blob, workName, {
+      onAssemble: (split, first, hasDrawn) => studio.applySplit(split, first, hasDrawn),
+      onAuthError: wb.expire,
+      onBillingError: () => { void account.refreshBilling(); },
+      onSettle: () => { studio.settleSplit(); void account.refreshBilling(); },
+      onStart: () => studio.startSplit(),
     });
+    setWizard((cur) => {
+      if (cur && !cur.started) cur.session.dispose();
+      return { name: workName, session: next, started: false, target: nextTarget };
+    });
+    // Prepare image and probe See-through availability without replacing the current stage until the user starts splitting
+    void next.init({ assemble: false });
+  };
+
+  const handleWizardCancel = () => {
+    setWizard((cur) => {
+      if (cur && !cur.started) cur.session.dispose();
+      return null;
+    });
+  };
+
+  const handleWizardStart = (mode: SplitMode, tierId: Tier['id']) => {
+    if (!wizard) return;
+    const active = wizard;
+    if (active.started) {
+      void active.session.start(mode, tierId);
+      return;
+    }
+    const asLook = active.target === 'look' && !!s.model;
+    const asReplace = active.target === 'replace' && !!s.model;
+    const begin = asLook || asReplace ? async (run: () => Promise<void>) => run() : studio.startNewWork;
+    void begin(async () => {
+      studio.expectLook(asLook ? active.name : null, asReplace);
+      setSession(active.session);
+      setWizard((cur) => (cur && cur.session === active.session ? { ...cur, started: true } : cur));
+      void active.session.start(mode, tierId);
+    });
+  };
+
+  const handleWizardEnterEditor = (nextTab: 'control' | 'split') => {
+    setWizard(null);
+    setTab(nextTab);
   };
 
   return (
@@ -270,7 +306,7 @@ export function LeftPanel() {
 
         </>
       )}
-      {tab === 'split' && <SplitPane onClose={() => setSession(null)} onPick={() => aiRef.current?.click()} session={session} wb={wb} />}
+      {tab === 'split' && <SplitPane onClose={() => setSession(null)} onOpenWizard={resplit} onPick={() => aiRef.current?.click()} session={session} wb={wb} />}
       {tab === 'split' && (
         <Flexbox gap={8} horizontal>
           <Button block data-testid="open-inspector" disabled={!s.model} icon={ScanFace} onClick={studio.openInspector} size={'small'}>{t('inspector')}</Button>
@@ -285,6 +321,16 @@ export function LeftPanel() {
         </div>
       </Modal>
       <CreateModal onClose={() => setCreateOpen(null)} open={createOpen !== null} target={createOpen ?? 'character'} wb={wb} />
+      <SplitWizardModal
+        onCancel={handleWizardCancel}
+        onEnterEditor={handleWizardEnterEditor}
+        onStart={handleWizardStart}
+        open={wizard !== null}
+        session={wizard?.session ?? null}
+        started={wizard?.started ?? false}
+        target={wizard?.target ?? 'character'}
+        wb={wb}
+      />
       <CharacterPanel initialSection={panelSection} onClose={() => setPanelOpen(false)} open={panelOpen} />
       <Modal destroyOnHidden footer={null} onCancel={() => setGalleryOpen(false)} open={galleryOpen} title={t('tab.works')} width={720}>
         <CreationsPane onAiSplit={(blob, name) => { setGalleryOpen(false); void openAi(blob, name); }} wb={wb} />

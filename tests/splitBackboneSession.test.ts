@@ -33,7 +33,7 @@ vi.mock('../src/ui/nbSplit.ts', () => ({
   syncCtxLayout: (...args: unknown[]) => syncCtxLayoutMock(...args),
 }));
 
-import { backboneRedrawIdOf } from '../src/lib/splitPlan.ts';
+import { BACKBONE_EXPRESSION_IDS, backboneRedrawIdOf, backboneTierCredits, backboneTierExpressions } from '../src/lib/splitPlan.ts';
 import { NotSignedInError } from '../src/platform/index.ts';
 import { SplitSession } from '../src/ui/splitSession.ts';
 
@@ -309,5 +309,98 @@ describe('SplitSession hybrid backbone integration', () => {
     expect(backboneRedrawIdOf('blush')).toBe('blush');
     expect(backboneRedrawIdOf('acc_res_1')).toBeNull();
     expect(backboneRedrawIdOf('hair_shadow_on_face')).toBeNull();
+  });
+
+  it('defines See-through tier expressions and credits for Basic / Standard / Fine', () => {
+    expect(backboneTierExpressions('standard')).toEqual([]);
+    expect(backboneTierExpressions('fine')).toEqual(['eyes_closed', 'eyes_smile', 'mouth_open', 'mouth_smile']);
+    expect(backboneTierExpressions('ultra')).toEqual(BACKBONE_EXPRESSION_IDS);
+
+    const pricing = {
+      units: [
+        { name: 'imageInput', rate: 0.01, strategy: 'fixed', unit: 'image' },
+        { name: 'imageGeneration', rate: 0.02, strategy: 'fixed', unit: 'image' },
+      ],
+    } as never;
+    expect(backboneTierCredits('standard', pricing)).toBe(0);
+    expect(backboneTierCredits('fine', pricing)).toBeGreaterThan(0);
+    expect(backboneTierCredits('ultra', pricing)!).toBeGreaterThan(backboneTierCredits('fine', pricing)!);
+  });
+
+  it('keeps stage untouched during pre-start wizard browsing and chains tier expressions on start()', async () => {
+    checkBackboneStatusMock.mockResolvedValue({ available: true, provider: 'seethrough-v3' });
+    const baseSplit = {
+      entries: [],
+      manifest: {
+        canvas: { height: 1024, width: 1024 },
+        format: 'lobehub-live2d-studio/parts@1',
+        name: 'hero',
+        parts: [{ file: 'front_hair.png', group: 'hair', id: 'front_hair', name: 'Front Hair', nameZh: '前发', x: 0, y: 0, z: 11 }],
+      },
+      provider: 'seethrough-v3',
+      stats: {
+        backbonePartCount: 1,
+        dagChanged: [],
+        proceduralParts: [],
+        residualAccessoryParts: [],
+        restoredPixels: 0,
+        subdividedHairParts: [],
+        totalPartCount: 1,
+      },
+      warnings: {},
+    };
+    runBackboneSplitMock.mockResolvedValue(baseSplit);
+    drawLayerMock.mockImplementation(async (_ctx, id: string) => ({ name: `${id}.png` }) as unknown as File);
+    mergeBackboneOverlaysMock.mockImplementation(async (_ctx, base, overlays: Map<string, unknown>) => ({
+      ...base,
+      stats: { ...base.stats, totalPartCount: base.stats.totalPartCount + overlays.size },
+      warnings: {},
+    }));
+
+    const onAssemble = vi.fn();
+    const session = new SplitSession(new Blob(['x']), 'hero', { onAssemble, onAuthError: () => {} });
+    await session.init({ assemble: false });
+
+    // Pre-start browsing in the wizard must never clobber the current stage
+    expect(session.getSnapshot().started).toBe(false);
+    session.setMode('layers');
+    session.setTier('ultra');
+    await new Promise((r) => setTimeout(r, 0));
+    expect(assembleSplitMock).not.toHaveBeenCalled();
+    expect(onAssemble).not.toHaveBeenCalled();
+
+    // Starting See-through at Standard (fine) tier runs backbone then chains the 4 core expressions
+    const ok = await session.start('backbone', 'fine');
+    expect(ok).toBe(true);
+    await new Promise((r) => setTimeout(r, 30));
+
+    const snap = session.getSnapshot();
+    expect(snap.started).toBe(true);
+    expect(snap.mode).toBe('backbone');
+    expect(snap.backbone.tierId).toBe('fine');
+    const drawnIds = drawLayerMock.mock.calls.map((c) => c[1]).sort();
+    expect(drawnIds).toEqual(['eyes_closed', 'eyes_smile', 'mouth_open', 'mouth_smile']);
+    expect(assembleSplitMock).not.toHaveBeenCalled();
+  });
+
+  it('starts Nano Banana layer-by-layer split cleanly via start("layers", tier)', async () => {
+    checkBackboneStatusMock.mockResolvedValue({ available: true, provider: 'seethrough-v3' });
+    drawLayerMock.mockImplementation(async (_ctx, id: string) => ({ name: `${id}.png` }) as unknown as File);
+
+    const onAssemble = vi.fn();
+    const session = new SplitSession(new Blob(['x']), 'hero', { onAssemble, onAuthError: () => {} });
+    await session.init({ assemble: false });
+
+    const ok = await session.start('layers', 'standard');
+    expect(ok).toBe(true);
+    await new Promise((r) => setTimeout(r, 40));
+
+    const snap = session.getSnapshot();
+    expect(snap.started).toBe(true);
+    expect(snap.mode).toBe('layers');
+    expect(snap.tierId).toBe('standard');
+    expect(runBackboneSplitMock).not.toHaveBeenCalled();
+    expect(drawLayerMock).toHaveBeenCalledTimes(9);
+    expect(assembleSplitMock).toHaveBeenCalled();
   });
 });

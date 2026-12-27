@@ -1,5 +1,5 @@
 import { Button, Flexbox, Modal, Segmented, Tag, Text, TextArea, Tooltip } from '@lobehub/ui';
-import { AlertTriangle, Check, ChevronDown, ChevronRight, Clock, Cpu, Layers, Loader2, Pencil, Plus, RefreshCw, Sparkles, Square, X } from 'lucide-react';
+import { AlertTriangle, Check, ChevronDown, ChevronRight, Clock, Cpu, Layers, Loader2, Paintbrush, Pencil, Plus, RefreshCw, Sparkles, Square, X } from 'lucide-react';
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 
 import { creditsUrl, formatBalanceUsd, isInsufficientCredits, plansUrl } from '../../../lib/billing.ts';
@@ -185,33 +185,39 @@ function BackboneRow({ item, onPreview, perImage, session }: { item: BackboneLay
   );
 }
 
-/** splits the source picture of the look on the stage again (it replaces what the split has made so far, so it asks first) */
+/** opens the pre-editor split wizard on the current character's source artwork (canceling leaves the stage untouched) */
 function Resplit() {
   const hasModel = !!useSnapshot().model;
-  const [confirming, setConfirming] = useState(false);
   return (
-    <>
-      <Button block data-testid="resplit" disabled={!hasModel} icon={RefreshCw} onClick={() => setConfirming(true)} size={'small'}>{t('looks.resplit')}</Button>
-      <Modal cancelText={t('art.cancel')} okText={t('resplit.ok')} onCancel={() => setConfirming(false)} onOk={() => { setConfirming(false); window.dispatchEvent(new CustomEvent('studio:resplit')); }} open={confirming} title={t('resplit.ask')} width={360}>
-        <Text fontSize={13} type={'secondary'}>{t('resplit.warn')}</Text>
-      </Modal>
-    </>
+    <Button
+      block
+      data-testid="resplit"
+      disabled={!hasModel}
+      icon={RefreshCw}
+      onClick={() => window.dispatchEvent(new CustomEvent('studio:resplit'))}
+      size={'small'}
+      variant={'primary'}
+    >
+      {t('sp.resplitWizard')}
+    </Button>
   );
 }
 
 /**
- * A split in progress, kept open: every layer with its state, a preview that follows the stage, and a way to draw any of them again
- * with an edited prompt. Whatever is drawn is on the stage at once, so the result can be judged while it is being made.
+ * Editor-side fine-grained split refinement panel: after the pre-editor wizard finishes,
+ * provides per-layer prompt editing, single-layer/group redraw, on-demand dynamic expression
+ * add-ons, re-assembly, and quick jumps to re-run the split wizard or manual layer tools.
  */
-export function SplitPane({ onPick, onClose, session, wb }: { onClose: () => void; onPick: () => void; session: SplitSession | null; wb: Workbench }) {
+export function SplitPane({ onPick, onClose, onOpenWizard, session, wb }: { onClose: () => void; onOpenWizard?: () => void; onPick: () => void; session: SplitSession | null; wb: Workbench }) {
+  void onPick;
   return (
     <>
     <Gate intent={{ tab: 'split' }} wb={wb}>
-      {session ? <Body onClose={onClose} session={session} wb={wb} /> : (
+      {session ? <Body onClose={onClose} onOpenWizard={onOpenWizard} session={session} wb={wb} /> : (
         <Flexbox data-testid="split-empty" gap={10}>
           <Text fontSize={12} type={'secondary'}>{t('sp.emptyBody')}</Text>
-          <Button block data-testid="split-open-new" icon={Plus} onClick={() => window.dispatchEvent(new CustomEvent('studio:create', { detail: 'character' }))} size={'small'}>{t('create.character')}</Button>
           <Resplit />
+          <Button block data-testid="split-open-new" icon={Plus} onClick={() => window.dispatchEvent(new CustomEvent('studio:create', { detail: 'character' }))} size={'small'}>{t('create.character')}</Button>
         </Flexbox>
       )}
     </Gate>
@@ -219,7 +225,7 @@ export function SplitPane({ onPick, onClose, session, wb }: { onClose: () => voi
   );
 }
 
-function Body({ onClose, session, wb }: { onClose: () => void; session: SplitSession; wb: Workbench }) {
+function Body({ onClose, onOpenWizard, session, wb }: { onClose: () => void; onOpenWizard?: () => void; session: SplitSession; wb: Workbench }) {
   const { lang } = useSnapshot();
   const account = useAccount();
   const snap = useSyncExternalStore(session.subscribe, session.getSnapshot);
@@ -308,6 +314,7 @@ function Body({ onClose, session, wb }: { onClose: () => void; session: SplitSes
     availableUsd < requiredUsd;
 
   const backboneProgress = STAGE_PROGRESS[snap.backbone.stage] ?? 10;
+  const activeTierLabel = t(`split.tier.${isBackboneMode ? snap.backbone.tierId : snap.tierId}`).replace(/\s*[（(].*[）)]/, '');
 
   return (
     <Flexbox data-testid="split-session" gap={12}>
@@ -321,12 +328,43 @@ function Body({ onClose, session, wb }: { onClose: () => void; session: SplitSes
         >
           <img alt={snap.name} src={snap.sourceUrl} style={{ borderRadius: 6, display: 'block', height: 56, objectFit: 'contain', width: 42 }} />
         </PreviewThumbButton>
-        <Flexbox flex={1} style={{ minWidth: 0 }}>
+        <Flexbox flex={1} gap={2} style={{ minWidth: 0 }}>
           <Text ellipsis weight={600}>{snap.name}</Text>
-          <Text fontSize={12} type={'secondary'}>{t('sp.live')}</Text>
+          <Flexbox align={'center'} gap={4} horizontal wrap={'wrap'}>
+            <Tag size={'small'}>
+              {isBackboneMode ? t('wiz.mode.seethrough') : t('wiz.mode.banana')} · {activeTierLabel}
+            </Tag>
+          </Flexbox>
         </Flexbox>
         <Button icon={X} onClick={onClose} size={'small'} title={t('sp.close')} variant={'text'} />
       </Flexbox>
+
+      {snap.phase === 'ready' && (
+        <Flexbox gap={6} horizontal>
+          {onOpenWizard && (
+            <Button
+              block
+              data-testid="split-open-wizard"
+              icon={RefreshCw}
+              onClick={onOpenWizard}
+              size={'small'}
+              variant={'outline'}
+            >
+              {t('sp.switchModeResplit')}
+            </Button>
+          )}
+          <Button
+            block
+            data-testid="split-open-layers"
+            icon={Paintbrush}
+            onClick={() => window.dispatchEvent(new CustomEvent('studio:right-tab', { detail: 'layers' }))}
+            size={'small'}
+            variant={'outline'}
+          >
+            {t('sp.openLayerTools')}
+          </Button>
+        </Flexbox>
+      )}
 
       {snap.phase === 'preparing' && <Text type={'secondary'}>{t('sp.preparing')}</Text>}
       {snap.phase === 'error' && (snap.error === 'noForeground' ? <Text data-testid="split-error" type={'danger'}>{t('noForeground')}</Text> : <CreditNotice error={snap.error ?? ''} onRetry={() => void session.init()} requiredUsd={requiredUsd} wb={wb} />)}
@@ -342,7 +380,7 @@ function Body({ onClose, session, wb }: { onClose: () => void; session: SplitSes
 
       {snap.phase === 'ready' && (
         <>
-          {showBackboneUI && (
+          {showBackboneUI && !snap.started && (
             <Segmented
               block
               data-testid="split-mode"
@@ -374,7 +412,7 @@ function Body({ onClose, session, wb }: { onClose: () => void; session: SplitSes
                   </Flexbox>
                   {snap.backbone.provider && <Tag size={'small'}>{snap.backbone.provider}</Tag>}
                 </Flexbox>
-                <Text fontSize={12} type={'secondary'}>{t('sp.backbone.desc')}</Text>
+                {snap.backbone.status !== 'done' && <Text fontSize={12} type={'secondary'}>{t('sp.backbone.desc')}</Text>}
 
                 {snap.backbone.status === 'running' ? (
                   <Flexbox data-testid="split-backbone-progress" gap={6}>

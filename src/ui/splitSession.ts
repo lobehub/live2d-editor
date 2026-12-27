@@ -3,7 +3,7 @@ import type { CompositeQAReport } from '../core/splitRefine.ts';
 import { isInsufficientCredits } from '../lib/billing.ts';
 import { checkBackboneStatus, NotSignedInError } from '../platform/index.ts';
 import { scaleLayoutHint, type SplitLayoutHint } from '../lib/samples.ts';
-import { BACKBONE_EXPRESSION_IDS, backboneRedrawIdOf, type DetectedPart, isCustomLayer, LAYERS, PACK_EXTRAS, TIERS, type Tier, tierForLayers } from '../lib/splitPlan.ts';
+import { BACKBONE_EXPRESSION_IDS, backboneRedrawIdOf, backboneTierExpressions, type DetectedPart, isCustomLayer, LAYERS, PACK_EXTRAS, TIERS, type Tier, tierForLayers } from '../lib/splitPlan.ts';
 import { type Assembled, assembleSplit, type BackboneAssembled, cropGeomOf, type DoneLayer, detectExtras, drawLayer, layerDefaultPrompt, mergeBackboneOverlays, type PlacedCache, prepareSplit, refineSplitCrops, runBackboneSplit, type SplitCtx, type SplitEnhancementSummary, type SplitLayerId, startVisionFaceLayout, syncCtxLayout } from './nbSplit.ts';
 import { rawToCanvas } from './imageio.ts';
 
@@ -53,6 +53,8 @@ export interface BackboneRunState {
   startedAt: number | null;
   stats: HybridBackboneStats | null;
   status: 'idle' | 'running' | 'done' | 'error' | 'unavailable';
+  /** Selected quality tier for See-through mode (`standard` backbone only, `fine` +4 core expressions, `ultra` +9 expressions). */
+  tierId: Tier['id'];
 }
 
 export interface SplitSnapshot {
@@ -80,6 +82,8 @@ export interface SplitSnapshot {
   /** Latest static composite Auto-QA report across assembled rest-pose layers. */
   qa: CompositeQAReport | null;
   sourceUrl: string;
+  /** True once a split run or restored session has begun (pre-start wizard configuration keeps this false). */
+  started: boolean;
   tierId: Tier['id'];
   /** the lowest tier this split can still be switched to: what is drawn already belongs to it or a higher one */
   floorTierId: Tier['id'];
@@ -145,6 +149,7 @@ export class SplitSession {
   private backboneAbort: AbortController | null = null;
   /** Cached GPU backbone assembly so switching modes/tiers or adding Nano Banana overlays never loses or re-bills the backbone. */
   private backboneBase: BackboneAssembled | null = null;
+  private backboneTier: Tier['id'] = 'standard';
   private readonly backboneThumbs = new Map<string, string>();
   private readonly cache: PlacedCache = new Map();
   private ctx: SplitCtx | null = null;
@@ -155,6 +160,7 @@ export class SplitSession {
   private settlePending = false;
   private startNotified = false;
   private startRequested = false;
+  private started = false;
   private disposed = false;
   private readonly done = new Map<SplitLayerId, DoneLayer>();
   /** True once the user has actively drawn or restored layers in legacy layer-by-layer mode. */
@@ -181,7 +187,7 @@ export class SplitSession {
   constructor(private readonly source: Blob, name: string, private readonly hooks: Hooks) {
     this.snap = {
       assembling: false,
-      backbone: { available: false, error: '', layers: [], provider: null, stage: 'idle', startedAt: null, stats: null, status: 'idle' },
+      backbone: { available: false, error: '', layers: [], provider: null, stage: 'idle', startedAt: null, stats: null, status: 'idle', tierId: this.backboneTier },
       billingError: null,
       detecting: false,
       enhancement: null,
@@ -195,6 +201,7 @@ export class SplitSession {
       phase: 'preparing',
       qa: null,
       sourceUrl: URL.createObjectURL(source),
+      started: false,
       tierId: this.tier.id,
       floorTierId: 'standard',
     };
@@ -243,6 +250,7 @@ export class SplitSession {
     // the accessories of an ultra split are not looked for again: that would be another paid call over what was already drawn
     this.detected = true;
     this.layersModeTouched = true;
+    this.started = true;
     this.mode = 'layers';
     this.muted = opts.assemble === false;
     this.setTier((opts.tierId as Tier['id'] | undefined) ?? tierForLayers([...layers.keys()]));
@@ -294,9 +302,16 @@ export class SplitSession {
     this.refresh();
     if (mode === 'backbone') {
       if (this.backboneBase) void this.assemble();
-    } else if (this.layersModeTouched || !this.backboneBase) {
+    } else if (this.assembledOnce && (this.layersModeTouched || !this.backboneBase)) {
       void this.assemble();
     }
+  }
+
+  /** Selects the See-through quality tier (`standard`: backbone only, `fine`: +4 core expressions, `ultra`: +9 expressions). */
+  setBackboneTier(id: Tier['id']): void {
+    if (this.backboneTier === id) return;
+    this.backboneTier = id;
+    this.refresh();
   }
 
   setTier(id: Tier['id']): void {
@@ -310,8 +325,8 @@ export class SplitSession {
     this.syncPrompts();
     this.refresh();
     if (next.id === 'ultra' && !this.detected) void this.detect();
-    // Never overwrite a cached GPU backbone stage when the user is merely browsing legacy tier options.
-    if (this.mode === 'layers' && (this.layersModeTouched || !this.backboneBase)) {
+    // Never overwrite a cached GPU backbone stage or untouched pre-start stage when merely browsing tier options.
+    if (this.assembledOnce && this.mode === 'layers' && (this.layersModeTouched || !this.backboneBase)) {
       void this.assemble();
     }
   }
@@ -360,7 +375,7 @@ export class SplitSession {
     this.snap = { ...this.snap, detecting: false };
     this.syncPrompts();
     this.refresh();
-    if (this.mode === 'layers' && (this.layersModeTouched || !this.backboneBase)) void this.assemble();
+    if (this.assembledOnce && this.mode === 'layers' && (this.layersModeTouched || !this.backboneBase)) void this.assemble();
   }
 
   /** Includes or leaves out a detected accessory (and so whether it is drawn and paid for). */
@@ -370,7 +385,7 @@ export class SplitSession {
     else this.chosen.add(id);
     this.syncPrompts();
     this.refresh();
-    if (this.mode === 'layers' && (this.layersModeTouched || !this.backboneBase)) void this.assemble();
+    if (this.assembledOnce && this.mode === 'layers' && (this.layersModeTouched || !this.backboneBase)) void this.assemble();
   }
 
   setPrompt(id: SplitLayerId, text: string): void {
@@ -391,9 +406,37 @@ export class SplitSession {
     });
   }
 
+  /**
+   * Starts a fresh split from the pre-editor wizard with the chosen mode (`backbone` = See-through, `layers` = Nano Banana)
+   * and quality tier (`standard` = Basic, `fine` = Standard, `ultra` = Fine).
+   */
+  async start(mode: SplitMode, tierId: Tier['id']): Promise<boolean> {
+    if (!this.ctx || this.disposed) return false;
+    this.started = true;
+    if (mode === 'backbone') {
+      this.mode = 'backbone';
+      this.backboneTier = tierId;
+      this.refresh();
+      const ok = await this.runBackbone({ tierId });
+      if (!ok || this.disposed) return false;
+      const exprs = backboneTierExpressions(tierId);
+      if (exprs.length > 0) this.runExpressions([...exprs]);
+      return true;
+    }
+    this.mode = 'layers';
+    this.layersModeTouched = true;
+    this.setTier(tierId);
+    if (tierId === 'ultra' && !this.detected) await this.detect();
+    if (this.disposed) return false;
+    this.run();
+    if (!this.assembledOnce) void this.assemble();
+    return true;
+  }
+
   /** Draws the layers (the missing ones by default). A layer already queued or running is left alone. */
   run(ids: SplitLayerId[] = this.pending()): void {
     if (!this.ctx) return;
+    this.started = true;
     if (this.mode === 'layers') this.layersModeTouched = true;
     if (this.snap.billingError) {
       this.snap = { ...this.snap, billingError: null };
@@ -510,12 +553,14 @@ export class SplitSession {
    * occlusion DAG + lossless source restoration + procedural lighting) and applies the assembled rig to stage.
    * Returns `true` when applied, or `false` when cancelled/unavailable/failed.
    */
-  async runBackbone(): Promise<boolean> {
+  async runBackbone(opts?: { tierId?: Tier['id'] }): Promise<boolean> {
     if (!this.ctx || this.disposed || this.snap.backbone.status === 'running') return false;
     this.backboneAbort?.abort();
     const ctl = new AbortController();
     this.backboneAbort = ctl;
+    this.started = true;
     this.mode = 'backbone';
+    if (opts?.tierId) this.backboneTier = opts.tierId;
     this.snap = {
       ...this.snap,
       backbone: {
@@ -524,9 +569,11 @@ export class SplitSession {
         stage: 'uploading',
         startedAt: Date.now(),
         status: 'running',
+        tierId: this.backboneTier,
       },
       billingError: null,
       mode: 'backbone',
+      started: true,
     };
     this.refresh();
 
@@ -899,7 +946,7 @@ export class SplitSession {
     const extrasById = new Map(this.extras.map((e) => [e.id, e]));
     this.snap = {
       ...this.snap,
-      backbone: { ...this.snap.backbone, layers: this.backboneLayerItems() },
+      backbone: { ...this.snap.backbone, layers: this.backboneLayerItems(), tierId: this.backboneTier },
       expressionLayers: BACKBONE_EXPRESSION_IDS.map((id) => ({ id, ...this.state(id) })),
       extras: this.tier.id === 'ultra' ? this.extras.map((e) => ({ checked: this.chosen.has(e.id), id: e.id, name: e.name, nameZh: e.nameZh })) : [],
       ids,
@@ -908,6 +955,7 @@ export class SplitSession {
         return { id, ...this.state(id), ...(extra ? { label: extra.name, labelZh: extra.nameZh } : {}) };
       }),
       mode: this.mode,
+      started: this.started,
       tierId: this.tier.id,
       floorTierId: this.floorTier(),
     };
