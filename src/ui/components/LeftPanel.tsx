@@ -207,7 +207,7 @@ export function LeftPanel() {
       studio.expectLook(asLook ? active.name : null, asReplace);
       setSession(active.session);
       setWizard((cur) => (cur && cur.session === active.session ? { ...cur, started: true } : cur));
-      void active.session.start(mode, tierId);
+      void active.session.start(mode, tierId, { previewFirst: !asReplace });
     });
   };
 

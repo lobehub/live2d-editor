@@ -369,18 +369,49 @@ describe('SplitSession hybrid backbone integration', () => {
     expect(assembleSplitMock).not.toHaveBeenCalled();
     expect(onAssemble).not.toHaveBeenCalled();
 
-    // Starting See-through at Standard (fine) tier runs backbone then chains the 4 core expressions
-    const ok = await session.start('backbone', 'fine');
+    // Starting See-through at Standard (fine) tier puts the new character preview on stage immediately,
+    // then swaps in the GPU backbone result and chains the 4 core expressions.
+    let releaseBackbone!: () => void;
+    const backboneGate = new Promise<void>((resolve) => { releaseBackbone = resolve; });
+    runBackboneSplitMock.mockImplementationOnce(async () => {
+      await backboneGate;
+      return baseSplit;
+    });
+    const onStart = vi.fn();
+    const gated = new SplitSession(new Blob(['x']), 'hero', { onAssemble, onAuthError: () => {}, onStart });
+    await gated.init({ assemble: false });
+    const startPromise = gated.start('backbone', 'fine');
+    await new Promise((r) => setTimeout(r, 10));
+
+    // Before GPU finishes, stage MUST already switch to the new character preview and notify onStart
+    expect(assembleSplitMock).toHaveBeenCalledTimes(1);
+    expect(onAssemble).toHaveBeenCalledTimes(1);
+    expect(onAssemble.mock.calls[0][1]).toBe(true);
+    expect(onAssemble.mock.calls[0][2]).toBe(false);
+    expect(onStart).toHaveBeenCalledTimes(1);
+
+    releaseBackbone();
+    const ok = await startPromise;
     expect(ok).toBe(true);
     await new Promise((r) => setTimeout(r, 30));
 
-    const snap = session.getSnapshot();
+    const snap = gated.getSnapshot();
     expect(snap.started).toBe(true);
     expect(snap.mode).toBe('backbone');
     expect(snap.backbone.tierId).toBe('fine');
     const drawnIds = drawLayerMock.mock.calls.map((c) => c[1]).sort();
     expect(drawnIds).toEqual(['eyes_closed', 'eyes_smile', 'mouth_open', 'mouth_smile']);
+    // Second assembly is the GPU backbone result updating the preview in-place (first=false, hasDrawn=true)
+    expect(onAssemble.mock.calls[1]).toEqual([baseSplit, false, true]);
+
+    // When re-splitting an existing look (`previewFirst: false`), skip local preview so the existing look stays until GPU finishes
+    assembleSplitMock.mockClear();
+    onAssemble.mockClear();
+    runBackboneSplitMock.mockResolvedValueOnce(baseSplit);
+    const okReplace = await session.start('backbone', 'standard', { previewFirst: false });
+    expect(okReplace).toBe(true);
     expect(assembleSplitMock).not.toHaveBeenCalled();
+    expect(onAssemble).toHaveBeenCalledWith(baseSplit, true, true);
   });
 
   it('starts Nano Banana layer-by-layer split cleanly via start("layers", tier)', async () => {

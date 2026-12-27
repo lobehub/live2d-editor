@@ -409,14 +409,22 @@ export class SplitSession {
   /**
    * Starts a fresh split from the pre-editor wizard with the chosen mode (`backbone` = See-through, `layers` = Nano Banana)
    * and quality tier (`standard` = Basic, `fine` = Standard, `ultra` = Fine).
+   * When `previewFirst` is true (default for new characters / new looks), switches the stage immediately to a local preview
+   * of the new artwork before GPU queueing or accessory detection begins so entering the editor never shows the previous character.
    */
-  async start(mode: SplitMode, tierId: Tier['id']): Promise<boolean> {
+  async start(mode: SplitMode, tierId: Tier['id'], opts: { previewFirst?: boolean } = {}): Promise<boolean> {
     if (!this.ctx || this.disposed) return false;
+    const previewFirst = opts.previewFirst !== false;
     this.started = true;
+    this.startRequested = true;
     if (mode === 'backbone') {
       this.mode = 'backbone';
       this.backboneTier = tierId;
       this.refresh();
+      if (previewFirst && !this.assembledOnce) {
+        await this.assemble();
+        if (this.disposed) return false;
+      }
       const ok = await this.runBackbone({ tierId });
       if (!ok || this.disposed) return false;
       const exprs = backboneTierExpressions(tierId);
@@ -426,6 +434,10 @@ export class SplitSession {
     this.mode = 'layers';
     this.layersModeTouched = true;
     this.setTier(tierId);
+    if (previewFirst && !this.assembledOnce) {
+      await this.assemble();
+      if (this.disposed) return false;
+    }
     if (tierId === 'ultra' && !this.detected) await this.detect();
     if (this.disposed) return false;
     this.run();
