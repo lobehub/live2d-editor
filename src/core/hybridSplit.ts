@@ -604,6 +604,28 @@ export function extractResidualAccessories(
   const inBox = (x: number, y: number, b: Box, pad = 2) =>
     x >= b.x - pad && x <= b.x + b.w + pad && y >= b.y - pad && y <= b.y + b.h + pad;
 
+  // Detect studio-white / uniform border backdrop color so enclosed background pockets (e.g. between elbow
+  // and waist or between hair strands) that local foreground floodfill missed are never cut out as floating accessories.
+  let cornerWhiteCount = 0;
+  const cornerSamples: [number, number][] = [
+    [0, 0],
+    [sw - 1, 0],
+    [0, sh - 1],
+    [sw - 1, sh - 1],
+    [Math.floor(sw / 2), 0],
+  ];
+  for (const [cx, cy] of cornerSamples) {
+    const co = (cy * sw + cx) * 4;
+    if (sd[co + 3] >= 200 && sd[co] >= 242 && sd[co + 1] >= 242 && sd[co + 2] >= 242) cornerWhiteCount++;
+  }
+  const hasWhiteCanvasBg = cornerWhiteCount >= 3;
+  const isFlatWhiteBg = (r: number, g: number, b: number): boolean => {
+    if (!hasWhiteCanvasBg) return false;
+    const maxC = Math.max(r, g, b);
+    const minC = Math.min(r, g, b);
+    return minC >= 244 && maxC - minC <= 10;
+  };
+
   const rawResidual = new Uint8Array(total);
   let fgArea = 0;
   for (let y = 0; y < sh; y++) {
@@ -621,6 +643,8 @@ export function extractResidualAccessories(
       if (sd[o + 3] < 160) continue;
       const ca = cd[o + 3];
       if (ca < 96) {
+        // Skip enclosed pure-white studio background pockets where the backbone accurately predicted alpha=0
+        if (isFlatWhiteBg(sd[o], sd[o + 1], sd[o + 2])) continue;
         // Uncovered foreground pixel (protruding charm, bow, horn, prop outside backbone silhouette)
         rawResidual[idx] = 1;
       } else {
@@ -677,6 +701,10 @@ export function extractResidualAccessories(
 
     let area = 0;
     let coreArea = 0;
+    let uncoveredArea = 0;
+    let lumaSum = 0;
+    let lumaSqSum = 0;
+    let satSum = 0;
     let sumX = 0;
     let sumY = 0;
     let minX = sw;
@@ -690,6 +718,17 @@ export function extractResidualAccessories(
       const y = (p / sw) | 0;
       area++;
       if (coreSeeds[p]) coreArea++;
+      const po = p * 4;
+      if (cd[po + 3] < 96) uncoveredArea++;
+      const pr = sd[po];
+      const pg = sd[po + 1];
+      const pb = sd[po + 2];
+      const luma = 0.299 * pr + 0.587 * pg + 0.114 * pb;
+      const maxC = Math.max(pr, pg, pb);
+      const minC = Math.min(pr, pg, pb);
+      lumaSum += luma;
+      lumaSqSum += luma * luma;
+      satSum += maxC > 0 ? (maxC - minC) / maxC : 0;
       sumX += x;
       sumY += y;
       if (x < minX) minX = x;
@@ -716,9 +755,14 @@ export function extractResidualAccessories(
     const spanH = maxY - minY + 1;
     const spanW = maxX - minX + 1;
     const coreFillRatio = coreArea / Math.max(1, area);
-    // Reject hollow lineart shells (very low core fill) or oversized spans (>65% of character height)
+    const uncoveredRatio = uncoveredArea / Math.max(1, area);
+    const meanLuma = lumaSum / Math.max(1, area);
+    const meanSat = satSum / Math.max(1, area);
+    const lumaStd = Math.sqrt(Math.max(0, lumaSqSum / Math.max(1, area) - meanLuma * meanLuma));
+    const isFlatWhiteHole = hasWhiteCanvasBg && uncoveredRatio > 0.6 && meanLuma >= 238 && meanSat <= 0.06 && lumaStd <= 14;
+    // Reject hollow lineart shells (very low core fill), flat white background pockets, or oversized spans (>65% of character height)
     const tooLarge = spanH > layout.bounds.h * 0.65 && spanW > layout.bounds.w * 0.65;
-    if (coreArea >= minCorePixels && area >= minArea && coreFillRatio >= 0.08 && !tooLarge) {
+    if (coreArea >= minCorePixels && area >= minArea && coreFillRatio >= 0.08 && !tooLarge && !isFlatWhiteHole) {
       surviving.push({ id, area, coreArea, sumX, sumY, minX, maxX, minY, maxY });
     }
   }

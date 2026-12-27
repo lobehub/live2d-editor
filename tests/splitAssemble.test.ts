@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createImage } from '../src/core/image.ts';
 import type { RawImage } from '../src/core/types.ts';
-import { assembleSplit, type DoneLayer, type PlacedCache, type SplitCtx } from '../src/ui/nbSplit.ts';
+import { assembleSplit, type BackboneAssembled, type DoneLayer, mergeBackboneOverlays, type PlacedCache, type SplitCtx } from '../src/ui/nbSplit.ts';
 
 interface PixelSurface {
   width: number;
@@ -612,5 +612,107 @@ describe('assembleSplit mixed 1K/2K full-canvas layers and drift warnings', () =
       new Map(),
     );
     expect(ultraAssembled.enhancement?.subdividedHairParts ?? []).toEqual([]);
+  });
+
+  it('mergeBackboneOverlays places dynamic expression overlays strictly above high-z See-through face/eyes and below front_hair', async () => {
+    const W = 240;
+    const H = 320;
+    const raw = makeSurface(W, H, [255, 255, 255, 255]);
+    paintRect(raw, 84, 44, 72, 58, [246, 224, 212, 255]); // face
+    const owner = new Uint8Array(W * H);
+    const ctx = makeSplitCtx(raw, owner);
+    ctx.crops.set('face', {
+      blob: new Blob(),
+      geom: { canvasH: H, canvasW: W, ch: H, cw: W, cx: 0, cy: 0, ox: 0, oy: 0, ratio: '3:4', u: 1 },
+    });
+    ctx.crops.set('eyes', {
+      blob: new Blob(),
+      geom: { canvasH: H, canvasW: W, ch: H, cw: W, cx: 0, cy: 0, ox: 0, oy: 0, ratio: '16:9', u: 1 },
+    });
+
+    // Realistic See-through V3 backbone z-stack (24+ layers -> face at z=22, mouth at z=24, eyes at z=26..30, front_hair at z=36)
+    const solidRaw = (w: number, h: number, rgba: [number, number, number, number]): RawImage => {
+      const s = makeSurface(w, h, rgba);
+      return { data: s.data, height: h, width: w };
+    };
+    const base: BackboneAssembled = {
+      entries: [
+        { image: solidRaw(72, 58, [246, 224, 212, 255]), name: 'face.png' },
+        { image: solidRaw(14, 6, [180, 90, 100, 255]), name: 'mouth.png' },
+        { image: solidRaw(16, 12, [255, 255, 255, 255]), name: 'eye_l_sclera.png' },
+        { image: solidRaw(16, 12, [255, 255, 255, 255]), name: 'eye_r_sclera.png' },
+        { image: solidRaw(16, 8, [30, 20, 25, 255]), name: 'eye_l_lashes.png' },
+        { image: solidRaw(16, 8, [30, 20, 25, 255]), name: 'eye_r_lashes.png' },
+        { image: solidRaw(88, 30, [140, 50, 35, 255]), name: 'front_hair.png' },
+      ],
+      manifest: {
+        canvas: { height: H, width: W },
+        format: 'lobehub-live2d-studio/parts@1',
+        layout: ctx.local.layout,
+        name: 'seethrough-hero',
+        parts: [
+          { depth: 0.52, file: 'face.png', group: 'head', head: true, id: 'face', name: 'Face', x: 84, y: 44, z: 22 },
+          { depth: 0.86, file: 'mouth.png', group: 'face', head: true, id: 'mouth', name: 'Mouth', x: 113, y: 86, z: 24 },
+          { depth: 0.9, file: 'eye_l_sclera.png', group: 'face', head: true, id: 'eye_l_sclera', name: 'Eye L Sclera', x: 96, y: 66, z: 26 },
+          { depth: 0.9, file: 'eye_r_sclera.png', group: 'face', head: true, id: 'eye_r_sclera', name: 'Eye R Sclera', x: 128, y: 66, z: 26.01 },
+          { depth: 0.94, file: 'eye_l_lashes.png', group: 'face', head: true, id: 'eye_l_lashes', name: 'Eye L Lashes', x: 96, y: 64, z: 30 },
+          { depth: 0.94, file: 'eye_r_lashes.png', group: 'face', head: true, id: 'eye_r_lashes', name: 'Eye R Lashes', x: 128, y: 64, z: 30.01 },
+          { depth: 1.18, file: 'front_hair.png', group: 'hair', head: true, id: 'front_hair', name: 'Front Hair', x: 76, y: 30, z: 36 },
+        ],
+      },
+      provider: 'seethrough-v3',
+      stats: {
+        backbonePartCount: 7,
+        dagChanged: [],
+        proceduralParts: [],
+        residualAccessoryParts: [],
+        restoredPixels: 0,
+        subdividedHairParts: [],
+        totalPartCount: 7,
+      },
+      warnings: {},
+    };
+
+    const closedEyesSurf = makeSurface(W, H);
+    paintRect(closedEyesSurf, 96, 68, 16, 4, [30, 20, 25, 255]);
+    paintRect(closedEyesSurf, 128, 68, 16, 4, [30, 20, 25, 255]);
+    const mouthSmileSurf = makeSurface(W, H);
+    paintRect(mouthSmileSurf, 112, 86, 16, 5, [190, 95, 105, 255]);
+    const blushSurf = makeSurface(W, H);
+    paintRect(blushSurf, 92, 76, 56, 10, [255, 130, 155, 180]);
+
+    const overlays = new Map<string, DoneLayer>([
+      ['eyes_closed', { file: makeLayerFile('eyes_closed.png', closedEyesSurf), version: 1 }],
+      ['mouth_smile', { file: makeLayerFile('mouth_smile.png', mouthSmileSurf), version: 1 }],
+      ['blush', { file: makeLayerFile('blush.png', blushSurf), version: 1 }],
+    ]);
+
+    const merged = await mergeBackboneOverlays(ctx, base, overlays, new Map());
+    const byId = new Map(merged.manifest.parts.map((p) => [p.id, p]));
+
+    const faceZ = byId.get('face')!.z;
+    const mouthZ = byId.get('mouth')!.z;
+    const eyeLashesZ = byId.get('eye_l_lashes')!.z;
+    const frontHairZ = byId.get('front_hair')!.z;
+
+    // Blush must sit strictly ABOVE face (not buried at z=7.5!) and clipped to face
+    expect(byId.get('blush')!.z).toBeGreaterThan(faceZ);
+    expect(byId.get('blush')!.z).toBeLessThan(eyeLashesZ);
+    expect(byId.get('blush')!.clippingId).toBe('face');
+    expect(byId.get('blush')!.head).toBe(true);
+
+    // Mouth variants must sit strictly ABOVE mouth & face and BELOW front_hair
+    expect(byId.get('mouth_smile')!.z).toBeGreaterThan(mouthZ);
+    expect(byId.get('mouth_smile')!.z).toBeLessThan(frontHairZ);
+    expect(byId.get('mouth_smile')!.head).toBe(true);
+    expect(byId.get('mouth_smile')!.depth).toBeCloseTo(0.86, 2);
+
+    // Closed eyes must sit strictly ABOVE open eye lashes & face and BELOW front_hair
+    expect(byId.get('eye_l_closed')!.z).toBeGreaterThan(eyeLashesZ);
+    expect(byId.get('eye_l_closed')!.z).toBeLessThan(frontHairZ);
+    expect(byId.get('eye_r_closed')!.z).toBeGreaterThan(eyeLashesZ);
+    expect(byId.get('eye_r_closed')!.z).toBeLessThan(frontHairZ);
+    expect(byId.get('eye_l_closed')!.head).toBe(true);
+    expect(byId.get('eye_l_closed')!.depth).toBeCloseTo(0.94, 2);
   });
 });

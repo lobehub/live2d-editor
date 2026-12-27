@@ -544,8 +544,55 @@ export async function mergeBackboneOverlays(
         if (!/^eye_[lr]_(closed|smile|starry)$|^mouth_(open|smile|a|i|o)$/.test(piece.id)) staticTouched = true;
       } else {
         const m = metaOf(piece.id);
+        const facePart = manifestParts.find((p) => /^(face|face_base)$/i.test(p.id));
+        const frontHairPart = manifestParts.find((p) => /^(front_hair|hair_bangs)$/i.test(p.id));
+        const mouthPart = manifestParts.find((p) => /^(mouth|mouth_lip|mouth_closed)$/i.test(p.id));
+        const eyeParts = manifestParts.filter((p) => /^eye_[lr](?:_(sclera|iris|lashes\w*|highlight\w*))?$/i.test(p.id));
+
+        const faceZ = facePart?.z ?? 7;
+        const frontHairZ = frontHairPart?.z ?? Math.max(faceZ + 4, 11);
+        const mouthZ = mouthPart?.z ?? faceZ + 0.5;
+        const maxEyeZ = eyeParts.length ? Math.max(...eyeParts.map((p) => p.z)) : faceZ + 1;
+        const minEyeZ = eyeParts.length ? Math.min(...eyeParts.map((p) => p.z)) : faceZ + 1;
+        const eyeDepth = eyeParts.reduce<number | undefined>((best, p) => (p.depth !== undefined ? Math.max(best ?? -Infinity, p.depth) : best), undefined);
+
+        let z = m.z;
+        let depth = m.depth;
+        let head = m.head;
+        let parentId: string | undefined;
         let clippingId = m.clippingId;
-        if (!clippingId && piece.id === 'blush' && byId.has('face')) clippingId = 'face';
+
+        if (piece.id === 'blush') {
+          const upperBound = Math.min(mouthZ, minEyeZ, frontHairZ);
+          z = upperBound > faceZ + 0.05
+            ? Number((faceZ + Math.min(0.25, (upperBound - faceZ) * 0.4)).toFixed(2))
+            : Number((faceZ + 0.25).toFixed(2));
+          if (!clippingId && byId.has('face')) clippingId = 'face';
+          if (byId.has('face')) parentId = 'face';
+          head = true;
+          if (facePart?.depth !== undefined) depth = Number((facePart.depth + 0.02).toFixed(3));
+        } else if (/^mouth_/i.test(piece.id)) {
+          const baseMouthZ = Math.max(mouthZ, faceZ + 0.5);
+          z = frontHairZ > baseMouthZ + 0.05
+            ? Number(Math.min(frontHairZ - 0.1, baseMouthZ + 0.15).toFixed(2))
+            : Number((baseMouthZ + 0.15).toFixed(2));
+          head = true;
+          if (mouthPart?.depth !== undefined) depth = mouthPart.depth;
+          else if (facePart?.depth !== undefined) depth = facePart.depth;
+        } else if (/^eye_[lr]_/i.test(piece.id)) {
+          const baseEyeZ = Math.max(maxEyeZ, faceZ + 0.8);
+          z = frontHairZ > baseEyeZ + 0.05
+            ? Number(Math.min(frontHairZ - 0.1, baseEyeZ + 0.2).toFixed(2))
+            : Number((baseEyeZ + 0.2).toFixed(2));
+          head = true;
+          if (eyeDepth !== undefined) depth = eyeDepth;
+          else if (facePart?.depth !== undefined) depth = facePart.depth;
+        } else if (m.group === 'face' || m.group === 'head') {
+          z = Math.max(m.z, Number((faceZ + 0.3).toFixed(2)));
+          head = true;
+          if (facePart?.depth !== undefined) depth = facePart.depth;
+        }
+
         if (!clippingId) {
           const eyeMatch = /^eye_([lr])_(iris|highlight\w*)$/i.exec(piece.id);
           if (eyeMatch && byId.has(`eye_${eyeMatch[1].toLowerCase()}_sclera`)) {
@@ -563,11 +610,12 @@ export async function mergeBackboneOverlays(
           ...(m.nameZh ? { nameZh: m.nameZh } : {}),
           x: piece.x,
           y: piece.y,
-          z: m.z,
-          ...(m.depth !== undefined ? { depth: m.depth } : {}),
-          ...(m.head !== undefined ? { head: m.head } : {}),
+          z,
+          ...(depth !== undefined ? { depth } : {}),
+          ...(head !== undefined ? { head } : {}),
           ...(pivot ? { pivot } : {}),
           ...(clippingId ? { clippingId } : {}),
+          ...(parentId ? { parentId } : {}),
           ...(m.blendMode && m.blendMode !== 'normal' ? { blendMode: m.blendMode } : {}),
         });
       }
