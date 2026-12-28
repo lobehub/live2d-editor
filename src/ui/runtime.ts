@@ -22,6 +22,21 @@ import { deleteDraft, deleteProject, fetchProjectFile, getDraft, listDrafts, lis
 
 const isNotFoundError = (e: unknown): boolean =>
   (e instanceof ProjectError && e.status === 404) || (typeof e === 'object' && e !== null && (e as { status?: unknown }).status === 404);
+
+const FILE_FETCH_CONCURRENCY = 8;
+
+async function mapConcurrent<T, R>(items: readonly T[], limit: number, fn: (item: T, index: number) => Promise<R>): Promise<R[]> {
+  const out = new Array<R>(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await fn(items[i], i);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(Math.max(1, limit), items.length) }, worker));
+  return out;
+}
 import { fetchSamples, layoutHintOf, readSampleSplit, splitCropsOf, type SplitLayoutHint } from '../lib/samples.ts';
 import type { CloseupGeom } from '../lib/splitPlan.ts';
 import { PackDraft, type Tier } from './packDraft.ts';
@@ -74,6 +89,8 @@ export interface Snapshot {
   loadRev: number;
   /** bumps when the look owning the active split session is deleted or the stage is cleared, so the split pane disposes it */
   splitCancelRev: number;
+  /** bumps when a project's saved split finishes hydrating in the background, so the split pane attaches it without blocking stage load */
+  splitReadyRev: number;
   projectId: string | null;
   projectName: string;
   /** the id the model's autosaved draft is stored under (the project id once it is saved), and when it was last stored */
@@ -107,17 +124,16 @@ export class Studio {
   private characterOf = (): { character: unknown } => ({ character: this.pack.config() });
   /** the character kept with the work being opened, put back once the model is in place */
   private pendingCharacter: unknown;
-  private pendingVoice: Promise<{ blob: Blob; ext: 'mp3' | 'ogg' | 'wav'; text: string }[]> = Promise.resolve([]);
   /** reads the recorded lines a saved work holds (an unreadable one is left out: the work still opens) */
   private readVoice(id: string, manifest: unknown, version: number | undefined, draft: boolean): Promise<{ blob: Blob; ext: 'mp3' | 'ogg' | 'wav'; text: string }[]> {
     const list = (manifest as { voice?: { file: string; text: string }[] }).voice;
     if (!Array.isArray(list)) return Promise.resolve([]);
-    return Promise.all(list.map(async (l) => {
+    return mapConcurrent(list, FILE_FETCH_CONCURRENCY, async (l) => {
       try {
         const ext = l.file.split('.').pop() as 'mp3' | 'ogg' | 'wav';
         return { blob: await fetchProjectFile(id, l.file, version, draft), ext, text: l.text };
       } catch { return null; }
-    })).then((r) => r.filter((x): x is NonNullable<typeof x> => !!x));
+    }).then((r) => r.filter((x): x is NonNullable<typeof x> => !!x));
   }
   private physics = new PhysicsSimulator();
   private renderer: MeshRenderer | null = null;
@@ -135,6 +151,15 @@ export class Studio {
   private msgId = 0;
   private modelId = 0;
   private editRev = 0;
+  /** monotonic sequence for guarded loads; rejects stale completions and prevents older loads from clearing loading */
+  private loadSeq = 0;
+  /** background hydration promise (looks + split) for the current model; awaited by compose() so saving never drops hydrating data */
+  private pendingHydrate: Promise<void> | null = null;
+  /** true when the currently opened project/draft carries split metadata (even while split layers are hydrating in the background) */
+  private hasSplitMeta = false;
+  /** true once the user manually switches/adds/removes a look on the current model, preventing late targetLook auto-switch */
+  private userSwitchedLook = false;
+  private removedLookIds = new Set<string>();
   private frames = 0;
   private fpsAt = 0;
   private tick = 0;
@@ -152,7 +177,7 @@ export class Studio {
     const mode = readThemeMode();
     this.snap = {
       lang: getLang(), theme: resolveTheme(mode), themeMode: mode, model: null, modelId: 0, toggles: { ...this.controller.toggles }, mesh: false, browOverlay: true, explode: false, explodeAmount: 0.6, framing: 'full', touch: true, touchVoice: false, touchTier: 'mid', bubble: null, stageBg: 'grid',
-      expression: 'normal', playing: [], fps: 0, triangles: 0, loading: false, message: null, inspector: false, unsaved: false, loadRev: 0, splitCancelRev: 0, projectId: null, projectName: '', draftId: null, draftAt: null, saving: null, projectsRev: 0, confirmLoad: false,
+      expression: 'normal', playing: [], fps: 0, triangles: 0, loading: false, message: null, inspector: false, unsaved: false, loadRev: 0, splitCancelRev: 0, splitReadyRev: 0, projectId: null, projectName: '', draftId: null, draftAt: null, saving: null, projectsRev: 0, confirmLoad: false,
       hidden: this.hidden, opacity: this.opacity, solo: null, canUndo: false, canRedo: false, rev: 0, looks: [], lookId: 'main',
     };
   }
@@ -418,14 +443,22 @@ export class Studio {
   };
 
   private async guard(label: string, fn: () => Promise<Model> | Model, openInspector: boolean, pristine = false, after?: (m: Model) => void): Promise<void> {
+    const seq = ++this.loadSeq;
+    this.pendingHydrate = null;
+    this.hasSplitMeta = false;
+    this.userSwitchedLook = false;
+    this.removedLookIds.clear();
     this.heldSplit = null;
+    this.pendingSplit = null;
     this.pendingLooks = [];
     this.pendingLookName = '';
     this.set({ loading: true });
     this.say(t('loading'));
     await new Promise((r) => setTimeout(r, 30));
+    if (seq !== this.loadSeq) return;
     try {
       const m = await fn();
+      if (seq !== this.loadSeq) return;
       this.splitToken++;
       this.lookPending = null;
       this.lookReplace = false;
@@ -439,10 +472,11 @@ export class Studio {
       this.say(`${t('done')}: ${label || m.name} (${m.parts.length} ${t('parts')})`);
       if (openInspector) this.set({ inspector: true });
     } catch (e) {
+      if (seq !== this.loadSeq) return;
       const msg = (e as Error).message;
       this.say(`${t('failed')}: ${msg === 'noForeground' ? t('noForeground') : msg}`);
     } finally {
-      this.set({ loading: false });
+      if (seq === this.loadSeq) this.set({ loading: false });
     }
   }
 
@@ -489,21 +523,28 @@ export class Studio {
   }
 
   /** Reads the other looks a saved work holds (one that cannot be read is left out: the work still opens). */
-  private async readLooks(id: string, manifest: unknown, version: number | undefined, draft: boolean): Promise<void> {
+  private async readLooks(id: string, manifest: unknown, version: number | undefined, draft: boolean): Promise<{ id: string; model: Model; name: string }[]> {
     this.pendingLooks = [];
     this.pendingLookName = (manifest as { lookName?: string }).lookName ?? '';
     const list = (manifest as { looks?: (PartManifest & { id: string; name: string })[] }).looks;
-    if (!Array.isArray(list)) return;
-    const out = await Promise.all(list.map(async (l) => {
+    if (!Array.isArray(list)) return [];
+    const out: ({ id: string; model: Model; name: string } | null)[] = [];
+    // Load secondary looks one look at a time with bounded part concurrency so we never flood the network
+    for (const l of list) {
       try {
-        const entries = await Promise.all(l.parts.map(async (p) => ({ image: await blobToRaw(await fetchProjectFile(id, p.file, version, draft), 4096), name: p.file })));
-        return { id: l.id, model: layeredModel(l.name, entries, l as unknown as PartManifest), name: l.name };
+        const entries = await mapConcurrent(l.parts, FILE_FETCH_CONCURRENCY, async (p) => ({
+          image: await blobToRaw(await fetchProjectFile(id, p.file, version, draft), 4096),
+          name: p.file,
+        }));
+        out.push({ id: l.id, model: layeredModel(l.name, entries, l as unknown as PartManifest), name: l.name });
       } catch (e) {
         console.warn('[live2d-studio] a look could not be read', e);
-        return null;
+        out.push(null);
       }
-    }));
-    this.pendingLooks = out.filter((x): x is NonNullable<typeof x> => !!x);
+    }
+    const loaded = out.filter((x): x is NonNullable<typeof x> => !!x);
+    this.pendingLooks = loaded;
+    return loaded;
   }
   /** puts back the looks read with the work, once its first model is on the stage */
   private restoreLooks(): void {
@@ -512,6 +553,21 @@ export class Studio {
     this.pendingLooks = [];
     this.set({ lookId: 'main' });
     this.publishLooks();
+  }
+  /** Merges secondary looks hydrated in the background into the active character without disrupting any user edits. */
+  private attachHydratedLooks(loaded: { id: string; model: Model; name: string }[], targetLook?: string): void {
+    if (!this.snap.model || loaded.length === 0) return;
+    this.ensureLooks(this.snap.model);
+    let added = false;
+    for (const l of loaded) {
+      if (this.removedLookIds.has(l.id) || this.lookSet.some((x) => x.id === l.id)) continue;
+      this.lookSet.push({ ...l });
+      added = true;
+    }
+    if (added) this.publishLooks();
+    if (targetLook && targetLook !== 'main' && !this.userSwitchedLook && this.snap.lookId === 'main' && this.lookSet.some((x) => x.id === targetLook)) {
+      this.switchLook(targetLook);
+    }
   }
 
   private showLook(m: Model): void {
@@ -529,6 +585,7 @@ export class Studio {
     const to = this.lookSet.find((l) => l.id === id);
     const from = this.lookSet.find((l) => l.id === this.snap.lookId);
     if (!m || !to || !from || to === from || !to.model) return;
+    this.userSwitchedLook = true;
     from.model = m;
     const next = to.model;
     to.model = null;
@@ -540,6 +597,7 @@ export class Studio {
   addLook = (m: Model, name?: string): string | null => {
     const cur = this.snap.model;
     if (!cur || this.lookSet.length >= 12) return null;
+    this.userSwitchedLook = true;
     this.ensureLooks(cur);
     const from = this.lookSet.find((l) => l.id === this.snap.lookId)!;
     from.model = cur;
@@ -579,6 +637,8 @@ export class Studio {
     if (this.lookSet.length <= 1) return;
     const i = this.lookSet.findIndex((l) => l.id === id);
     if (i < 0) return;
+    this.userSwitchedLook = true;
+    this.removedLookIds.add(id);
     if (id === this.snap.lookId) this.switchLook(this.lookSet[i === 0 ? 1 : 0].id);
     this.lookSet = this.lookSet.filter((l) => l.id !== id);
     if (this.activeSplitLookId === id) this.invalidateActiveSplit(true);
@@ -603,6 +663,7 @@ export class Studio {
 
   /** The pictures and manifest a save keeps for the work on the stage: the first look as the project's own parts, the other looks beside them. */
   private async compose(name: string): Promise<{ files: { blob: Blob; name: string }[]; manifest: never; thumb: Blob }> {
+    if (this.pendingHydrate) await this.pendingHydrate;
     const all = this.looksWithModels();
     const first = all[0].model;
     const png = async (m: Model, prefix: string) => Promise.all(m.parts.map(async (p) => ({ blob: new Blob([await canvasToPngBytes(m.textures.get(p.id)!) as BlobPart], { type: 'image/png' }), name: `${prefix}${p.id}.png` })));
@@ -722,7 +783,7 @@ export class Studio {
 
   /** A work saved before its split was kept cannot go back to the split panel: say so once it is open. */
   private hintNoSplit(): void {
-    if (this.snap.model && !this.pendingSplit) this.say(t('noSplitData'));
+    if (this.snap.model && !this.pendingSplit && !this.hasSplitMeta) this.say(t('noSplitData'));
   }
 
   /** Keeps a split read from somewhere other than a saved work (a built-in sample) for the split panel; null clears it. */
@@ -732,20 +793,53 @@ export class Studio {
   }
 
   /** Reads the split kept with a saved work; an unreadable one is the same as none, so the work still opens. */
-  private async readSplit(id: string, split: SplitMeta | undefined, version: number | undefined, draft: boolean, manifest?: unknown): Promise<void> {
-    this.pendingSplit = null;
-    this.heldSplit = null;
-    if (!split) return;
+  private async readSplit(id: string, split: SplitMeta | undefined, version: number | undefined, draft: boolean, manifest?: unknown, seq?: number): Promise<boolean> {
+    if (seq === undefined) {
+      this.pendingSplit = null;
+      this.heldSplit = null;
+    }
+    if (!split) return false;
     try {
       const source = await fetchProjectFile(id, split.source.file, version, draft);
+      if (seq !== undefined && seq !== this.loadSeq) return false;
       const layers = new Map<string, File>();
-      await Promise.all(split.layers.map(async (l) => { layers.set(l.id, new File([await fetchProjectFile(id, l.file, version, draft)], `${l.id}.png`, { type: 'image/png' })); }));
+      await mapConcurrent(split.layers, FILE_FETCH_CONCURRENCY, async (l) => {
+        const blob = await fetchProjectFile(id, l.file, version, draft);
+        layers.set(l.id, new File([blob], `${l.id}.png`, { type: 'image/png' }));
+      });
+      if (seq !== undefined && seq !== this.loadSeq) return false;
       const geoms = splitCropsOf(manifest);
       this.pendingSplit = { ...(geoms ? { geoms } : {}), layers, layout: layoutHintOf(manifest), source, tierId: split.tier };
       this.heldSplit = { ...(geoms ? { crops: geoms } : {}), layers: [...layers].map(([id, file]) => ({ file, id })), source, tierId: split.tier };
+      return true;
     } catch (e) {
       console.warn('[live2d-studio] the saved split could not be read', e);
+      return false;
     }
+  }
+
+  /** Hydrates secondary looks, raw split layers, and voice lines in the background so opening a character or historical version never stalls behind them. */
+  private startBackgroundHydrate(seq: number, id: string, manifest: { looks?: unknown; lookName?: string; split?: SplitMeta; voice?: unknown }, version: number | undefined, draft: boolean, targetLook?: string): void {
+    const looksTask = (async () => {
+      const loaded = await this.readLooks(id, manifest, version, draft);
+      if (seq !== this.loadSeq) return;
+      this.attachHydratedLooks(loaded, targetLook);
+    })();
+    const splitTask = (async () => {
+      const ok = await this.readSplit(id, manifest.split, version, draft, manifest, seq);
+      if (seq !== this.loadSeq || !this.snap.model) return;
+      if (ok) this.set({ splitReadyRev: this.snap.splitReadyRev + 1 });
+    })();
+    const voiceTask = this.readVoice(id, manifest, version, draft).then((l) => {
+      if (seq !== this.loadSeq) return;
+      if ((this.snap.projectId === id || this.snap.draftId === id) && l.length) this.pack.restoreLines(l);
+    });
+    const combined = Promise.all([looksTask, splitTask]).then(() => undefined);
+    this.pendingHydrate = combined;
+    void combined.finally(() => {
+      if (this.pendingHydrate === combined) this.pendingHydrate = null;
+    });
+    void voiceTask;
   }
 
   // ---- autosaved drafts ------------------------------------------------------------------------------------------------
@@ -950,24 +1044,31 @@ export class Studio {
 
   /** Opens an autosaved draft so work can go on from where it stopped. */
   openDraft = (id: string, ofProject = false, lookId?: string): Promise<void> =>
-    this.guardUnsaved(() => this.guard('', async () => {
-      const detail = await getDraft(id);
-      this.pendingCharacter = (detail.manifest as { character?: unknown }).character;
-      this.pendingVoice = this.readVoice(id, detail.manifest, undefined, true);
-      await this.readSplit(id, detail.manifest.split, undefined, true, detail.manifest);
-      await this.readLooks(id, detail.manifest, undefined, true);
-      const entries = await Promise.all(detail.manifest.parts.map(async (p) => ({ image: await blobToRaw(await fetchProjectFile(id, p.file, undefined, true), 4096), name: p.file })));
-      return layeredModel(detail.name, entries, detail.manifest as unknown as PartManifest);
-    }, false, false, (m) => {
-      this.loadedSampleId = null;
-      this.restoreLooks();
-      this.pack.restore(this.pendingCharacter);
-      void this.pendingVoice.then((l) => { if ((this.snap.draftId === id || this.snap.projectId === id) && l.length) this.pack.restoreLines(l); });
-      this.set({ draftAt: Date.now(), draftId: id, inspector: false, projectName: m.name, ...(ofProject ? { projectId: id } : {}) });
-      const targetLook = lookId ?? readLastLook(this.activeUserId, id);
-      if (targetLook && targetLook !== 'main') this.switchLook(targetLook);
-      this.rememberCurrentWork();
-    }).then(() => this.hintNoSplit()));
+    this.guardUnsaved(() => {
+      let loadedManifest: { looks?: unknown; lookName?: string; split?: SplitMeta; voice?: unknown } | null = null;
+      return this.guard('', async () => {
+        const detail = await getDraft(id);
+        loadedManifest = detail.manifest as { looks?: unknown; lookName?: string; split?: SplitMeta; voice?: unknown };
+        this.pendingCharacter = (detail.manifest as { character?: unknown }).character;
+        this.pendingLookName = (detail.manifest as { lookName?: string }).lookName ?? '';
+        this.hasSplitMeta = !!detail.manifest.split;
+        const entries = await mapConcurrent(detail.manifest.parts, FILE_FETCH_CONCURRENCY, async (p) => ({
+          image: await blobToRaw(await fetchProjectFile(id, p.file, undefined, true), 4096),
+          name: p.file,
+        }));
+        return layeredModel(detail.name, entries, detail.manifest as unknown as PartManifest);
+      }, false, false, (m) => {
+        const seq = this.loadSeq;
+        this.loadedSampleId = null;
+        this.restoreLooks();
+        this.pack.restore(this.pendingCharacter);
+        this.set({ draftAt: Date.now(), draftId: id, inspector: false, projectName: m.name, ...(ofProject ? { projectId: id } : {}) });
+        const targetLook = lookId ?? readLastLook(this.activeUserId, id);
+        if (targetLook && targetLook !== 'main') this.switchLook(targetLook);
+        this.rememberCurrentWork();
+        if (loadedManifest) this.startBackgroundHydrate(seq, id, loadedManifest, undefined, true, targetLook);
+      }).then(() => this.hintNoSplit());
+    });
 
   removeDraft = async (id: string): Promise<void> => {
     this.clearDraftTimer();
@@ -1013,6 +1114,9 @@ export class Studio {
   /** Empties the stage after the work on it was deleted; left there, its unsaved state would autosave it straight back into the list. */
   private blank = false;
   private clearStage(): void {
+    this.loadSeq++;
+    this.pendingHydrate = null;
+    this.hasSplitMeta = false;
     this.blank = true;
     this.loadedSampleId = null;
     this.clearDraftTimer();
@@ -1031,25 +1135,32 @@ export class Studio {
 
   /** Opens a saved project: its pictures come back from the account and the model is rebuilt from them. */
   openProject = (id: string, version?: number, lookId?: string): Promise<void> =>
-    this.guardUnsaved(() => this.guard('', async () => {
-      const detail = await getProject(id, version);
-      this.pendingCharacter = (detail.manifest as { character?: unknown }).character;
-      this.pendingVoice = this.readVoice(id, detail.manifest, version, false);
-      await this.readSplit(id, detail.manifest.split, version, false, detail.manifest);
-      await this.readLooks(id, detail.manifest, version, false);
-      const entries = await Promise.all(detail.manifest.parts.map(async (p) => ({ image: await blobToRaw(await fetchProjectFile(id, p.file, version), 4096), name: p.file })));
-      const model = layeredModel(detail.name, entries, detail.manifest as unknown as PartManifest);
-      return model;
-    }, false, true, (m) => {
-      this.loadedSampleId = null;
-      this.restoreLooks();
-      this.pack.restore(this.pendingCharacter);
-      void this.pendingVoice.then((l) => { if (this.snap.projectId === id && l.length) this.pack.restoreLines(l); });
-      this.set({ inspector: false, projectId: id, projectName: m.name });
-      const targetLook = lookId ?? readLastLook(this.activeUserId, id);
-      if (targetLook && targetLook !== 'main') this.switchLook(targetLook);
-      this.rememberCurrentWork();
-    }).then(() => this.hintNoSplit()));
+    this.guardUnsaved(() => {
+      let loadedManifest: { looks?: unknown; lookName?: string; split?: SplitMeta; voice?: unknown } | null = null;
+      return this.guard('', async () => {
+        const detail = await getProject(id, version);
+        loadedManifest = detail.manifest as { looks?: unknown; lookName?: string; split?: SplitMeta; voice?: unknown };
+        this.pendingCharacter = (detail.manifest as { character?: unknown }).character;
+        this.pendingLookName = (detail.manifest as { lookName?: string }).lookName ?? '';
+        this.hasSplitMeta = !!detail.manifest.split;
+        const entries = await mapConcurrent(detail.manifest.parts, FILE_FETCH_CONCURRENCY, async (p) => ({
+          image: await blobToRaw(await fetchProjectFile(id, p.file, version), 4096),
+          name: p.file,
+        }));
+        const model = layeredModel(detail.name, entries, detail.manifest as unknown as PartManifest);
+        return model;
+      }, false, true, (m) => {
+        const seq = this.loadSeq;
+        this.loadedSampleId = null;
+        this.restoreLooks();
+        this.pack.restore(this.pendingCharacter);
+        this.set({ inspector: false, projectId: id, projectName: m.name });
+        const targetLook = lookId ?? (version === undefined ? readLastLook(this.activeUserId, id) : undefined);
+        if (targetLook && targetLook !== 'main') this.switchLook(targetLook);
+        this.rememberCurrentWork();
+        if (loadedManifest) this.startBackgroundHydrate(seq, id, loadedManifest, version, false, targetLook);
+      }).then(() => this.hintNoSplit());
+    });
 
   removeProject = async (id: string): Promise<void> => {
     this.clearDraftTimer();

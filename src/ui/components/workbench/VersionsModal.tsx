@@ -69,7 +69,18 @@ export function VersionList({ maxHeight, onOpen, project, rev }: { maxHeight?: n
               <Button data-testid={`open-version-${v.version}`} onClick={() => { onOpen?.(); void studio.openProject(project.id, v.version); }} size={'small'}>{t('proj.open')}</Button>
               <DropdownMenu
                 items={[
-                  ...(current ? [] : [{ icon: RotateCcw, key: 'restore', label: t('ver.restore'), onClick: () => void run(() => restoreVersion(project.id, v.version)) }]),
+                  ...(current ? [] : [{
+                    icon: RotateCcw,
+                    key: 'restore',
+                    label: t('ver.restore'),
+                    onClick: () => void run(async () => {
+                      await restoreVersion(project.id, v.version);
+                      if (studio.getSnapshot().projectId === project.id) {
+                        onOpen?.();
+                        void studio.openProject(project.id);
+                      }
+                    }),
+                  }]),
                   { icon: Pencil, key: 'note', label: t('ver.editNote'), onClick: () => setNoting(v) },
                   { icon: v.pinned ? PinOff : Pin, key: 'pin', label: v.pinned ? t('ver.unpin') : t('ver.pin'), onClick: () => void run(() => pinVersion(project.id, v.version, !v.pinned)) },
                   ...(current ? [] : [{ type: 'divider' as const }, { danger: true, icon: Trash2, key: 'delete', label: t('wb.delete'), onClick: () => void run(() => removeVersion(project.id, v.version)) }]),
