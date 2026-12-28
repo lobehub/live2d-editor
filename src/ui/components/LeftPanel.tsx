@@ -67,24 +67,19 @@ export function LeftPanel() {
   const [panelOpen, setPanelOpen] = useState(false);
   const [panelSection, setPanelSection] = useState<'info' | 'voice'>('info');
   useEffect(() => {
-    const open = () => { studio.setWorkspaceMode('edit'); setPanelSection('voice'); setPanelOpen(true); };
-    const openList = () => setListOpen(true);
+    const open = () => { setPanelSection('voice'); setPanelOpen(true); };
     window.addEventListener('studio:edit-voice', open);
-    window.addEventListener('studio:character-list', openList);
-    return () => {
-      window.removeEventListener('studio:edit-voice', open);
-      window.removeEventListener('studio:character-list', openList);
-    };
-  }, [studio]);
+    return () => window.removeEventListener('studio:edit-voice', open);
+  }, []);
   // the new-work dialog picks where creating begins; uploading goes straight to the file picker
   useEffect(() => {
-    const on = (e: Event) => { studio.setWorkspaceMode('edit'); setTab((e as CustomEvent<string>).detail); };
+    const on = (e: Event) => setTab((e as CustomEvent<string>).detail);
     const mark = (e: Event) => { target.current = (e as CustomEvent<string>).detail === 'look' ? 'look' : 'character'; };
     const upload = (e: Event) => { mark(e); aiRef.current?.click(); };
     const gallery = (e: Event) => { mark(e); setGalleryOpen(true); };
     const layered = (e: Event) => { mark(e); layerRef.current?.click(); };
     const local = () => fileRef.current?.click();
-    const resplit = () => { studio.setWorkspaceMode('edit'); resplitRef.current(); };
+    const resplit = () => resplitRef.current();
     const create = (e: Event) => setCreateOpen(((e as CustomEvent<string>).detail as CreateTarget) === 'look' ? 'look' : 'character');
     window.addEventListener('studio:create', create);
     window.addEventListener('studio:newwork', mark);
@@ -95,7 +90,7 @@ export function LeftPanel() {
     window.addEventListener('studio:local', local);
     window.addEventListener('studio:resplit', resplit);
     return () => { window.removeEventListener('studio:newwork', mark); window.removeEventListener('studio:create', create); window.removeEventListener('studio:local', local); window.removeEventListener('studio:resplit', resplit); window.removeEventListener('studio:tab', on); window.removeEventListener('studio:upload', upload); window.removeEventListener('studio:gallery', gallery); window.removeEventListener('studio:layered', layered); };
-  }, [studio]);
+  }, []);
   const booting = useBooting();
   const account = useAccount();
   // autosave needs an account that may write in this space
@@ -220,12 +215,11 @@ export function LeftPanel() {
 
   const handleWizardEnterEditor = (nextTab: 'control' | 'split') => {
     setWizard(null);
-    studio.setWorkspaceMode('edit');
     setTab(nextTab);
   };
 
   return (
-    <Flexbox aria-hidden={s.workspaceMode === 'preview'} className={styles.left} data-panel="left" gap={8}>
+    <Flexbox className={styles.left} data-panel="left" gap={8}>
       <Flexbox gap={8} style={{ flex: 1, minHeight: 0, overflowY: 'auto', scrollbarWidth: 'none' }}>
       <ProjectSwitcher
         actions={(
