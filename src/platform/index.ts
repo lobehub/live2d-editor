@@ -57,6 +57,8 @@ export const decomposeBackbone = (
   platform().ai.decomposeBackbone?.(req, opts) ?? Promise.resolve(null);
 export const detectFaceLayout = (imageUrl: string): Promise<Awaited<ReturnType<NonNullable<PlatformServices['ai']['detectFaceLayout']>>>> =>
   platform().ai.detectFaceLayout?.(imageUrl) ?? Promise.resolve(null);
+export const analyzeSplitParts = (imageUrl: string): Promise<Awaited<ReturnType<NonNullable<PlatformServices['ai']['analyzeSplitParts']>>>> =>
+  platform().ai.analyzeSplitParts?.(imageUrl) ?? Promise.resolve(null);
 export const detectParts: PlatformServices['ai']['detectParts'] = ((...args: never[]) => (platform().ai.detectParts as (...a: never[]) => unknown)(...args)) as never;
 export const synthesizeSpeech: PlatformServices['ai']['synthesizeSpeech'] = ((...args: never[]) => (platform().ai.synthesizeSpeech as (...a: never[]) => unknown)(...args)) as never;
 // projects

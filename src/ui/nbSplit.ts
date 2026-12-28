@@ -1,4 +1,4 @@
-import { createImageTopic, decomposeBackbone, detectFaceLayout, detectParts, fetchGeneratedBlob, generateImage, uploadReference } from '../platform/index.ts';
+import { analyzeSplitParts, createImageTopic, decomposeBackbone, detectFaceLayout, detectParts, fetchGeneratedBlob, generateImage, uploadReference } from '../platform/index.ts';
 import { applyCommercialStage2, type CommercialStage2Stats } from '../core/commercialSplit.ts';
 import { assembleHybridBackbone, deriveProceduralLayers, extractResidualAccessories, type HybridBackboneStats, subdivideHairLayers } from '../core/hybridSplit.ts';
 import { cleanReferenceBackground, isFaceLayoutCorrupted, resolveFaceLayoutFromLayers, sanitizeLayout, type FullLayerSample } from '../core/segmentation.ts';
@@ -21,6 +21,7 @@ import {
   CLOSEUPS,
   detectedFaceToLayout,
   type DetectedPart,
+  fallbackSplitAnalysis,
   isCustomLayer,
   type CloseupGeom,
   type CloseupId,
@@ -31,6 +32,7 @@ import {
   expandRect,
   FACE_COVER_LIMIT,
   LAYER_PREFIX,
+  type LayerId,
   LAYERS,
   nearestRatio,
   opaqueShare,
@@ -39,8 +41,11 @@ import {
   scaleLayout,
   type Ratio,
   type Rect,
+  type SplitArtworkAnalysis,
+  type SplitSubdivisionOptions,
   type Tier,
   tierPrompt,
+  ULTRA_DEFAULT,
   unionRect,
 } from '../lib/splitPlan.ts';
 import { blobToRaw, rawToCanvas } from './imageio.ts';
@@ -251,7 +256,12 @@ export async function refineSplitCrops(ctx: SplitCtx, done: Map<SplitLayerId, Do
 }
 
 /** What a layer is, in words: the part of its prompt a person can edit. */
-export const layerDefaultPrompt = (id: SplitLayerId, tierId: Tier['id'] = 'standard', extras: DetectedPart[] = []): string => tierPrompt(id, tierId, extras) ?? (id in LAYERS ? LAYERS[id as keyof typeof LAYERS] : CLOSEUPS[id as CloseupId].prompt);
+export const layerDefaultPrompt = (
+  id: SplitLayerId,
+  tierId: Tier['id'] = 'standard',
+  extras: DetectedPart[] = [],
+  activeUltraLayers: readonly LayerId[] = ULTRA_DEFAULT,
+): string => tierPrompt(id, tierId, extras, activeUltraLayers) ?? (id in LAYERS ? LAYERS[id as keyof typeof LAYERS] : CLOSEUPS[id as CloseupId].prompt);
 
 const referenceUrl = (ctx: SplitCtx, which: 'full' | CropId): Promise<string> => {
   let p = ctx.uploads.get(which);
@@ -290,11 +300,17 @@ export async function syncCtxLayout(ctx: SplitCtx, layout: Layout): Promise<void
  * hair subdivision, residual accessory recovery, global occlusion DAG, lossless source restore,
  * and procedural lighting). Returns `null` when no backbone is configured.
  */
+export interface BackbonePlanOptions {
+  skipParts?: ReadonlySet<string>;
+  subdivisions?: SplitSubdivisionOptions;
+}
+
 export async function runBackboneSplit(
   ctx: SplitCtx,
   name: string,
   signal: AbortSignal,
   onStatus?: (s: string) => void,
+  planOpts?: BackbonePlanOptions,
 ): Promise<BackboneAssembled | null> {
   onStatus?.('uploading');
   const imageUrl = await referenceUrl(ctx, 'full');
@@ -311,9 +327,23 @@ export async function runBackboneSplit(
   const fgMask: SourceForegroundMask | null = ctx.local.owner
     ? { data: ctx.local.owner, height: ctx.raw.height, width: ctx.raw.width }
     : null;
+  const sub = planOpts?.subdivisions;
+  const commercial = sub
+    ? {
+        arms: sub.arms ? {} : (false as const),
+        eyes: sub.eyes ? {} : (false as const),
+        fineHair: sub.fineHair ? {} : (false as const),
+        fx: false as const,
+        mouth: sub.mouth ? {} : (false as const),
+      }
+    : { fx: false as const };
   const hybrid = assembleHybridBackbone(ctx.raw, res.psdBytes, {
+    commercial,
     foreground: fgMask,
+    ...(sub && !sub.residual ? { residual: false as const } : {}),
+    ...(sub && !sub.fineHair ? { subdivideHair: false as const } : {}),
     sidecar: res.sidecar ?? undefined,
+    ...(planOpts?.skipParts?.size ? { skipParts: planOpts.skipParts } : {}),
   });
 
   const entries = hybrid.parts.map((p) => ({ image: p.image, name: `${p.id}.png` }));
@@ -652,7 +682,14 @@ export async function mergeBackboneOverlays(
  * Builds the layer set from whatever has been drawn so far: drawn layers where there are some, the local split's pieces where there
  * are not yet. So the picture is always a complete (if rougher) model, and gets better as each layer arrives.
  */
-export async function assembleSplit(ctx: SplitCtx, name: string, ids: SplitLayerId[], done: Map<SplitLayerId, DoneLayer>, cache: PlacedCache): Promise<Assembled> {
+export async function assembleSplit(
+  ctx: SplitCtx,
+  name: string,
+  ids: SplitLayerId[],
+  done: Map<SplitLayerId, DoneLayer>,
+  cache: PlacedCache,
+  subdivisions?: SplitSubdivisionOptions,
+): Promise<Assembled> {
   const { local, raw } = ctx;
   // Use the largest completed full-canvas layer (e.g. 2K body/hair) as the model canvas so 1K small-accessory layers
   // are rescaled onto the 2K canvas rather than shrinking the whole rig or landing in the top-left quadrant.
@@ -783,8 +820,9 @@ export async function assembleSplit(ctx: SplitCtx, name: string, ids: SplitLayer
     const scaledSrc = getScaledSource();
 
     // 1. Hair subdivision on tiers without dedicated AI side-hair / hair-tip layers (zero extra API calls)
-    const splitSideHair = drawnIds.has('front_hair') && !plannedIds.has('hair_side_l') && !plannedIds.has('hair_side_r');
-    const splitBackTips = drawnIds.has('back_hair') && !plannedIds.has('hair_tip_l') && !plannedIds.has('hair_tip_r');
+    const allowHairSub = subdivisions ? subdivisions.fineHair : true;
+    const splitSideHair = allowHairSub && drawnIds.has('front_hair') && !plannedIds.has('hair_side_l') && !plannedIds.has('hair_side_r');
+    const splitBackTips = allowHairSub && drawnIds.has('back_hair') && !plannedIds.has('hair_tip_l') && !plannedIds.has('hair_tip_r');
     if (splitSideHair || splitBackTips) {
       const sub = subdivideHairLayers(assembledParts, scaledLayout, { splitBackTips, splitSideHair });
       assembledParts = sub.parts;
@@ -798,7 +836,7 @@ export async function assembleSplit(ctx: SplitCtx, name: string, ids: SplitLayer
       drawnIds.has('front_hair') &&
       drawnIds.has('back_hair') &&
       plannedFullIds.every((id) => drawnIds.has(id));
-    if (coreFullReady) {
+    if (coreFullReady && (subdivisions ? subdivisions.residual : true)) {
       const extracted = extractResidualAccessories(scaledSrc, assembledParts, scaledLayout, { foreground: fgMask });
       for (const acc of extracted) {
         residualIds.add(acc.id);
@@ -852,23 +890,22 @@ export async function assembleSplit(ctx: SplitCtx, name: string, ids: SplitLayer
       proceduralParts.push(...proc.addedIds);
     }
 
-    // 7. Stage 2 commercial recursive subdivision (eyes, continuous mouth, articulated arms, multi-strand hair, expression FX)
-    const wantCommercialEyes = eyeSplitComplete;
-    const wantCommercialMouth = drawnIds.has('mouth') || drawnIds.has('mouth_lip');
-    const wantArticulatedArms = drawnIds.has('arm_l') || drawnIds.has('arm_r');
-    const wantFineHair = coreFullReady && !plannedIds.has('hair_side_l') && !plannedIds.has('hair_tip_l');
-    const wantFx = drawnIds.has('face');
-    if (wantCommercialEyes || wantCommercialMouth || wantArticulatedArms || wantFineHair || wantFx) {
+    // 7. Stage 2 commercial recursive subdivision (eyes, continuous mouth, articulated arms, multi-strand hair; non-artwork FX off by default)
+    const sub = subdivisions;
+    const wantCommercialEyes = eyeSplitComplete && (sub ? sub.eyes : true);
+    const wantCommercialMouth = (drawnIds.has('mouth') || drawnIds.has('mouth_lip')) && (sub ? sub.mouth : true);
+    const wantArticulatedArms = (drawnIds.has('arm_l') || drawnIds.has('arm_r')) && (sub ? sub.arms : true);
+    const wantFineHair = coreFullReady && !plannedIds.has('hair_side_l') && !plannedIds.has('hair_tip_l') && (sub ? sub.fineHair : true);
+    if (wantCommercialEyes || wantCommercialMouth || wantArticulatedArms || wantFineHair) {
       const stage2 = applyCommercialStage2(assembledParts, scaledLayout, scaledSrc, {
         arms: wantArticulatedArms ? {} : false,
         eyes: wantCommercialEyes ? {} : false,
         fineHair: wantFineHair ? {} : false,
-        fx: wantFx ? {} : false,
+        fx: false,
         mouth: wantCommercialMouth ? {} : false,
       });
       assembledParts = stage2.parts;
       commercial = stage2.stats;
-      proceduralParts.push(...stage2.stats.fxParts);
     }
 
     // 8. Static composite Auto-QA against source illustration
@@ -1031,6 +1068,26 @@ export async function detectExtras(ctx: SplitCtx): Promise<DetectedPart[]> {
     return found;
   } catch {
     return [];
+  }
+}
+
+/**
+ * Runs one unified pre-split artwork analysis (vision model when available, falling back to local
+ * geometric layout + `detectParts` when offline/unconfigured). Never throws.
+ */
+export async function analyzeArtwork(ctx: SplitCtx): Promise<SplitArtworkAnalysis> {
+  try {
+    const url = await referenceUrl(ctx, 'full');
+    const vision = await analyzeSplitParts(url);
+    if (vision) {
+      setCustomNames(vision.extras);
+      return vision;
+    }
+    const extras = await detectParts(url).catch(() => [] as DetectedPart[]);
+    setCustomNames(extras);
+    return fallbackSplitAnalysis(ctx.local.layout, ctx.raw.width, ctx.raw.height, extras);
+  } catch {
+    return fallbackSplitAnalysis(ctx.local.layout, ctx.raw.width, ctx.raw.height, []);
   }
 }
 

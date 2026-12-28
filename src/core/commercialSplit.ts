@@ -2,6 +2,7 @@ import { createImage } from './image.ts';
 import { headRollFromEyes } from './rig.ts';
 import { padAlphaEdges } from './splitRefine.ts';
 import type { Layout, Part, RawImage } from './types.ts';
+import type { FxKind } from './variants.ts';
 import { trimTransparent } from './zip.ts';
 
 export interface CommercialEyeOptions {
@@ -38,9 +39,31 @@ export interface FineHairStrandOptions {
   splitBackFan?: boolean;
 }
 
+export const EXPRESSION_FX_KINDS: readonly FxKind[] = ['tear', 'sweat', 'anger', 'sparkle', 'heart', 'gloom'] as const;
+
+export const FX_PART_IDS: Record<FxKind, readonly string[]> = {
+  tear: ['fx_tears_l', 'fx_tears_r'],
+  sweat: ['fx_sweat'],
+  anger: ['fx_anger'],
+  sparkle: ['fx_sparkle'],
+  heart: ['fx_heart'],
+  gloom: ['fx_gloom'],
+};
+
+export const FX_PARAM_BY_KIND: Record<FxKind, string> = {
+  tear: 'ParamFxTear',
+  sweat: 'ParamFxSweat',
+  anger: 'ParamFxAnger',
+  sparkle: 'ParamFxSparkle',
+  heart: 'ParamFxHeart',
+  gloom: 'ParamFxGloom',
+};
+
 export interface ExpressionFxOptions {
-  /** Generate procedural anime expression FX layers (`fx_tears_l/r`, `fx_sweat`, `fx_anger`, `fx_sparkle`, `fx_heart`, `fx_gloom`) (default true). */
+  /** Generate procedural anime expression FX layers (`fx_tears_l/r`, `fx_sweat`, `fx_anger`, `fx_sparkle`, `fx_heart`, `fx_gloom`) (default true when calling `deriveExpressionFxLayers` directly). */
   enabled?: boolean;
+  /** Restrict generation to a specific subset of FX kinds (defaults to all 6 kinds). */
+  kinds?: readonly FxKind[];
 }
 
 export interface CommercialStage2Options {
@@ -48,6 +71,7 @@ export interface CommercialStage2Options {
   mouth?: CommercialMouthOptions | false;
   arms?: ArticulatedArmOptions | false;
   fineHair?: FineHairStrandOptions | false;
+  /** Procedural non-artwork expression FX overlays; OFF by default so splitting only outputs parts present in the artwork. */
   fx?: ExpressionFxOptions | false;
 }
 
@@ -1302,6 +1326,8 @@ export function deriveExpressionFxLayers(
   opts: ExpressionFxOptions = {},
 ): { parts: Part[]; addedIds: string[] } {
   if (opts.enabled === false) return { parts, addedIds: [] };
+  const allow = opts.kinds ? new Set<FxKind>(opts.kinds) : null;
+  const want = (k: FxKind) => !allow || allow.has(k);
   const byId = new Map(parts.map((p) => [p.id, p]));
   const out = [...parts];
   const addedIds: string[] = [];
@@ -1316,7 +1342,7 @@ export function deriveExpressionFxLayers(
 
   // 1. Tears (`fx_tears_l`, `fx_tears_r`) anchored beneath outer lower corners of eyeL / eyeR
   const tearSize = Math.max(14, Math.round(Math.max(layout.eyeL.h, layout.eyeR.h) * 0.82));
-  if (!byId.has('fx_tears_l')) {
+  if (want('tear') && !byId.has('fx_tears_l')) {
     const img = renderTeardrop(tearSize, [156, 218, 255]);
     out.push({
       id: 'fx_tears_l',
@@ -1332,7 +1358,7 @@ export function deriveExpressionFxLayers(
     });
     addedIds.push('fx_tears_l');
   }
-  if (!byId.has('fx_tears_r')) {
+  if (want('tear') && !byId.has('fx_tears_r')) {
     const img = renderTeardrop(tearSize, [156, 218, 255]);
     out.push({
       id: 'fx_tears_r',
@@ -1350,7 +1376,7 @@ export function deriveExpressionFxLayers(
   }
 
   // 2. Sweat drop (`fx_sweat`) at upper-right temple
-  if (!byId.has('fx_sweat')) {
+  if (want('sweat') && !byId.has('fx_sweat')) {
     const img = renderTeardrop(Math.max(18, Math.round(fw * 0.2)), [132, 206, 255]);
     out.push({
       id: 'fx_sweat',
@@ -1368,7 +1394,7 @@ export function deriveExpressionFxLayers(
   }
 
   // 3. Anger cross-vein (`fx_anger`) at upper-left forehead / temple
-  if (!byId.has('fx_anger')) {
+  if (want('anger') && !byId.has('fx_anger')) {
     const img = renderAngerMark(Math.max(20, Math.round(fw * 0.22)));
     out.push({
       id: 'fx_anger',
@@ -1386,7 +1412,7 @@ export function deriveExpressionFxLayers(
   }
 
   // 4. Floating Sparkles (`fx_sparkle`, blendMode: 'add') flanking upper-right face
-  if (!byId.has('fx_sparkle')) {
+  if (want('sparkle') && !byId.has('fx_sparkle')) {
     const img = renderSparklePair(Math.max(24, Math.round(fw * 0.28)));
     out.push({
       id: 'fx_sparkle',
@@ -1405,7 +1431,7 @@ export function deriveExpressionFxLayers(
   }
 
   // 5. Floating Heart (`fx_heart`) beside upper-left head
-  if (!byId.has('fx_heart')) {
+  if (want('heart') && !byId.has('fx_heart')) {
     const img = renderHeart(Math.max(20, Math.round(fw * 0.24)));
     out.push({
       id: 'fx_heart',
@@ -1423,7 +1449,7 @@ export function deriveExpressionFxLayers(
   }
 
   // 6. Forehead Gloom Shadow (`fx_gloom`, multiply, clipped to `face`)
-  if (!byId.has('fx_gloom') && face && face.image.width >= 16 && face.image.height >= 16) {
+  if (want('gloom') && !byId.has('fx_gloom') && face && face.image.width >= 16 && face.image.height >= 16) {
     const gw = face.image.width;
     const gh = Math.max(8, Math.round(face.image.height * 0.58));
     const gImg = createImage(gw, gh);
@@ -1466,11 +1492,32 @@ export function deriveExpressionFxLayers(
   return { parts: out, addedIds };
 }
 
+/** Returns true if a model currently has the procedural expression FX layer(s) for `kind` mounted. */
+export function hasExpressionFx(parts: readonly Pick<Part, 'id'>[], kind: FxKind): boolean {
+  const ids = FX_PART_IDS[kind];
+  const existing = new Set(parts.map((p) => p.id.toLowerCase()));
+  return ids.some((id) => existing.has(id));
+}
+
+/**
+ * Adds or removes one procedural expression FX add-on (`tear`, `sweat`, `anger`, `sparkle`, `heart`, `gloom`)
+ * on a live model's parts array with zero GPU/API cost.
+ */
+export function toggleExpressionFx(parts: Part[], layout: Layout, kind: FxKind, enabled: boolean): Part[] {
+  const targetIds = new Set(FX_PART_IDS[kind]);
+  if (!enabled) {
+    return parts.filter((p) => !targetIds.has(p.id.toLowerCase()));
+  }
+  const { parts: next } = deriveExpressionFxLayers(parts, layout, { enabled: true, kinds: [kind] });
+  return next;
+}
+
 /**
  * Unified Stage 2 Commercial Recursive Subdivision Pipeline:
- * Expands a clean Stage 1 / hybrid backbone stack (~25–35 layers) into a 60–100 layer commercial-grade
+ * Expands a clean Stage 1 / hybrid backbone stack (~25–35 layers) into a 50–85 layer commercial-grade
  * Live2D rig with multi-layer clipped eyes, continuous layered mouth (cavity/teeth/tongue/upper-lower lips),
- * articulated arms (upper/forearm/hand), multi-strand fine hair locks, and anime expression FX layers.
+ * articulated arms (upper/forearm/hand), and multi-strand fine hair locks.
+ * Non-artwork procedural expression FX (`opts.fx`) are OFF by default and added on demand in the editor.
  */
 export function applyCommercialStage2(
   parts: Part[],
@@ -1507,8 +1554,8 @@ export function applyCommercialStage2(
     cur = res.parts;
     stats.hairParts.push(...res.addedIds);
   }
-  if (opts.fx !== false) {
-    const res = deriveExpressionFxLayers(cur, layout, opts.fx ?? {});
+  if (opts.fx && opts.fx.enabled !== false) {
+    const res = deriveExpressionFxLayers(cur, layout, opts.fx);
     cur = res.parts;
     stats.fxParts.push(...res.addedIds);
   }

@@ -383,8 +383,13 @@ export const STANDARD_FACE_PROMPT = same(
   'only the face, head and ears from this illustration, preserving the EXACT painting style, original colour temperature, directional lighting, soft ambient shadows, cheek blush, sculpted nose and nose highlights, eyebrows, chin, and delicate soft jawline edge of the input (do NOT flatten the shading, do NOT warm up or darken the colour tone, and do NOT draw a thick dark outline around the jaw). Where hair, eyes, mouth or fingers covered parts of the face, cleanly paint them out in the exact same luminous lighting and rendering style so the head forms a complete clean shape underneath. No hair, no eyes, no mouth, no hands or fingers, no neck accessories, no collar or outfit.',
 );
 
-/** Layers whose prompt changes by tier: standard keeps brows/nose/blush on face; fine/ultra exclude side locks and tips from back/front hair; ultra also strips dedicated parts from body and front hair. */
-export const tierPrompt = (id: string, tierId: Tier['id'], extras: DetectedPart[] = []): string | undefined => {
+/** Layers whose prompt changes by tier: standard keeps brows/nose/blush on face; fine/ultra exclude side locks and tips from back/front hair; ultra also strips only the active (non-skipped) dedicated parts from body and front hair. */
+export const tierPrompt = (
+  id: string,
+  tierId: Tier['id'],
+  extras: DetectedPart[] = [],
+  activeUltraLayers: readonly LayerId[] = ULTRA_DEFAULT,
+): string | undefined => {
   if (tierId === 'standard') {
     if (id === 'face') return STANDARD_FACE_PROMPT;
     return undefined;
@@ -396,8 +401,8 @@ export const tierPrompt = (id: string, tierId: Tier['id'], extras: DetectedPart[
   }
   if (tierId !== 'ultra') return undefined;
   if (id === 'back_hair') return HAIR_BLOCK_BACK;
-  if (id === 'body') return ultraBodyPrompt(ULTRA_DEFAULT, extras);
-  if (id === 'front_hair') return ultraFrontHairPrompt(ULTRA_DEFAULT, extras);
+  if (id === 'body') return ultraBodyPrompt([...activeUltraLayers], extras);
+  if (id === 'front_hair') return ultraFrontHairPrompt([...activeUltraLayers], extras);
   const mine = extras.find((e) => e.id === id);
   return mine ? accessoryPrompt(mine.description) : undefined;
 };
@@ -654,3 +659,256 @@ export const detectedFaceToLayout = (
   if (face.w < bounds.w * 0.08 || face.h < bounds.h * 0.05 || face.w > bounds.w * 0.9 || face.h > bounds.h * 0.6) return null;
   return { axisX: fcx, bounds, eyeL, eyeR, face, mouth, neckY: face.y + face.h };
 };
+
+// ---- Pre-split artwork analysis & customizable split plan ----------------------------------------------------------
+
+export type AnalyzablePartKey =
+  | 'arms'
+  | 'hair_side'
+  | 'hair_tip'
+  | 'headwear'
+  | 'hair_ornament'
+  | 'ahoge'
+  | 'cat_ears'
+  | 'chest_bow'
+  | 'skirt'
+  | 'waist_ornament'
+  | 'legs'
+  | 'tail';
+
+export interface AnalyzablePartGroupDef {
+  key: AnalyzablePartKey;
+  layerIds: readonly LayerId[];
+  /** Minimum tier at which this detected part is pre-checked by default in layer-by-layer mode. */
+  minTier: Tier['id'];
+  name: string;
+  nameZh: string;
+}
+
+export const ANALYZABLE_PART_GROUPS: readonly AnalyzablePartGroupDef[] = [
+  { key: 'arms', layerIds: ['arm_l', 'arm_r'], minTier: 'standard', name: 'Arms', nameZh: '双臂' },
+  { key: 'hair_side', layerIds: ['hair_side_l', 'hair_side_r'], minTier: 'fine', name: 'Side Hair', nameZh: '侧发' },
+  { key: 'hair_tip', layerIds: ['hair_tip_l', 'hair_tip_r'], minTier: 'fine', name: 'Hair Tips', nameZh: '长发发梢' },
+  { key: 'headwear', layerIds: ['headwear'], minTier: 'ultra', name: 'Headwear', nameZh: '头饰 / 帽子' },
+  { key: 'hair_ornament', layerIds: ['hair_ornament'], minTier: 'ultra', name: 'Hair Ornaments', nameZh: '发饰挂件' },
+  { key: 'ahoge', layerIds: ['ahoge'], minTier: 'ultra', name: 'Ahoge', nameZh: '呆毛' },
+  { key: 'cat_ears', layerIds: ['cat_ear_l', 'cat_ear_r'], minTier: 'ultra', name: 'Animal Ears', nameZh: '兽耳' },
+  { key: 'chest_bow', layerIds: ['chest_bow'], minTier: 'ultra', name: 'Neck Bow', nameZh: '胸前饰品' },
+  { key: 'skirt', layerIds: ['skirt'], minTier: 'ultra', name: 'Skirt', nameZh: '裙摆' },
+  { key: 'waist_ornament', layerIds: ['waist_ornament'], minTier: 'ultra', name: 'Waist Ornaments', nameZh: '腰间挂饰' },
+  { key: 'legs', layerIds: ['leg_l', 'leg_r'], minTier: 'ultra', name: 'Legs', nameZh: '双腿' },
+  { key: 'tail', layerIds: ['tail'], minTier: 'ultra', name: 'Tail', nameZh: '尾巴' },
+] as const;
+
+export const ANALYZABLE_PART_KEYS: readonly AnalyzablePartKey[] = ANALYZABLE_PART_GROUPS.map((g) => g.key);
+
+export interface AnalyzedPartPresence {
+  present: boolean;
+  /** Optional normalised [0..1000] bounding box on the full illustration for interactive preview highlight. */
+  box?: Rect;
+}
+
+export interface DetectedPartWithBox extends DetectedPart {
+  box?: Rect;
+}
+
+/** Result of one pre-split artwork analysis pass (cached per artwork across tier switches). */
+export interface SplitArtworkAnalysis {
+  groups: Record<AnalyzablePartKey, AnalyzedPartPresence>;
+  extras: DetectedPartWithBox[];
+  source: 'vision' | 'heuristic';
+}
+
+/** Stage 2 zero-cost structural subdivision switches (all operate strictly on original artwork pixels). */
+export interface SplitSubdivisionOptions {
+  /** Subdivide eyes into lashes (upper/lower/crease), pupil, eyelid shadow & secondary highlight. */
+  eyes: boolean;
+  /** Subdivide mouth into upper/lower lips + anatomical cavity/teeth/tongue for continuous speech. */
+  mouth: boolean;
+  /** Subdivide each visible arm into upper arm, forearm & hand joints. */
+  arms: boolean;
+  /** Subdivide bangs & long hair tips into independent multi-strand physics locks. */
+  fineHair: boolean;
+  /** Recover small dropped ornaments via lossless residual diff (See-through mode). */
+  residual: boolean;
+}
+
+/** Default Stage 2 structural subdivisions pre-checked for each quality tier (non-artwork FX is always OFF). */
+export function defaultSubdivisionForTier(tierId: Tier['id']): SplitSubdivisionOptions {
+  if (tierId === 'standard') {
+    return { arms: false, eyes: false, fineHair: false, mouth: false, residual: true };
+  }
+  if (tierId === 'fine') {
+    return { arms: false, eyes: true, fineHair: true, mouth: true, residual: true };
+  }
+  return { arms: true, eyes: true, fineHair: true, mouth: true, residual: true };
+}
+
+/** Custom user-confirmed split checklist passed when starting a split from the wizard. */
+export interface SplitCustomPlan {
+  /** Optional part layer IDs explicitly skipped (absent in artwork or unchecked by user). */
+  skippedLayerIds: readonly string[];
+  /** Stage 2 structural subdivision switches. */
+  subdivisions: SplitSubdivisionOptions;
+  /** Enabled dynamic expression closeups (e.g. `eyes_closed`, `mouth_open`); unchecked items are neither drawn nor billed. */
+  enabledExpressions: readonly CloseupId[];
+  /** Enabled custom detected accessory IDs. */
+  enabledExtraIds: readonly string[];
+}
+
+export const ANALYZE_SPLIT_PROMPT =
+  'You inspect ONE anime character illustration before Live2D rigging to report which optional body/outfit parts are ACTUALLY visible in the image (do NOT mark a part present if it is cropped off or absent). ' +
+  'For each standard group key in "groups" (arms, hair_side, hair_tip, headwear, hair_ornament, ahoge, cat_ears, chest_bow, skirt, waist_ornament, legs, tail), return: present (boolean) and box ({x,y,w,h} in 0..1000 normalised image coordinates, or null when present is false). ' +
+  'Definitions: arms = visible sleeves/arms; hair_side = distinct long side locks framing the cheeks/jaw; hair_tip = loose hair tips hanging below the shoulders; headwear = hat/cap/headband/headdress/hair frill/sleep mask worn on the head; hair_ornament = clips/ribbons/bells/tassels/earrings on hair or ears; ahoge = single stray antenna strand sticking up from crown; cat_ears = animal ears (fox/cat/wolf/bunny); chest_bow = bow/tie/brooch/necklace at collar; skirt = skirt or dress lower flare; waist_ornament = bows/tags/pouches/charms hanging at waist; legs = visible thighs/knees/stockings/shoes (false for bust-up/waist-up crops); tail = animal tail. ' +
+  'Also list up to 6 additional clearly visible independent accessories/props in "extras" NOT covered above (e.g. bag, backpack, cape, wings, glasses, scarf, halo, held item), each with name (English), nameZh (Chinese), description (English phrase with colour/position), soft (boolean), onHead (boolean), and optional box ({x,y,w,h} in 0..1000). Return an empty extras array if none.';
+
+const NULLABLE_RECT_SCHEMA = {
+  anyOf: [RECT_SCHEMA, { type: 'null' }],
+} as const;
+
+const GROUP_ITEM_SCHEMA = {
+  additionalProperties: false,
+  properties: {
+    box: NULLABLE_RECT_SCHEMA,
+    present: { type: 'boolean' },
+  },
+  required: ['present', 'box'],
+  type: 'object',
+} as const;
+
+export const ANALYZE_SPLIT_SCHEMA = {
+  name: 'split_analysis',
+  schema: {
+    additionalProperties: false,
+    properties: {
+      extras: {
+        items: {
+          additionalProperties: false,
+          properties: {
+            box: NULLABLE_RECT_SCHEMA,
+            description: { type: 'string' },
+            name: { type: 'string' },
+            nameZh: { type: 'string' },
+            onHead: { type: 'boolean' },
+            soft: { type: 'boolean' },
+          },
+          required: ['name', 'nameZh', 'description', 'soft', 'onHead', 'box'],
+          type: 'object',
+        },
+        type: 'array',
+      },
+      groups: {
+        additionalProperties: false,
+        properties: Object.fromEntries(ANALYZABLE_PART_KEYS.map((k) => [k, GROUP_ITEM_SCHEMA])),
+        required: [...ANALYZABLE_PART_KEYS],
+        type: 'object',
+      },
+    },
+    required: ['groups', 'extras'],
+    type: 'object',
+  },
+  strict: true,
+} as const;
+
+/** Parses a vision LLM's `ANALYZE_SPLIT_SCHEMA` JSON response into a clean `SplitArtworkAnalysis`, or null when invalid. */
+export function parseSplitAnalysis(raw: unknown): SplitArtworkAnalysis | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  const rawGroups = r.groups as Record<string, unknown> | undefined;
+  if (!rawGroups || typeof rawGroups !== 'object') return null;
+
+  const groups = {} as Record<AnalyzablePartKey, AnalyzedPartPresence>;
+  for (const key of ANALYZABLE_PART_KEYS) {
+    const entry = rawGroups[key] as Record<string, unknown> | undefined;
+    const present = entry?.present === true;
+    const box = present ? validNormRect(entry?.box) ?? undefined : undefined;
+    groups[key] = { present, ...(box ? { box } : {}) };
+  }
+
+  const rawExtras = Array.isArray(r.extras) ? r.extras : [];
+  const parsedExtras = parseDetected({ parts: rawExtras });
+  const extras: DetectedPartWithBox[] = parsedExtras.map((p, idx) => {
+    const rawItem = rawExtras[idx] as Record<string, unknown> | undefined;
+    const box = validNormRect(rawItem?.box) ?? undefined;
+    return box ? { ...p, box } : p;
+  });
+
+  return { extras, groups, source: 'vision' };
+}
+
+/**
+ * Fast local geometric fallback analysis when vision analysis is unavailable or offline:
+ * estimates bounding boxes from the detected character layout so the interactive checklist & preview highlights always work.
+ */
+export function fallbackSplitAnalysis(
+  layout: { axisX: number; bounds: Rect; eyeL: Rect; eyeR: Rect; face: Rect; mouth: Rect; neckY: number },
+  width: number,
+  height: number,
+  extras: DetectedPart[] = [],
+): SplitArtworkAnalysis {
+  const invW = 1000 / Math.max(1, width);
+  const invH = 1000 / Math.max(1, height);
+  const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+  const norm = (x: number, y: number, w: number, h: number): Rect => {
+    const x0 = clamp(x * invW, 0, 980);
+    const y0 = clamp(y * invH, 0, 980);
+    const x1 = clamp((x + w) * invW, x0 + 10, 1000);
+    const y1 = clamp((y + h) * invH, y0 + 10, 1000);
+    return { h: Math.round(y1 - y0), w: Math.round(x1 - x0), x: Math.round(x0), y: Math.round(y0) };
+  };
+
+  const b = layout.bounds;
+  const f = layout.face;
+  const bodyRatio = (b.y + b.h - layout.neckY) / Math.max(1, f.h);
+  const hasTorso = bodyRatio > 0.65;
+  const hasLowerBody = bodyRatio > 1.75;
+  const hasLegs = bodyRatio > 2.3;
+  const crownRoom = (f.y - b.y) / Math.max(1, f.h);
+
+  const groups: Record<AnalyzablePartKey, AnalyzedPartPresence> = {
+    ahoge: {
+      present: crownRoom > 0.42,
+      ...(crownRoom > 0.42 ? { box: norm(layout.axisX - f.w * 0.25, b.y, f.w * 0.5, f.h * 0.35) } : {}),
+    },
+    arms: {
+      present: hasTorso,
+      ...(hasTorso ? { box: norm(b.x + b.w * 0.08, layout.neckY, b.w * 0.84, Math.min(b.y + b.h - layout.neckY, f.h * 1.45)) } : {}),
+    },
+    cat_ears: { present: false },
+    chest_bow: {
+      present: hasTorso,
+      ...(hasTorso ? { box: norm(layout.axisX - f.w * 0.35, layout.neckY, f.w * 0.7, f.h * 0.45) } : {}),
+    },
+    hair_ornament: {
+      present: true,
+      box: norm(f.x - f.w * 0.35, f.y - f.h * 0.15, f.w * 1.7, f.h * 0.7),
+    },
+    hair_side: {
+      present: true,
+      box: norm(f.x - f.w * 0.38, f.y, f.w * 1.76, f.h * 1.35),
+    },
+    hair_tip: {
+      present: hasTorso,
+      ...(hasTorso ? { box: norm(b.x + b.w * 0.05, layout.neckY + f.h * 0.3, b.w * 0.9, Math.min(b.y + b.h - layout.neckY, f.h * 1.4)) } : {}),
+    },
+    headwear: {
+      present: crownRoom > 0.28,
+      ...(crownRoom > 0.28 ? { box: norm(f.x - f.w * 0.2, b.y, f.w * 1.4, Math.max(f.h * 0.45, f.y - b.y + f.h * 0.1)) } : {}),
+    },
+    legs: {
+      present: hasLegs,
+      ...(hasLegs ? { box: norm(layout.axisX - f.w * 0.65, layout.neckY + f.h * 2.0, f.w * 1.3, Math.max(f.h * 0.6, b.y + b.h - (layout.neckY + f.h * 2.0))) } : {}),
+    },
+    skirt: {
+      present: hasLowerBody,
+      ...(hasLowerBody ? { box: norm(layout.axisX - f.w * 0.85, layout.neckY + f.h * 1.15, f.w * 1.7, f.h * 1.05) } : {}),
+    },
+    tail: { present: false },
+    waist_ornament: {
+      present: hasLowerBody,
+      ...(hasLowerBody ? { box: norm(layout.axisX - f.w * 0.7, layout.neckY + f.h * 0.95, f.w * 1.4, f.h * 0.55) } : {}),
+    },
+  };
+
+  return { extras, groups, source: 'heuristic' };
+}

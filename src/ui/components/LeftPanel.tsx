@@ -1,4 +1,4 @@
-import { ActionIcon, Button, DropdownMenu, Flexbox, Modal, Tabs, Tag, Text } from '@lobehub/ui';
+import { ActionIcon, Button, DropdownMenu, Flexbox, Modal, Switch, Tabs, Tag, Text } from '@lobehub/ui';
 import { PanelBlock } from './PanelBlock';
 import { Check, Languages, Layers, Moon, ScanFace, Sun } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
@@ -19,10 +19,12 @@ import { CharacterCard } from './pack/CharacterCard.tsx';
 import { CharacterPanel } from './pack/CharacterPanel.tsx';
 import { useAccount } from '../account.tsx';
 import { type SplitMode, type SplitSession as SplitSessionType, SplitSession } from '../splitSession.ts';
-import type { Tier } from '../../lib/splitPlan.ts';
+import type { SplitCustomPlan, Tier } from '../../lib/splitPlan.ts';
 import { useWorkbench } from './workbench/useWorkbench.ts';
 
+import { EXPRESSION_FX_KINDS } from '../../core/commercialSplit.ts';
 import { EXPRESSIONS, MOTION_DURATION, type ExpressionId, type MotionId } from '../../core/controller.ts';
+import type { FxKind } from '../../core/variants.ts';
 import { type Lang, t } from '../i18n.ts';
 import { useSnapshot, useStudio } from '../store.tsx';
 import { styles } from '../styles.ts';
@@ -193,11 +195,11 @@ export function LeftPanel() {
     });
   };
 
-  const handleWizardStart = (mode: SplitMode, tierId: Tier['id']) => {
+  const handleWizardStart = (mode: SplitMode, tierId: Tier['id'], plan?: SplitCustomPlan) => {
     if (!wizard) return;
     const active = wizard;
     if (active.started) {
-      void active.session.start(mode, tierId);
+      void active.session.start(mode, tierId, { plan });
       return;
     }
     const asLook = active.target === 'look' && !!s.model;
@@ -207,7 +209,7 @@ export function LeftPanel() {
       studio.expectLook(asLook ? active.name : null, asReplace);
       setSession(active.session);
       setWizard((cur) => (cur && cur.session === active.session ? { ...cur, started: true } : cur));
-      void active.session.start(mode, tierId, { previewFirst: !asReplace });
+      void active.session.start(mode, tierId, { plan, previewFirst: !asReplace });
     });
   };
 
@@ -296,6 +298,47 @@ export function LeftPanel() {
           ))}
         </Flexbox>
       </Section>
+
+      {s.model && (
+        <Section title={t('fxAddon.title')}>
+          <Flexbox data-testid="fx-addon-panel" gap={8}>
+            <Text fontSize={11} type={'secondary'}>{t('fxAddon.subtitle')}</Text>
+            <div style={{ display: 'grid', gap: 6, gridTemplateColumns: '1fr 1fr' }}>
+              {EXPRESSION_FX_KINDS.map((kind: FxKind) => {
+                const mounted = studio.hasExpressionFx(kind);
+                const label = t(`fxAddon.${kind}`);
+                return (
+                  <Flexbox
+                    align={'center'}
+                    data-fx-addon={kind}
+                    horizontal
+                    justify={'space-between'}
+                    key={kind}
+                    style={{
+                      background: mounted ? 'var(--lobe-color-primary-bg)' : 'var(--lobe-color-fill-quaternary)',
+                      border: `1px solid ${mounted ? 'var(--lobe-color-primary-border)' : 'var(--lobe-color-border-secondary)'}`,
+                      borderRadius: 8,
+                      padding: '5px 8px',
+                    }}
+                  >
+                    <Text fontSize={12}>{label}</Text>
+                    <Switch
+                      checked={mounted}
+                      data-fx-toggle={kind}
+                      onChange={(on) => {
+                        if (studio.toggleExpressionFx(kind, on)) {
+                          studio.say(t(on ? 'fxAddon.added' : 'fxAddon.removed').replace('{name}', label));
+                        }
+                      }}
+                      size={'small'}
+                    />
+                  </Flexbox>
+                );
+              })}
+            </div>
+          </Flexbox>
+        </Section>
+      )}
 
       <PanelBlock padding={'8px 12px'}>
         <Text fontSize={12} style={{ lineHeight: 1.67 }} type={'secondary'}>

@@ -2,11 +2,14 @@ import { describe, expect, it } from 'vitest';
 import {
   applyCommercialStage2,
   deriveExpressionFxLayers,
+  hasExpressionFx,
   subdivideArticulatedArms,
   subdivideCommercialEyes,
   subdivideCommercialMouth,
   subdivideFineHairStrands,
+  toggleExpressionFx,
 } from '../src/core/commercialSplit.ts';
+import { foldSkippedParts } from '../src/core/hybridSplit.ts';
 import { EXPRESSIONS } from '../src/core/controller.ts';
 import { deformPart, makeCtx } from '../src/core/deform.ts';
 import { createImage } from '../src/core/image.ts';
@@ -313,14 +316,16 @@ describe('Stage 2 Commercial Recursive Subdivision', () => {
     ];
 
     const res = applyCommercialStage2(baseParts, LAYOUT, source);
-    expect(res.parts.length).toBeGreaterThanOrEqual(baseParts.length + 20);
+    expect(res.parts.length).toBeGreaterThanOrEqual(baseParts.length + 14);
     expect(res.stats.eyeParts.length).toBeGreaterThanOrEqual(4);
     expect(res.stats.mouthParts.length).toBeGreaterThanOrEqual(6);
     expect(res.stats.armParts.length).toBe(6);
     expect(res.stats.hairParts.length).toBeGreaterThanOrEqual(4);
-    expect(res.stats.fxParts.length).toBe(7);
+    // Non-artwork procedural FX layers are OFF by default during splitting
+    expect(res.stats.fxParts).toEqual([]);
+    expect(res.parts.some((p) => p.id.startsWith('fx_'))).toBe(false);
 
-    // Rest-pose composite QA remains nearly pixel-exact (dynamic mouth/FX layers excluded, seams lossless)
+    // Rest-pose composite QA remains nearly pixel-exact (dynamic mouth layers excluded, seams lossless)
     const qa = evaluateCompositeQA(
       res.parts.map((p) => ({
         id: p.id,
@@ -335,5 +340,33 @@ describe('Stage 2 Commercial Recursive Subdivision', () => {
     );
     expect(qa.fgIoU).toBeGreaterThan(0.98);
     expect(qa.psnr).toBeGreaterThan(32);
+
+    // On-demand editor FX toggle mounts and removes individual FX kinds cleanly
+    expect(hasExpressionFx(res.parts, 'tear')).toBe(false);
+    const withTears = toggleExpressionFx(res.parts, LAYOUT, 'tear', true);
+    expect(hasExpressionFx(withTears, 'tear')).toBe(true);
+    expect(withTears.some((p) => p.id === 'fx_tears_l')).toBe(true);
+    expect(withTears.some((p) => p.id === 'fx_tears_r')).toBe(true);
+    expect(hasExpressionFx(withTears, 'anger')).toBe(false);
+
+    const removedTears = toggleExpressionFx(withTears, LAYOUT, 'tear', false);
+    expect(hasExpressionFx(removedTears, 'tear')).toBe(false);
+    expect(removedTears.length).toBe(res.parts.length);
+  });
+
+  it('foldSkippedParts merges skipped optional parts seamlessly back onto their parent layer', () => {
+    const parts: Part[] = [
+      { id: 'body', name: 'Body', group: 'body', head: false, image: solid(60, 80, [80, 90, 120, 255]), x: 100, y: 170, z: 3 },
+      { id: 'skirt', name: 'Skirt', group: 'body', head: false, image: solid(80, 60, [140, 60, 100, 255]), x: 90, y: 230, z: 4 },
+      { id: 'front_hair', name: 'Front Hair', group: 'hair', head: true, image: solid(90, 50, [40, 45, 70, 255]), x: 85, y: 40, z: 11 },
+      { id: 'headwear', name: 'Headwear', group: 'accessory', head: true, image: solid(70, 30, [220, 210, 230, 255]), x: 95, y: 20, z: 12 },
+    ];
+    const folded = foldSkippedParts(parts, new Set(['skirt', 'headwear']));
+    expect(folded.map((p) => p.id)).toEqual(['body', 'front_hair']);
+    const body = folded.find((p) => p.id === 'body')!;
+    const hair = folded.find((p) => p.id === 'front_hair')!;
+    // Merged bounds cover both parent and folded child so zero pixels are lost
+    expect(body.y + body.image.height).toBeGreaterThanOrEqual(290);
+    expect(hair.y).toBeLessThanOrEqual(20);
   });
 });

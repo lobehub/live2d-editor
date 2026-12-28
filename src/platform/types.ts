@@ -4,7 +4,7 @@
  * one set, the editor uses the local platform (./local.ts). The LobeHub platform is a separate package built on this interface.
  */
 import type { ModelPricing } from '../lib/imageCost.ts';
-import type { DetectedFaceLayout, DetectedPart } from '../lib/splitPlan.ts';
+import type { DetectedFaceLayout, DetectedPart, SplitArtworkAnalysis } from '../lib/splitPlan.ts';
 import type {
   AccountBilling, BackboneDecomposeRequest, BackboneDecomposeResult, BackboneStatus, DraftDetail, DraftRow, GalleryItem, GenerateRequest, GeneratedImage, ProjectDetail, ProjectRow, SaveInput,
   SessionInfo, SpeechOptions, StorePublishInput, StorePublishResult, StoreSubmission, SubmitInput, VersionRow, WorkshopItem, WorkshopTerms,
@@ -29,6 +29,8 @@ export interface PlatformServices {
     /** Optional probe reporting whether the host has a configured multi-layer backbone service ready. */
     checkBackboneStatus?(): Promise<BackboneStatus>;
     detectFaceLayout?(imageUrl: string): Promise<DetectedFaceLayout | null>;
+    /** Optional unified pre-split artwork analysis (detects visible standard parts + custom accessories + bboxes). */
+    analyzeSplitParts?(imageUrl: string): Promise<SplitArtworkAnalysis | null>;
     detectParts(imageUrl: string): Promise<DetectedPart[]>;
     fetchGeneratedBlob(url: string): Promise<Blob>;
     fetchImagePricing(): Promise<ModelPricing | null>;
