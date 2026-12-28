@@ -1,5 +1,5 @@
 import { createImage } from './image.ts';
-import type { BlendMode, Box, RawImage } from './types.ts';
+import type { BlendMode, Box, Part, RawImage } from './types.ts';
 import { trimTransparent } from './zip.ts';
 
 export interface TrimmedPiece {
@@ -2630,4 +2630,411 @@ export function refinePlacedLayer(
   if (!trimmed) return null;
   padAlphaEdges(trimmed.image, 4, TINY_PARTS.has(id) ? 12 : noiseAlpha);
   return { image: trimmed.image, x: px + trimmed.dx, y: py + trimmed.dy };
+}
+
+/**
+ * Strips an accidentally opaque flat backdrop (e.g. solid white `#FFFFFF` when an image model ignores
+ * "transparent PNG" on close-ups such as `eye_iris`, `eye_lashes`, or `brow`) via border flood-fill with
+ * soft 1px anti-aliased edge feathering. Leaves genuinely transparent PNGs untouched.
+ */
+export function stripOpaqueFlatBackdrop(img: RawImage, tolerance = 28): boolean {
+  const { width: w, height: h, data } = img;
+  if (w < 4 || h < 4) return false;
+
+  const borderR: number[] = [];
+  const borderG: number[] = [];
+  const borderB: number[] = [];
+  let borderTotal = 0;
+  let borderOpaque = 0;
+  const sampleBorder = (x: number, y: number) => {
+    borderTotal++;
+    const o = (y * w + x) * 4;
+    if (data[o + 3] >= 240) {
+      borderOpaque++;
+      borderR.push(data[o]);
+      borderG.push(data[o + 1]);
+      borderB.push(data[o + 2]);
+    }
+  };
+  const stepX = Math.max(1, Math.floor(w / 64));
+  const stepY = Math.max(1, Math.floor(h / 64));
+  for (let x = 0; x < w; x += stepX) {
+    sampleBorder(x, 0);
+    sampleBorder(x, h - 1);
+  }
+  for (let y = stepY; y < h - 1; y += stepY) {
+    sampleBorder(0, y);
+    sampleBorder(w - 1, y);
+  }
+  // Only trigger when virtually the entire border is opaque and flat-colored
+  if (borderTotal === 0 || borderOpaque / borderTotal < 0.92) return false;
+  borderR.sort((a, b) => a - b);
+  borderG.sort((a, b) => a - b);
+  borderB.sort((a, b) => a - b);
+  const mid = borderR.length >> 1;
+  const bgR = borderR[mid];
+  const bgG = borderG[mid];
+  const bgB = borderB[mid];
+
+  let bgLike = 0;
+  for (let i = 0; i < borderR.length; i++) {
+    const diff = (Math.abs(borderR[i] - bgR) + Math.abs(borderG[i] - bgG) + Math.abs(borderB[i] - bgB)) / 3;
+    if (diff <= tolerance) bgLike++;
+  }
+  if (bgLike / borderR.length < 0.88) return false;
+
+  const total = w * h;
+  const visited = new Uint8Array(total);
+  const stack = new Int32Array(total);
+  let sp = 0;
+  const isBg = (idx: number, tol: number): boolean => {
+    const o = idx * 4;
+    if (data[o + 3] < 24) return true;
+    const diff = (Math.abs(data[o] - bgR) + Math.abs(data[o + 1] - bgG) + Math.abs(data[o + 2] - bgB)) / 3;
+    return diff <= tol;
+  };
+  const push = (idx: number) => {
+    if (visited[idx] || !isBg(idx, tolerance)) return;
+    visited[idx] = 1;
+    stack[sp++] = idx;
+  };
+  for (let x = 0; x < w; x++) {
+    push(x);
+    push((h - 1) * w + x);
+  }
+  for (let y = 1; y < h - 1; y++) {
+    push(y * w);
+    push(y * w + (w - 1));
+  }
+
+  let removed = 0;
+  while (sp > 0) {
+    const idx = stack[--sp];
+    removed++;
+    const x = idx % w;
+    const y = (idx / w) | 0;
+    if (x > 0) push(idx - 1);
+    if (x < w - 1) push(idx + 1);
+    if (y > 0) push(idx - w);
+    if (y < h - 1) push(idx + w);
+  }
+
+  if (removed < total * 0.25) return false;
+
+  // Clear flood-filled backdrop and gently feather 1px anti-aliased fringe pixels adjacent to it
+  const softTol = tolerance * 1.9;
+  for (let i = 0; i < total; i++) {
+    if (visited[i]) {
+      const o = i * 4;
+      data[o] = 0;
+      data[o + 1] = 0;
+      data[o + 2] = 0;
+      data[o + 3] = 0;
+    }
+  }
+  for (let y = 1; y < h - 1; y++) {
+    const row = y * w;
+    for (let x = 1; x < w - 1; x++) {
+      const idx = row + x;
+      if (visited[idx]) continue;
+      if (!visited[idx - 1] && !visited[idx + 1] && !visited[idx - w] && !visited[idx + w]) continue;
+      const o = idx * 4;
+      if (data[o + 3] < 24) continue;
+      const diff = (Math.abs(data[o] - bgR) + Math.abs(data[o + 1] - bgG) + Math.abs(data[o + 2] - bgB)) / 3;
+      if (diff < softTol) {
+        const t = Math.max(0, Math.min(1, (diff - tolerance * 0.6) / Math.max(1, softTol - tolerance * 0.6)));
+        data[o + 3] = Math.round(data[o + 3] * t);
+      }
+    }
+  }
+  return true;
+}
+
+export interface EyeIrisRecoveryResult {
+  parts: Part[];
+  recoveredSides: ('l' | 'r')[];
+  snappedSides: ('l' | 'r')[];
+}
+
+/**
+ * Guarantees that every open-eye eyeball (`eye_l_sclera` / `eye_r_sclera`) has a visible, properly aligned
+ * iris layer (`eye_l_iris` / `eye_r_iris`) inside it, preventing "pure white eyeball" (翻白眼) failures when
+ * an AI generator outputs a blank, washed-out, or drifted `eye_iris` layer that gets clipped invisible by
+ * the sclera stencil mask:
+ *  1. Leaves healthy irises untouched.
+ *  2. Snaps drifted irises back into their matching sclera using source RGB agreement.
+ *  3. If an iris is missing, empty, or blank/white-only, extracts the real iris & pupil losslessly from
+ *     `source` inside the sclera silhouette (excluding upper lash rim).
+ */
+export function ensureEyeIrisesInSclera(parts: Part[], source: RawImage): EyeIrisRecoveryResult {
+  const { width: sw, height: sh, data: sd } = source;
+  const nextParts = [...parts];
+  const recoveredSides: ('l' | 'r')[] = [];
+  const snappedSides: ('l' | 'r')[] = [];
+
+  for (const side of ['l', 'r'] as const) {
+    const scleraIdx = nextParts.findIndex((p) => p.id === `eye_${side}_sclera`);
+    if (scleraIdx < 0) continue;
+    const sclera = nextParts[scleraIdx];
+    const sclW = sclera.image.width;
+    const sclH = sclera.image.height;
+    const sclOx = Math.round(sclera.x);
+    const sclOy = Math.round(sclera.y);
+    if (sclW < 4 || sclH < 4) continue;
+
+    // Precompute sclera opaque centroid & median bright RGB
+    let sclOpaque = 0;
+    let sclSumX = 0;
+    let sclSumY = 0;
+    const sclData = sclera.image.data;
+    for (let y = 0; y < sclH; y++) {
+      const row = y * sclW;
+      for (let x = 0; x < sclW; x++) {
+        if (sclData[(row + x) * 4 + 3] >= 64) {
+          sclOpaque++;
+          sclSumX += sclOx + x;
+          sclSumY += sclOy + y;
+        }
+      }
+    }
+    if (sclOpaque < 16) continue;
+    const sclCx = sclSumX / sclOpaque;
+    const sclCy = sclSumY / sclOpaque;
+
+    const irisId = `eye_${side}_iris`;
+    const irisIdx = nextParts.findIndex((p) => p.id === irisId);
+    const iris = irisIdx >= 0 ? nextParts[irisIdx] : null;
+
+    const measureOverlap = (part: Part, dx = 0, dy = 0) => {
+      const iw = part.image.width;
+      const ih = part.image.height;
+      const idata = part.image.data;
+      const ox = Math.round(part.x) + dx;
+      const oy = Math.round(part.y) + dy;
+      let opaque = 0;
+      let sumX = 0;
+      let sumY = 0;
+      let insideSclera = 0;
+      let coloredInside = 0;
+      let srcErrSum = 0;
+      for (let y = 0; y < ih; y++) {
+        const gy = oy + y;
+        const row = y * iw;
+        for (let x = 0; x < iw; x++) {
+          const io = (row + x) * 4;
+          if (idata[io + 3] < 64) continue;
+          opaque++;
+          const gx = ox + x;
+          sumX += gx;
+          sumY += gy;
+          const sx = gx - sclOx;
+          const sy = gy - sclOy;
+          if (sx < 0 || sx >= sclW || sy < 0 || sy >= sclH) continue;
+          const so = (sy * sclW + sx) * 4;
+          if (sclData[so + 3] < 64) continue;
+          insideSclera++;
+          const sclDiff =
+            (Math.abs(idata[io] - sclData[so]) +
+              Math.abs(idata[io + 1] - sclData[so + 1]) +
+              Math.abs(idata[io + 2] - sclData[so + 2])) /
+            3;
+          if (sclDiff >= 18) coloredInside++;
+          if (gx >= 0 && gx < sw && gy >= 0 && gy < sh) {
+            const srcO = (gy * sw + gx) * 4;
+            const e =
+              (Math.abs(idata[io] - sd[srcO]) +
+                Math.abs(idata[io + 1] - sd[srcO + 1]) +
+                Math.abs(idata[io + 2] - sd[srcO + 2])) /
+              3;
+            srcErrSum += Math.min(60, e);
+          }
+        }
+      }
+      return {
+        avgSrcErr: insideSclera > 0 ? srcErrSum / insideSclera : 999,
+        coloredInside,
+        cx: opaque > 0 ? sumX / opaque : sclCx,
+        cy: opaque > 0 ? sumY / opaque : sclCy,
+        insideSclera,
+        opaque,
+      };
+    };
+
+    if (iris) {
+      const m = measureOverlap(iris, 0, 0);
+      const healthy =
+        m.insideSclera >= Math.max(10, m.opaque * 0.25) &&
+        m.coloredInside >= Math.max(8, m.insideSclera * 0.16);
+      if (healthy) continue;
+
+      // Try snapping a drifted iris back into the sclera silhouette
+      if (m.opaque >= 12) {
+        const baseDx = Math.round(sclCx - m.cx);
+        const baseDy = Math.round(sclCy - m.cy);
+        let bestDx = baseDx;
+        let bestDy = baseDy;
+        let bestScore = Infinity;
+        let bestMeas = measureOverlap(iris, baseDx, baseDy);
+        const searchR = Math.min(8, Math.max(4, Math.round(Math.min(sclW, sclH) * 0.2)));
+        for (let ddy = -searchR; ddy <= searchR; ddy += 2) {
+          for (let ddx = -searchR; ddx <= searchR; ddx += 2) {
+            const dx = baseDx + ddx;
+            const dy = baseDy + ddy;
+            const cur = measureOverlap(iris, dx, dy);
+            if (cur.insideSclera < Math.max(10, m.opaque * 0.25)) continue;
+            if (cur.coloredInside < Math.max(8, cur.insideSclera * 0.16)) continue;
+            const score = cur.avgSrcErr + 0.15 * (Math.abs(ddx) + Math.abs(ddy));
+            if (score < bestScore) {
+              bestScore = score;
+              bestDx = dx;
+              bestDy = dy;
+              bestMeas = cur;
+            }
+          }
+        }
+        if (
+          bestMeas.insideSclera >= Math.max(10, m.opaque * 0.25) &&
+          bestMeas.coloredInside >= Math.max(8, bestMeas.insideSclera * 0.16)
+        ) {
+          nextParts[irisIdx] = {
+            ...iris,
+            clippingId: sclera.id,
+            x: iris.x + bestDx,
+            y: iris.y + bestDy,
+            z: Math.max(iris.z, Number((sclera.z + 0.1).toFixed(2))),
+          };
+          snappedSides.push(side);
+          continue;
+        }
+      }
+    }
+
+    // Fallback: extract real iris & pupil losslessly from `source` inside the sclera mask
+    const lashes =
+      nextParts.find((p) => p.id === `eye_${side}_lashes`) ??
+      nextParts.find((p) => p.id === `eye_${side}_lashes_upper`);
+    const lashOx = lashes ? Math.round(lashes.x) : 0;
+    const lashOy = lashes ? Math.round(lashes.y) : 0;
+    const lashW = lashes ? lashes.image.width : 0;
+    const lashH = lashes ? lashes.image.height : 0;
+    const lashData = lashes ? lashes.image.data : null;
+
+    // Estimate clean sclera white reference from the brightest 25% of source pixels inside sclera
+    const samples: { b: number; g: number; luma: number; r: number }[] = [];
+    for (let y = 0; y < sclH; y++) {
+      const gy = sclOy + y;
+      if (gy < 0 || gy >= sh) continue;
+      for (let x = 0; x < sclW; x++) {
+        if (sclData[(y * sclW + x) * 4 + 3] < 96) continue;
+        const gx = sclOx + x;
+        if (gx < 0 || gx >= sw) continue;
+        const srcO = (gy * sw + gx) * 4;
+        if (sd[srcO + 3] < 160) continue;
+        const r = sd[srcO];
+        const g = sd[srcO + 1];
+        const b = sd[srcO + 2];
+        samples.push({ b, g, luma: 0.299 * r + 0.587 * g + 0.114 * b, r });
+      }
+    }
+    if (samples.length < 16) continue;
+    samples.sort((a, b) => b.luma - a.luma);
+    const topN = Math.max(4, Math.floor(samples.length * 0.25));
+    let wr = 0;
+    let wg = 0;
+    let wb = 0;
+    for (let i = 0; i < topN; i++) {
+      wr += samples[i].r;
+      wg += samples[i].g;
+      wb += samples[i].b;
+    }
+    wr /= topN;
+    wg /= topN;
+    wb /= topN;
+    const wLuma = 0.299 * wr + 0.587 * wg + 0.114 * wb;
+
+    const diffMap = new Float32Array(sclW * sclH);
+    let maxDiff = 0;
+    for (let y = 0; y < sclH; y++) {
+      const gy = sclOy + y;
+      if (gy < 0 || gy >= sh) continue;
+      const row = y * sclW;
+      for (let x = 0; x < sclW; x++) {
+        if (sclData[(row + x) * 4 + 3] < 64) continue;
+        const gx = sclOx + x;
+        if (gx < 0 || gx >= sw) continue;
+        // Skip opaque upper lash strokes along the very top rim of the eyeball
+        if (lashData && y < sclH * 0.24) {
+          const lx = gx - lashOx;
+          const ly = gy - lashOy;
+          if (lx >= 0 && lx < lashW && ly >= 0 && ly < lashH && lashData[(ly * lashW + lx) * 4 + 3] >= 190) {
+            continue;
+          }
+        }
+        const srcO = (gy * sw + gx) * 4;
+        if (sd[srcO + 3] < 160) continue;
+        const r = sd[srcO];
+        const g = sd[srcO + 1];
+        const b = sd[srcO + 2];
+        const cDiff = (Math.abs(r - wr) + Math.abs(g - wg) + Math.abs(b - wb)) / 3;
+        const lDrop = Math.max(0, wLuma - (0.299 * r + 0.587 * g + 0.114 * b));
+        const score = Math.max(cDiff, lDrop);
+        diffMap[row + x] = score;
+        if (score > maxDiff) maxDiff = score;
+      }
+    }
+    if (maxDiff < 24) continue;
+
+    const thr = Math.max(20, Math.min(38, maxDiff * 0.34));
+    const softLo = thr * 0.65;
+    const outImg = createImage(sclW, sclH);
+    let extractedPx = 0;
+    for (let y = 0; y < sclH; y++) {
+      const gy = sclOy + y;
+      if (gy < 0 || gy >= sh) continue;
+      const row = y * sclW;
+      for (let x = 0; x < sclW; x++) {
+        const s = diffMap[row + x];
+        if (s <= softLo) continue;
+        const gx = sclOx + x;
+        if (gx < 0 || gx >= sw) continue;
+        const t = Math.max(0, Math.min(1, (s - softLo) / Math.max(1, thr - softLo)));
+        const sa = sclData[(row + x) * 4 + 3];
+        const a = Math.round(sa * t);
+        if (a < 24) continue;
+        const srcO = (gy * sw + gx) * 4;
+        const o = (row + x) * 4;
+        outImg.data[o] = sd[srcO];
+        outImg.data[o + 1] = sd[srcO + 1];
+        outImg.data[o + 2] = sd[srcO + 2];
+        outImg.data[o + 3] = a;
+        if (a >= 128) extractedPx++;
+      }
+    }
+    if (extractedPx < 8) continue;
+
+    dropStrayNoise(outImg, { alphaThreshold: 24, minArea: 8, minRatio: 0.05, mode: 'small' });
+    const trimmed = trimTransparent(outImg);
+    if (!trimmed) continue;
+    padAlphaEdges(trimmed.image, 4, 16);
+
+    const sideLabel = side === 'l' ? 'L' : 'R';
+    const sideZh = side === 'l' ? '左' : '右';
+    const recoveredPart: Part = {
+      clippingId: sclera.id,
+      group: 'face',
+      head: true,
+      id: irisId,
+      image: trimmed.image,
+      name: `${sideLabel} eye iris`,
+      nameZh: `${sideZh}眼 虹膜`,
+      x: sclOx + trimmed.dx,
+      y: sclOy + trimmed.dy,
+      z: Number((sclera.z + 0.1).toFixed(2)),
+    };
+    if (irisIdx >= 0) nextParts[irisIdx] = recoveredPart;
+    else nextParts.push(recoveredPart);
+    recoveredSides.push(side);
+  }
+
+  return { parts: nextParts, recoveredSides, snappedSides };
 }

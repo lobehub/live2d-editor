@@ -7,6 +7,7 @@ import {
   carveFrontHairFaceHole,
   cleanFaceBrowResidue,
   dropStrayNoise,
+  ensureEyeIrisesInSclera,
   evaluateCompositeQA,
   evaluateSourceAlignment,
   inferOcclusionZOrder,
@@ -18,6 +19,7 @@ import {
   shrinkBackHairCrown,
   solveOcclusionDag,
   splitLeftRightCC,
+  stripOpaqueFlatBackdrop,
   transferSourceRgb,
 } from '../src/core/splitRefine.ts';
 
@@ -640,5 +642,79 @@ describe('splitRefine (See-through post-processing)', () => {
     expect(qaAfter.psnr).toBeGreaterThan(qaBefore.psnr + 10);
     expect(qaAfter.meanL1).toBeLessThan(qaBefore.meanL1 * 0.2);
     expect(qaAfter.passed).toBe(true);
+  });
+
+  it('stripOpaqueFlatBackdrop strips solid opaque white backdrop on eye_iris while leaving transparent PNGs untouched', () => {
+    // Opaque white backdrop PNG with two dark irises inside
+    const opaqueImg = createImage(80, 40);
+    fillRect(opaqueImg, 0, 0, 80, 40, [255, 255, 255, 255]);
+    fillRect(opaqueImg, 16, 12, 14, 14, [130, 40, 50, 255]);
+    fillRect(opaqueImg, 50, 12, 14, 14, [130, 40, 50, 255]);
+    expect(stripOpaqueFlatBackdrop(opaqueImg)).toBe(true);
+    // Border white is now transparent, while both dark irises remain fully opaque
+    expect(opaqueImg.data[(0 * 80 + 0) * 4 + 3]).toBe(0);
+    expect(opaqueImg.data[(18 * 80 + 22) * 4 + 3]).toBe(255);
+    expect(opaqueImg.data[(18 * 80 + 56) * 4 + 3]).toBe(255);
+
+    // Genuinely transparent PNG is left completely untouched
+    const transpImg = createImage(80, 40);
+    fillRect(transpImg, 16, 12, 14, 14, [130, 40, 50, 255]);
+    expect(stripOpaqueFlatBackdrop(transpImg)).toBe(false);
+    expect(transpImg.data[(18 * 80 + 22) * 4 + 3]).toBe(255);
+  });
+
+  it('ensureEyeIrisesInSclera recovers missing/blank irises from source, snaps drifted irises back into sclera, and leaves healthy irises untouched', () => {
+    const makeSolid = (w: number, h: number, rgba: [number, number, number, number]) => {
+      const img = createImage(w, h);
+      fillRect(img, 0, 0, w, h, rgba);
+      return img;
+    };
+    const W = 120;
+    const H = 80;
+    const source = createImage(W, H);
+    fillRect(source, 0, 0, W, H, [242, 220, 214, 255]); // face skin
+    // Left eyeball (20..50, 25..47) with crimson iris (28..42, 28..44)
+    fillRect(source, 20, 25, 30, 22, [248, 245, 248, 255]);
+    fillRect(source, 28, 28, 14, 16, [138, 42, 52, 255]);
+    // Right eyeball (70..100, 28..50) with crimson iris (78..92, 31..47)
+    fillRect(source, 70, 28, 30, 22, [248, 245, 248, 255]);
+    fillRect(source, 78, 31, 14, 16, [138, 42, 52, 255]);
+
+    const scleraL = { id: 'eye_l_sclera', image: makeSolid(30, 22, [248, 245, 248, 255]), name: 'L sclera', x: 20, y: 25, z: 9 };
+    const scleraR = { id: 'eye_r_sclera', image: makeSolid(30, 22, [248, 245, 248, 255]), name: 'R sclera', x: 70, y: 28, z: 9 };
+
+    // Case 1: Both irises missing (empty eye_iris output) -> recovered cleanly from source inside each sclera
+    const recMissing = ensureEyeIrisesInSclera([scleraL, scleraR], source);
+    expect(recMissing.recoveredSides).toEqual(['l', 'r']);
+    const irisL = recMissing.parts.find((p) => p.id === 'eye_l_iris')!;
+    const irisR = recMissing.parts.find((p) => p.id === 'eye_r_iris')!;
+    expect(irisL).toBeDefined();
+    expect(irisR).toBeDefined();
+    expect(irisL.clippingId).toBe('eye_l_sclera');
+    expect(irisR.clippingId).toBe('eye_r_sclera');
+    expect(irisL.x).toBeGreaterThanOrEqual(26);
+    expect(irisL.x).toBeLessThanOrEqual(30);
+    expect(irisR.x).toBeGreaterThanOrEqual(76);
+    expect(irisR.x).toBeLessThanOrEqual(80);
+    // Recovered iris preserves crimson RGB
+    const midL = (Math.floor(irisL.image.height / 2) * irisL.image.width + Math.floor(irisL.image.width / 2)) * 4;
+    expect(irisL.image.data[midL]).toBe(138);
+    expect(irisL.image.data[midL + 1]).toBe(42);
+
+    // Case 2: Left iris drifted 35px away (completely clipped out by sclera) -> snapped right back into sclera
+    const driftedL = { id: 'eye_l_iris', image: makeSolid(14, 16, [138, 42, 52, 255]), name: 'L iris', x: 0, y: 0, z: 9.1, clippingId: 'eye_l_sclera' };
+    const healthyR = { id: 'eye_r_iris', image: makeSolid(14, 16, [138, 42, 52, 255]), name: 'R iris', x: 78, y: 31, z: 9.1, clippingId: 'eye_r_sclera' };
+    const recSnap = ensureEyeIrisesInSclera([scleraL, scleraR, driftedL, healthyR], source);
+    expect(recSnap.snappedSides).toEqual(['l']);
+    expect(recSnap.recoveredSides).toEqual([]);
+    const snappedL = recSnap.parts.find((p) => p.id === 'eye_l_iris')!;
+    expect(Math.abs(snappedL.x - 28)).toBeLessThanOrEqual(2);
+    expect(Math.abs(snappedL.y - 28)).toBeLessThanOrEqual(2);
+
+    // Case 3: Both irises healthy -> untouched
+    const healthyL = { id: 'eye_l_iris', image: makeSolid(14, 16, [138, 42, 52, 255]), name: 'L iris', x: 28, y: 28, z: 9.1, clippingId: 'eye_l_sclera' };
+    const recHealthy = ensureEyeIrisesInSclera([scleraL, scleraR, healthyL, healthyR], source);
+    expect(recHealthy.recoveredSides).toEqual([]);
+    expect(recHealthy.snappedSides).toEqual([]);
   });
 });

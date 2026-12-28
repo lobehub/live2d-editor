@@ -4,6 +4,7 @@ import { assemblePsdLayers, readPsd, type SeeThroughSidecar } from './psd.ts';
 import { extractForeground } from './segmentation.ts';
 import {
   type CompositeQAReport,
+  ensureEyeIrisesInSclera,
   evaluateCompositeQA,
   isDynamicVariantId,
   padAlphaEdges,
@@ -1785,6 +1786,9 @@ export function assembleHybridBackbone(
       parts.push(acc);
     }
   }
+
+  // 3.5. Guarantee open-eye sclera layers always have visible aligned irises (guards empty/drifted irides)
+  parts = ensureEyeIrisesInSclera(parts, source).parts;
 
   // 4. Global Occlusion DAG + 5. Lossless Visible Source Pixel Restoration
   const layerInputs: RestoreLayerInput[] = parts.map((p) => ({

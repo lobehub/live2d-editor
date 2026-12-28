@@ -81,28 +81,28 @@ const same = (what: string) => `${what} Draw it at exactly the same position and
 export const CLOSEUPS = {
   blush: { crop: 'face', prompt: same('only the blush on the cheeks: the soft pink blush patches on both cheeks (and any sweat or cheek marks), fading out softly at the edges. No skin outside the blush, no eyes, no nose, no mouth.') },
   brow: { crop: 'face', prompt: same('only the eyebrows: exactly one continuous brow per eye, following its original tilt. Exclude brow shadows, duplicate contours and overlapping strands of bangs. No eyes, no eyelashes, no hair, no skin.'), split: { part: 'brow', role: 'brow', z: 9.6 } },
-  eye_highlight: { crop: 'eyes', prompt: 'only the small bright white highlight sparkles inside the irises of BOTH eyes. Nothing else.', split: { role: 'highlight', z: 9.2 } },
+  eye_highlight: { crop: 'eyes', prompt: same('only the small bright white highlight sparkles inside the irises of BOTH eyes. Nothing else.'), split: { role: 'highlight', z: 9.2 } },
   eye_iris: {
     crop: 'eyes',
-    prompt: 'only the iris and pupil of BOTH eyes, each as a complete round disc (paint the part hidden under the upper eyelid), with the iris colour and dark pupil. No white sclera, no sparkles, no lashes, no skin.',
+    prompt: same('only the coloured iris and dark pupil of BOTH eyes (never omit them, never output a blank layer), each as a complete round coloured disc (completing the small top portion hidden under the upper eyelid) with its exact iris colour and dark pupil. No white sclera, no sparkles, no lashes, no skin.'),
     split: { role: 'iris', z: 9.1 },
   },
   eye_l: {
     crop: 'eyes',
-    prompt: 'only the eye on the LEFT side of the image, complete: eyeball, iris, pupil, highlights, eyelid line and upper and lower lashes. No eyebrow, no skin. Nothing else.',
+    prompt: same('only the eye on the LEFT side of the image, complete: eyeball, iris, pupil, highlights, eyelid line and upper and lower lashes. No eyebrow, no skin. Nothing else.'),
   },
   eye_lashes: {
     crop: 'eyes',
-    prompt: 'only the dark eyelashes, upper eyelid line and eyeliner of BOTH eyes and the lower lash line. No sclera, no iris, no skin.',
+    prompt: same('only the dark eyelashes, upper eyelid line and eyeliner of BOTH eyes and the lower lash line. No sclera, no iris, no skin.'),
     split: { role: 'lashes', z: 9.3 },
   },
   eye_r: {
     crop: 'eyes',
-    prompt: 'only the eye on the RIGHT side of the image, complete: eyeball, iris, pupil, highlights, eyelid line and upper and lower lashes. No eyebrow, no skin. Nothing else.',
+    prompt: same('only the eye on the RIGHT side of the image, complete: eyeball, iris, pupil, highlights, eyelid line and upper and lower lashes. No eyebrow, no skin. Nothing else.'),
   },
   eye_sclera: {
     crop: 'eyes',
-    prompt: 'only the white of each eye (sclera): the complete eyeball shape of BOTH eyes, painting the part that the iris and the upper eyelid cover as the same eyeball shading. No iris, no highlights, no lashes, no skin.',
+    prompt: same('only the white of each eye (sclera): the complete eyeball shape of BOTH eyes, painting the part that the iris and the upper eyelid cover as the same eyeball shading. No iris, no highlights, no lashes, no skin.'),
     split: { role: 'sclera', z: 9 },
   },
   eyes_closed: {
