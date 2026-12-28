@@ -27,6 +27,28 @@ function Shell({ studio }: { studio: Studio }) {
   const [sheet, setSheet] = useState<'left' | 'right' | null>(null);
   const toggle = (k: 'left' | 'right') => setSheet((cur) => (cur === k ? null : k));
 
+  // dismiss open mobile drawer with Escape and keep the character framed above the open bottom sheet
+  useEffect(() => {
+    const syncInset = () => {
+      if (!sheet || window.innerWidth > 768) {
+        studio.setStageBottomInset(0);
+        return;
+      }
+      studio.setStageBottomInset(Math.min(window.innerHeight * 0.54, 460));
+    };
+    syncInset();
+    window.addEventListener('resize', syncInset);
+    if (!sheet) return () => window.removeEventListener('resize', syncInset);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSheet(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('resize', syncInset);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [sheet, studio]);
+
   // renderer + loop
   useEffect(() => {
     const canvas = canvasRef.current!;

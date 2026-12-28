@@ -29,17 +29,29 @@ import { type KV, loadTurns, saveTurns, type Turn, turnsToHistory, visibleTurnNo
 const GROUPS = ['head', 'eyes', 'brows', 'mouth', 'body', 'physics'] as const;
 
 /** one parameter: label + value badge on a row, slider below; double-click resets */
-const ParamRow = memo(function ParamRow({ def, value }: { def: ParamDef; lang: string; value: number }) {
+const ParamRow = memo(function ParamRow({ def, resetRev, value }: { def: ParamDef; lang: string; resetRev: number; value: number }) {
   const studio = useStudio();
   const dragging = useRef(false);
   const [local, setLocal] = useState<number | null>(null);
+  useEffect(() => {
+    dragging.current = false;
+    setLocal(null);
+  }, [resetRev]);
   const shown = local ?? value;
   const set = (v: number) => {
-    studio.controller.setBase(def.id, v);
-    if (def.id === 'ParamBreath') studio.syncToggles();
+    studio.setParamBase(def.id, v);
+  };
+  const onPointerDown = () => {
+    dragging.current = true;
+    const clear = () => {
+      dragging.current = false;
+      setLocal(null);
+    };
+    window.addEventListener('pointerup', clear, { once: true });
+    window.addEventListener('pointercancel', clear, { once: true });
   };
   return (
-    <Flexbox data-prow={def.id} gap={4} onDoubleClick={() => { set(def.default); setLocal(null); }} title={t('dblReset')}>
+    <Flexbox data-prow={def.id} gap={4} onDoubleClick={() => { dragging.current = false; setLocal(null); set(def.default); }} onPointerDown={onPointerDown} title={t('dblReset')}>
       <Flexbox align={'center'} horizontal justify={'space-between'}>
         <Text>{paramLabel(def.id)}</Text>
         <Tag className={styles.mono}>{formatParam(def, shown)}</Tag>
@@ -48,7 +60,11 @@ const ParamRow = memo(function ParamRow({ def, value }: { def: ParamDef; lang: s
         data-param={def.id}
         max={def.max}
         min={def.min}
-        onChange={(v) => { dragging.current = true; setLocal(v); set(v); }}
+        onChange={(v) => {
+          if (dragging.current) setLocal(v);
+          else setLocal(null);
+          set(v);
+        }}
         onChangeComplete={() => { dragging.current = false; setLocal(null); }}
         step={def.step}
         value={shown}
@@ -59,7 +75,7 @@ const ParamRow = memo(function ParamRow({ def, value }: { def: ParamDef; lang: s
 
 function ParamsTab() {
   const studio = useStudio();
-  const { lang } = useSnapshot();
+  const { lang, paramResetRev } = useSnapshot();
   const values = useLiveValues();
   const [closed, setClosed] = useState<Set<string>>(new Set());
   return (
@@ -87,7 +103,7 @@ function ParamsTab() {
             </Button>
             {open && (
               <Flexbox gap={12} padding={12} paddingBlock={'4px 12px'}>
-                {defs.map((d) => <ParamRow def={d} key={d.id} lang={lang} value={values[d.id] ?? d.default} />)}
+                {defs.map((d) => <ParamRow def={d} key={d.id} lang={lang} resetRev={paramResetRev} value={values[d.id] ?? d.default} />)}
               </Flexbox>
             )}
           </PanelBlock>
@@ -172,15 +188,17 @@ function LayersTab() {
   const options = (['all', ...LAYER_GROUPS] as const).map((f) => ({ label: t(`filter.${f}`), value: f }));
   return (
     <Flexbox gap={8}>
-      <Flexbox align={'center'} horizontal justify={'space-between'} style={{ paddingInline: 4 }}>
-        <Text weight={600}>{t('layers')} ({parts.length})</Text>
-        <Flexbox align={'center'} gap={4} horizontal>
-          <ActionIcon data-testid="layers-undo" disabled={!s.canUndo} icon={Undo2} onClick={() => studio.undo()} size={'small'} title={t('layerEdit.undo')} />
-          <ActionIcon data-testid="layers-redo" disabled={!s.canRedo} icon={Redo2} onClick={() => studio.redo()} size={'small'} title={t('layerEdit.redo')} />
-          <Button data-testid="layers-export-psd" disabled={!s.model} icon={Layers} onClick={studio.exportPsd} size={'small'} variant={'outline'}>{t('exportPsdShort')}</Button>
+      <PanelBlock gap={8} padding={'8px 10px'}>
+        <Flexbox align={'center'} horizontal justify={'space-between'}>
+          <Text weight={600}>{t('layers')} ({parts.length})</Text>
+          <Flexbox align={'center'} gap={4} horizontal>
+            <ActionIcon data-testid="layers-undo" disabled={!s.canUndo} icon={Undo2} onClick={() => studio.undo()} size={'small'} title={t('layerEdit.undo')} />
+            <ActionIcon data-testid="layers-redo" disabled={!s.canRedo} icon={Redo2} onClick={() => studio.redo()} size={'small'} title={t('layerEdit.redo')} />
+            <Button data-testid="layers-export-psd" disabled={!s.model} icon={Layers} onClick={studio.exportPsd} size={'small'} variant={'outline'}>{t('exportPsdShort')}</Button>
+          </Flexbox>
         </Flexbox>
-      </Flexbox>
-      <Segmented block data-filters onChange={(v) => setFilter(v as LayerGroup | 'all')} options={options} size={'small'} value={filter} />
+        <Segmented block data-filters onChange={(v) => setFilter(v as LayerGroup | 'all')} options={options} size={'small'} value={filter} />
+      </PanelBlock>
       {hasBrows && (
         <PanelBlock align={'center'} horizontal justify={'space-between'} padding={'8px 12px'}>
           <Text fontSize={13}>{t('browOverlay')}</Text>

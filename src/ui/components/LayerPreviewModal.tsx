@@ -179,7 +179,7 @@ export function LayerPreviewModal({
           <Flexbox align={'center'} gap={8} horizontal>
             <Text ellipsis weight={600}>{item.label}</Text>
             {item.subtitle && <Text fontSize={12} type={'secondary'}>{item.subtitle}</Text>}
-            {naturalSize && <Tag className={styles.mono} size={'small'}>{naturalSize.w}×{naturalSize.h}</Tag>}
+            {naturalSize && !item.subtitle?.includes(`${naturalSize.w}×${naturalSize.h}`) && <Tag className={styles.mono} size={'small'}>{naturalSize.w}×{naturalSize.h}</Tag>}
           </Flexbox>
         ) : null
       }

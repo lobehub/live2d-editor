@@ -48,8 +48,8 @@ export const styles = createStaticStyles(({ css, cssVar }) => ({
         inset-inline: 0;
         overflow-y: auto;
         width: auto;
-        max-height: min(62dvh, 560px);
-        padding: 12px 12px calc(76px + env(safe-area-inset-bottom));
+        max-height: min(54dvh, 460px);
+        padding: 12px 12px 0;
         background: ${cssVar.colorBgLayout};
         border-start-start-radius: 20px;
         border-start-end-radius: 20px;
@@ -58,6 +58,13 @@ export const styles = createStaticStyles(({ css, cssVar }) => ({
         transition: transform 0.25s ease;
         overscroll-behavior: contain;
         visibility: hidden;
+
+        &::after {
+          content: '';
+          display: block;
+          flex: none;
+          height: calc(76px + env(safe-area-inset-bottom));
+        }
       }
       &[data-sheet='left'] > [data-panel='left'],
       &[data-sheet='right'] > [data-panel='right'] {
@@ -115,17 +122,23 @@ export const styles = createStaticStyles(({ css, cssVar }) => ({
     scrollbar-width: thin;
   `,
   top: css`
-    pointer-events: none;
+    pointer-events: auto;
     position: absolute;
     inset-block-start: 12px;
     inset-inline: 344px;
     display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
+    flex-wrap: nowrap;
+    gap: 4px;
+    align-items: center;
     justify-content: safe center;
-    overflow: visible;
+    overflow-x: auto;
+    overflow-y: hidden;
     padding-block: 2px;
     /* buttons keep a solid backing so they stay readable on the Alpha, Green and Dark stage backgrounds */
+    button {
+      padding-inline: 8px;
+      white-space: nowrap;
+    }
     button:not([data-primary]) {
       background: ${cssVar.colorBgContainer};
     }
@@ -137,10 +150,6 @@ export const styles = createStaticStyles(({ css, cssVar }) => ({
 
     > * {
       flex: none;
-    }
-
-    > * {
-      pointer-events: auto;
     }
   `,
   dock: css`

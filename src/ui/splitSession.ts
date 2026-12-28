@@ -352,12 +352,14 @@ export class SplitSession {
   getSnapshot = (): SplitSnapshot => this.snap;
 
   /** Reads the picture and puts the local split on the stage, so there is something to see before anything is drawn. */
-  async init(opts: { assemble?: boolean; layout?: SplitLayoutHint } = {}): Promise<void> {
+  async init(opts: { assemble?: boolean; layout?: SplitLayoutHint; probeBackbone?: boolean } = {}): Promise<void> {
     try {
       const dim = await sourceSize(this.source).catch(() => null);
       const [ctx, bbStatus, cutoutBlob] = await Promise.all([
         prepareSplit(this.source, opts.layout && dim ? scaleLayoutHint(opts.layout, dim.width) : undefined),
-        checkBackboneStatus().catch(() => ({ available: false, pricing: null, provider: null })),
+        opts.probeBackbone === false
+          ? Promise.resolve({ available: false, pricing: null, provider: null })
+          : checkBackboneStatus().catch(() => ({ available: false, pricing: null, provider: null })),
         typeof buildForegroundCutout === 'function' ? buildForegroundCutout(this.source).catch(() => null) : Promise.resolve(null),
       ]);
       if (this.disposed) return;
