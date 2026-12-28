@@ -4815,3 +4815,504 @@ export function extendHairRootsUnderParent(parts: Part[], layout: Layout): HairR
 
   return { parts: nextParts, extendedIds };
 }
+
+export interface DuplicateLimbCarveResult {
+  parts: Part[];
+  carvedIds: string[];
+}
+
+/**
+ * Erases duplicate legs and protruding hanging hands accidentally left behind on `body` (or `skirt`)
+ * when dedicated `leg_l` / `leg_r` or `arm_l` / `arm_r` layers already exist, eliminating ghost double
+ * thighs and double hands when limbs swing during idle or animation.
+ *
+ * Strictly guards torso clothing and white hem trim: only carves `body` leg duplicates below the skirt hem
+ * (or matching leg RGB below the upper waist) and outer-protruding hand duplicates matching distal hand RGB.
+ */
+export function carveDuplicateLimbsFromBody(parts: Part[], layout: Layout): DuplicateLimbCarveResult {
+  let nextParts = parts;
+  const carvedIds: string[] = [];
+
+  const legParts = parts.filter((p) => /^leg_[lr]$/i.test(p.id));
+  const bodyIdx = parts.findIndex((p) => /^(body|body_inner|jacket_torso)$/i.test(p.id));
+  const skirtIdx = parts.findIndex((p) => /^skirt$/i.test(p.id));
+
+  // Build a combined dilated mask + nearest-pixel RGB lookup for a set of limb parts
+  const buildLimbField = (
+    limbs: { part: Part; yStartLocal?: number }[],
+    pad: number,
+  ): {
+    x0: number;
+    y0: number;
+    w: number;
+    h: number;
+    mask: Uint8Array;
+    rgb: Uint8Array;
+    medR: number;
+    medG: number;
+    medB: number;
+    area: number;
+  } | null => {
+    let x0 = Infinity;
+    let y0 = Infinity;
+    let x1 = -Infinity;
+    let y1 = -Infinity;
+    for (const { part, yStartLocal } of limbs) {
+      const sy0 = Math.max(0, yStartLocal ?? 0);
+      if (sy0 >= part.image.height) continue;
+      x0 = Math.min(x0, Math.floor(part.x) - pad);
+      y0 = Math.min(y0, Math.floor(part.y + sy0) - pad);
+      x1 = Math.max(x1, Math.ceil(part.x + part.image.width) + pad);
+      y1 = Math.max(y1, Math.ceil(part.y + part.image.height) + pad);
+    }
+    if (!(x1 > x0 && y1 > y0)) return null;
+    const w = x1 - x0;
+    const h = y1 - y0;
+    if (w * h > 16_000_000) return null;
+
+    const raw = new Uint8Array(w * h);
+    const rgb = new Uint8Array(w * h * 3);
+    const rVals: number[] = [];
+    const gVals: number[] = [];
+    const bVals: number[] = [];
+    let area = 0;
+
+    for (const { part, yStartLocal } of limbs) {
+      const pw = part.image.width;
+      const ph = part.image.height;
+      const pd = part.image.data;
+      const pox = Math.round(part.x);
+      const poy = Math.round(part.y);
+      const sy0 = Math.max(0, yStartLocal ?? 0);
+      for (let y = sy0; y < ph; y++) {
+        const fy = poy + y - y0;
+        if (fy < 0 || fy >= h) continue;
+        const pRow = y * pw;
+        const fRow = fy * w;
+        for (let x = 0; x < pw; x++) {
+          const po = (pRow + x) * 4;
+          if (pd[po + 3] < 140) continue;
+          const fx = pox + x - x0;
+          if (fx < 0 || fx >= w) continue;
+          const fi = fRow + fx;
+          raw[fi] = 1;
+          rgb[fi * 3] = pd[po];
+          rgb[fi * 3 + 1] = pd[po + 1];
+          rgb[fi * 3 + 2] = pd[po + 2];
+          if ((area & 7) === 0) {
+            rVals.push(pd[po]);
+            gVals.push(pd[po + 1]);
+            bVals.push(pd[po + 2]);
+          }
+          area++;
+        }
+      }
+    }
+    if (area < 24 || rVals.length === 0) return null;
+    rVals.sort((a, b) => a - b);
+    gVals.sort((a, b) => a - b);
+    bVals.sort((a, b) => a - b);
+    const mid = Math.floor(rVals.length / 2);
+    const medR = rVals[mid];
+    const medG = gVals[mid];
+    const medB = bVals[mid];
+
+    // Separable dilation of mask by `pad` pixels + propagate nearest RGB outward into the dilated halo
+    const mask = new Uint8Array(raw);
+    if (pad > 0) {
+      const horiz = new Uint8Array(w * h);
+      for (let y = 0; y < h; y++) {
+        const row = y * w;
+        let sum = 0;
+        for (let x = 0; x < Math.min(w, pad + 1); x++) sum += raw[row + x];
+        for (let x = 0; x < w; x++) {
+          if (sum > 0) horiz[row + x] = 1;
+          if (x - pad >= 0) sum -= raw[row + x - pad];
+          if (x + pad + 1 < w) sum += raw[row + x + pad + 1];
+        }
+      }
+      for (let x = 0; x < w; x++) {
+        let sum = 0;
+        for (let y = 0; y < Math.min(h, pad + 1); y++) sum += horiz[y * w + x];
+        for (let y = 0; y < h; y++) {
+          if (sum > 0) mask[y * w + x] = 1;
+          if (y - pad >= 0) sum -= horiz[(y - pad) * w + x];
+          if (y + pad + 1 < h) sum += horiz[(y + pad + 1) * w + x];
+        }
+      }
+      // Fill halo RGB with limb median RGB where raw === 0
+      for (let i = 0; i < w * h; i++) {
+        if (mask[i] && !raw[i]) {
+          rgb[i * 3] = medR;
+          rgb[i * 3 + 1] = medG;
+          rgb[i * 3 + 2] = medB;
+        }
+      }
+    }
+
+    return { x0, y0, w, h, mask, rgb, medR, medG, medB, area };
+  };
+
+  const medianClothRgb = (part: Part, maxFracY = 0.55): [number, number, number] | null => {
+    const { width: w, height: h, data: d } = part.image;
+    const yEnd = Math.max(1, Math.floor(h * maxFracY));
+    const rs: number[] = [];
+    const gs: number[] = [];
+    const bs: number[] = [];
+    for (let y = 0; y < yEnd; y += 2) {
+      const row = y * w;
+      for (let x = 0; x < w; x += 2) {
+        const o = (row + x) * 4;
+        if (d[o + 3] < 200) continue;
+        rs.push(d[o]);
+        gs.push(d[o + 1]);
+        bs.push(d[o + 2]);
+      }
+    }
+    if (rs.length < 16) return null;
+    rs.sort((a, b) => a - b);
+    gs.sort((a, b) => a - b);
+    bs.sort((a, b) => a - b);
+    const mid = Math.floor(rs.length / 2);
+    return [rs[mid], gs[mid], bs[mid]];
+  };
+
+  // 1. Carve duplicate legs off `skirt` (only if skirt painted legs extending deep below hem in leg skin color) and off `body`
+  if (legParts.length > 0) {
+    const legField = buildLimbField(
+      legParts.map((part) => ({ part })),
+      10,
+    );
+    if (legField) {
+      // 1A. Optional carve on `skirt` when skirt accidentally includes bare thighs hanging far below the skirt cloth
+      if (skirtIdx >= 0) {
+        const skirt = nextParts[skirtIdx];
+        const clothRgb = medianClothRgb(skirt, 0.5);
+        const clothVsLeg = clothRgb
+          ? (Math.abs(clothRgb[0] - legField.medR) + Math.abs(clothRgb[1] - legField.medG) + Math.abs(clothRgb[2] - legField.medB)) / 3
+          : 0;
+        const legSpanH = Math.max(...legParts.map((p) => p.y + p.image.height)) - Math.min(...legParts.map((p) => p.y));
+        const skirtBot = skirt.y + skirt.image.height;
+        const legBot = Math.max(...legParts.map((p) => p.y + p.image.height));
+        if (clothRgb && clothVsLeg >= 48 && skirtBot >= legBot - legSpanH * 0.45) {
+          const sw = skirt.image.width;
+          const sh = skirt.image.height;
+          const sd = skirt.image.data;
+          const sox = Math.round(skirt.x);
+          const soy = Math.round(skirt.y);
+          const minLocalY = Math.floor(sh * 0.45);
+          const cand = new Uint8Array(sw * sh);
+          let candCount = 0;
+
+          for (let y = minLocalY; y < sh; y++) {
+            const gy = soy + y;
+            const fy = gy - legField.y0;
+            if (fy < 0 || fy >= legField.h) continue;
+            const sRow = y * sw;
+            const fRow = fy * legField.w;
+            for (let x = 0; x < sw; x++) {
+              const so = (sRow + x) * 4;
+              if (sd[so + 3] < 24) continue;
+              const gx = sox + x;
+              const fx = gx - legField.x0;
+              if (fx < 0 || fx >= legField.w) continue;
+              const fi = fRow + fx;
+              if (!legField.mask[fi]) continue;
+              const sr = sd[so];
+              const sg = sd[so + 1];
+              const sb = sd[so + 2];
+              // Avoid white fur hem trim: require closer leg-color agreement and non-pure-white unless leg itself is pure white
+              const legDiff =
+                (Math.abs(sr - legField.rgb[fi * 3]) +
+                  Math.abs(sg - legField.rgb[fi * 3 + 1]) +
+                  Math.abs(sb - legField.rgb[fi * 3 + 2])) /
+                3;
+              const clothDiff = (Math.abs(sr - clothRgb[0]) + Math.abs(sg - clothRgb[1]) + Math.abs(sb - clothRgb[2])) / 3;
+              const isPureWhiteTrim = sr >= 238 && sg >= 238 && sb >= 238 && Math.max(sr, sg, sb) - Math.min(sr, sg, sb) <= 10;
+              if (legDiff <= 34 && clothDiff >= 48 && !isPureWhiteTrim) {
+                cand[sRow + x] = 1;
+                candCount++;
+              }
+            }
+          }
+
+          if (candCount >= Math.max(80, Math.round(legField.area * 0.14))) {
+            // Flood-fill only from candidate pixels touching skirt's outer/bottom transparent boundary
+            const carve = new Uint8Array(sw * sh);
+            const stack = new Int32Array(sw * sh);
+            let sp = 0;
+            for (let y = minLocalY; y < sh; y++) {
+              const row = y * sw;
+              for (let x = 0; x < sw; x++) {
+                const idx = row + x;
+                if (!cand[idx]) continue;
+                const touchesEdge =
+                  y === sh - 1 ||
+                  x === 0 ||
+                  x === sw - 1 ||
+                  sd[(idx - 1) * 4 + 3] < 24 ||
+                  sd[(idx + 1) * 4 + 3] < 24 ||
+                  sd[(idx + sw) * 4 + 3] < 24;
+                if (touchesEdge && !carve[idx]) {
+                  carve[idx] = 1;
+                  stack[sp++] = idx;
+                }
+              }
+            }
+            while (sp > 0) {
+              const p = stack[--sp];
+              const x = p % sw;
+              const y = (p / sw) | 0;
+              if (x > 0 && cand[p - 1] && !carve[p - 1]) { carve[p - 1] = 1; stack[sp++] = p - 1; }
+              if (x < sw - 1 && cand[p + 1] && !carve[p + 1]) { carve[p + 1] = 1; stack[sp++] = p + 1; }
+              if (y > minLocalY && cand[p - sw] && !carve[p - sw]) { carve[p - sw] = 1; stack[sp++] = p - sw; }
+              if (y < sh - 1 && cand[p + sw] && !carve[p + sw]) { carve[p + sw] = 1; stack[sp++] = p + sw; }
+            }
+            let carvedPx = 0;
+            for (let i = 0; i < sw * sh; i++) {
+              if (carve[i]) carvedPx++;
+            }
+            if (carvedPx >= 80) {
+              const outImg = createImage(sw, sh);
+              outImg.data.set(sd);
+              for (let i = 0; i < sw * sh; i++) {
+                if (carve[i]) outImg.data[i * 4 + 3] = 0;
+              }
+              const trimmed = trimTransparent(outImg);
+              if (trimmed) {
+                padAlphaEdges(trimmed.image, 4, 16);
+                if (nextParts === parts) nextParts = [...parts];
+                nextParts[skirtIdx] = {
+                  ...skirt,
+                  image: trimmed.image,
+                  x: sox + trimmed.dx,
+                  y: soy + trimmed.dy,
+                };
+                carvedIds.push(skirt.id);
+              }
+            }
+          }
+        }
+      }
+
+      // 1B. Carve duplicate legs off `body`
+      if (bodyIdx >= 0) {
+        const body = nextParts[bodyIdx];
+        const skirt = skirtIdx >= 0 ? nextParts[skirtIdx] : null;
+        const bw = body.image.width;
+        const bh = body.image.height;
+        const bd = body.image.data;
+        const box = Math.round(body.x);
+        const boy = Math.round(body.y);
+
+        // Per-column bottom opaque Y of `skirt` in body's local X coords
+        const skirtBotCol = skirt ? new Int32Array(bw).fill(-1) : null;
+        if (skirt && skirtBotCol) {
+          const sw = skirt.image.width;
+          const sh = skirt.image.height;
+          const sd = skirt.image.data;
+          const sox = Math.round(skirt.x);
+          const soy = Math.round(skirt.y);
+          for (let lx = 0; lx < bw; lx++) {
+            const sx = box + lx - sox;
+            if (sx < 0 || sx >= sw) continue;
+            for (let sy = sh - 1; sy >= 0; sy--) {
+              if (sd[(sy * sw + sx) * 4 + 3] >= 120) {
+                skirtBotCol[lx] = soy + sy;
+                break;
+              }
+            }
+          }
+        }
+
+        const waistCutY = skirt ? Math.round(skirt.y + skirt.image.height * 0.42) : Math.round(boy + bh * 0.55);
+        const carve = new Uint8Array(bw * bh);
+        let overlapCount = 0;
+
+        for (let y = 0; y < bh; y++) {
+          const gy = boy + y;
+          if (gy < waistCutY) continue;
+          const fy = gy - legField.y0;
+          if (fy < 0 || fy >= legField.h) continue;
+          const bRow = y * bw;
+          const fRow = fy * legField.w;
+          for (let x = 0; x < bw; x++) {
+            const bo = (bRow + x) * 4;
+            if (bd[bo + 3] < 24) continue;
+            const gx = box + x;
+            const fx = gx - legField.x0;
+            if (fx < 0 || fx >= legField.w) continue;
+            const fi = fRow + fx;
+            if (!legField.mask[fi]) continue;
+
+            const belowSkirtHem = skirtBotCol !== null && skirtBotCol[x] >= 0 && gy >= skirtBotCol[x] - 8;
+            const legDiff =
+              (Math.abs(bd[bo] - legField.rgb[fi * 3]) +
+                Math.abs(bd[bo + 1] - legField.rgb[fi * 3 + 1]) +
+                Math.abs(bd[bo + 2] - legField.rgb[fi * 3 + 2])) /
+              3;
+            const medDiff =
+              (Math.abs(bd[bo] - legField.medR) + Math.abs(bd[bo + 1] - legField.medG) + Math.abs(bd[bo + 2] - legField.medB)) / 3;
+            const matchesLeg = Math.min(legDiff, medDiff) <= (skirt ? 58 : 46);
+            if (belowSkirtHem || matchesLeg) {
+              carve[bRow + x] = 1;
+              overlapCount++;
+            }
+          }
+        }
+
+        if (overlapCount >= Math.max(64, Math.round(legField.area * 0.08))) {
+          const outImg = createImage(bw, bh);
+          outImg.data.set(bd);
+          for (let i = 0; i < bw * bh; i++) {
+            if (carve[i]) outImg.data[i * 4 + 3] = 0;
+          }
+          const trimmed = trimTransparent(outImg);
+          if (trimmed) {
+            padAlphaEdges(trimmed.image, 4, 16);
+            if (nextParts === parts) nextParts = [...parts];
+            nextParts[bodyIdx] = {
+              ...body,
+              image: trimmed.image,
+              x: box + trimmed.dx,
+              y: boy + trimmed.dy,
+            };
+            carvedIds.push(body.id);
+          }
+        }
+      }
+    }
+  }
+
+  // 2. Carve outer-protruding duplicate hanging hands left on `body` or `skirt` when dedicated arm/hand layers exist
+  const targetIndices = [bodyIdx, skirtIdx].filter((i) => i >= 0);
+  for (const side of ['l', 'r'] as const) {
+    const handPart = nextParts.find((p) => p.id.toLowerCase() === `arm_${side}_hand`);
+    const wholeArm = !handPart ? nextParts.find((p) => p.id.toLowerCase() === `arm_${side}`) : undefined;
+    const distalLimbs: { part: Part; yStartLocal?: number }[] = handPart
+      ? [{ part: handPart }]
+      : wholeArm
+        ? [{ part: wholeArm, yStartLocal: Math.floor(wholeArm.image.height * 0.65) }]
+        : [];
+    if (distalLimbs.length === 0) continue;
+
+    const handField = buildLimbField(distalLimbs, 14);
+    if (!handField) continue;
+
+    for (const tIdx of targetIndices) {
+      const target = nextParts[tIdx];
+      const clothRgb = medianClothRgb(target, 0.6);
+      if (!clothRgb) continue;
+      const clothVsHand =
+        (Math.abs(clothRgb[0] - handField.medR) + Math.abs(clothRgb[1] - handField.medG) + Math.abs(clothRgb[2] - handField.medB)) / 3;
+      if (clothVsHand < 42) continue;
+
+      const tw = target.image.width;
+      const th = target.image.height;
+      const td = target.image.data;
+      const tox = Math.round(target.x);
+      const toy = Math.round(target.y);
+      const centerX = tox + tw / 2;
+
+      // Only look on the outer side of the torso so a front-crossing hand resting on the hip/chest is never touched
+      const cand = new Uint8Array(tw * th);
+      let candCount = 0;
+      let totalOpaque = 0;
+      for (let y = 0; y < th; y++) {
+        const gy = toy + y;
+        const fy = gy - handField.y0;
+        const row = y * tw;
+        for (let x = 0; x < tw; x++) {
+          const to = (row + x) * 4;
+          if (td[to + 3] < 24) continue;
+          totalOpaque++;
+          if (fy < 0 || fy >= handField.h) continue;
+          const gx = tox + x;
+          const onOuterSide = side === 'r' ? gx >= centerX + tw * 0.16 : gx <= centerX - tw * 0.16;
+          if (!onOuterSide) continue;
+          const fx = gx - handField.x0;
+          if (fx < 0 || fx >= handField.w) continue;
+          const fi = fy * handField.w + fx;
+          if (!handField.mask[fi]) continue;
+          const tr = td[to];
+          const tg = td[to + 1];
+          const tb = td[to + 2];
+          const handDiff =
+            (Math.abs(tr - handField.rgb[fi * 3]) +
+              Math.abs(tg - handField.rgb[fi * 3 + 1]) +
+              Math.abs(tb - handField.rgb[fi * 3 + 2])) /
+            3;
+          const medDiff =
+            (Math.abs(tr - handField.medR) + Math.abs(tg - handField.medG) + Math.abs(tb - handField.medB)) / 3;
+          const clothDiff = (Math.abs(tr - clothRgb[0]) + Math.abs(tg - clothRgb[1]) + Math.abs(tb - clothRgb[2])) / 3;
+          if (Math.min(handDiff, medDiff) <= 56 && clothDiff >= 42) {
+            cand[row + x] = 1;
+            candCount++;
+          }
+        }
+      }
+
+      if (candCount < 24 || candCount > totalOpaque * 0.18) continue;
+
+      // Keep only outer-protruding blobs connected to target's transparent exterior boundary (never punch an interior hole)
+      const carve = new Uint8Array(tw * th);
+      const stack = new Int32Array(tw * th);
+      let sp = 0;
+      for (let y = 0; y < th; y++) {
+        const row = y * tw;
+        for (let x = 0; x < tw; x++) {
+          const idx = row + x;
+          if (!cand[idx]) continue;
+          const touchesExterior =
+            x === 0 ||
+            x === tw - 1 ||
+            y === 0 ||
+            y === th - 1 ||
+            td[(idx - 1) * 4 + 3] < 24 ||
+            td[(idx + 1) * 4 + 3] < 24 ||
+            td[(idx - tw) * 4 + 3] < 24 ||
+            td[(idx + tw) * 4 + 3] < 24;
+          if (touchesExterior && !carve[idx]) {
+            carve[idx] = 1;
+            stack[sp++] = idx;
+          }
+        }
+      }
+      while (sp > 0) {
+        const p = stack[--sp];
+        const x = p % tw;
+        const y = (p / tw) | 0;
+        if (x > 0 && cand[p - 1] && !carve[p - 1]) { carve[p - 1] = 1; stack[sp++] = p - 1; }
+        if (x < tw - 1 && cand[p + 1] && !carve[p + 1]) { carve[p + 1] = 1; stack[sp++] = p + 1; }
+        if (y > 0 && cand[p - tw] && !carve[p - tw]) { carve[p - tw] = 1; stack[sp++] = p - tw; }
+        if (y < th - 1 && cand[p + tw] && !carve[p + tw]) { carve[p + tw] = 1; stack[sp++] = p + tw; }
+      }
+      let carvedPx = 0;
+      for (let i = 0; i < tw * th; i++) {
+        if (carve[i]) carvedPx++;
+      }
+      if (carvedPx < 24) continue;
+
+      const outImg = createImage(tw, th);
+      outImg.data.set(td);
+      for (let i = 0; i < tw * th; i++) {
+        if (carve[i]) outImg.data[i * 4 + 3] = 0;
+      }
+      const trimmed = trimTransparent(outImg);
+      if (trimmed) {
+        padAlphaEdges(trimmed.image, 4, 16);
+        if (nextParts === parts) nextParts = [...parts];
+        nextParts[tIdx] = {
+          ...target,
+          image: trimmed.image,
+          x: tox + trimmed.dx,
+          y: toy + trimmed.dy,
+        };
+        if (!carvedIds.includes(target.id)) carvedIds.push(target.id);
+      }
+    }
+  }
+
+  void layout;
+  return { parts: nextParts, carvedIds };
+}

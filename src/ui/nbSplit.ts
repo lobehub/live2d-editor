@@ -4,6 +4,7 @@ import { assembleHybridBackbone, deriveProceduralLayers, extractResidualAccessor
 import { cleanReferenceBackground, isFaceLayoutCorrupted, resolveFaceLayoutFromLayers, sanitizeLayout, type FullLayerSample } from '../core/segmentation.ts';
 import {
   alignEyeScleraToPeers,
+  carveDuplicateLimbsFromBody,
   cleanFaceBrowResidue,
   cleanFaceFeatureResidue,
   type CompositeQAReport,
@@ -893,7 +894,8 @@ export async function assembleSplit(
     // 4. Restore crisp original source pixels for every visibly exposed pixel while tone-matching occluded AI fill
     restoreVisibleSourcePixels(layerInputs, scaledSrc);
 
-    // 4.5. Extend upper neck behind face, heal pinched rear arms behind body, and hide-extend hair roots/rear tips
+    // 4.5. Carve duplicate limbs left on body/skirt, extend neck/arms/hair roots so motion never opens cracks or double limbs
+    assembledParts = carveDuplicateLimbsFromBody(assembledParts, scaledLayout).parts;
     assembledParts = extendNeckUnderFace(assembledParts, scaledLayout).parts;
     assembledParts = extendArmUnderBody(assembledParts, scaledLayout).parts;
     assembledParts = extendHairRootsUnderParent(assembledParts, scaledLayout).parts;

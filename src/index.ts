@@ -39,6 +39,7 @@ export {
   alignLayerScaleAndTranslate,
   alignLayerToSource,
   applyScaleToLayer,
+  carveDuplicateLimbsFromBody,
   carveFrontHairFaceHole,
   cleanFaceBrowResidue,
   cleanFaceFeatureResidue,
