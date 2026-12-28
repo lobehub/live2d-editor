@@ -2666,22 +2666,70 @@ export function stripOpaqueFlatBackdrop(img: RawImage, tolerance = 28): boolean 
     sampleBorder(0, y);
     sampleBorder(w - 1, y);
   }
-  // Only trigger when virtually the entire border is opaque and flat-colored
+  // Only trigger when virtually the entire border is opaque and flat-colored (or a bimodal neutral fake PNG checkerboard)
   if (borderTotal === 0 || borderOpaque / borderTotal < 0.92) return false;
-  borderR.sort((a, b) => a - b);
-  borderG.sort((a, b) => a - b);
-  borderB.sort((a, b) => a - b);
-  const mid = borderR.length >> 1;
-  const bgR = borderR[mid];
-  const bgG = borderG[mid];
-  const bgB = borderB[mid];
+  const sortedR = [...borderR].sort((a, b) => a - b);
+  const sortedG = [...borderG].sort((a, b) => a - b);
+  const sortedB = [...borderB].sort((a, b) => a - b);
+  const mid = sortedR.length >> 1;
+  const bgR = sortedR[mid];
+  const bgG = sortedG[mid];
+  const bgB = sortedB[mid];
 
   let bgLike = 0;
   for (let i = 0; i < borderR.length; i++) {
     const diff = (Math.abs(borderR[i] - bgR) + Math.abs(borderG[i] - bgG) + Math.abs(borderB[i] - bgB)) / 3;
     if (diff <= tolerance) bgLike++;
   }
-  if (bgLike / borderR.length < 0.88) return false;
+
+  let palette: [number, number, number][] | null = null;
+  if (bgLike / borderR.length >= 0.88) {
+    palette = [[bgR, bgG, bgB]];
+  } else {
+    // Check for a baked fake PNG checkerboard (two bright neutral gray/white tones covering >= 88% of the border)
+    const neutralLumas: number[] = [];
+    for (let i = 0; i < borderR.length; i++) {
+      const r = borderR[i];
+      const g = borderG[i];
+      const b = borderB[i];
+      const spread = Math.max(r, g, b) - Math.min(r, g, b);
+      const luma = 0.299 * r + 0.587 * g + 0.114 * b;
+      if (spread <= 18 && luma >= 140) neutralLumas.push(luma);
+    }
+    if (neutralLumas.length / borderR.length >= 0.88) {
+      neutralLumas.sort((a, b) => a - b);
+      const lo = Math.round(neutralLumas[Math.floor(neutralLumas.length * 0.2)]);
+      const hi = Math.round(neutralLumas[Math.floor(neutralLumas.length * 0.8)]);
+      if (hi - lo >= 16) {
+        let twoTone = 0;
+        for (let i = 0; i < borderR.length; i++) {
+          const r = borderR[i];
+          const g = borderG[i];
+          const b = borderB[i];
+          const dLo = (Math.abs(r - lo) + Math.abs(g - lo) + Math.abs(b - lo)) / 3;
+          const dHi = (Math.abs(r - hi) + Math.abs(g - hi) + Math.abs(b - hi)) / 3;
+          if (Math.min(dLo, dHi) <= tolerance) twoTone++;
+        }
+        if (twoTone / borderR.length >= 0.88) {
+          palette = [
+            [lo, lo, lo],
+            [hi, hi, hi],
+          ];
+        }
+      }
+    }
+  }
+  if (!palette) return false;
+
+  const minPaletteDiff = (r: number, g: number, b: number): number => {
+    let best = Infinity;
+    for (let k = 0; k < palette!.length; k++) {
+      const p = palette![k];
+      const d = (Math.abs(r - p[0]) + Math.abs(g - p[1]) + Math.abs(b - p[2])) / 3;
+      if (d < best) best = d;
+    }
+    return best;
+  };
 
   const total = w * h;
   const visited = new Uint8Array(total);
@@ -2690,8 +2738,7 @@ export function stripOpaqueFlatBackdrop(img: RawImage, tolerance = 28): boolean 
   const isBg = (idx: number, tol: number): boolean => {
     const o = idx * 4;
     if (data[o + 3] < 24) return true;
-    const diff = (Math.abs(data[o] - bgR) + Math.abs(data[o + 1] - bgG) + Math.abs(data[o + 2] - bgB)) / 3;
-    return diff <= tol;
+    return minPaletteDiff(data[o], data[o + 1], data[o + 2]) <= tol;
   };
   const push = (idx: number) => {
     if (visited[idx] || !isBg(idx, tolerance)) return;
@@ -2740,7 +2787,7 @@ export function stripOpaqueFlatBackdrop(img: RawImage, tolerance = 28): boolean 
       if (!visited[idx - 1] && !visited[idx + 1] && !visited[idx - w] && !visited[idx + w]) continue;
       const o = idx * 4;
       if (data[o + 3] < 24) continue;
-      const diff = (Math.abs(data[o] - bgR) + Math.abs(data[o + 1] - bgG) + Math.abs(data[o + 2] - bgB)) / 3;
+      const diff = minPaletteDiff(data[o], data[o + 1], data[o + 2]);
       if (diff < softTol) {
         const t = Math.max(0, Math.min(1, (diff - tolerance * 0.6) / Math.max(1, softTol - tolerance * 0.6)));
         data[o + 3] = Math.round(data[o + 3] * t);
@@ -2910,24 +2957,50 @@ export function ensureEyeIrisesInSclera(parts: Part[], source: RawImage): EyeIri
     }
 
     // Fallback: extract real iris & pupil losslessly from `source` inside the sclera mask
-    const lashes =
-      nextParts.find((p) => p.id === `eye_${side}_lashes`) ??
-      nextParts.find((p) => p.id === `eye_${side}_lashes_upper`);
-    const lashOx = lashes ? Math.round(lashes.x) : 0;
-    const lashOy = lashes ? Math.round(lashes.y) : 0;
-    const lashW = lashes ? lashes.image.width : 0;
-    const lashH = lashes ? lashes.image.height : 0;
-    const lashData = lashes ? lashes.image.data : null;
+    const lashParts = nextParts.filter((p) =>
+      p.id === `eye_${side}_lashes` ||
+      p.id === `eye_${side}_lashes_upper` ||
+      p.id === `eye_${side}_lashes_lower`,
+    );
+    const isLashPixel = (gx: number, gy: number): boolean => {
+      for (const lp of lashParts) {
+        const lx = gx - Math.round(lp.x);
+        const ly = gy - Math.round(lp.y);
+        if (lx >= 0 && lx < lp.image.width && ly >= 0 && ly < lp.image.height) {
+          if (lp.image.data[(ly * lp.image.width + lx) * 4 + 3] >= 150) return true;
+        }
+      }
+      return false;
+    };
+    let lashMinY = Infinity;
+    let lashMaxY = -Infinity;
+    for (const lp of lashParts) {
+      const lw = lp.image.width;
+      const lh = lp.image.height;
+      const ld = lp.image.data;
+      const loy = Math.round(lp.y);
+      for (let y = 0; y < lh; y++) {
+        for (let x = 0; x < lw; x++) {
+          if (ld[(y * lw + x) * 4 + 3] < 150) continue;
+          const gy = loy + y;
+          if (gy < lashMinY) lashMinY = gy;
+          if (gy > lashMaxY) lashMaxY = gy;
+        }
+      }
+    }
+    const hasLashSpan = lashMaxY > lashMinY + 4;
 
     // Estimate clean sclera white reference from the brightest 25% of source pixels inside sclera
     const samples: { b: number; g: number; luma: number; r: number }[] = [];
     for (let y = 0; y < sclH; y++) {
       const gy = sclOy + y;
       if (gy < 0 || gy >= sh) continue;
+      if (hasLashSpan && (gy < lashMinY || gy > lashMaxY)) continue;
       for (let x = 0; x < sclW; x++) {
         if (sclData[(y * sclW + x) * 4 + 3] < 96) continue;
         const gx = sclOx + x;
         if (gx < 0 || gx >= sw) continue;
+        if (isLashPixel(gx, gy)) continue;
         const srcO = (gy * sw + gx) * 4;
         if (sd[srcO + 3] < 160) continue;
         const r = sd[srcO];
@@ -2957,19 +3030,14 @@ export function ensureEyeIrisesInSclera(parts: Part[], source: RawImage): EyeIri
     for (let y = 0; y < sclH; y++) {
       const gy = sclOy + y;
       if (gy < 0 || gy >= sh) continue;
+      if (hasLashSpan && (gy < lashMinY || gy > lashMaxY)) continue;
       const row = y * sclW;
       for (let x = 0; x < sclW; x++) {
         if (sclData[(row + x) * 4 + 3] < 64) continue;
         const gx = sclOx + x;
         if (gx < 0 || gx >= sw) continue;
-        // Skip opaque upper lash strokes along the very top rim of the eyeball
-        if (lashData && y < sclH * 0.24) {
-          const lx = gx - lashOx;
-          const ly = gy - lashOy;
-          if (lx >= 0 && lx < lashW && ly >= 0 && ly < lashH && lashData[(ly * lashW + lx) * 4 + 3] >= 190) {
-            continue;
-          }
-        }
+        // Exclude both upper and lower lash strokes anywhere along the eyeball
+        if (isLashPixel(gx, gy)) continue;
         const srcO = (gy * sw + gx) * 4;
         if (sd[srcO + 3] < 160) continue;
         const r = sd[srcO];
@@ -3012,7 +3080,8 @@ export function ensureEyeIrisesInSclera(parts: Part[], source: RawImage): EyeIri
     }
     if (extractedPx < 8) continue;
 
-    dropStrayNoise(outImg, { alphaThreshold: 24, minArea: 8, minRatio: 0.05, mode: 'small' });
+    // Keep only the single coherent central iris disc (never disconnected eyelid/cheek rim strips along sclera borders)
+    dropStrayNoise(outImg, { alphaThreshold: 24, mode: 'largest' });
     const trimmed = trimTransparent(outImg);
     if (!trimmed) continue;
     padAlphaEdges(trimmed.image, 4, 16);
@@ -3037,4 +3106,291 @@ export function ensureEyeIrisesInSclera(parts: Part[], source: RawImage): EyeIri
   }
 
   return { parts: nextParts, recoveredSides, snappedSides };
+}
+
+export interface EyeScleraAlignResult {
+  parts: Part[];
+  alignedSides: ('l' | 'r')[];
+}
+
+/**
+ * Aligns each open-eye eyeball (`eye_{l,r}_sclera`, which cannot use direct RGB registration because
+ * the iris sits over its center in `source`) against its already source-aligned peer layers (`eye_{l,r}_lashes`,
+ * `eye_{l,r}_iris`) and the surrounding `source` eye socket. Eliminates vertical/horizontal detachment
+ * where lashes align to `source` while sclera lags behind and opens a skin gap or protruding white bar.
+ */
+export function alignEyeScleraToPeers(parts: Part[], source: RawImage): EyeScleraAlignResult {
+  const { width: sw, height: sh, data: sd } = source;
+  const nextParts = [...parts];
+  const alignedSides: ('l' | 'r')[] = [];
+
+  for (const side of ['l', 'r'] as const) {
+    const scleraIdx = nextParts.findIndex((p) => p.id === `eye_${side}_sclera`);
+    if (scleraIdx < 0) continue;
+    const sclera = nextParts[scleraIdx];
+    const sclW = sclera.image.width;
+    const sclH = sclera.image.height;
+    const sclOx = Math.round(sclera.x);
+    const sclOy = Math.round(sclera.y);
+    if (sclW < 6 || sclH < 6) continue;
+
+    const lashParts = nextParts.filter(
+      (p) =>
+        p.id === `eye_${side}_lashes` ||
+        p.id === `eye_${side}_lashes_upper` ||
+        p.id === `eye_${side}_lashes_lower`,
+    );
+    const iris = nextParts.find((p) => p.id === `eye_${side}_iris`) ?? null;
+    if (lashParts.length === 0 && !iris) continue;
+
+    // Determine whether `iris` is genuinely source-aligned (so we should keep sclera centered around it)
+    let irisPts: { x: number; y: number }[] = [];
+    if (iris) {
+      const iw = iris.image.width;
+      const ih = iris.image.height;
+      const idata = iris.image.data;
+      const iox = Math.round(iris.x);
+      const ioy = Math.round(iris.y);
+      const iStep = Math.max(1, Math.floor(Math.sqrt((iw * ih) / 160)));
+      let iTotal = 0;
+      let iMatched = 0;
+      const pts: { x: number; y: number }[] = [];
+      for (let y = 0; y < ih; y += iStep) {
+        const gy = ioy + y;
+        if (gy < 0 || gy >= sh) continue;
+        for (let x = 0; x < iw; x += iStep) {
+          const io = (y * iw + x) * 4;
+          if (idata[io + 3] < 128) continue;
+          const gx = iox + x;
+          if (gx < 0 || gx >= sw) continue;
+          iTotal++;
+          pts.push({ x: gx, y: gy });
+          const so = (gy * sw + gx) * 4;
+          const diff =
+            (Math.abs(idata[io] - sd[so]) + Math.abs(idata[io + 1] - sd[so + 1]) + Math.abs(idata[io + 2] - sd[so + 2])) / 3;
+          if (diff < 42) iMatched++;
+        }
+      }
+      if (iTotal >= 10 && iMatched / iTotal >= 0.4) {
+        irisPts = pts;
+      }
+    }
+
+    // Compute lash-framed eye socket bounds (and helper to check lash strokes)
+    let lMinX = Infinity;
+    let lMaxX = -Infinity;
+    let lMinY = Infinity;
+    let lMaxY = -Infinity;
+    let lashPx = 0;
+    for (const lp of lashParts) {
+      const lw = lp.image.width;
+      const lh = lp.image.height;
+      const ld = lp.image.data;
+      const lox = Math.round(lp.x);
+      const loy = Math.round(lp.y);
+      for (let y = 0; y < lh; y++) {
+        for (let x = 0; x < lw; x++) {
+          if (ld[(y * lw + x) * 4 + 3] < 128) continue;
+          lashPx++;
+          const gx = lox + x;
+          const gy = loy + y;
+          if (gx < lMinX) lMinX = gx;
+          if (gx > lMaxX) lMaxX = gx;
+          if (gy < lMinY) lMinY = gy;
+          if (gy > lMaxY) lMaxY = gy;
+        }
+      }
+    }
+    const hasLashBox = lashPx >= 12 && lMaxX > lMinX && lMaxY > lMinY;
+    if (!hasLashBox && irisPts.length === 0) continue;
+
+    const isLashAt = (gx: number, gy: number): boolean => {
+      for (const lp of lashParts) {
+        const lx = gx - Math.round(lp.x);
+        const ly = gy - Math.round(lp.y);
+        if (lx >= 0 && lx < lp.image.width && ly >= 0 && ly < lp.image.height) {
+          if (lp.image.data[(ly * lp.image.width + lx) * 4 + 3] >= 160) return true;
+        }
+      }
+      return false;
+    };
+
+    // Sample sclera opaque points
+    const sclData = sclera.image.data;
+    const step = Math.max(1, Math.floor(Math.sqrt((sclW * sclH) / 360)));
+    const sclPts: { x: number; y: number; r: number; g: number; b: number }[] = [];
+    for (let y = 0; y < sclH; y += step) {
+      const row = y * sclW;
+      for (let x = 0; x < sclW; x += step) {
+        const o = (row + x) * 4;
+        if (sclData[o + 3] < 96) continue;
+        sclPts.push({ x: sclOx + x, y: sclOy + y, r: sclData[o], g: sclData[o + 1], b: sclData[o + 2] });
+      }
+    }
+    if (sclPts.length < 12) continue;
+
+    // Fast lookup for whether a global point falls inside sclera at shift (dx, dy)
+    const inSclera = (gx: number, gy: number, dx: number, dy: number): boolean => {
+      const lx = gx - (sclOx + dx);
+      const ly = gy - (sclOy + dy);
+      if (lx < 0 || lx >= sclW || ly < 0 || ly >= sclH) return false;
+      return sclData[(ly * sclW + lx) * 4 + 3] >= 64;
+    };
+
+    const evalShift = (dx: number, dy: number): number => {
+      let sclLoss = 0;
+      for (let i = 0; i < sclPts.length; i++) {
+        const pt = sclPts[i];
+        const gx = pt.x + dx;
+        const gy = pt.y + dy;
+        if (gx < 0 || gx >= sw || gy < 0 || gy >= sh) {
+          sclLoss += 42;
+          continue;
+        }
+        // Strong penalty when sclera spills outside the lash-framed eye socket onto cheek or forehead skin
+        if (hasLashBox) {
+          const outX = gx < lMinX - 2 ? lMinX - 2 - gx : gx > lMaxX + 2 ? gx - (lMaxX + 2) : 0;
+          const outY = gy < lMinY - 1 ? lMinY - 1 - gy : gy > lMaxY + 1 ? gy - (lMaxY + 1) : 0;
+          if (outX > 0 || outY > 0) {
+            sclLoss += 34 + Math.min(20, (outX + outY) * 2);
+            continue;
+          }
+          if (isLashAt(gx, gy)) {
+            sclLoss += 10;
+            continue;
+          }
+        }
+        // Inside the socket: reward bright sclera match in source, cap loss across the iris so the iris doesn't repel sclera
+        const so = (gy * sw + gx) * 4;
+        const diff = (Math.abs(pt.r - sd[so]) + Math.abs(pt.g - sd[so + 1]) + Math.abs(pt.b - sd[so + 2])) / 3;
+        sclLoss += Math.min(22, diff);
+      }
+      let score = sclLoss / sclPts.length;
+
+      // Every source-aligned iris pixel that falls outside sclera is clipped invisible -> heavy penalty
+      if (irisPts.length > 0) {
+        let missed = 0;
+        for (let i = 0; i < irisPts.length; i++) {
+          if (!inSclera(irisPts[i].x, irisPts[i].y, dx, dy)) missed++;
+        }
+        score += (missed / irisPts.length) * 48;
+      }
+
+      // Gentle prior keeping well-aligned scleras anchored at (0, 0)
+      return score + 0.18 * (Math.abs(dx) + Math.abs(dy));
+    };
+
+    const maxShift = Math.min(18, Math.max(8, Math.round(sclH * 0.75)));
+    const zeroScore = evalShift(0, 0);
+    let bestDx = 0;
+    let bestDy = 0;
+    let bestScore = zeroScore;
+
+    // Coarse 2px scan
+    for (let dy = -maxShift; dy <= maxShift; dy += 2) {
+      for (let dx = -maxShift; dx <= maxShift; dx += 2) {
+        if (dx === 0 && dy === 0) continue;
+        const s = evalShift(dx, dy);
+        if (s < bestScore) {
+          bestScore = s;
+          bestDx = dx;
+          bestDy = dy;
+        }
+      }
+    }
+    // Fine 1px refinement around coarse winner
+    const cx = bestDx;
+    const cy = bestDy;
+    for (let dy = Math.max(-maxShift, cy - 2); dy <= Math.min(maxShift, cy + 2); dy++) {
+      for (let dx = Math.max(-maxShift, cx - 2); dx <= Math.min(maxShift, cx + 2); dx++) {
+        if (dx === bestDx && dy === bestDy) continue;
+        const s = evalShift(dx, dy);
+        if (s < bestScore) {
+          bestScore = s;
+          bestDx = dx;
+          bestDy = dy;
+        }
+      }
+    }
+
+    if ((bestDx !== 0 || bestDy !== 0) && zeroScore - bestScore > Math.max(2.5, zeroScore * 0.08)) {
+      nextParts[scleraIdx] = {
+        ...sclera,
+        x: sclera.x + bestDx,
+        y: sclera.y + bestDy,
+      };
+      alignedSides.push(side);
+    }
+  }
+
+  return { parts: nextParts, alignedSides };
+}
+
+export interface EyeHighlightSanitizeResult {
+  parts: Part[];
+  droppedSides: ('l' | 'r')[];
+}
+
+/**
+ * Guards against corrupted/unstripped opaque `eye_{l,r}_highlight` layers (e.g., an AI generator returning
+ * a solid white or off-white rectangle for "white sparkles" at `z = 9.2`, above `eye_*_iris` at `z = 9.1` and
+ * clipped to `eye_*_sclera`), which otherwise paint a solid white mask over the entire eyeball and hide a
+ * normally generated iris underneath. Genuine small specular sparkles cover a small fraction of the sclera/iris
+ * and are left untouched; oversized opaque blankets are dropped so procedural `add`-blended catchlights can
+ * take over cleanly.
+ */
+export function sanitizeEyeHighlightsInSclera(parts: Part[]): EyeHighlightSanitizeResult {
+  const byId = new Map(parts.map((p) => [p.id, p]));
+  const dropIds = new Set<string>();
+  const droppedSides: ('l' | 'r')[] = [];
+
+  const coverageRatio = (target: Part, overlay: Part): number => {
+    const tw = target.image.width;
+    const th = target.image.height;
+    const td = target.image.data;
+    const tox = Math.round(target.x);
+    const toy = Math.round(target.y);
+    const ow = overlay.image.width;
+    const oh = overlay.image.height;
+    const od = overlay.image.data;
+    const oox = Math.round(overlay.x);
+    const ooy = Math.round(overlay.y);
+
+    let targetOpaque = 0;
+    let covered = 0;
+    for (let y = 0; y < th; y++) {
+      const gy = toy + y;
+      const tRow = y * tw;
+      const oy = gy - ooy;
+      const inY = oy >= 0 && oy < oh;
+      const oRow = inY ? oy * ow : 0;
+      for (let x = 0; x < tw; x++) {
+        if (td[(tRow + x) * 4 + 3] < 64) continue;
+        targetOpaque++;
+        if (!inY) continue;
+        const ox = tox + x - oox;
+        if (ox >= 0 && ox < ow && od[(oRow + ox) * 4 + 3] >= 100) {
+          covered++;
+        }
+      }
+    }
+    return targetOpaque > 0 ? covered / targetOpaque : 0;
+  };
+
+  for (const side of ['l', 'r'] as const) {
+    const hlId = `eye_${side}_highlight`;
+    const hl = byId.get(hlId);
+    if (!hl || hl.blendMode === 'add') continue;
+    const sclera = byId.get(`eye_${side}_sclera`);
+    const iris = byId.get(`eye_${side}_iris`);
+    const scleraCov = sclera ? coverageRatio(sclera, hl) : 0;
+    const irisCov = iris ? coverageRatio(iris, hl) : 0;
+    if (scleraCov >= 0.5 || irisCov >= 0.65) {
+      dropIds.add(hlId);
+      droppedSides.push(side);
+    }
+  }
+
+  if (dropIds.size === 0) return { parts, droppedSides };
+  return { parts: parts.filter((p) => !dropIds.has(p.id)), droppedSides };
 }

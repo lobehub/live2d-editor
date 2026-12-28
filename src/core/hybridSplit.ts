@@ -3,6 +3,7 @@ import { createImage } from './image.ts';
 import { assemblePsdLayers, readPsd, type SeeThroughSidecar } from './psd.ts';
 import { extractForeground } from './segmentation.ts';
 import {
+  alignEyeScleraToPeers,
   type CompositeQAReport,
   ensureEyeIrisesInSclera,
   evaluateCompositeQA,
@@ -10,6 +11,7 @@ import {
   padAlphaEdges,
   type RestoreLayerInput,
   restoreVisibleSourcePixels,
+  sanitizeEyeHighlightsInSclera,
   solveOcclusionDag,
   type SourceForegroundMask,
 } from './splitRefine.ts';
@@ -553,13 +555,16 @@ function dilateBinary(mask: Uint8Array, w: number, h: number, r: number): Uint8A
   return out;
 }
 
-function compositeRestParts(parts: Part[], w: number, h: number): RawImage {
+const FACIAL_RESIDUAL_GUARD_RE = /^(?:face|face_base|eye_[lr](?:_\w+)?|brow_[lr]|nose(?:_shadow)?|blush|mouth(?:_\w+)?)$/i;
+
+function compositeRestParts(parts: Part[], w: number, h: number, topFacial?: Uint8Array): RawImage {
   const out = createImage(w, h);
   const dst = out.data;
   const sorted = parts
     .filter((p) => !isDynamicVariantId(p.id) && (!p.blendMode || p.blendMode === 'normal'))
     .sort((a, b) => a.z - b.z);
   for (const p of sorted) {
+    const isFacial = FACIAL_RESIDUAL_GUARD_RE.test(p.id) ? 1 : 0;
     const ox = Math.round(p.x);
     const oy = Math.round(p.y);
     const { width: lw, height: lh, data: sd } = p.image;
@@ -575,7 +580,8 @@ function compositeRestParts(parts: Part[], w: number, h: number): RawImage {
         const so = (sRow + x) * 4;
         const sa = sd[so + 3] / 255;
         if (sa <= 0) continue;
-        const di = (dRow + ox + x) * 4;
+        const pIdx = dRow + ox + x;
+        const di = pIdx * 4;
         const da = dst[di + 3] / 255;
         const oa = sa + da * (1 - sa);
         if (oa <= 0) continue;
@@ -584,6 +590,7 @@ function compositeRestParts(parts: Part[], w: number, h: number): RawImage {
         dst[di + 1] = Math.round((sd[so + 1] * sa + dst[di + 1] * da * (1 - sa)) * inv);
         dst[di + 2] = Math.round((sd[so + 2] * sa + dst[di + 2] * da * (1 - sa)) * inv);
         dst[di + 3] = Math.round(oa * 255);
+        if (topFacial && sa >= 0.5) topFacial[pIdx] = isFacial;
       }
     }
   }
@@ -611,13 +618,14 @@ export function extractResidualAccessories(
   const fgScaleX = fgW / Math.max(1, sw);
   const fgScaleY = fgH / Math.max(1, sh);
 
-  const comp = compositeRestParts(backboneParts, sw, sh);
+  const total = sw * sh;
+  const topFacial = new Uint8Array(total);
+  const comp = compositeRestParts(backboneParts, sw, sh, topFacial);
   const cd = comp.data;
 
   const diffThreshold = opts.diffThreshold ?? 46;
   const minDim = Math.min(sw, sh);
   const coreRadius = opts.coreRadius ?? Math.max(2, Math.min(6, Math.round(minDim * 0.0024)));
-  const total = sw * sh;
 
   // Exclude interior eye & mouth boxes so tiny facial shading variations never become floating accessories
   const inBox = (x: number, y: number, b: Box, pad = 2) =>
@@ -667,6 +675,8 @@ export function extractResidualAccessories(
         // Uncovered foreground pixel (protruding charm, bow, horn, prop outside backbone silhouette)
         rawResidual[idx] = 1;
       } else {
+        // Never carve already-covered facial skin/nose/cheek/eye/brow/mouth shading or jitter into floating accessories
+        if (topFacial[idx]) continue;
         const diff = (Math.abs(sd[o] - cd[o]) + Math.abs(sd[o + 1] - cd[o + 1]) + Math.abs(sd[o + 2] - cd[o + 2])) / 3;
         if (diff >= diffThreshold) rawResidual[idx] = 1;
       }
@@ -1787,8 +1797,10 @@ export function assembleHybridBackbone(
     }
   }
 
-  // 3.5. Guarantee open-eye sclera layers always have visible aligned irises (guards empty/drifted irides)
+  // 3.5. Align open-eye eyeballs with lashes/iris, guarantee visible aligned irises, and drop opaque highlight blankets
+  parts = alignEyeScleraToPeers(parts, source).parts;
   parts = ensureEyeIrisesInSclera(parts, source).parts;
+  parts = sanitizeEyeHighlightsInSclera(parts).parts;
 
   // 4. Global Occlusion DAG + 5. Lossless Visible Source Pixel Restoration
   const layerInputs: RestoreLayerInput[] = parts.map((p) => ({

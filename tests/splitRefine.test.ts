@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createImage } from '../src/core/image.ts';
 import {
+  alignEyeScleraToPeers,
   alignLayerScaleAndTranslate,
   alignLayerToSource,
   applyScaleToLayer,
@@ -16,6 +17,7 @@ import {
   padAlphaEdges,
   refinePlacedLayer,
   restoreVisibleSourcePixels,
+  sanitizeEyeHighlightsInSclera,
   shrinkBackHairCrown,
   solveOcclusionDag,
   splitLeftRightCC,
@@ -716,5 +718,85 @@ describe('splitRefine (See-through post-processing)', () => {
     const recHealthy = ensureEyeIrisesInSclera([scleraL, scleraR, healthyL, healthyR], source);
     expect(recHealthy.recoveredSides).toEqual([]);
     expect(recHealthy.snappedSides).toEqual([]);
+  });
+
+  it('stripOpaqueFlatBackdrop strips baked fake PNG checkerboards while preserving colored eye layers', () => {
+    const img = createImage(80, 40);
+    for (let y = 0; y < 40; y++) {
+      for (let x = 0; x < 80; x++) {
+        const isLight = (((x >> 3) + (y >> 3)) & 1) === 0;
+        const v = isLight ? 255 : 204;
+        img.data.set([v, v, v, 255], (y * 80 + x) * 4);
+      }
+    }
+    fillRect(img, 16, 12, 14, 14, [130, 40, 50, 255]);
+    fillRect(img, 50, 12, 14, 14, [130, 40, 50, 255]);
+    expect(stripOpaqueFlatBackdrop(img)).toBe(true);
+    expect(img.data[3]).toBe(0);
+    expect(img.data[(0 * 80 + 10) * 4 + 3]).toBe(0);
+    expect(img.data[(18 * 80 + 22) * 4 + 3]).toBe(255);
+    expect(img.data[(18 * 80 + 56) * 4 + 3]).toBe(255);
+  });
+
+  it('sanitizeEyeHighlightsInSclera drops opaque highlight blankets covering sclera/iris while preserving small specular dots', () => {
+    const makeSolid = (w: number, h: number, rgba: [number, number, number, number]) => {
+      const img = createImage(w, h);
+      fillRect(img, 0, 0, w, h, rgba);
+      return img;
+    };
+    const scleraL = { id: 'eye_l_sclera', image: makeSolid(32, 22, [248, 245, 248, 255]), name: 'L sclera', x: 20, y: 25, z: 9 };
+    const scleraR = { id: 'eye_r_sclera', image: makeSolid(32, 22, [248, 245, 248, 255]), name: 'R sclera', x: 70, y: 28, z: 9 };
+    const irisL = { id: 'eye_l_iris', image: makeSolid(16, 18, [30, 80, 190, 255]), name: 'L iris', x: 28, y: 27, z: 9.1, clippingId: 'eye_l_sclera' };
+    const irisR = { id: 'eye_r_iris', image: makeSolid(16, 18, [30, 80, 190, 255]), name: 'R iris', x: 78, y: 30, z: 9.1, clippingId: 'eye_r_sclera' };
+    const badHlL = { id: 'eye_l_highlight', image: makeSolid(100, 80, [255, 255, 255, 255]), name: 'L highlight', x: 0, y: 0, z: 9.2, clippingId: 'eye_l_sclera' };
+    const goodHlR = { id: 'eye_r_highlight', image: makeSolid(4, 4, [255, 255, 255, 255]), name: 'R highlight', x: 82, y: 34, z: 9.2, clippingId: 'eye_r_sclera' };
+
+    const res = sanitizeEyeHighlightsInSclera([scleraL, scleraR, irisL, irisR, badHlL, goodHlR]);
+    expect(res.droppedSides).toEqual(['l']);
+    expect(res.parts.some((p) => p.id === 'eye_l_highlight')).toBe(false);
+    expect(res.parts.some((p) => p.id === 'eye_r_highlight')).toBe(true);
+  });
+
+  it('alignEyeScleraToPeers snaps a downward-drifted sclera back into the lash-framed eye socket and keeps lower lashes out of fallback iris extraction', () => {
+    const W = 120;
+    const H = 80;
+    const source = createImage(W, H);
+    fillRect(source, 0, 0, W, H, [238, 206, 198, 255]); // warm peach face skin
+    // Real left eye socket at x=20..56, y=22..44: white sclera, blue iris, dark upper & lower lashes
+    fillRect(source, 20, 22, 36, 22, [248, 248, 252, 255]);
+    fillRect(source, 30, 24, 16, 18, [38, 112, 205, 255]); // blue iris
+    fillRect(source, 18, 19, 40, 4, [38, 20, 22, 255]); // upper lash line
+    fillRect(source, 22, 43, 32, 3, [120, 62, 56, 255]); // lower lash line
+
+    // Accurately aligned lashes layer enclosing the real eye socket
+    const lashesImg = createImage(40, 27);
+    fillRect(lashesImg, 0, 0, 40, 4, [38, 20, 22, 255]); // y=19..23
+    fillRect(lashesImg, 4, 24, 32, 3, [120, 62, 56, 255]); // y=43..46
+    const lashesL = { id: 'eye_l_lashes', image: lashesImg, name: 'L lashes', x: 18, y: 19, z: 9.3 };
+
+    // Drifted sclera (shifted +9px down onto the cheek!)
+    const scleraImg = createImage(36, 22);
+    fillRect(scleraImg, 0, 0, 36, 22, [248, 248, 252, 255]);
+    const driftedScleraL = { id: 'eye_l_sclera', image: scleraImg, name: 'L sclera', x: 20, y: 31, z: 9 };
+
+    // Aligned iris at its true location
+    const irisImg = createImage(16, 18);
+    fillRect(irisImg, 0, 0, 16, 18, [38, 112, 205, 255]);
+    const irisL = { id: 'eye_l_iris', image: irisImg, name: 'L iris', x: 30, y: 24, z: 9.1, clippingId: 'eye_l_sclera' };
+
+    const aligned = alignEyeScleraToPeers([driftedScleraL, irisL, lashesL], source);
+    expect(aligned.alignedSides).toEqual(['l']);
+    const fixedSclera = aligned.parts.find((p) => p.id === 'eye_l_sclera')!;
+    expect(Math.abs(fixedSclera.y - 22)).toBeLessThanOrEqual(2);
+    expect(Math.abs(fixedSclera.x - 20)).toBeLessThanOrEqual(2);
+
+    // Fallback iris extraction must exclude lower lashes (y=43..46) even when sclera extends down to the lash rim
+    const tallSclera = { id: 'eye_l_sclera', image: createImage(36, 26), name: 'L sclera', x: 20, y: 21, z: 9 };
+    fillRect(tallSclera.image, 0, 0, 36, 26, [248, 248, 252, 255]);
+    const rec = ensureEyeIrisesInSclera([tallSclera, lashesL], source);
+    const extractedIris = rec.parts.find((p) => p.id === 'eye_l_iris')!;
+    expect(extractedIris).toBeDefined();
+    // Bottom of extracted iris must NOT include the lower lash strip (y=43..46)
+    expect(extractedIris.y + extractedIris.image.height).toBeLessThanOrEqual(43);
   });
 });

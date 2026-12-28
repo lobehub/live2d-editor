@@ -2,6 +2,7 @@ import { splitWithImageModel } from '../core/aiSplit.ts';
 import { assemblePsdLayers, buildPartsPsd, readPsd, type BuildPartsPsdOptions, type SeeThroughSidecar } from '../core/psd.ts';
 import { buildRig } from '../core/rig.ts';
 import { buildParts, detectLayout, extractForeground, PART_IDS } from '../core/segmentation.ts';
+import { sanitizeEyeHighlightsInSclera } from '../core/splitRefine.ts';
 import type { Box, Layout, Part, RawImage, Rig } from '../core/types.ts';
 import { assembleLayered, buildPartsZip, layoutFromParts, makeManifest, type PartManifest, readZip, rigToJson } from '../core/zip.ts';
 import { createImage } from '../core/image.ts';
@@ -122,10 +123,11 @@ export async function importLayered(files: File[]): Promise<Model> {
 /** Builds a model from layer pixels already in memory (for example straight from the Nano Banana 3 split). */
 export function layeredModel(name: string, entries: { name: string; image: RawImage }[], manifest: PartManifest | null): Model {
   const res = assembleLayered(entries, manifest);
-  const layout = res.layout ?? layoutFromParts(res.parts, res.canvas);
-  const source = composite(res.parts, res.canvas);
+  const parts = sanitizeEyeHighlightsInSclera(res.parts).parts;
+  const layout = res.layout ?? layoutFromParts(parts, res.canvas);
+  const source = composite(parts, res.canvas);
   void PART_IDS;
-  return makeModel(name, source, res.parts, layout, null, 'layered', res.warnings);
+  return makeModel(name, source, parts, layout, null, 'layered', res.warnings);
 }
 
 /** load a pre-layered model (parts PNGs + manifest.json) hosted at baseUrl */

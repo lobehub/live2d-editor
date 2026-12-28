@@ -287,4 +287,33 @@ describe('controller (auto animation + sliders)', () => {
     for (let i = 0; i < 120; i++) v = c.update(1 / 60);
     expect(c.activeMotions()).toHaveLength(0);
   });
+
+  it('oversized eye_l_starry or eye_l_highlight does not inflate eyeOpen.eyeW and push iris out of sclera on gaze', () => {
+    const solid = (w: number, h: number, rgba: [number, number, number, number]) => {
+      const im = createImage(w, h);
+      for (let i = 0; i < im.data.length; i += 4) im.data.set(rgba, i);
+      return im;
+    };
+    const parts = [
+      { id: 'face', name: 'Face', image: solid(160, 180, [245, 225, 215, 255]), x: 120, y: 80, z: 7 },
+      { id: 'eye_l_sclera', name: 'L sclera', image: solid(32, 20, [250, 250, 250, 255]), x: 150, y: 140, z: 9 },
+      { id: 'eye_r_sclera', name: 'R sclera', image: solid(32, 20, [250, 250, 250, 255]), x: 220, y: 140, z: 9 },
+      { id: 'eye_l_iris', name: 'L iris', image: solid(16, 18, [30, 80, 190, 255]), x: 158, y: 141, z: 9.1, clippingId: 'eye_l_sclera' },
+      { id: 'eye_r_iris', name: 'R iris', image: solid(16, 18, [30, 80, 190, 255]), x: 228, y: 141, z: 9.1, clippingId: 'eye_r_sclera' },
+      { id: 'eye_l_starry', name: 'L starry', image: solid(140, 120, [255, 255, 255, 255]), x: 90, y: 90, z: 10 },
+      { id: 'eye_l_highlight', name: 'L hl', image: solid(140, 120, [255, 255, 255, 255]), x: 90, y: 90, z: 9.2, clippingId: 'eye_l_sclera' },
+    ];
+    const layout = {
+      axisX: 200,
+      bounds: { x: 80, y: 60, w: 240, h: 320 },
+      eyeL: { x: 150, y: 140, w: 32, h: 20 },
+      eyeR: { x: 220, y: 140, w: 32, h: 20 },
+      face: { x: 120, y: 80, w: 160, h: 180 },
+      mouth: { x: 185, y: 210, w: 30, h: 14 },
+      neckY: 260,
+    };
+    const r = buildRig(parts, layout, { width: 400, height: 400 });
+    const dIris = r.deformers.find((d) => d.id === 'eye_eye_l_iris');
+    expect(dIris && dIris.type === 'eyeOpen' ? dIris.eyeW : 0).toBeLessThanOrEqual(40);
+  });
 });

@@ -141,7 +141,7 @@ export function LeftPanel() {
         onStart: () => studio.startSplit(),
       });
       setSession(next);
-      void next.init({ assemble: false, layout: pending.layout }).then(() => next.restore(pending.layers, { assemble: false, tierId: pending.tierId }));
+      void next.init({ assemble: false, layout: pending.layout }).then(() => next.restore(pending.layers, { assemble: false, geoms: pending.geoms, tierId: pending.tierId }));
     }
   }, [s.loadRev]);
   // what the split panel holds is stored with the work, so it can come back to it

@@ -3,6 +3,7 @@ import { applyCommercialStage2, type CommercialStage2Stats } from '../core/comme
 import { assembleHybridBackbone, deriveProceduralLayers, extractResidualAccessories, type HybridBackboneStats, subdivideHairLayers } from '../core/hybridSplit.ts';
 import { cleanReferenceBackground, isFaceLayoutCorrupted, resolveFaceLayoutFromLayers, sanitizeLayout, type FullLayerSample } from '../core/segmentation.ts';
 import {
+  alignEyeScleraToPeers,
   cleanFaceBrowResidue,
   type CompositeQAReport,
   ensureEyeIrisesInSclera,
@@ -11,6 +12,7 @@ import {
   type OcclusionConflict,
   refinePlacedLayer,
   restoreVisibleSourcePixels,
+  sanitizeEyeHighlightsInSclera,
   solveOcclusionDag,
   splitLeftRightCC,
   stripOpaqueFlatBackdrop,
@@ -495,7 +497,8 @@ async function placeDrawnLayer(id: SplitLayerId, entry: DoneLayer, pctx: PlaceCo
     }
   } else {
     const spec: CloseupSpec = CLOSEUPS[id as CloseupId];
-    const stripBackdrop = id === 'eye_iris' || id === 'eye_lashes' || id === 'brow';
+    // Strip accidental solid-white / fake PNG checkerboard backdrops on close-up overlays (keep `face` & `eye_sclera` untouched).
+    const stripBackdrop = id !== 'face' && id !== 'eye_sclera';
     const placed = placeCloseup(bmp, cropGeom!, k, stripBackdrop);
     if (placed && spec.split) {
       const [left, right] = splitLeftRightCC(canvasToRaw(placed.canvas), placed.x, placed.y, axisX);
@@ -822,13 +825,15 @@ export async function assembleSplit(
   if (drawnIds.size > 0) {
     const scaledSrc = getScaledSource();
 
-    // 0. Guarantee open-eye eyeballs always have visible, aligned irises inside them (recovers empty/drifted eye_iris)
+    // 0. Align open-eye eyeballs with aligned lashes/iris, guarantee visible aligned irises, and drop opaque highlight blankets
     if (eyeSplitComplete) {
+      assembledParts = alignEyeScleraToPeers(assembledParts, scaledSrc).parts;
       const irisCheck = ensureEyeIrisesInSclera(assembledParts, scaledSrc);
       assembledParts = irisCheck.parts;
       if (irisCheck.recoveredSides.length > 0 && !warnings.eye_iris) {
         warnings.eye_iris = 'misplaced';
       }
+      assembledParts = sanitizeEyeHighlightsInSclera(assembledParts).parts;
     }
 
     // 1. Hair subdivision on tiers without dedicated AI side-hair / hair-tip layers (zero extra API calls)
@@ -889,7 +894,10 @@ export async function assembleSplit(
     }
 
     // 6. Procedural commercial lighting & clipping layers (derived AFTER lossless restoration so highlights & shadows stay crisp)
-    const eyeHighlights = eyeSplitComplete && !plannedIds.has('eye_highlight');
+    const hasBothEyeHighlights =
+      assembledParts.some((p) => p.id === 'eye_l_highlight') &&
+      assembledParts.some((p) => p.id === 'eye_r_highlight');
+    const eyeHighlights = eyeSplitComplete && !hasBothEyeHighlights;
     const hairShadow = drawnIds.has('face') && drawnIds.has('front_hair');
     const chinShadow = drawnIds.has('face') && drawnIds.has('body');
     if (eyeHighlights || hairShadow || chinShadow) {

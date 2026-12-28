@@ -81,7 +81,11 @@ const same = (what: string) => `${what} Draw it at exactly the same position and
 export const CLOSEUPS = {
   blush: { crop: 'face', prompt: same('only the blush on the cheeks: the soft pink blush patches on both cheeks (and any sweat or cheek marks), fading out softly at the edges. No skin outside the blush, no eyes, no nose, no mouth.') },
   brow: { crop: 'face', prompt: same('only the eyebrows: exactly one continuous brow per eye, following its original tilt. Exclude brow shadows, duplicate contours and overlapping strands of bangs. No eyes, no eyelashes, no hair, no skin.'), split: { part: 'brow', role: 'brow', z: 9.6 } },
-  eye_highlight: { crop: 'eyes', prompt: same('only the small bright white highlight sparkles inside the irises of BOTH eyes. Nothing else.'), split: { role: 'highlight', z: 9.2 } },
+  eye_highlight: {
+    crop: 'eyes',
+    prompt: same('only the small bright white specular highlight sparkles inside the irises of BOTH eyes, on a fully transparent background (NEVER paint a solid white backdrop, opaque rectangle, or checkerboard). Nothing else.'),
+    split: { role: 'highlight', z: 9.2 },
+  },
   eye_iris: {
     crop: 'eyes',
     prompt: same('only the coloured iris and dark pupil of BOTH eyes (never omit them, never output a blank layer), each as a complete round coloured disc (completing the small top portion hidden under the upper eyelid) with its exact iris colour and dark pupil. No white sclera, no sparkles, no lashes, no skin.'),
@@ -522,6 +526,7 @@ export const FACE_COVER_LIMIT = 0.45;
 
 /** Previous prompt strings kept so existing splits in generation history still map back to their layer id. */
 const LEGACY_PROMPTS: [string, string][] = [
+  ['eye_highlight', same('only the small bright white highlight sparkles inside the irises of BOTH eyes. Nothing else.')],
   [
     'face',
     same(
