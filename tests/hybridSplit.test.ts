@@ -203,6 +203,42 @@ describe('Phase 2 hybrid backbone pipeline', () => {
     expect(accessories[0].x).toBeLessThanOrEqual(100);
   });
 
+  it('extractResidualAccessories never carves floating skin/nose/cheek shards out of covered facial layers while still recovering hair ornaments', () => {
+    const W = 240;
+    const H = 320;
+    const source = createImage(W, H);
+    fillRect(source, 0, 0, W, H, [255, 255, 255, 255]);
+    // Hair & face
+    fillRect(source, 50, 20, 140, 140, [170, 52, 42, 255]); // red hair
+    fillRect(source, 72, 64, 96, 92, [242, 224, 220, 255]); // face skin
+    // Shading / nose / cheek blush difference on source inside the covered face (diff >= 46 from flat face layer)
+    fillRect(source, 108, 106, 22, 16, [182, 128, 126, 255]); // sculpted nose shadow
+    fillRect(source, 78, 112, 22, 18, [224, 154, 158, 255]); // strong cheek shadow/blush
+    // Genuine dropped gold bell ornament sitting on the hair outside the face
+    fillRect(source, 54, 34, 24, 24, [238, 198, 62, 255]);
+
+    const backboneParts: Part[] = [
+      { id: 'back_hair', name: 'Back Hair', image: solid(140, 140, [170, 52, 42, 255]), x: 50, y: 20, z: 1 },
+      { id: 'face', name: 'Face', image: solid(96, 92, [242, 224, 220, 255]), x: 72, y: 64, z: 7 },
+      { id: 'front_hair', name: 'Front Hair', image: solid(140, 44, [170, 52, 42, 255]), x: 50, y: 20, z: 11 },
+    ];
+    const layout: Layout = {
+      bounds: { x: 50, y: 20, w: 140, h: 160 },
+      axisX: 120,
+      face: { x: 72, y: 64, w: 96, h: 92 },
+      eyeL: { x: 86, y: 88, w: 20, h: 14 },
+      eyeR: { x: 134, y: 88, w: 20, h: 14 },
+      mouth: { x: 110, y: 132, w: 20, h: 10 },
+      neckY: 156,
+    };
+
+    const accessories = extractResidualAccessories(source, backboneParts, layout, { coreRadius: 2, minCorePixels: 8, minArea: 60 });
+    // ONLY the gold bell on the hair is extracted; ZERO floating patches carved out of the covered face/nose/cheek!
+    expect(accessories).toHaveLength(1);
+    expect(accessories[0].x).toBeLessThan(80);
+    expect(accessories[0].y).toBeLessThan(62);
+  });
+
   it('deriveProceduralLayers extracts clipped Add eye highlights and Multiply shadows without double-casting shader bangs shadow', () => {
     const W = 200;
     const H = 240;

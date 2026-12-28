@@ -362,19 +362,29 @@ export function buildRig(parts: Part[], layout: Layout, canvas: { width: number;
   };
   const hasBrows = ids.some((i) => /^brow_/i.test(i));
 
-  // eyes: all open-eye layers of one side squash together around the eye centre along the head's rest-pose roll angle
+  // eyes: anchor eyeball bounds/pivot on core open-eye structure (sclera, iris, pupil, lashes, or whole eye) so oversized
+  // variant/highlight bounding boxes never inflate `eyeW` and push the iris outside the sclera on gaze
+  const EYE_CORE_RE = /^eye_[lr](?:_(?:sclera|iris|pupil|shadow|lashes(?:_upper|_lower)?))?$/i;
   const eyeUnion: Record<'L' | 'R', { x0: number; y0: number; x1: number; y1: number } | null> = { L: null, R: null };
   const eyePartsBySide: Record<'L' | 'R', Part[]> = { L: [], R: [] };
-  for (const p of sorted) {
-    const r = faceRole(p.id);
-    if (!r || (r.kind !== 'eyeBase' && r.kind !== 'eyeStarry' && r.kind !== 'eyeCrease')) continue;
-    eyePartsBySide[r.side].push(p);
-    const u = eyeUnion[r.side] ?? { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
+  const addEyeBound = (side: 'L' | 'R', p: Part) => {
+    eyePartsBySide[side].push(p);
+    const u = eyeUnion[side] ?? { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
     u.x0 = Math.min(u.x0, p.x);
     u.y0 = Math.min(u.y0, p.y);
     u.x1 = Math.max(u.x1, p.x + p.image.width);
     u.y1 = Math.max(u.y1, p.y + p.image.height);
-    eyeUnion[r.side] = u;
+    eyeUnion[side] = u;
+  };
+  for (const p of sorted) {
+    const r = faceRole(p.id);
+    if (!r || r.kind !== 'eyeBase' || !EYE_CORE_RE.test(p.id)) continue;
+    addEyeBound(r.side, p);
+  }
+  for (const p of sorted) {
+    const r = faceRole(p.id);
+    if (!r || (r.kind !== 'eyeBase' && r.kind !== 'eyeStarry' && r.kind !== 'eyeCrease')) continue;
+    if (eyePartsBySide[r.side].length === 0) addEyeBound(r.side, p);
   }
   const eyeCenterL = eyeUnion.L ? { x: (eyeUnion.L.x0 + eyeUnion.L.x1) / 2, y: (eyeUnion.L.y0 + eyeUnion.L.y1) / 2 } : { x: layout.eyeL.x + layout.eyeL.w / 2, y: layout.eyeL.y + layout.eyeL.h / 2 };
   const eyeCenterR = eyeUnion.R ? { x: (eyeUnion.R.x0 + eyeUnion.R.x1) / 2, y: (eyeUnion.R.y0 + eyeUnion.R.y1) / 2 } : { x: layout.eyeR.x + layout.eyeR.w / 2, y: layout.eyeR.y + layout.eyeR.h / 2 };

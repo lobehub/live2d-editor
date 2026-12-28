@@ -22,7 +22,8 @@ import { deleteDraft, deleteProject, fetchProjectFile, getDraft, listDrafts, lis
 
 const isNotFoundError = (e: unknown): boolean =>
   (e instanceof ProjectError && e.status === 404) || (typeof e === 'object' && e !== null && (e as { status?: unknown }).status === 404);
-import { fetchSamples, layoutHintOf, readSampleSplit, type SplitLayoutHint } from '../lib/samples.ts';
+import { fetchSamples, layoutHintOf, readSampleSplit, splitCropsOf, type SplitLayoutHint } from '../lib/samples.ts';
+import type { CloseupGeom } from '../lib/splitPlan.ts';
 import { PackDraft, type Tier } from './packDraft.ts';
 import { blobThumbnail, makeModel, exportPartsPsd, exportPartsZip, projectManifest, projectThumbnail, exportRigJson, importLayered, layeredModel, loadLayeredFromUrl, rebuildFromLayout, splitLocal, type Model } from './model.ts';
 
@@ -606,7 +607,7 @@ export class Studio {
     const sp = this.splitFiles();
     const voice = this.pack.voiceFiles();
     files.push(...sp.files, ...voice.files);
-    const manifest = { ...projectManifest({ ...first, name }), ...(sp.meta ? { split: sp.meta } : {}), ...this.characterOf(), ...(voice.manifest.length ? { voice: voice.manifest } : {}), ...(looks.length ? { lookName: all[0].name, looks } : {}) };
+    const manifest = { ...projectManifest({ ...first, name }), ...(sp.meta ? { split: sp.meta } : {}), ...(sp.crops ? { splitCrops: sp.crops } : {}), ...this.characterOf(), ...(voice.manifest.length ? { voice: voice.manifest } : {}), ...(looks.length ? { lookName: all[0].name, looks } : {}) };
     // Before any AI layer has landed (saving at 0/N when generation begins), use the clean original artwork as cover instead of the rough local cut.
     const rawSource = sp.meta?.layers.length === 0 ? sp.files.find((f) => f.name === 'split-source.png')?.blob : undefined;
     const thumb = rawSource ? await blobThumbnail(rawSource).catch(() => projectThumbnail(first)) : await projectThumbnail(first);
@@ -686,21 +687,22 @@ export class Studio {
   };
 
   // ---- the raw split kept with a work ----------------------------------------------------------------------------------
-  /** set by the split panel: what is needed to open its split again (the picture it started from and the layers drawn) */
-  splitProvider: (() => { layers: { file: File; id: string }[]; source: Blob; tierId: string } | null) | null = null;
+  /** set by the split panel: what is needed to open its split again (the picture it started from, the layers drawn, and their close-up crop geometries) */
+  splitProvider: (() => { crops?: Record<string, CloseupGeom>; layers: { file: File; id: string }[]; source: Blob; tierId: string } | null) | null = null;
   /** a split read back from a saved work, waiting for the split panel to take it */
-  pendingSplit: { layers: Map<string, File>; layout?: SplitLayoutHint; source: Blob; tierId: string } | null = null;
+  pendingSplit: { geoms?: Record<string, CloseupGeom>; layers: Map<string, File>; layout?: SplitLayoutHint; source: Blob; tierId: string } | null = null;
 
   /** the split read from the work that is open, kept until the split panel has taken it over: an autosave in between must not drop it */
-  private heldSplit: { layers: { file: File; id: string }[]; source: Blob; tierId: string } | null = null;
+  private heldSplit: { crops?: Record<string, CloseupGeom>; layers: { file: File; id: string }[]; source: Blob; tierId: string } | null = null;
 
-  private splitFiles(): { files: { blob: Blob; name: string }[]; meta: SplitMeta | null } {
+  private splitFiles(): { crops?: Record<string, CloseupGeom>; files: { blob: Blob; name: string }[]; meta: SplitMeta | null } {
     const live = this.splitProvider?.();
     // a split with nothing drawn yet is kept too, unless a reopened work's stored split has not finished restoring into the panel yet
     const st = live && (live.layers.length > 0 || !this.heldSplit?.layers.length) ? live : this.heldSplit;
     if (!st) return { files: [], meta: null };
     const safe = (id: string) => id.replace(/[^A-Za-z0-9_-]/g, '_');
     return {
+      ...(st.crops && Object.keys(st.crops).length > 0 ? { crops: st.crops } : {}),
       files: [{ blob: st.source, name: 'split-source.png' }, ...st.layers.map((l) => ({ blob: l.file, name: `split-${safe(l.id)}.png` }))],
       meta: { layers: st.layers.map((l) => ({ file: `split-${safe(l.id)}.png`, id: l.id })), source: { file: 'split-source.png' }, tier: st.tierId },
     };
@@ -712,9 +714,9 @@ export class Studio {
   }
 
   /** Keeps a split read from somewhere other than a saved work (a built-in sample) for the split panel; null clears it. */
-  private holdSplit(split: { layers: Map<string, File>; layout?: SplitLayoutHint; source: Blob; tierId: string } | null): void {
+  private holdSplit(split: { geoms?: Record<string, CloseupGeom>; layers: Map<string, File>; layout?: SplitLayoutHint; source: Blob; tierId: string } | null): void {
     this.pendingSplit = split;
-    this.heldSplit = split ? { layers: [...split.layers].map(([id, file]) => ({ file, id })), source: split.source, tierId: split.tierId } : null;
+    this.heldSplit = split ? { ...(split.geoms ? { crops: split.geoms } : {}), layers: [...split.layers].map(([id, file]) => ({ file, id })), source: split.source, tierId: split.tierId } : null;
   }
 
   /** Reads the split kept with a saved work; an unreadable one is the same as none, so the work still opens. */
@@ -726,8 +728,9 @@ export class Studio {
       const source = await fetchProjectFile(id, split.source.file, version, draft);
       const layers = new Map<string, File>();
       await Promise.all(split.layers.map(async (l) => { layers.set(l.id, new File([await fetchProjectFile(id, l.file, version, draft)], `${l.id}.png`, { type: 'image/png' })); }));
-      this.pendingSplit = { layers, layout: layoutHintOf(manifest), source, tierId: split.tier };
-      this.heldSplit = { layers: [...layers].map(([id, file]) => ({ file, id })), source, tierId: split.tier };
+      const geoms = splitCropsOf(manifest);
+      this.pendingSplit = { ...(geoms ? { geoms } : {}), layers, layout: layoutHintOf(manifest), source, tierId: split.tier };
+      this.heldSplit = { ...(geoms ? { crops: geoms } : {}), layers: [...layers].map(([id, file]) => ({ file, id })), source, tierId: split.tier };
     } catch (e) {
       console.warn('[live2d-studio] the saved split could not be read', e);
     }

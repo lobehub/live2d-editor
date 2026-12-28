@@ -1,5 +1,6 @@
 import { assetsBase, configuredSamplesUrl } from '../config.ts';
 import type { Layout } from '../core/types.ts';
+import type { CloseupGeom } from './splitPlan.ts';
 /** One built-in character the studio can load. `base` is the folder holding its `manifest.json` and part PNGs. */
 export interface SampleEntry {
   base: string;
@@ -66,12 +67,37 @@ export function fetchSamples(): Promise<SampleEntry[]> {
 }
 
 /** the raw split a sample pack keeps (`split` in its manifest.json): the picture it came from and each layer as drawn */
-export interface SampleSplit { layers: Map<string, File>; layout?: SplitLayoutHint; source: Blob; tierId: string }
+export interface SampleSplit { geoms?: Record<string, CloseupGeom>; layers: Map<string, File>; layout?: SplitLayoutHint; source: Blob; tierId: string }
 
 /** The face, eyes and mouth a work was fine-tuned to (`layout` in its manifest.json), in pixels of its model canvas that is `canvasWidth` wide. */
 export interface SplitLayoutHint { canvasWidth: number; layout: Partial<Layout> }
 
 const isBox = (b: unknown): boolean => !!b && ['h', 'w', 'x', 'y'].every((k) => Number.isFinite((b as Record<string, unknown>)[k]));
+
+const GEOM_NUM_KEYS = ['canvasH', 'canvasW', 'ch', 'cw', 'cx', 'cy', 'ox', 'oy', 'u'] as const;
+const VALID_RATIOS = new Set(['1:1', '16:9', '2:3', '3:4']);
+
+const isCloseupGeom = (v: unknown): v is CloseupGeom => {
+  if (!v || typeof v !== 'object') return false;
+  const r = v as Record<string, unknown>;
+  if (typeof r.ratio !== 'string' || !VALID_RATIOS.has(r.ratio)) return false;
+  return GEOM_NUM_KEYS.every((k) => typeof r[k] === 'number' && Number.isFinite(r[k])) && (r.u as number) > 0 && (r.canvasW as number) > 0 && (r.canvasH as number) > 0;
+};
+
+/** Per-layer close-up crop geometries saved alongside a split (`splitCrops` in manifest.json), so reassembly never shifts existing close-ups if layout changes later. */
+export function splitCropsOf(manifest: unknown): Record<string, CloseupGeom> | undefined {
+  const raw = (manifest as { splitCrops?: unknown } | null)?.splitCrops;
+  if (!raw || typeof raw !== 'object') return undefined;
+  const out: Record<string, CloseupGeom> = {};
+  let count = 0;
+  for (const [id, geom] of Object.entries(raw as Record<string, unknown>)) {
+    if (isCloseupGeom(geom)) {
+      out[id] = geom;
+      count++;
+    }
+  }
+  return count > 0 ? out : undefined;
+}
 
 /**
  * The layout kept in a manifest, when it is whole. Detection in the picture is unreliable (pale hair), so opening a split again
@@ -96,7 +122,8 @@ export async function readSampleSplit(base: string, manifest: unknown): Promise<
   };
   try {
     const [source, files] = await Promise.all([get(split.source.file), Promise.all(split.layers.map(async (l) => [l.id, new File([await get(l.file)], `${l.id}.png`, { type: 'image/png' })] as const))]);
-    return { layers: new Map(files), layout: layoutHintOf(manifest), source, tierId: split.tier ?? 'standard' };
+    const geoms = splitCropsOf(manifest);
+    return { ...(geoms ? { geoms } : {}), layers: new Map(files), layout: layoutHintOf(manifest), source, tierId: split.tier ?? 'standard' };
   } catch (e) {
     console.warn('[live2d-studio] the sample split could not be read', e);
     return null;

@@ -7,6 +7,7 @@ import {
   BACKBONE_EXPRESSION_IDS,
   backboneRedrawIdOf,
   backboneTierExpressions,
+  type CloseupGeom,
   type CloseupId,
   defaultSubdivisionForTier,
   type DetectedPart,
@@ -318,7 +319,7 @@ export class SplitSession {
   }
 
   /** Puts layers that were drawn earlier (read back from the history) in place, so nothing is drawn or paid for again. */
-  async restore(layers: Map<SplitLayerId, File>, opts: { assemble?: boolean; tierId?: string } = {}): Promise<void> {
+  async restore(layers: Map<SplitLayerId, File>, opts: { assemble?: boolean; geoms?: Record<string, CloseupGeom>; tierId?: string } = {}): Promise<void> {
     if (!this.ctx) return;
     // the accessories of an ultra split are not looked for again: that would be another paid call over what was already drawn
     this.detected = true;
@@ -337,7 +338,10 @@ export class SplitSession {
     }
     for (const [id, file] of layers) {
       if (!this.ids().includes(id)) continue;
-      this.done.set(id, { file, version: 1 });
+      // Pin each restored close-up's crop geometry immediately (preferring persisted per-layer geom, falling back
+      // to the restored manifest crop) so later crop refinement or single-layer redraws can never shift untouched layers.
+      const geom = opts.geoms?.[id] ?? (typeof cropGeomOf === 'function' ? cropGeomOf(this.ctx, id) : undefined);
+      this.done.set(id, { file, ...(geom ? { geom } : {}), version: 1 });
       this.patch(id, { status: 'done', thumb: URL.createObjectURL(file), version: 1 });
     }
     this.muted = false;
@@ -345,9 +349,22 @@ export class SplitSession {
     else await this.assemble();
   }
 
-  /** What is needed to open this split again later: the picture it started from and the layers drawn so far. */
-  exportState(): { layers: { file: File; id: SplitLayerId }[]; source: Blob; tierId: string } {
-    return { layers: [...this.done].map(([id, d]) => ({ file: d.file, id })), source: this.source, tierId: this.tier.id };
+  /** What is needed to open this split again later: the picture it started from, the layers drawn so far, and their close-up crop geometries. */
+  exportState(): { crops?: Record<string, CloseupGeom>; layers: { file: File; id: SplitLayerId }[]; source: Blob; tierId: string } {
+    const crops: Record<string, CloseupGeom> = {};
+    let hasCrops = false;
+    for (const [id, d] of this.done) {
+      if (d.geom) {
+        crops[id] = d.geom;
+        hasCrops = true;
+      }
+    }
+    return {
+      ...(hasCrops ? { crops } : {}),
+      layers: [...this.done].map(([id, d]) => ({ file: d.file, id })),
+      source: this.source,
+      tierId: this.tier.id,
+    };
   }
 
   dispose(): void {

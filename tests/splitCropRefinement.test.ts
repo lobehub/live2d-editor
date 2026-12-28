@@ -122,4 +122,36 @@ describe('SplitSession closeup wave gating and crop refinement', () => {
     expect((recordedDoneGeoms.get('face') as { cy: number }).cy).toBe(180);
     expect((recordedDoneGeoms.get('mouth') as { cy: number }).cy).toBe(180);
   });
+
+  it('pins restored closeups to their original geom so regenerating one closeup or refining crops never shifts other restored closeups, and exports saved geoms', async () => {
+    const session = new SplitSession(new Blob(['x']), 'work', { onAssemble: () => {}, onAuthError: () => {} });
+    await session.init({ assemble: false });
+    const restored = new Map(
+      (['back_hair', 'front_hair', 'body', 'arm_l', 'arm_r', 'face', 'eye_l', 'eye_r', 'mouth'] as const).map((id) => [
+        id,
+        { id, name: `${id}.png` } as unknown as File,
+      ]),
+    );
+    // Initial crop geometry active at restore time has cy: 500
+    await session.restore(restored, { assemble: false, tierId: 'standard' });
+
+    // Regenerate ONLY `eye_l`: refineSplitCrops shifts currentGeom to cy: 180
+    session.regenerate('eye_l');
+    await flush();
+    await flush();
+    deferred.get('eye_l')!();
+    await flush();
+    await flush();
+
+    // Newly drawn `eye_l` gets the new geom (cy: 180), while untouched restored `face` and `mouth` MUST keep their original geom (cy: 500)!
+    expect((recordedDoneGeoms.get('eye_l') as { cy: number }).cy).toBe(180);
+    expect((recordedDoneGeoms.get('face') as { cy: number }).cy).toBe(500);
+    expect((recordedDoneGeoms.get('mouth') as { cy: number }).cy).toBe(500);
+
+    // exportState persists per-layer geoms so a subsequent reload preserves each closeup's exact crop geometry
+    const exported = session.exportState();
+    expect(exported.crops?.eye_l?.cy).toBe(180);
+    expect(exported.crops?.face?.cy).toBe(500);
+    expect(exported.crops?.mouth?.cy).toBe(500);
+  });
 });
