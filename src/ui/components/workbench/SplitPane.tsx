@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 
 import { creditsUrl, formatBalanceUsd, isInsufficientCredits, plansUrl } from '../../../lib/billing.ts';
 import { CREDITS_PER_DOLLAR, formatCredits, formatUsd, imageCredits } from '../../../lib/imageCost.ts';
-import { layerResolution, TIERS, tierImages } from '../../../lib/splitPlan.ts';
+import { isUltraTier, layerResolution, TIERS, tierImages, type Tier } from '../../../lib/splitPlan.ts';
 import { useAccount } from '../../account.tsx';
 import { partLabel, t } from '../../i18n.ts';
 import type { SplitLayerId } from '../../nbSplit.ts';
@@ -15,9 +15,9 @@ import { CreditNotice } from './CreditNotice.tsx';
 import { Gate } from './Gate.tsx';
 import type { Workbench } from './useWorkbench.ts';
 
-const HAIR_IDS = new Set(['back_hair', 'front_hair', 'hair_side_l', 'hair_side_r', 'hair_tip_l', 'hair_tip_r', 'ahoge']);
-const BODY_IDS = new Set(['body', 'arm_l', 'arm_r', 'skirt', 'leg_l', 'leg_r', 'tail']);
-const FACE_IDS = new Set(['face', 'brow', 'nose_shadow', 'blush']);
+const HAIR_IDS = new Set(['back_hair', 'back_hair_low', 'front_hair', 'front_hair_l', 'front_hair_r', 'hair_side_l', 'hair_side_r', 'hair_tip_l', 'hair_tip_r', 'ahoge']);
+const BODY_IDS = new Set(['body', 'jacket_torso', 'collar', 'neck', 'arm_l', 'arm_r', 'skirt', 'leg_l', 'leg_r', 'tail']);
+const FACE_IDS = new Set(['face', 'ears', 'brow', 'nose_shadow', 'blush']);
 
 type GroupId = 'hair' | 'body' | 'face' | 'eyes' | 'extra';
 
@@ -639,7 +639,7 @@ function Body({ onClose, onOpenWizard, session, wb }: { onClose: () => void; onO
                     <Segmented
                       block
                       data-testid="split-tier"
-                      onChange={(v) => session.setTier(v as 'standard' | 'fine' | 'ultra')}
+                      onChange={(v) => session.setTier(v as Tier['id'])}
                       options={TIERS.map((x) => {
                         const locked = TIERS.indexOf(x) < TIERS.findIndex((y) => y.id === snap.floorTierId);
                         const label = `${t(`split.tier.${x.id}`).replace(/\s*[（(].*[）)]/, '')} · ${tierImages(x)}`;
@@ -650,7 +650,7 @@ function Body({ onClose, onOpenWizard, session, wb }: { onClose: () => void; onO
                     />
                   </div>
                 </Tooltip>
-                {tier.id === 'ultra' && (snap.detecting || snap.extras.length > 0) && (
+                {isUltraTier(tier.id) && (snap.detecting || snap.extras.length > 0) && (
                   <Flexbox data-testid="split-extras" gap={6}>
                     <Flexbox align={'center'} aria-expanded={extrasOpen} data-testid="split-extras-toggle" gap={4} horizontal onClick={() => setExtrasOpen(!extrasOpen)} role={'button'} style={{ cursor: 'pointer' }}>
                       {extrasOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}

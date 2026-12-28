@@ -23,6 +23,7 @@ import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 
 import { creditsUrl, formatBalanceUsd, isInsufficientCredits, plansUrl } from '../../../lib/billing.ts';
 import { CREDITS_PER_DOLLAR, formatCredits, formatUsd, imageCredits } from '../../../lib/imageCost.ts';
 import {
+  ALL_EXPRESSION_IDS,
   ANALYZABLE_PART_GROUPS,
   type AnalyzablePartKey,
   BACKBONE_EXPRESSION_IDS,
@@ -31,6 +32,7 @@ import {
   backboneTierExpressions,
   type CloseupId,
   defaultSubdivisionForTier,
+  isUltraTier,
   layerResolution,
   type Rect,
   type SplitArtworkAnalysis,
@@ -66,17 +68,18 @@ export type WizardTarget = 'character' | 'look' | 'replace';
 
 const PREF_MODE_KEY = 'l2d.split.mode';
 const PREF_TIER_KEY = 'l2d.split.tier';
-const TIER_RANK: Record<Tier['id'], number> = { standard: 0, fine: 1, ultra: 2 };
-const BACKBONE_EXPR_SET = new Set<string>(BACKBONE_EXPRESSION_IDS);
+const TIER_RANK: Record<Tier['id'], number> = { standard: 0, fine: 1, ultra: 2, ultra_plus: 3 };
+const BACKBONE_EXPR_SET = new Set<string>(ALL_EXPRESSION_IDS);
 const HEAD_HAIR_GROUP_KEYS = new Set<AnalyzablePartKey>([
   'hair_side',
   'hair_tip',
+  'back_hair_low',
   'headwear',
   'hair_ornament',
   'ahoge',
   'cat_ears',
 ]);
-const MOUTH_EXPR_KEYS = new Set<CloseupId>(['mouth_open', 'mouth_smile', 'mouth_a', 'mouth_i', 'mouth_o']);
+const MOUTH_EXPR_KEYS = new Set<CloseupId>(['mouth_open', 'mouth_smile', 'mouth_a', 'mouth_i', 'mouth_o', 'mouth_pout']);
 
 const wizardStyles = createStaticStyles(({ css, cssVar }) => ({
   artworkStage: css`
@@ -499,7 +502,7 @@ function readPrefMode(): SplitMode {
 function readPrefTier(): Tier['id'] {
   try {
     const v = window.localStorage.getItem(PREF_TIER_KEY);
-    if (v === 'standard' || v === 'fine' || v === 'ultra') return v;
+    if (v === 'standard' || v === 'fine' || v === 'ultra' || v === 'ultra_plus') return v;
   } catch {
     // ignore storage errors
   }
@@ -559,7 +562,7 @@ function defaultExpressionsFor(mode: SplitMode, tierId: Tier['id']): Set<Closeup
 
 function availableExpressionsFor(mode: SplitMode, tierId: Tier['id']): CloseupId[] {
   if (mode === 'backbone') {
-    return [...BACKBONE_EXPRESSION_IDS];
+    return tierId === 'ultra_plus' ? [...ALL_EXPRESSION_IDS] : [...BACKBONE_EXPRESSION_IDS];
   }
   const tierObj = TIERS.find((x) => x.id === tierId);
   if (!tierObj) return [];
@@ -779,7 +782,7 @@ function WizardBody({
     !reconfiguring &&
     (snap.mode === 'backbone'
       ? snap.backbone.status === 'running' || exprRunning
-      : nbRunning || (snap.detecting && snap.tierId === 'ultra'));
+      : nbRunning || (snap.detecting && isUltraTier(snap.tierId)));
 
   const stage: 'preparing' | 'initError' | 'configure' | 'analyze' | 'standardize' | 'running' | 'done' =
     snap.phase === 'preparing'
@@ -820,7 +823,7 @@ function WizardBody({
     const exprAllow = new Set<string>(customPlan.enabledExpressions);
     return [
       ...tierObj.layers.filter((id) => !skippedSet.has(id)),
-      ...(selectedTier === 'ultra' ? customPlan.enabledExtraIds : []),
+      ...(isUltraTier(selectedTier) ? customPlan.enabledExtraIds : []),
       ...tierObj.closeups.filter((id) => !skippedSet.has(id) && (!BACKBONE_EXPR_SET.has(id) || exprAllow.has(id))),
     ];
   }, [customPlan, selectedTier]);
@@ -1030,7 +1033,7 @@ function WizardBody({
         label: lang === 'zh' ? g.nameZh : g.name,
       });
     }
-    if (selectedMode === 'layers' && selectedTier === 'ultra') {
+    if (selectedMode === 'layers' && isUltraTier(selectedTier)) {
       for (const e of snap.analysis.extras) {
         if (!e.box) continue;
         list.push({
@@ -1220,7 +1223,7 @@ function WizardBody({
     if (subs.eyes) caps.push(t('wiz.preview.cap.eyes'));
     if (subs.mouth) caps.push(t('wiz.preview.cap.mouth'));
     if (subs.arms) caps.push(t('wiz.preview.cap.arms'));
-    if (selectedTier === 'ultra') caps.push(t('wiz.preview.cap.props'));
+    if (isUltraTier(selectedTier)) caps.push(t('wiz.preview.cap.props'));
     if (exprCount > 0) caps.push(t('wiz.preview.cap.expr').replace('{n}', String(exprCount)));
     const samples: {
       detail: string;
@@ -1231,7 +1234,12 @@ function WizardBody({
       title: string;
     }[] = [
       {
-        detail: subs.fineHair ? t('wiz.preview.sample.hair.fine') : t('wiz.preview.sample.hair.base'),
+        detail:
+          selectedTier === 'ultra_plus'
+            ? t('wiz.preview.sample.hair.ultraPlus')
+            : subs.fineHair
+              ? t('wiz.preview.sample.hair.fine')
+              : t('wiz.preview.sample.hair.base'),
         enabled: true,
         img: previewHairImg,
         key: 'hair',
@@ -1239,7 +1247,12 @@ function WizardBody({
         title: t('wiz.preview.sample.hair'),
       },
       {
-        detail: subs.eyes ? t('wiz.preview.sample.eyes.on') : t('wiz.preview.sample.eyes.off'),
+        detail:
+          selectedTier === 'ultra_plus'
+            ? t('wiz.preview.sample.eyes.ultraPlus')
+            : subs.eyes
+              ? t('wiz.preview.sample.eyes.on')
+              : t('wiz.preview.sample.eyes.off'),
         enabled: subs.eyes,
         img: previewEyesImg,
         key: 'eyes',
@@ -1258,8 +1271,13 @@ function WizardBody({
         title: t('wiz.preview.sample.expr'),
       },
       {
-        detail: selectedTier === 'ultra' ? t('wiz.preview.sample.props.on') : t('wiz.preview.sample.props.off'),
-        enabled: selectedTier === 'ultra',
+        detail:
+          selectedTier === 'ultra_plus'
+            ? t('wiz.preview.sample.props.ultraPlus')
+            : isUltraTier(selectedTier)
+              ? t('wiz.preview.sample.props.on')
+              : t('wiz.preview.sample.props.off'),
+        enabled: isUltraTier(selectedTier),
         img: previewPropsImg,
         key: 'props',
         minTier: 'ultra',
@@ -1285,7 +1303,7 @@ function WizardBody({
     [presentGroups],
   );
   const customExtras = useMemo(
-    () => (selectedMode === 'layers' && selectedTier === 'ultra' ? (snap.analysis?.extras ?? []) : []),
+    () => (selectedMode === 'layers' && isUltraTier(selectedTier) ? (snap.analysis?.extras ?? []) : []),
     [selectedMode, selectedTier, snap.analysis],
   );
   const headExtras = useMemo(() => customExtras.filter((e) => e.onHead), [customExtras]);
@@ -1719,7 +1737,7 @@ function WizardBody({
 
                 <Flexbox gap={8}>
                   <Text fontSize={13} weight={600}>{t('wiz.tierTitle')}</Text>
-                  <div style={{ display: 'grid', gap: 8, gridTemplateColumns: 'repeat(3, minmax(0, 1fr))' }}>
+                  <div style={{ display: 'grid', gap: 8, gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' }}>
                     {TIERS.map((tier) => {
                       const selected = selectedTier === tier.id;
                       const name = tierShortLabel(tier.id);
@@ -1770,6 +1788,7 @@ function WizardBody({
                             <Flexbox align={'center'} gap={4} horizontal justify={'space-between'}>
                               <Text fontSize={13} weight={600}>{name}</Text>
                               {tier.id === 'fine' && <Tag size={'small'}>{t('sw.tagRec')}</Tag>}
+                              {tier.id === 'ultra_plus' && <Tag color={'purple'} size={'small'}>{t('wiz.tagUltraPlus')}</Tag>}
                             </Flexbox>
                             <Text fontSize={12} style={{ fontWeight: 500 }}>
                               {countBadge}

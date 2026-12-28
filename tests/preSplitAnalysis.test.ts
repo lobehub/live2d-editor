@@ -179,6 +179,15 @@ describe('Pre-split artwork analysis and custom skip plan', () => {
       residual: true,
       skirt: true,
     });
+    expect(defaultSubdivisionForTier('ultra_plus')).toEqual({
+      arms: true,
+      eyes: true,
+      fineHair: true,
+      legs: true,
+      mouth: true,
+      residual: true,
+      skirt: true,
+    });
   });
 
   it('tierPrompt keeps skipped ultra parts inside body and front_hair prompts so nothing goes missing', () => {

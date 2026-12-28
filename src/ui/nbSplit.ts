@@ -514,7 +514,12 @@ async function placeDrawnLayer(id: SplitLayerId, entry: DoneLayer, pctx: PlaceCo
     const placed = placeCloseup(bmp, cropGeom!, k, stripBackdrop, stripEnclosedHoles);
     if (placed && spec.split) {
       const [left, right] = splitLeftRightCC(canvasToRaw(placed.canvas), placed.x, placed.y, axisX);
-      const name = (side: 'l' | 'r') => (spec.split!.part === 'brow' ? `brow_${side}` : `eye_${side}_${spec.split!.role}`);
+      const name = (side: 'l' | 'r') =>
+        spec.split!.part === 'brow'
+          ? `brow_${side}`
+          : spec.split!.part === 'ear'
+            ? `ear_${side}`
+            : `eye_${side}_${spec.split!.role}`;
       if (left) {
         const r = refinePlacedLayer(name('l'), left.image, left.x, left.y, refineCtx);
         if (r) parts.push(toPlaced(name('l'), r));
@@ -591,7 +596,7 @@ export async function mergeBackboneOverlays(
       if (existingIdx !== undefined) {
         entries[existingIdx] = { image, name: `${piece.id}.png` };
         manifestParts[existingIdx] = { ...manifestParts[existingIdx], x: piece.x, y: piece.y };
-        if (!/^eye_[lr]_(closed|smile|starry)$|^mouth_(open|smile|a|i|o)$/.test(piece.id)) staticTouched = true;
+        if (!/^eye_[lr]_(closed|smile|starry)$|^mouth_(open|smile|a|i|o|pout)$/.test(piece.id)) staticTouched = true;
       } else {
         const m = metaOf(piece.id);
         const facePart = manifestParts.find((p) => /^(face|face_base)$/i.test(p.id));
@@ -1093,7 +1098,11 @@ const BASE_META: Record<string, Meta> = {
   arm_l: { group: 'body', name: 'Left Arm', nameZh: '左臂', z: 4.5 },
   arm_r: { group: 'body', name: 'Right Arm', nameZh: '右臂', z: 4.5 },
   back_hair: { group: 'hair', name: 'Back Hair', nameZh: '后发', z: 1 },
+  back_hair_low: { group: 'hair', head: true, name: 'Lower Back Hair', nameZh: '后发下摆', z: 1.05 },
   body: { group: 'body', name: 'Body & Legs', nameZh: '身体与双腿', z: 3 },
+  collar: { group: 'body', name: 'Collar / Straps', nameZh: '衣领', z: 3.8 },
+  ear_l: { group: 'head', head: true, name: 'Left Ear', nameZh: '左耳', z: 6.8 },
+  ear_r: { group: 'head', head: true, name: 'Right Ear', nameZh: '右耳', z: 6.8 },
   eye_l: { group: 'face', name: 'Left Eye', nameZh: '左眼', z: 9 },
   eye_r: { group: 'face', name: 'Right Eye', nameZh: '右眼', z: 9 },
   blush: { group: 'face', name: 'Blush', nameZh: '腮红', z: 7.5 },
@@ -1101,13 +1110,18 @@ const BASE_META: Record<string, Meta> = {
   brow_r: { group: 'face', name: 'Right Brow', nameZh: '右眉', z: 9.6 },
   mouth_cavity: { group: 'face', name: 'Mouth Cavity', nameZh: '口腔', z: 8.8 },
   mouth_lip: { group: 'face', name: 'Lips', nameZh: '嘴唇', z: 9.4 },
+  mouth_pout: { group: 'face', name: 'Mouth Pout', nameZh: '嘴 嘟嘴', z: 10 },
+  neck: { group: 'body', name: 'Neck', nameZh: '颈部', z: 2.95 },
   nose_shadow: { group: 'face', name: 'Nose Shadow', nameZh: '鼻影', z: 7.6 },
   face: { group: 'head', name: 'Face Base', nameZh: '脸底', z: 7 },
   front_hair: { group: 'hair', name: 'Front Hair', nameZh: '前发', z: 11 },
+  front_hair_l: { group: 'hair', head: true, name: 'Left Bangs', nameZh: '左刘海', z: 11.02 },
+  front_hair_r: { group: 'hair', head: true, name: 'Right Bangs', nameZh: '右刘海', z: 11.04 },
   hair_side_l: { group: 'hair', name: 'Left Side Hair', nameZh: '左侧发', z: 10.5 },
   hair_side_r: { group: 'hair', name: 'Right Side Hair', nameZh: '右侧发', z: 10.5 },
   hair_tip_l: { group: 'hair', name: 'Left Hair Tips', nameZh: '左发梢', z: 5 },
   hair_tip_r: { group: 'hair', name: 'Right Hair Tips', nameZh: '右发梢', z: 5 },
+  jacket_torso: { group: 'body', name: 'Outer Jacket', nameZh: '外套', z: 3.6 },
   mouth: { group: 'face', name: 'Mouth', nameZh: '嘴', z: 9 },
   tail: { group: 'body', name: 'Tail', nameZh: '尾巴', z: 2.5 },
   skirt: { group: 'body', name: 'Skirt', nameZh: '裙子', z: 4 },
@@ -1121,8 +1135,8 @@ const BASE_META: Record<string, Meta> = {
   cat_ear_l: { group: 'accessory', name: 'Left Ear', nameZh: '左耳', z: 6.5 },
   cat_ear_r: { group: 'accessory', name: 'Right Ear', nameZh: '右耳', z: 6.5 },
 };
-const ROLE_ZH: Record<string, string> = { closed: '闭眼', highlight: '高光', iris: '虹膜', lashes: '睫毛', sclera: '眼白', smile: '笑眼', starry: '星星眼' };
-const MOUTH_ZH: Record<string, string> = { mouth_a: '嘴 啊', mouth_i: '嘴 咿', mouth_o: '嘴 哦', mouth_open: '嘴 张开', mouth_smile: '嘴 微笑' };
+const ROLE_ZH: Record<string, string> = { closed: '闭眼', eyelid_crease: '双眼皮', highlight: '高光', iris: '虹膜', lashes: '睫毛', sclera: '眼白', smile: '笑眼', starry: '星星眼' };
+const MOUTH_ZH: Record<string, string> = { mouth_a: '嘴 啊', mouth_i: '嘴 咿', mouth_o: '嘴 哦', mouth_open: '嘴 张开', mouth_pout: '嘴 嘟嘴', mouth_smile: '嘴 微笑' };
 
 /** names of detected accessories, set by the session so the layers panel and the manifest show them */
 const customNames = new Map<string, { name: string; nameZh: string }>();

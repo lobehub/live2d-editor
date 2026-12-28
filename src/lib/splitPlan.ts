@@ -62,6 +62,17 @@ export const LAYERS = {
   hair_side_r: HAIR_SIDE_PROMPT('RIGHT'),
   hair_tip_l: HAIR_TIP_PROMPT('LEFT'),
   hair_tip_r: HAIR_TIP_PROMPT('RIGHT'),
+  jacket_torso:
+    'only the outer jacket, coat, cardigan, capelet, bolero or shawl worn over the upper torso, keeping its exact position, scale and folds from the input (output fully transparent if the character wears no outer layer over the shirt or dress). Stop cleanly at the inner shoulder edge without duplicating sleeves or arms. No inner shirt, no skin, no arms, no hair, no head.',
+  collar:
+    'only the neckline collar, lapel, fur collar trim, choker, shoulder straps or collar piece around the neck and upper chest, keeping its exact position and scale from the input (output fully transparent if there is no distinct collar, fur trim or neckline strap). No neck skin, no chest/torso, no bow or tie, no hair, no arms.',
+  neck: 'only the bare neck and upper collarbone skin connecting the head to the shoulders, completing the top of the neck smoothly upward behind the chin and jawline and the base slightly behind the collar or outfit so head tilts never expose a gap. Preserve the exact skin tone and soft shading of the input. No face or chin, no hair, no clothes, no collar, no necklace or bow.',
+  front_hair_l:
+    'only the LEFT-side front bangs lock(s) hanging across the left side of the forehead and brow (left side of the image), keeping their exact position, shape and lighting, with each strand closed cleanly at the parting root and pointed tip. No center bangs, no right bangs, no long side locks below the temple, no hat, no face, no skin.',
+  front_hair_r:
+    'only the RIGHT-side front bangs lock(s) hanging across the right side of the forehead and brow (right side of the image), keeping their exact position, shape and lighting, with each strand closed cleanly at the parting root and pointed tip. No center bangs, no left bangs, no long side locks below the temple, no hat, no face, no skin.',
+  back_hair_low:
+    'only the lower flowing back hair mass hanging below the shoulders behind the body and arms (including any long twin-tail tips or rear hair volume behind the torso and waist), keeping its exact position, scale and lighting from the input. Paint a generous rounded overlap behind the upper back hair and shoulders (never cut flat straight across at the top) and complete the hair volume hidden behind the body and arms (output fully transparent if the character has short hair that ends above the shoulders). No front bangs, no cheek side locks, no face, no skin, no clothes.',
   front_hair:
     'the front hair together with any hat, hairband or other headwear worn on the head: the crown with its parting, the bangs and the locks of hair that frame the face. Keep the face opening between the bangs and side locks completely EMPTY and TRANSPARENT (do NOT fill the face cavity with hair or dark silhouette). No ribbons or tails below the head, no hair below the shoulders, no face, no skin, no clothes.',
 } as const;
@@ -71,8 +82,8 @@ export type LayerId = keyof typeof LAYERS;
 export interface CloseupSpec {
   crop: 'eyes' | 'face';
   prompt: string;
-  /** the model draws both eyes in one picture; it becomes `eye_l_<role>` and `eye_r_<role>` */
-  split?: { role: string; z: number; /** what the pieces are called: `eye_l_<role>` (default) or `brow_l` */ part?: 'brow' | 'eye' };
+  /** the model draws both eyes (or ears) in one picture; it becomes `eye_l_<role>` / `brow_l` / `ear_l` and right counterpart */
+  split?: { role: string; z: number; /** what the pieces are called: `eye_l_<role>` (default), `brow_l`, or `ear_l` */ part?: 'brow' | 'eye' | 'ear' };
 }
 
 const same = (what: string) => `${what} Draw it at exactly the same position and size as in the input. Nothing else.`;
@@ -81,6 +92,16 @@ const same = (what: string) => `${what} Draw it at exactly the same position and
 export const CLOSEUPS = {
   blush: { crop: 'face', prompt: same('only the blush on the cheeks: the soft pink blush patches on both cheeks (and any sweat or cheek marks), fading out softly at the edges. No skin outside the blush, no eyes, no nose, no mouth.') },
   brow: { crop: 'face', prompt: same('only the eyebrows: exactly one continuous brow per eye, following its original tilt. Exclude brow shadows, duplicate contours and overlapping strands of bangs. No eyes, no eyelashes, no hair, no skin.'), split: { part: 'brow', role: 'brow', z: 9.6 } },
+  ears: {
+    crop: 'face',
+    prompt: same('only the human ears on the LEFT and RIGHT sides of the head, completing the rounded ear base slightly behind the hair and jawline, preserving the exact skin tone and ear shading of the input (output fully transparent if both ears are completely covered by hair). No face, no cheeks, no jaw, no hair, no earrings, no animal ears.'),
+    split: { part: 'ear', role: 'ear', z: 6.8 },
+  },
+  eye_crease: {
+    crop: 'eyes',
+    prompt: same('ONLY the delicate thin double-eyelid crease lines just above the upper eyelashes of BOTH eyes on a completely transparent background — NO eyelashes, NO sclera, NO iris, NO eyebrow, and NO skin patch. Keep the exact colour, stroke weight and position of the input.'),
+    split: { role: 'eyelid_crease', z: 9.35 },
+  },
   eye_highlight: {
     crop: 'eyes',
     prompt: same('only the small bright white specular highlight sparkles inside the irises of BOTH eyes, on a fully transparent background (NEVER paint a solid white backdrop, opaque rectangle, or checkerboard). Nothing else.'),
@@ -142,6 +163,7 @@ export const CLOSEUPS = {
   mouth_i: { crop: 'face', prompt: same("only the mouth, wide and stretched sideways as if saying 'eee': lips pulled wide showing clenched upper and lower teeth.") },
   mouth_o: { crop: 'face', prompt: same("only the mouth, a small round 'o' shape, as if saying 'oh'.") },
   mouth_open: { crop: 'face', prompt: same("only the mouth, open as if saying 'eh': a small open mouth with a pink tongue and a hint of upper teeth.") },
+  mouth_pout: { crop: 'face', prompt: same('ONLY a cute pouting closed mouth (small puckered or turned-down pout lips) on a completely transparent background — NO surrounding cheek or chin skin patch, preserving the exact lip colour and lighting of the input.') },
   mouth_smile: { crop: 'face', prompt: same('ONLY the gentle closed-lip smiling mouth line and subtle lip colour, corners turned up, on a completely transparent background — NO surrounding cheek or chin skin patch.') },
   nose_shadow: { crop: 'face', prompt: same('only the small nose: the nose shadow, nostril marks or highlight of the nose. No skin outside the nose marks, no eyes, no mouth, no blush.') },
 } as const satisfies Record<string, CloseupSpec>;
@@ -164,11 +186,15 @@ export const BACKBONE_EXPRESSION_IDS: readonly CloseupId[] = [
   'blush',
 ] as const;
 
+/** Full set of dynamic expression add-ons including Ultra+ extra mouth variants (`mouth_pout`). */
+export const ALL_EXPRESSION_IDS: readonly CloseupId[] = [...BACKBONE_EXPRESSION_IDS, 'mouth_pout'] as const;
+
 /** Dynamic expression add-ons automatically chained after See-through backbone for each quality tier. */
 export const BACKBONE_TIER_EXPRESSIONS: Record<Tier['id'], readonly CloseupId[]> = {
   standard: [],
   fine: ['eyes_closed', 'eyes_smile', 'mouth_open', 'mouth_smile'],
   ultra: BACKBONE_EXPRESSION_IDS,
+  ultra_plus: ALL_EXPRESSION_IDS,
 };
 
 export const backboneTierExpressions = (tierId: Tier['id']): readonly CloseupId[] => BACKBONE_TIER_EXPRESSIONS[tierId];
@@ -230,6 +256,8 @@ export function backboneRedrawIdOf(partId: string): string | null {
   const tipHair = /^hair_tip_([lr])_low$/i.exec(partId);
   if (tipHair) return `hair_tip_${tipHair[1].toLowerCase()}`;
   if (/^brow_[lr]$/i.test(partId)) return 'brow';
+  if (/^ear_[lr]$/i.test(partId)) return 'ears';
+  if (/^eye_[lr]_eyelid_crease$/i.test(partId)) return 'eye_crease';
   const arm = /^arm_([lr])_(upper|forearm|hand)$/i.exec(partId);
   if (arm) return `arm_${arm[1].toLowerCase()}`;
   const leg = /^leg_([lr])_(thigh|calf|foot)$/i.exec(partId);
@@ -246,7 +274,7 @@ export function backboneRedrawIdOf(partId: string): string | null {
  * The resolution a layer is drawn at. Full-canvas layers (hair, body, arms) are the main pieces and keep 2K; a close-up (face,
  * eyes, mouth) is a small part that ends up a few hundred pixels wide, so 1K is plenty and costs and waits much less.
  */
-export const SMALL_LAYERS = new Set<string>(['hair_ornament', 'waist_ornament', 'chest_bow', 'headwear', 'ahoge', 'cat_ear_l', 'cat_ear_r']);
+export const SMALL_LAYERS = new Set<string>(['hair_ornament', 'waist_ornament', 'chest_bow', 'headwear', 'ahoge', 'cat_ear_l', 'cat_ear_r', 'collar', 'neck', 'front_hair_l', 'front_hair_r']);
 export const layerResolution = (id: string): '1K' | '2K' => (id in CLOSEUPS || SMALL_LAYERS.has(id) || isCustomLayer(id) ? '1K' : '2K');
 
 /**
@@ -294,26 +322,58 @@ export const HAIR_LAYER_IDS: LayerId[] = HAIR_BLOCKS.map((b) => b.id);
  * whatever was cut out, or the cut-out part would sit twice (once in its own layer, once in the body) and ghost when it moves.
  */
 export const ULTRA_DEFAULT: LayerId[] = ['skirt', 'leg_l', 'leg_r', 'headwear', 'hair_ornament', 'chest_bow', 'waist_ornament'];
+/** High-value occluded-backing layers added exclusively by the Ultra+ tier (combined with zero-cost Stage 2 subdivision for ~95–110 layers). */
+export const ULTRA_PLUS_LAYERS: LayerId[] = ['jacket_torso', 'collar', 'neck', 'front_hair_l', 'front_hair_r', 'back_hair_low'];
+export const ULTRA_PLUS_CLOSEUPS: CloseupId[] = ['ears', 'eye_crease', 'mouth_pout'];
+export const isUltraTier = (tierId: Tier['id']): boolean => tierId === 'ultra' || tierId === 'ultra_plus';
 const EXCLUDES: Partial<Record<LayerId, string>> = {
   ahoge: 'the stray ahoge hair strand',
+  back_hair_low: 'the lower back hair hanging below the shoulders',
   cat_ear_l: 'animal ears',
   cat_ear_r: 'animal ears',
   chest_bow: 'the bow, brooch or necklace at the neck',
+  collar: 'the neckline collar, lapel, fur collar trim or shoulder straps',
+  front_hair_l: 'the left-side bangs',
+  front_hair_r: 'the right-side bangs',
   hair_ornament: 'hair clips, dangling charms, bells, tassels and earrings',
   headwear: 'any hat, cap, headband, mask or headdress',
+  jacket_torso: 'any outer jacket, coat, cardigan, capelet or shawl',
   leg_l: 'legs, socks and shoes',
   leg_r: 'legs, socks and shoes',
+  neck: 'the bare neck',
   skirt: 'the skirt',
   tail: 'any tail',
   waist_ornament: 'bows, tags, bags and charms hanging at the waist',
 };
 const unique = (a: string[]) => [...new Set(a)];
 /** The body without whatever the chosen layers take over; paints plainly what they covered. */
-export const ultraBodyPrompt = (chosen: LayerId[], extras: DetectedPart[] = []): string =>
-  `the upper torso and clothes only, WITHOUT the arms, outer shoulder caps, off-shoulder sleeve cuffs, sleeves, hands, skirt or legs: collar, chest, blouse or jacket torso, belt, and the neck. Stop cleanly at the inner shoulder/armpit edge where the arms attach (do NOT paint the outer arm shoulders or off-shoulder sleeve cuffs), no head, no hair, no hat, no arms, sleeves or hands, ${unique([...chosen.filter((c) => c !== 'front_hair').map((c) => EXCLUDES[c] ?? ''), ...extras.map((e) => e.description)].filter(Boolean)).join(', ')}, and nothing below the hips — STOP cleanly at the waist/hips and leave the entire lower leg/thigh area and hanging hands completely EMPTY and TRANSPARENT. Paint naturally and completely what the sleeves and the removed parts covered.`;
-/** The front hair without the ornaments, headwear, ears and ahoge that have their own layers. */
+export const ultraBodyPrompt = (chosen: LayerId[], extras: DetectedPart[] = []): string => {
+  const hasNeck = chosen.includes('neck');
+  const hasCollar = chosen.includes('collar');
+  const hasJacket = chosen.includes('jacket_torso');
+  const keepPhrase =
+    !hasNeck && !hasCollar && !hasJacket
+      ? 'collar, chest, blouse or jacket torso, belt, and the neck'
+      : [
+          !hasCollar && 'collar',
+          'chest',
+          hasJacket ? 'inner shirt or dress torso' : 'blouse or jacket torso',
+          'belt',
+          !hasNeck && 'the neck',
+        ]
+          .filter(Boolean)
+          .join(', ');
+  return `the upper torso and clothes only, WITHOUT the arms, outer shoulder caps, off-shoulder sleeve cuffs, sleeves, hands, skirt or legs: ${keepPhrase}. Stop cleanly at the inner shoulder/armpit edge where the arms attach (do NOT paint the outer arm shoulders or off-shoulder sleeve cuffs), no head, no hair, no hat, no arms, sleeves or hands, ${unique([...chosen.filter((c) => c !== 'front_hair' && c !== 'front_hair_l' && c !== 'front_hair_r' && c !== 'back_hair_low').map((c) => EXCLUDES[c] ?? ''), ...extras.map((e) => e.description)].filter(Boolean)).join(', ')}, and nothing below the hips — STOP cleanly at the waist/hips and leave the entire lower leg/thigh area and hanging hands completely EMPTY and TRANSPARENT. Paint naturally and completely what the sleeves and the removed parts covered.`;
+};
+/** The front hair without the ornaments, headwear, ears, ahoge and (in Ultra+) separated side bangs that have their own layers. */
 export const ultraFrontHairPrompt = (chosen: LayerId[], extras: DetectedPart[] = []): string =>
-  `${HAIR_BLOCK_FRONT} Do NOT draw ${unique([...chosen.map((c) => (['headwear', 'hair_ornament', 'ahoge', 'cat_ear_l', 'cat_ear_r'].includes(c) ? (EXCLUDES[c] ?? '') : '')), ...extras.filter((e) => e.onHead).map((e) => e.description)].filter(Boolean)).join(', ')}; paint the hair plainly where they were.`;
+  `${HAIR_BLOCK_FRONT} Do NOT draw ${unique([...chosen.map((c) => (['headwear', 'hair_ornament', 'ahoge', 'cat_ear_l', 'cat_ear_r', 'front_hair_l', 'front_hair_r'].includes(c) ? (EXCLUDES[c] ?? '') : '')), ...extras.filter((e) => e.onHead).map((e) => e.description)].filter(Boolean)).join(', ')}; paint the hair plainly where they were.`;
+const ULTRA_PLUS_BACK_HAIR_PROMPT =
+  `${HAIR_BLOCK_BACK} Do NOT draw the lower back hair hanging below the shoulders (it is drawn as its own layer); stop smoothly around shoulder/upper-back height as a clean rounded mass.`;
+/** Ultra+ face base without human ears (since `ears` draws `ear_l` and `ear_r` separately for 3D head-turn parallax). */
+export const ULTRA_PLUS_FACE_PROMPT = same(
+  'only a completely blank, featureless faceless head from this illustration WITHOUT the human ears — like a smooth porcelain/mannequin head oval with ZERO facial features and NO ears — preserving the EXACT painting style, original colour temperature, directional lighting, soft ambient shadows, chin, and delicate soft jawline edge of the input (do NOT flatten the shading, do NOT shift the colour warmer, and do NOT draw a thick dark cartoon outline). Paint the entire forehead, brow bone, eye sockets, cheeks, nose area and lower face as smooth uninterrupted clean base tone in the exact same luminous lighting so the head is a complete clean base underneath. Completely erase all ears, eyebrow strokes, brow shadows, eyelid creases, eyelashes, eyes, blush, nose shadow, mouth and fingers (no ears, no hair, no eyes, no eyelids, no eyebrows, no blush, no nose shadow, no mouth, no hands or fingers, no neck accessories, no collar or outfit).',
+);
 
 export interface Tier {
   /** false while a tier is not built */
@@ -321,7 +381,7 @@ export interface Tier {
   /** layers cut from a close-up (one generation each) */
   closeups: CloseupId[];
   /** what the picture can do with it */
-  id: 'standard' | 'fine' | 'ultra';
+  id: 'standard' | 'fine' | 'ultra' | 'ultra_plus';
   /** layers the image model draws on the full canvas (one generation each) */
   layers: LayerId[];
 }
@@ -331,19 +391,46 @@ const BASE_LAYERS: LayerId[] = ['back_hair', 'front_hair', 'body', 'arm_l', 'arm
 /** The fine tier draws the hair as six blocks (they replace back_hair / front_hair of the base set), each on its own spring. */
 const HAIR_TIER_LAYERS: LayerId[] = [...HAIR_LAYER_IDS, 'body', 'arm_l', 'arm_r'];
 
+const FINE_CLOSEUPS: CloseupId[] = [
+  'face',
+  'brow',
+  'nose_shadow',
+  'blush',
+  'mouth_cavity',
+  'mouth_lip',
+  'eye_sclera',
+  'eye_iris',
+  'eye_highlight',
+  'eye_lashes',
+  'eyes_closed',
+  'eyes_smile',
+  'eyes_starry',
+  'mouth_open',
+  'mouth_a',
+  'mouth_i',
+  'mouth_o',
+  'mouth_smile',
+];
+
 export const TIERS: Tier[] = [
   { available: true, closeups: ['face', 'eye_l', 'eye_r', 'mouth'], id: 'standard', layers: BASE_LAYERS },
   {
     available: true,
-    closeups: ['face', 'brow', 'nose_shadow', 'blush', 'mouth_cavity', 'mouth_lip', 'eye_sclera', 'eye_iris', 'eye_highlight', 'eye_lashes', 'eyes_closed', 'eyes_smile', 'eyes_starry', 'mouth_open', 'mouth_a', 'mouth_i', 'mouth_o', 'mouth_smile'],
+    closeups: FINE_CLOSEUPS,
     id: 'fine',
     layers: HAIR_TIER_LAYERS,
   },
   {
     available: true,
-    closeups: ['face', 'brow', 'nose_shadow', 'blush', 'mouth_cavity', 'mouth_lip', 'eye_sclera', 'eye_iris', 'eye_highlight', 'eye_lashes', 'eyes_closed', 'eyes_smile', 'eyes_starry', 'mouth_open', 'mouth_a', 'mouth_i', 'mouth_o', 'mouth_smile'],
+    closeups: FINE_CLOSEUPS,
     id: 'ultra',
     layers: [...HAIR_TIER_LAYERS, ...ULTRA_DEFAULT],
+  },
+  {
+    available: true,
+    closeups: [...FINE_CLOSEUPS, ...ULTRA_PLUS_CLOSEUPS],
+    id: 'ultra_plus',
+    layers: [...HAIR_TIER_LAYERS, ...ULTRA_DEFAULT, ...ULTRA_PLUS_LAYERS],
   },
 ];
 
@@ -433,7 +520,7 @@ export const tierPrompt = (
   id: string,
   tierId: Tier['id'],
   extras: DetectedPart[] = [],
-  activeUltraLayers: readonly LayerId[] = ULTRA_DEFAULT,
+  activeUltraLayers: readonly LayerId[] = tierId === 'ultra_plus' ? [...ULTRA_DEFAULT, ...ULTRA_PLUS_LAYERS] : ULTRA_DEFAULT,
 ): string | undefined => {
   if (tierId === 'standard') {
     if (id === 'face') return STANDARD_FACE_PROMPT;
@@ -444,8 +531,11 @@ export const tierPrompt = (
     if (id === 'front_hair') return HAIR_BLOCK_FRONT;
     return undefined;
   }
-  if (tierId !== 'ultra') return undefined;
-  if (id === 'back_hair') return HAIR_BLOCK_BACK;
+  if (!isUltraTier(tierId)) return undefined;
+  if (id === 'back_hair') {
+    return tierId === 'ultra_plus' && activeUltraLayers.includes('back_hair_low') ? ULTRA_PLUS_BACK_HAIR_PROMPT : HAIR_BLOCK_BACK;
+  }
+  if (id === 'face') return tierId === 'ultra_plus' ? ULTRA_PLUS_FACE_PROMPT : undefined;
   if (id === 'body') return ultraBodyPrompt([...activeUltraLayers], extras);
   if (id === 'front_hair') return ultraFrontHairPrompt([...activeUltraLayers], extras);
   const mine = extras.find((e) => e.id === id);
@@ -628,7 +718,8 @@ const LEGACY_PROMPTS: [string, string][] = [
 export const layerIdOfPrompt = (prompt: string): string | null => {
   if (!prompt.startsWith(LAYER_PREFIX)) return null;
   const rest = prompt.slice(LAYER_PREFIX.length);
-  if (rest === STANDARD_FACE_PROMPT) return 'face';
+  if (rest === STANDARD_FACE_PROMPT || rest === ULTRA_PLUS_FACE_PROMPT) return 'face';
+  if (rest === ULTRA_PLUS_BACK_HAIR_PROMPT) return 'back_hair';
   for (const [id, text] of Object.entries(LAYERS)) if (text === rest) return id;
   for (const b of HAIR_BLOCKS) if (b.prompt === rest) return b.id;
   for (const [id, spec] of Object.entries(CLOSEUPS)) if (spec.prompt === rest) return id;
@@ -638,6 +729,7 @@ export const layerIdOfPrompt = (prompt: string): string | null => {
 
 /** The smallest tier that holds every one of these layers (a layer of the fine tier only needs the fine tier). */
 export const tierForLayers = (ids: string[]): Tier['id'] => {
+  if (ids.some((id) => (ULTRA_PLUS_LAYERS as string[]).includes(id) || (ULTRA_PLUS_CLOSEUPS as string[]).includes(id))) return 'ultra_plus';
   if (ids.some((id) => (ULTRA_DEFAULT as string[]).includes(id) || isCustomLayer(id))) return 'ultra';
   if (ids.some((id) => (HAIR_LAYER_IDS as string[]).includes(id) && id !== 'back_hair' && id !== 'front_hair')) return 'fine';
   const std = new Set(TIERS.find((t) => t.id === 'standard')!.closeups as readonly string[]);
@@ -744,10 +836,13 @@ export type AnalyzablePartKey =
   | 'arms'
   | 'hair_side'
   | 'hair_tip'
+  | 'back_hair_low'
   | 'headwear'
   | 'hair_ornament'
   | 'ahoge'
   | 'cat_ears'
+  | 'jacket_torso'
+  | 'collar'
   | 'chest_bow'
   | 'skirt'
   | 'waist_ornament'
@@ -767,10 +862,13 @@ export const ANALYZABLE_PART_GROUPS: readonly AnalyzablePartGroupDef[] = [
   { key: 'arms', layerIds: ['arm_l', 'arm_r'], minTier: 'standard', name: 'Arms', nameZh: '双臂' },
   { key: 'hair_side', layerIds: ['hair_side_l', 'hair_side_r'], minTier: 'fine', name: 'Side Hair', nameZh: '侧发' },
   { key: 'hair_tip', layerIds: ['hair_tip_l', 'hair_tip_r'], minTier: 'fine', name: 'Hair Tips', nameZh: '长发发梢' },
+  { key: 'back_hair_low', layerIds: ['back_hair_low'], minTier: 'ultra_plus', name: 'Lower Back Hair', nameZh: '后发下摆' },
   { key: 'headwear', layerIds: ['headwear'], minTier: 'ultra', name: 'Headwear', nameZh: '头饰 / 帽子' },
   { key: 'hair_ornament', layerIds: ['hair_ornament'], minTier: 'ultra', name: 'Hair Ornaments', nameZh: '发饰挂件' },
   { key: 'ahoge', layerIds: ['ahoge'], minTier: 'ultra', name: 'Ahoge', nameZh: '呆毛' },
   { key: 'cat_ears', layerIds: ['cat_ear_l', 'cat_ear_r'], minTier: 'ultra', name: 'Animal Ears', nameZh: '兽耳' },
+  { key: 'jacket_torso', layerIds: ['jacket_torso'], minTier: 'ultra_plus', name: 'Outer Jacket', nameZh: '外套 / 披肩' },
+  { key: 'collar', layerIds: ['collar'], minTier: 'ultra_plus', name: 'Collar / Straps', nameZh: '衣领 / 肩带' },
   { key: 'chest_bow', layerIds: ['chest_bow'], minTier: 'ultra', name: 'Neck Bow', nameZh: '胸前饰品' },
   { key: 'skirt', layerIds: ['skirt'], minTier: 'ultra', name: 'Skirt', nameZh: '裙摆' },
   { key: 'waist_ornament', layerIds: ['waist_ornament'], minTier: 'ultra', name: 'Waist Ornaments', nameZh: '腰间挂饰' },
@@ -909,8 +1007,8 @@ export interface SplitCustomPlan {
 
 export const ANALYZE_SPLIT_PROMPT =
   'You inspect ONE anime character illustration before Live2D rigging to report: (1) which optional body/outfit parts are ACTUALLY visible, (2) any extra accessories, and (3) whether the illustration is suitable for direct Live2D splitting or should first be standardized into a clean front-view A-pose standing illustration. ' +
-  'For each standard group key in "groups" (arms, hair_side, hair_tip, headwear, hair_ornament, ahoge, cat_ears, chest_bow, skirt, waist_ornament, legs, tail), return: present (boolean) and box ({x,y,w,h} in 0..1000 normalised image coordinates, or null when present is false). ' +
-  'Definitions: arms = visible sleeves/arms; hair_side = distinct long side locks framing the cheeks/jaw; hair_tip = loose hair tips hanging below the shoulders; headwear = hat/cap/headband/headdress/hair frill/sleep mask worn on the head; hair_ornament = clips/ribbons/bells/tassels/earrings on hair or ears; ahoge = single stray antenna strand sticking up from crown; cat_ears = animal ears (fox/cat/wolf/bunny); chest_bow = bow/tie/brooch/necklace at collar; skirt = skirt or dress lower flare; waist_ornament = bows/tags/pouches/charms hanging at waist; legs = visible thighs/knees/stockings/shoes (false for bust-up/waist-up crops); tail = animal tail. ' +
+  'For each standard group key in "groups" (arms, hair_side, hair_tip, back_hair_low, headwear, hair_ornament, ahoge, cat_ears, jacket_torso, collar, chest_bow, skirt, waist_ornament, legs, tail), return: present (boolean) and box ({x,y,w,h} in 0..1000 normalised image coordinates, or null when present is false). ' +
+  'Definitions: arms = visible sleeves/arms; hair_side = distinct long side locks framing the cheeks/jaw; hair_tip = loose hair tips hanging below the shoulders; back_hair_low = long back hair hanging below the shoulders behind the body/torso (false for short hair); headwear = hat/cap/headband/headdress/hair frill/sleep mask worn on the head; hair_ornament = clips/ribbons/bells/tassels/earrings on hair or ears; ahoge = single stray antenna strand sticking up from crown; cat_ears = animal ears (fox/cat/wolf/bunny); jacket_torso = distinct outer jacket/coat/cardigan/capelet/shawl worn over a shirt or dress (false for a single-layer dress/top); collar = distinct neckline collar/lapel/fur collar trim/choker/shoulder straps around the neck and upper chest; chest_bow = bow/tie/brooch/necklace at collar; skirt = skirt or dress lower flare; waist_ornament = bows/tags/pouches/charms hanging at waist; legs = visible thighs/knees/stockings/shoes (false for bust-up/waist-up crops); tail = animal tail. ' +
   'Also list up to 6 additional clearly visible independent accessories/props in "extras" NOT covered above (e.g. bag, backpack, cape, wings, glasses, scarf, halo, held item), each with name (English), nameZh (Chinese), description (English phrase with colour/position), soft (boolean), onHead (boolean), and optional box ({x,y,w,h} in 0..1000). Return an empty extras array if none. ' +
   'Also return "suitability" with: ' +
   'framing ("full_body" head-to-toe | "three_quarter" cropped at thighs/knees/shins | "half_body" cropped at waist/hips | "bust_up" chest/shoulders up); ' +
@@ -1110,10 +1208,18 @@ export function fallbackSplitAnalysis(
       present: hasTorso,
       ...(hasTorso ? { box: norm(b.x + b.w * 0.08, layout.neckY, b.w * 0.84, Math.min(b.y + b.h - layout.neckY, f.h * 1.45)) } : {}),
     },
+    back_hair_low: {
+      present: hasTorso,
+      ...(hasTorso ? { box: norm(b.x + b.w * 0.1, layout.neckY + f.h * 0.15, b.w * 0.8, Math.min(b.y + b.h - layout.neckY, f.h * 1.5)) } : {}),
+    },
     cat_ears: { present: false },
     chest_bow: {
       present: hasTorso,
       ...(hasTorso ? { box: norm(layout.axisX - f.w * 0.35, layout.neckY, f.w * 0.7, f.h * 0.45) } : {}),
+    },
+    collar: {
+      present: hasTorso,
+      ...(hasTorso ? { box: norm(layout.axisX - f.w * 0.55, layout.neckY - f.h * 0.05, f.w * 1.1, f.h * 0.45) } : {}),
     },
     hair_ornament: {
       present: true,
@@ -1131,6 +1237,7 @@ export function fallbackSplitAnalysis(
       present: crownRoom > 0.28,
       ...(crownRoom > 0.28 ? { box: norm(f.x - f.w * 0.2, b.y, f.w * 1.4, Math.max(f.h * 0.45, f.y - b.y + f.h * 0.1)) } : {}),
     },
+    jacket_torso: { present: false },
     legs: {
       present: hasLegs,
       ...(hasLegs ? { box: norm(layout.axisX - f.w * 0.65, layout.neckY + f.h * 2.0, f.w * 1.3, Math.max(f.h * 0.6, b.y + b.h - (layout.neckY + f.h * 2.0))) } : {}),
