@@ -8,6 +8,7 @@ import {
   type CompositeQAReport,
   ensureEyeIrisesInSclera,
   evaluateCompositeQA,
+  extendArmUnderBody,
   extendNeckUnderFace,
   isLayerMisplaced,
   type OcclusionConflict,
@@ -889,8 +890,9 @@ export async function assembleSplit(
     // 4. Restore crisp original source pixels for every visibly exposed pixel while tone-matching occluded AI fill
     restoreVisibleSourcePixels(layerInputs, scaledSrc);
 
-    // 4.5. Extend upper neck skin strictly behind face's opaque chin interior so head pitch/roll never opens a throat crack
+    // 4.5. Extend upper neck behind face and heal pinched rear upper arms behind body so motion never opens hollow gaps
     assembledParts = extendNeckUnderFace(assembledParts, scaledLayout).parts;
+    assembledParts = extendArmUnderBody(assembledParts, scaledLayout).parts;
 
     // 5. Clean any residual eyebrow strokes on `face` after source restoration so brow rims stay clean skin
     if (drawnIds.has('face')) {

@@ -34,9 +34,9 @@ const HAIR_TIP_PROMPT = (side: 'LEFT' | 'RIGHT') =>
 /** What each layer is. Written for any character: no hair style or outfit is assumed. */
 export const LAYERS = {
   arm_l:
-    'only the arm on the LEFT side of the image, keeping its exact position, scale and pose from the input, complete as one piece: the whole sleeve from the shoulder to the cuff and the hand. Do NOT move, shift or resize the arm. Nothing else.',
+    'only the arm on the LEFT side of the image, keeping its exact position, scale and pose from the input, complete as one piece: the whole sleeve from the shoulder to the cuff and the hand. Complete the hidden inner edge of the upper arm and shoulder behind the torso, bust or hair as a solid rounded sleeve/arm volume (never leave the upper arm pinched, hollowed or cut thin along the chest). Do NOT move, shift or resize the arm. Nothing else.',
   arm_r:
-    'only the arm on the RIGHT side of the image, keeping its exact position, scale and pose from the input, complete as one piece: the whole sleeve from the shoulder to the cuff and the hand. Do NOT move, shift or resize the arm. Nothing else.',
+    'only the arm on the RIGHT side of the image, keeping its exact position, scale and pose from the input, complete as one piece: the whole sleeve from the shoulder to the cuff and the hand. Complete the hidden inner edge of the upper arm and shoulder behind the torso, bust or hair as a solid rounded sleeve/arm volume (never leave the upper arm pinched, hollowed or cut thin along the chest). Do NOT move, shift or resize the arm. Nothing else.',
   back_hair:
     'the back hair only: all of the hair mass behind the head and body, including any twin tails or long strands falling behind, WITHOUT the front bangs; where the face and neck were, draw the hair mass as a solid shape. No face, no skin, no clothes.',
   body: 'the body and clothes below the head only, WITHOUT the arms and sleeves: collar, upper body, any bow or tie, belt, skirt or trousers, neck, legs, stockings and shoes. No head, no hair, no hat, no arms or sleeves; paint naturally and completely what the sleeves and hair covered.',
@@ -559,8 +559,16 @@ const LEGACY_PROMPTS: [string, string][] = [
     'only the arm on the LEFT side of the image, complete as one piece: the whole sleeve from the shoulder to the cuff and the hand. Nothing else.',
   ],
   [
+    'arm_l',
+    'only the arm on the LEFT side of the image, keeping its exact position, scale and pose from the input, complete as one piece: the whole sleeve from the shoulder to the cuff and the hand. Do NOT move, shift or resize the arm. Nothing else.',
+  ],
+  [
     'arm_r',
     'only the arm on the RIGHT side of the image, complete as one piece: the whole sleeve from the shoulder to the cuff and the hand. Nothing else.',
+  ],
+  [
+    'arm_r',
+    'only the arm on the RIGHT side of the image, keeping its exact position, scale and pose from the input, complete as one piece: the whole sleeve from the shoulder to the cuff and the hand. Do NOT move, shift or resize the arm. Nothing else.',
   ],
   [
     'skirt',

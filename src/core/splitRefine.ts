@@ -3796,3 +3796,424 @@ export function extendNeckUnderFace(parts: Part[], layout: Layout): NeckExtendRe
   };
   return { parts: nextParts, extended: true };
 }
+
+export interface ArmExtendResult {
+  parts: Part[];
+  extendedSides: ('l' | 'r')[];
+}
+
+/**
+ * Heals an arm (`arm_l` / `arm_r` or subdivided `arm_{l,r}_upper` + `arm_{l,r}_forearm`) whose upper sleeve
+ * was pinched or hollowed out along the torso/bust silhouette by the AI splitter.
+ *
+ * Strictly skips front-crossing / hand-on-hip arms (whose lower half overlaps `body`'s opaque front) and
+ * healthy full-width arms. For a pinched rear/side-tucked arm, tucks it cleanly behind `body` (if not already
+ * behind) and extends its missing inner upper-arm volume strictly inside `body`'s opaque interior (2px inset)
+ * so rest-pose appearance is 100% lossless while swinging the arm outward reveals a solid, continuous sleeve.
+ */
+export function extendArmUnderBody(parts: Part[], layout: Layout): ArmExtendResult {
+  const body = parts.find((p) => /^(body|body_inner|jacket_torso)$/i.test(p.id));
+  if (!body) return { parts, extendedSides: [] };
+  const bw = body.image.width;
+  const bh = body.image.height;
+  const bd = body.image.data;
+  const box = Math.round(body.x);
+  const boy = Math.round(body.y);
+  if (bw < 16 || bh < 16) return { parts, extendedSides: [] };
+
+  const inBodyInterior = (gx: number, gy: number, inset = 2): boolean => {
+    const bx = gx - box;
+    const by = gy - boy;
+    if (bx < inset || bx >= bw - inset || by < inset || by >= bh - inset) return false;
+    if (bd[(by * bw + bx) * 4 + 3] < 210) return false;
+    return (
+      bd[(by * bw + (bx - inset)) * 4 + 3] >= 180 &&
+      bd[(by * bw + (bx + inset)) * 4 + 3] >= 180 &&
+      bd[((by - inset) * bw + bx) * 4 + 3] >= 180 &&
+      bd[((by + inset) * bw + bx) * 4 + 3] >= 180
+    );
+  };
+
+  const backHairZ = parts.reduce((m, p) => (/^back_hair/i.test(p.id) ? Math.max(m, p.z) : m), 1);
+  let nextParts = parts;
+  const extendedSides: ('l' | 'r')[] = [];
+
+  for (const side of ['l', 'r'] as const) {
+    const wholeId = `arm_${side}`;
+    const upperId = `arm_${side}_upper`;
+    const forearmId = `arm_${side}_forearm`;
+    const handId = `arm_${side}_hand`;
+
+    const segIds = [wholeId, upperId, forearmId, handId];
+    const segEntries: { idx: number; part: Part }[] = [];
+    for (let i = 0; i < nextParts.length; i++) {
+      if (segIds.includes(nextParts[i].id.toLowerCase())) {
+        segEntries.push({ idx: i, part: nextParts[i] });
+      }
+    }
+    if (segEntries.length === 0) continue;
+
+    // Never tuck an arm that was explicitly occlusion-promoted above face/mouth/chest_bow
+    const maxArmZ = segEntries.reduce((m, e) => Math.max(m, e.part.z), -Infinity);
+    if (maxArmZ > Math.max(body.z + 2.5, 6)) continue;
+
+    // Compute aggregate arm bounding box across all segments of this side
+    let armTopY = Infinity;
+    let armBotY = -Infinity;
+    for (const { part } of segEntries) {
+      const oy = Math.round(part.y);
+      if (oy < armTopY) armTopY = oy;
+      if (oy + part.image.height > armBotY) armBotY = oy + part.image.height;
+    }
+    const armH = armBotY - armTopY;
+    if (armH < 36) continue;
+
+    // Guard against front-crossing / hand-on-hip arms: check whether the lower 55% of the arm overlaps body's front interior
+    const lowerCutY = armTopY + Math.round(armH * 0.45);
+    let lowerOpaque = 0;
+    let lowerInBody = 0;
+    for (const { part } of segEntries) {
+      const pw = part.image.width;
+      const ph = part.image.height;
+      const pd = part.image.data;
+      const pox = Math.round(part.x);
+      const poy = Math.round(part.y);
+      const y0 = Math.max(0, lowerCutY - poy);
+      for (let y = y0; y < ph; y++) {
+        const gy = poy + y;
+        const row = y * pw;
+        for (let x = 0; x < pw; x++) {
+          if (pd[(row + x) * 4 + 3] < 140) continue;
+          lowerOpaque++;
+          if (inBodyInterior(pox + x, gy, 4)) lowerInBody++;
+        }
+      }
+    }
+    if (lowerOpaque >= 20 && lowerInBody / lowerOpaque > 0.08) continue;
+
+    // Measure per-row horizontal spans across sleeve segments (exclude hand segment when subdivided)
+    const sleeveSegs = segEntries.filter((e) => e.part.id.toLowerCase() !== handId);
+    if (sleeveSegs.length === 0) continue;
+
+    const rowMinX = new Int32Array(armH).fill(1e9);
+    const rowMaxX = new Int32Array(armH).fill(-1e9);
+    for (const { part } of sleeveSegs) {
+      const pw = part.image.width;
+      const ph = part.image.height;
+      const pd = part.image.data;
+      const pox = Math.round(part.x);
+      const poy = Math.round(part.y);
+      for (let y = 0; y < ph; y++) {
+        const ri = poy + y - armTopY;
+        if (ri < 0 || ri >= armH) continue;
+        const row = y * pw;
+        for (let x = 0; x < pw; x++) {
+          if (pd[(row + x) * 4 + 3] < 120) continue;
+          const gx = pox + x;
+          if (gx < rowMinX[ri]) rowMinX[ri] = gx;
+          if (gx > rowMaxX[ri]) rowMaxX[ri] = gx;
+        }
+      }
+    }
+
+    // Reference full sleeve width: 80th percentile of row widths across mid-to-lower sleeve [35%..78%]
+    const refWidths: number[] = [];
+    const refStart = Math.floor(armH * 0.35);
+    const refEnd = Math.min(armH - 1, Math.ceil(armH * 0.78));
+    for (let ri = refStart; ri <= refEnd; ri++) {
+      if (rowMaxX[ri] < rowMinX[ri]) continue;
+      const w = rowMaxX[ri] - rowMinX[ri] + 1;
+      if (w >= 6) refWidths.push(w);
+    }
+    if (refWidths.length < 6) continue;
+    refWidths.sort((a, b) => a - b);
+    const refWidth = refWidths[Math.min(refWidths.length - 1, Math.floor(refWidths.length * 0.8))];
+    if (refWidth < 14) continue;
+
+    // Inward direction toward body center: left arm extends RIGHT (+1), right arm extends LEFT (-1)
+    const inwardDir = side === 'l' ? 1 : -1;
+    const upperEnd = Math.min(armH - 1, Math.round(armH * 0.68));
+    const maxAllowedExt = Math.min(Math.round(refWidth * 1.05), Math.round(bw * 0.38));
+
+    // Identify pinched rows in the upper arm that abut `body`'s opaque interior on their inner side
+    let pinchedCount = 0;
+    const targetSegs = sleeveSegs.filter((e) => {
+      const lc = e.part.id.toLowerCase();
+      return lc === wholeId || lc === upperId || lc === forearmId;
+    });
+
+    // Helper: check if a global row is pinched and compute its inner edge + body entry offset
+    const rowInnerX = new Int32Array(armH).fill(-1);
+    const rowWidthArr = new Int32Array(armH).fill(0);
+    const rowEntryDx = new Int32Array(armH).fill(-1);
+    const rowDeficit = new Int32Array(armH).fill(0);
+
+    // First fill existing rows
+    let firstValidRow = -1;
+    let lastUpperValidRow = -1;
+    for (let ri = 0; ri <= upperEnd; ri++) {
+      if (rowMaxX[ri] >= rowMinX[ri]) {
+        rowInnerX[ri] = side === 'l' ? rowMaxX[ri] : rowMinX[ri];
+        rowWidthArr[ri] = rowMaxX[ri] - rowMinX[ri] + 1;
+        if (firstValidRow < 0) firstValidRow = ri;
+        lastUpperValidRow = ri;
+      }
+    }
+    if (firstValidRow < 0 || lastUpperValidRow <= firstValidRow) continue;
+
+    // Interpolate inner edge across short severed gaps (<= 16 rows) between shoulder cap and lower sleeve
+    for (let ri = firstValidRow + 1; ri < lastUpperValidRow; ri++) {
+      if (rowWidthArr[ri] > 0) continue;
+      let prev = ri - 1;
+      while (prev >= firstValidRow && rowWidthArr[prev] === 0) prev--;
+      let next = ri + 1;
+      while (next <= lastUpperValidRow && rowWidthArr[next] === 0) next++;
+      if (prev >= firstValidRow && next <= lastUpperValidRow && next - prev <= 16) {
+        const t = (ri - prev) / (next - prev);
+        rowInnerX[ri] = Math.round(rowInnerX[prev] * (1 - t) + rowInnerX[next] * t);
+      }
+    }
+
+    const startRow = Math.max(firstValidRow, Math.floor(armH * 0.04));
+    for (let ri = startRow; ri <= upperEnd; ri++) {
+      if (rowInnerX[ri] < 0) continue;
+      const curW = rowWidthArr[ri];
+      if (curW >= refWidth * 0.84) continue;
+      const gy = armTopY + ri;
+      const ix = rowInnerX[ri];
+      let entryDx = -1;
+      for (let probe = 0; probe <= 10; probe++) {
+        if (inBodyInterior(ix + inwardDir * probe, gy, 2)) {
+          entryDx = probe;
+          break;
+        }
+      }
+      if (entryDx < 0) continue;
+      const deficit = Math.min(maxAllowedExt, Math.max(8, Math.round(refWidth - curW)));
+      rowEntryDx[ri] = entryDx;
+      rowDeficit[ri] = deficit;
+      if (curW < refWidth * 0.62) pinchedCount++;
+    }
+
+    const minPinchedRows = Math.max(6, Math.round(armH * 0.05));
+    if (pinchedCount < minPinchedRows) continue;
+
+    // Sample clean sleeve RGB per row from the inner 1..6 opaque pixels; for razor-thin rows (< 5px wide),
+    // prefer the nearest thicker sleeve row below (matching the row's own tone when present) so a shoulder skin
+    // cap above never bleeds down into a pinched red/dark sleeve.
+    const rowR = new Int32Array(armH).fill(-1);
+    const rowG = new Int32Array(armH).fill(-1);
+    const rowB = new Int32Array(armH).fill(-1);
+    const thinR = new Int32Array(armH).fill(-1);
+    const thinG = new Int32Array(armH).fill(-1);
+    const thinB = new Int32Array(armH).fill(-1);
+    for (let ri = 0; ri < armH; ri++) {
+      if (rowWidthArr[ri] <= 0) continue;
+      const gy = armTopY + ri;
+      const ix = rowInnerX[ri];
+      const maxProbe = rowWidthArr[ri] >= 5 ? 6 : Math.min(4, rowWidthArr[ri]);
+      let sr = 0;
+      let sg = 0;
+      let sb = 0;
+      let cnt = 0;
+      for (let step = 0; step < maxProbe; step++) {
+        const gx = ix - inwardDir * step;
+        for (const { part } of sleeveSegs) {
+          const lx = gx - Math.round(part.x);
+          const ly = gy - Math.round(part.y);
+          if (lx < 0 || lx >= part.image.width || ly < 0 || ly >= part.image.height) continue;
+          const o = (ly * part.image.width + lx) * 4;
+          if (part.image.data[o + 3] >= 180) {
+            sr += part.image.data[o];
+            sg += part.image.data[o + 1];
+            sb += part.image.data[o + 2];
+            cnt++;
+            break;
+          }
+        }
+      }
+      if (cnt > 0) {
+        if (rowWidthArr[ri] >= 5) {
+          rowR[ri] = Math.round(sr / cnt);
+          rowG[ri] = Math.round(sg / cnt);
+          rowB[ri] = Math.round(sb / cnt);
+        } else {
+          thinR[ri] = Math.round(sr / cnt);
+          thinG[ri] = Math.round(sg / cnt);
+          thinB[ri] = Math.round(sb / cnt);
+        }
+      }
+    }
+
+    for (let ri = startRow; ri <= upperEnd; ri++) {
+      if (rowEntryDx[ri] < 0 || rowR[ri] >= 0) continue;
+      let belowRi = -1;
+      for (let rj = ri + 1; rj < armH; rj++) {
+        if (rowR[rj] >= 0) {
+          belowRi = rj;
+          break;
+        }
+      }
+      let aboveRi = -1;
+      for (let rj = ri - 1; rj >= 0; rj--) {
+        if (rowR[rj] >= 0) {
+          aboveRi = rj;
+          break;
+        }
+      }
+      let srcRi = belowRi >= 0 ? belowRi : aboveRi;
+      if (thinR[ri] >= 0) {
+        const distTo = (idx: number) =>
+          (Math.abs(thinR[ri] - rowR[idx]) + Math.abs(thinG[ri] - rowG[idx]) + Math.abs(thinB[ri] - rowB[idx])) / 3;
+        if (belowRi >= 0 && aboveRi >= 0) {
+          srcRi = distTo(aboveRi) + 12 < distTo(belowRi) ? aboveRi : belowRi;
+        }
+        // If neither thick neighbor matches this thin row's own color, trust the row's own sampled RGB
+        if (srcRi < 0 || distTo(srcRi) > 65) {
+          rowR[ri] = thinR[ri];
+          rowG[ri] = thinG[ri];
+          rowB[ri] = thinB[ri];
+          continue;
+        }
+      }
+      if (srcRi >= 0) {
+        rowR[ri] = rowR[srcRi];
+        rowG[ri] = rowG[srcRi];
+        rowB[ri] = rowB[srcRi];
+      }
+    }
+
+    // Apply extension onto each sleeve segment that covers pinched rows
+    const updatedMap = new Map<number, Part>();
+    let totalWritten = 0;
+
+    for (const { idx, part } of targetSegs) {
+      const pw = part.image.width;
+      const ph = part.image.height;
+      const pd = part.image.data;
+      const pox = Math.round(part.x);
+      const poy = Math.round(part.y);
+
+      let minWriteX = pox;
+      let maxWriteX = pox + pw - 1;
+      let segHasRows = false;
+
+      const segRowStart = Math.max(startRow, poy - armTopY);
+      const segRowEnd = Math.min(upperEnd, poy + ph - 1 - armTopY);
+      for (let ri = segRowStart; ri <= segRowEnd; ri++) {
+        const entryDx = rowEntryDx[ri];
+        const deficit = rowDeficit[ri];
+        if (entryDx < 0 || deficit <= 0 || rowR[ri] < 0) continue;
+        const gy = armTopY + ri;
+        const ix = rowInnerX[ri];
+        const startStep = entryDx <= 3 ? 1 : entryDx;
+        for (let step = startStep; step <= entryDx + deficit; step++) {
+          const gx = ix + inwardDir * step;
+          if (step > entryDx && !inBodyInterior(gx, gy, 2)) break;
+          if (gx < minWriteX) minWriteX = gx;
+          if (gx > maxWriteX) maxWriteX = gx;
+          segHasRows = true;
+        }
+      }
+      if (!segHasRows) continue;
+
+      const padLeft = Math.max(0, pox - minWriteX);
+      const padRight = Math.max(0, maxWriteX - (pox + pw - 1));
+      const newW = pw + padLeft + padRight;
+      const newX = pox - padLeft;
+      const outImg = createImage(newW, ph);
+      for (let y = 0; y < ph; y++) {
+        outImg.data.set(pd.subarray(y * pw * 4, (y + 1) * pw * 4), (y * newW + padLeft) * 4);
+      }
+      const od = outImg.data;
+      let written = 0;
+
+      for (let ri = segRowStart; ri <= segRowEnd; ri++) {
+        const entryDx = rowEntryDx[ri];
+        const deficit = rowDeficit[ri];
+        if (entryDx < 0 || deficit <= 0 || rowR[ri] < 0) continue;
+        const gy = armTopY + ri;
+        const ly = gy - poy;
+        if (ly < 0 || ly >= ph) continue;
+
+        // Smooth RGB across ±3 neighboring rows to eliminate horizontal striping
+        let sr = 0;
+        let sg = 0;
+        let sb = 0;
+        let cnt = 0;
+        for (let rj = Math.max(0, ri - 3); rj <= Math.min(armH - 1, ri + 3); rj++) {
+          if (rowR[rj] < 0) continue;
+          sr += rowR[rj];
+          sg += rowG[rj];
+          sb += rowB[rj];
+          cnt++;
+        }
+        const baseR = sr / Math.max(1, cnt);
+        const baseG = sg / Math.max(1, cnt);
+        const baseB = sb / Math.max(1, cnt);
+
+        const ix = rowInnerX[ri];
+        const startStep = entryDx <= 3 ? 1 : entryDx;
+        for (let step = startStep; step <= entryDx + deficit; step++) {
+          const gx = ix + inwardDir * step;
+          if (step > entryDx && !inBodyInterior(gx, gy, 2)) break;
+          const nx = gx - newX;
+          if (nx < 0 || nx >= newW) break;
+          const o = (ly * newW + nx) * 4;
+          if (od[o + 3] >= 240) continue;
+          const insideStep = Math.max(0, step - entryDx);
+          const t = insideStep / Math.max(1, deficit);
+          const fade = insideStep > deficit - 4 ? Math.max(0, (deficit - insideStep + 1) / 5) : 1;
+          const shade = 1 - 0.12 * t;
+          const alpha = Math.round(255 * fade);
+          if (alpha <= od[o + 3]) continue;
+          od[o] = Math.round(baseR * shade);
+          od[o + 1] = Math.round(baseG * shade);
+          od[o + 2] = Math.round(baseB * shade);
+          od[o + 3] = alpha;
+          written++;
+        }
+      }
+
+      if (written >= 16) {
+        padAlphaEdges(outImg, 4, 16);
+        // Preserve the original anatomical shoulder pivot so extending inward never shifts rotation center
+        const preservedPivot =
+          part.pivot ??
+          (part.id.toLowerCase() === wholeId || part.id.toLowerCase() === upperId
+            ? { x: side === 'l' ? pox + pw * 0.92 : pox + pw * 0.08, y: poy + ph * 0.08 }
+            : undefined);
+        updatedMap.set(idx, {
+          ...part,
+          image: outImg,
+          x: newX,
+          ...(preservedPivot ? { pivot: preservedPivot } : {}),
+        });
+        totalWritten += written;
+      }
+    }
+
+    if (totalWritten < 16) continue;
+
+    if (nextParts === parts) nextParts = [...parts];
+    for (const [idx, updated] of updatedMap) nextParts[idx] = updated;
+
+    // Tuck rear-occluded pinched arm cleanly behind `body` so extended sleeve stays 100% hidden at rest pose
+    const needsTuck = segEntries.some((e) => nextParts[e.idx].z >= body.z);
+    if (needsTuck) {
+      const baseZ = Number(Math.max(backHairZ + 0.1, body.z - 0.14).toFixed(2));
+      for (const { idx } of segEntries) {
+        const cur = nextParts[idx];
+        const lc = cur.id.toLowerCase();
+        const offset = lc === handId ? 0.06 : lc === forearmId ? 0.03 : 0;
+        const z = Number(Math.min(body.z - 0.02, baseZ + offset).toFixed(2));
+        nextParts[idx] = { ...cur, z };
+      }
+    }
+
+    extendedSides.push(side);
+  }
+
+  void layout;
+  return { parts: nextParts, extendedSides };
+}
