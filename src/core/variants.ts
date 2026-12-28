@@ -15,6 +15,8 @@ const ss = (t: number) => t * t * (3 - 2 * t);
 
 export type Side = 'L' | 'R';
 
+export type FxKind = 'tear' | 'sweat' | 'anger' | 'sparkle' | 'heart' | 'gloom';
+
 export type FaceRole =
   | { kind: 'eyeBase'; side: Side }
   | { kind: 'eyeClosed'; side: Side }
@@ -22,13 +24,19 @@ export type FaceRole =
   | { kind: 'eyeStarry'; side: Side }
   | { kind: 'eyeCrease'; side: Side }
   | { kind: 'mouthBase' }
+  | { kind: 'mouthLipUpper' }
+  | { kind: 'mouthLipLower' }
   | { kind: 'mouthOpen' }
   | { kind: 'mouthCavity' }
   | { kind: 'mouthA' }
   | { kind: 'mouthI' }
   | { kind: 'mouthTeeth' }
+  | { kind: 'mouthTeethUpper' }
+  | { kind: 'mouthTeethLower' }
+  | { kind: 'mouthTongue' }
   | { kind: 'mouthPout' }
-  | { kind: 'mouthSmile' };
+  | { kind: 'mouthSmile' }
+  | { kind: 'fx'; fxKind: FxKind };
 
 /** which face-layer role a part id plays (null = not a swappable face layer) */
 export function faceRole(id: string): FaceRole | null {
@@ -39,18 +47,29 @@ export function faceRole(id: string): FaceRole | null {
     if (what === 'closed') return { kind: 'eyeClosed', side };
     if (what === 'smile') return { kind: 'eyeSmile', side };
     if (what === 'starry') return { kind: 'eyeStarry', side };
-    if (what === 'crease') return { kind: 'eyeCrease', side };
-    return { kind: 'eyeBase', side }; // eye_l, eye_L_sclera, iris, highlight_*, lashes_*
+    if (what === 'crease' || what === 'eyelid_crease') return { kind: 'eyeCrease', side };
+    return { kind: 'eyeBase', side }; // eye_l, eye_L_sclera, iris, pupil, shadow, highlight_*, lashes_*
   }
-  switch (id.toLowerCase()) {
+  const lc = id.toLowerCase();
+  if (lc.startsWith('fx_tear')) return { kind: 'fx', fxKind: 'tear' };
+  if (lc === 'fx_sweat') return { kind: 'fx', fxKind: 'sweat' };
+  if (lc === 'fx_anger') return { kind: 'fx', fxKind: 'anger' };
+  if (lc === 'fx_sparkle') return { kind: 'fx', fxKind: 'sparkle' };
+  if (lc === 'fx_heart') return { kind: 'fx', fxKind: 'heart' };
+  if (lc === 'fx_gloom') return { kind: 'fx', fxKind: 'gloom' };
+  switch (lc) {
     case 'mouth':
     case 'mouth_closed':
     case 'mouth_lip': return { kind: 'mouthBase' }; // the lips lie over the cavity and stay while the cavity fills in
+    case 'mouth_lip_upper': return { kind: 'mouthLipUpper' };
+    case 'mouth_lip_lower': return { kind: 'mouthLipLower' };
     case 'mouth_open':
-    case 'mouth_lip_open':
-    case 'mouth_tongue': return { kind: 'mouthOpen' };
+    case 'mouth_lip_open': return { kind: 'mouthOpen' };
+    case 'mouth_tongue': return { kind: 'mouthTongue' };
     case 'mouth_cavity': return { kind: 'mouthCavity' };
     case 'mouth_teeth': return { kind: 'mouthTeeth' };
+    case 'mouth_teeth_upper': return { kind: 'mouthTeethUpper' };
+    case 'mouth_teeth_lower': return { kind: 'mouthTeethLower' };
     case 'mouth_a': return { kind: 'mouthA' };
     case 'mouth_i': return { kind: 'mouthI' };
     case 'mouth_o':
@@ -62,7 +81,15 @@ export function faceRole(id: string): FaceRole | null {
 
 export const isVariant = (id: string): boolean => {
   const r = faceRole(id);
-  return !!r && r.kind !== 'eyeBase' && r.kind !== 'mouthBase' && id !== 'eye_l' && id !== 'eye_r';
+  return (
+    !!r &&
+    r.kind !== 'eyeBase' &&
+    r.kind !== 'mouthBase' &&
+    r.kind !== 'mouthLipUpper' &&
+    r.kind !== 'mouthLipLower' &&
+    id !== 'eye_l' &&
+    id !== 'eye_r'
+  );
 };
 
 export interface Visibility {
@@ -151,14 +178,31 @@ export function partAlpha(id: string, v: Values, vis: Visibility = visibility(v)
     // sparkles only show on an open eye: a smiling or closed eye must not get a ghost of them on top
     case 'eyeStarry': return vis.starry * Math.max(0, 1 - vis.closed[r.side] * 1.2) * (1 - vis.smile[r.side]);
     case 'eyeCrease': return Math.max(0.28, 1 - vis.closed[r.side] * 0.7) * (1 - vis.smile[r.side]);
-        case 'eyeBase': return Math.max(0, 1 - Math.max(vis.closed[r.side], vis.smile[r.side]));
-    case 'mouthBase': return vis.mouthBase;
+    case 'eyeBase': return Math.max(0, 1 - Math.max(vis.closed[r.side], vis.smile[r.side]));
+    case 'mouthBase':
+    case 'mouthLipUpper':
+    case 'mouthLipLower': return vis.mouthBase;
     case 'mouthOpen': return vis.mouthOpen;
     case 'mouthCavity': return vis.cavity;
     case 'mouthA': return vis.mouthA;
     case 'mouthI': return vis.mouthI;
     case 'mouthTeeth': return vis.mouthOpen * vis.teeth;
+    case 'mouthTeethUpper': return vis.cavity * vis.teeth;
+    case 'mouthTeethLower': return vis.cavity * vis.teeth * c01(((v.ParamMouthOpenY ?? 0) - 0.32) / 0.35);
+    case 'mouthTongue':
+      return vis.mouthOpen > 0
+        ? vis.mouthOpen
+        : vis.cavity * c01(((v.ParamMouthOpenY ?? 0) - 0.12) / 0.32);
     case 'mouthPout': return vis.mouthPout;
     case 'mouthSmile': return vis.mouthSmile;
+    case 'fx':
+      switch (r.fxKind) {
+        case 'tear': return c01(v.ParamFxTear ?? 0);
+        case 'sweat': return c01(v.ParamFxSweat ?? 0);
+        case 'anger': return c01(v.ParamFxAnger ?? 0);
+        case 'sparkle': return c01(v.ParamFxSparkle ?? 0);
+        case 'heart': return c01(v.ParamFxHeart ?? 0);
+        case 'gloom': return c01(v.ParamFxGloom ?? 0);
+      }
   }
 }

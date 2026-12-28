@@ -186,9 +186,13 @@ export const backboneTierCredits = (tierId: Tier['id'], pricing: ModelPricing | 
 export function backboneRedrawIdOf(partId: string): string | null {
   if (partId in LAYERS) return partId;
   if (partId in CLOSEUPS) return partId;
+  if (/^front_hair_[lcr]$/i.test(partId)) return 'front_hair';
   if (/^brow_[lr]$/i.test(partId)) return 'brow';
-  const eye = /^eye_[lr]_(sclera|iris|lashes|highlight)$/i.exec(partId);
-  if (eye) return `eye_${eye[1].toLowerCase()}`;
+  const arm = /^arm_([lr])_(upper|forearm|hand)$/i.exec(partId);
+  if (arm) return `arm_${arm[1].toLowerCase()}`;
+  const eye = /^eye_[lr]_(sclera|iris|lashes(?:_upper|_lower)?|highlight(?:_sub)?)$/i.exec(partId);
+  if (eye) return `eye_${eye[1].toLowerCase().replace(/_(upper|lower|sub)$/, '')}`;
+  if (partId === 'mouth_lip_upper' || partId === 'mouth_lip_lower') return 'mouth';
   if (partId === 'nose') return 'nose_shadow';
   return null;
 }

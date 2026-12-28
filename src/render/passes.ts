@@ -29,7 +29,7 @@ const FACE_REF = 3;
 const FIRST_DYNAMIC_REF = 4;
 const MAX_STATIC_REF = 127; // bit 7 (0x80) is reserved for the WebGL2 on-demand scratch stencil mask
 const SCRATCH_REF = 0x80;
-const BANG_RE = /^(front_hair|hair_bangs)$/i;
+const BANG_RE = /^(front_hair(?:_[lcr])?|hair_bangs)$/i;
 const OVERLAY_LASH_ALPHA = 0.28;
 const OVERLAY_BROW_ALPHA = 0.26;
 
@@ -89,7 +89,7 @@ export function planPasses(parts: RigPart[]): PassPlan {
       plan.clipTarget.set(p.id, p.clippingId);
       continue;
     }
-    const m = /^eye_([lr])_(iris|highlight\w*|starry)$/i.exec(p.id);
+    const m = /^eye_([lr])_(iris|pupil|shadow|highlight\w*|starry)$/i.exec(p.id);
     if (!m) continue;
     const side = m[1].toLowerCase();
     const sclera = parts.find((q) => new RegExp(`^eye_${side}_sclera$`, 'i').test(q.id));
@@ -102,7 +102,7 @@ export function planPasses(parts: RigPart[]): PassPlan {
   }
 
   // see-through second pass: only worth it when something (hair) is drawn above them
-  const topHairZ = Math.max(-Infinity, ...parts.filter((p) => /^(front_hair|hair_bangs|hair_side_[lr])$/i.test(p.id)).map((p) => p.z));
+  const topHairZ = Math.max(-Infinity, ...parts.filter((p) => /^(front_hair(?:_[lcr])?|hair_bangs|hair_side_[lr](?:_low)?)$/i.test(p.id)).map((p) => p.z));
   for (const p of parts) {
     const isLash = /^eye_[lr]_(lashes_upper|lashes)$/i.test(p.id);
     const isBrow = /^brow_[lr]$/i.test(p.id);

@@ -55,11 +55,12 @@ function backboneLayerLabel(item: BackboneLayerItem, lang: string): string {
 
 function backboneGroupOf(item: BackboneLayerItem): GroupId {
   const id = item.id;
+  if (id.startsWith('fx_') || item.group === 'fx') return 'extra';
   if (id.startsWith('eye')) return 'eyes';
   if (id === 'hair_ornament' || id === 'hair_shadow_on_face' || id === 'chin_shadow_on_neck') return 'extra';
   if (item.group === 'hair' || HAIR_IDS.has(id) || id.includes('hair')) return 'hair';
   if (item.group === 'head' || item.group === 'face' || FACE_IDS.has(id) || /^(brow|nose|mouth|ear)/.test(id)) return 'face';
-  if (item.group === 'body' || BODY_IDS.has(id) || /^(neck|footwear)/.test(id)) return 'body';
+  if (item.group === 'body' || BODY_IDS.has(id) || /^(neck|footwear|arm_)/.test(id)) return 'body';
   return 'extra';
 }
 
