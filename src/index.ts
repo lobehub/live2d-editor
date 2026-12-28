@@ -44,6 +44,7 @@ export {
   dropStrayNoise,
   evaluateCompositeQA,
   evaluateSourceAlignment,
+  extendNeckUnderFace,
   inferOcclusionZOrder,
   isDynamicVariantId,
   isLayerMisplaced,
@@ -74,6 +75,7 @@ export {
   type SourceForegroundMask,
 } from './core/splitRefine.ts';
 export {
+  alignMouthVariantsToLips,
   applyCommercialStage2,
   deriveExpressionFxLayers,
   EXPRESSION_FX_KINDS,

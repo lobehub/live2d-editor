@@ -316,4 +316,78 @@ describe('controller (auto animation + sliders)', () => {
     const dIris = r.deformers.find((d) => d.id === 'eye_eye_l_iris');
     expect(dIris && dIris.type === 'eyeOpen' ? dIris.eyeW : 0).toBeLessThanOrEqual(40);
   });
+
+  it('neck deformer tracks head pitch, yaw, and roll at the chin seam without distorting shoulders', () => {
+    const v = { ...defaultValues(), ParamAngleX: 15, ParamAngleY: 18, ParamAngleZ: 15 };
+    const ctx = makeCtx(rig, v);
+    const facePart = rig.parts.find((p) => p.id === 'face')!;
+    const bodyPart = rig.parts.find((p) => p.id === 'body')!;
+    const L = rig.layout;
+
+    // Chin/neck seam point at (axisX, neckY)
+    const chinPt = transformPoint(ctx, facePart, L.axisX, L.neckY);
+    const neckPt = transformPoint(ctx, bodyPart, L.axisX, L.neckY);
+    // Vertical and total separation between chin and neck top stay tightly bounded (no throat crack!)
+    expect(Math.abs(chinPt[1] - neckPt[1])).toBeLessThan(2.5);
+    expect(Math.hypot(chinPt[0] - neckPt[0], chinPt[1] - neckPt[1])).toBeLessThan(4.5);
+
+    // Lower torso / shoulder well below collarbone stays unaffected by neck bend
+    const shX = L.axisX - L.face.w * 0.6;
+    const shY = L.neckY + L.face.h * 0.45;
+    const shRest = transformPoint(makeCtx(rig, defaultValues()), bodyPart, shX, shY);
+    const shPose = transformPoint(ctx, bodyPart, shX, shY);
+    expect(Math.hypot(shPose[0] - shRest[0], shPose[1] - shRest[1])).toBeLessThan(0.5);
+  });
+
+  it('mouth_lip_upper and mouth_lip_lower share one union pivot/bounds so tilted lips never crack apart on ParamMouthForm', () => {
+    const roll = (26 * Math.PI) / 180;
+    const ct = Math.cos(roll);
+    const st = Math.sin(roll);
+    const makeDot = (id: string, cx: number, cy: number, w: number, h: number, z: number) => {
+      const im = createImage(w, h);
+      for (let i = 0; i < im.data.length; i += 4) im.data.set([200, 100, 110, 255], i);
+      return { id, image: im, name: id, x: Math.round(cx - w / 2), y: Math.round(cy - h / 2), z };
+    };
+    const eL = { x: 200, y: 200 };
+    const eR = { x: 340, y: 268 };
+    const mC = { x: 250, y: 320 };
+    // Upper lip sits slightly up-right from lower lip along tilted head axis
+    const upLip = makeDot('mouth_lip_upper', mC.x + 4 * st, mC.y - 4 * ct, 36, 16, 9.44);
+    const loLip = makeDot('mouth_lip_lower', mC.x - 4 * st, mC.y + 4 * ct, 36, 16, 9.4);
+    const parts = [
+      makeDot('face', 270, 260, 180, 200, 7),
+      makeDot('eye_l_sclera', eL.x, eL.y, 32, 20, 9),
+      makeDot('eye_r_sclera', eR.x, eR.y, 32, 20, 9),
+      upLip,
+      loLip,
+    ];
+    const layout = {
+      axisX: 270,
+      bounds: { x: 100, y: 50, w: 340, h: 500 },
+      eyeL: { x: eL.x - 16, y: eL.y - 10, w: 32, h: 20 },
+      eyeR: { x: eR.x - 16, y: eR.y - 10, w: 32, h: 20 },
+      face: { x: 180, y: 160, w: 180, h: 200 },
+      mouth: { x: mC.x - 18, y: mC.y - 10, w: 36, h: 20 },
+      neckY: 360,
+    };
+    const r = buildRig(parts, layout, { width: 540, height: 600 });
+    const dUp = r.deformers.find((d) => d.id === 'm_mouth_lip_upper');
+    const dLo = r.deformers.find((d) => d.id === 'm_mouth_lip_lower');
+    expect(dUp?.type).toBe('mouthOpen');
+    expect(dLo?.type).toBe('mouthOpen');
+    if (dUp?.type === 'mouthOpen' && dLo?.type === 'mouthOpen') {
+      expect(dUp.pivot).toEqual(dLo.pivot);
+      expect(dUp.w).toBeCloseTo(dLo.w!, 3);
+      expect(dUp.h).toBeCloseTo(dLo.h!, 3);
+    }
+    // Under shy expression (ParamMouthOpenY=0, ParamMouthForm=0.4), the shared seam corner stays tightly aligned (< 0.8px)
+    const shyCtx = makeCtx(r, { ...defaultValues(), ParamMouthForm: 0.4, ParamMouthOpenY: 0 });
+    const pUp = r.parts.find((p) => p.id === 'mouth_lip_upper')!;
+    const pLo = r.parts.find((p) => p.id === 'mouth_lip_lower')!;
+    const cornerX = mC.x + 16 * ct;
+    const cornerY = mC.y + 16 * st;
+    const uOut = transformPoint(shyCtx, pUp, cornerX, cornerY);
+    const lOut = transformPoint(shyCtx, pLo, cornerX, cornerY);
+    expect(Math.hypot(uOut[0] - lOut[0], uOut[1] - lOut[1])).toBeLessThan(0.8);
+  });
 });

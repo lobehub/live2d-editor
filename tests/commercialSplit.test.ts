@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  alignMouthVariantsToLips,
   applyCommercialStage2,
   deriveExpressionFxLayers,
   hasExpressionFx,
@@ -378,5 +379,84 @@ describe('Stage 2 Commercial Recursive Subdivision', () => {
     expect(px(120, 200)).toEqual([80, 90, 120]); // body covers tail
     expect(px(120, 240)).toEqual([140, 60, 100]); // skirt (z=4) covers body (z=3) and leg_l (z=2.8)
     expect(px(120, 285)).toEqual([140, 60, 100]); // skirt covers lower leg
+  });
+
+  it('subdivideCommercialMouth derives roll from actual tilted eye parts, re-centers drifted mouth_cavity, and skips redundant procedural teeth when mouth_open exists', () => {
+    // Tilted head (~26° clockwise), while heuristic layout.eyeL/eyeR are horizontal!
+    const roll = (26 * Math.PI) / 180;
+    const ct = Math.cos(roll);
+    const st = Math.sin(roll);
+    const mCx = 160;
+    const mCy = 170;
+    const lipImg = createImage(48, 36);
+    for (let y = 0; y < 36; y++) {
+      for (let x = 0; x < 48; x++) {
+        const dx = x - 24;
+        const dy = y - 18;
+        const lu = dx * ct + dy * st;
+        const lv = -dx * st + dy * ct;
+        if (Math.abs(lu) <= 18 && Math.abs(lv) <= 6) {
+          lipImg.data.set([205, 110, 118, 255], (y * 48 + x) * 4);
+        }
+      }
+    }
+    const levelLayout: Layout = {
+      ...LAYOUT,
+      eyeL: { x: 110, y: 100, w: 28, h: 20 },
+      eyeR: { x: 182, y: 100, w: 28, h: 20 }, // level y=100 in layout!
+      mouth: { x: mCx - 24, y: mCy - 18, w: 48, h: 36 },
+    };
+    const parts: Part[] = [
+      { id: 'face', name: 'Face', group: 'head', head: true, image: solid(140, 150, [245, 224, 218, 255]), x: 90, y: 50, z: 7 },
+      // Actual eye parts sit at a 26° tilt (y=88 vs y=126)
+      { id: 'eye_l_sclera', name: 'L Sclera', group: 'face', head: true, image: solid(26, 18, [255, 255, 255, 255]), x: 106, y: 88, z: 9 },
+      { id: 'eye_r_sclera', name: 'R Sclera', group: 'face', head: true, image: solid(26, 18, [255, 255, 255, 255]), x: 184, y: 126, z: 9 },
+      // Drifted AI mouth_cavity sitting way up under the nose!
+      { id: 'mouth_cavity', name: 'Mouth Cavity', group: 'face', head: true, image: solid(30, 18, [120, 35, 48, 255]), x: mCx + 14, y: mCy - 46, z: 8.8 },
+      { id: 'mouth_lip', name: 'Lips', group: 'face', head: true, image: lipImg, x: mCx - 24, y: mCy - 18, z: 9.4 },
+      { id: 'mouth_open', name: 'Mouth Open', group: 'face', head: true, image: solid(34, 22, [160, 60, 72, 255]), x: mCx - 17, y: mCy - 11, z: 10 },
+    ];
+
+    const res = subdivideCommercialMouth(parts, levelLayout);
+    const up = res.parts.find((p) => p.id === 'mouth_lip_upper')!;
+    const lo = res.parts.find((p) => p.id === 'mouth_lip_lower')!;
+    const cav = res.parts.find((p) => p.id === 'mouth_cavity')!;
+    expect(up).toBeDefined();
+    expect(lo).toBeDefined();
+
+    // Both lips span almost the full tilted mouth width (NOT sliced horizontally into left-half vs right-half!)
+    expect(up.image.width).toBeGreaterThan(28);
+    expect(lo.image.width).toBeGreaterThan(28);
+    // Drifted mouth_cavity was re-centered onto the real lips instead of sitting up under the nose
+    const cavCy = cav.y + cav.image.height / 2;
+    expect(Math.abs(cavCy - mCy)).toBeLessThan(8);
+    // Complete AI viseme mouth_open exists -> no dead unrotated procedural teeth/tongue stamped on top
+    expect(res.parts.some((p) => p.id === 'mouth_teeth_upper')).toBe(false);
+    expect(res.parts.some((p) => p.id === 'mouth_tongue')).toBe(false);
+  });
+
+  it('alignMouthVariantsToLips re-centers drifted mouth_open, mouth_smile, and mouth_cavity with its clipped children onto the real lips', () => {
+    const mCx = 160;
+    const mCy = 180;
+    const parts: Part[] = [
+      { id: 'mouth_lip_upper', name: 'Upper Lip', group: 'face', head: true, image: solid(34, 8, [210, 120, 126, 255]), x: mCx - 17, y: mCy - 6, z: 9.44 },
+      { id: 'mouth_lip_lower', name: 'Lower Lip', group: 'face', head: true, image: solid(34, 8, [210, 120, 126, 255]), x: mCx - 17, y: mCy, z: 9.4 },
+      // Drifted up under the nose (45px too high)
+      { id: 'mouth_open', name: 'Mouth Open', group: 'face', head: true, image: solid(32, 20, [160, 50, 62, 255]), x: mCx - 4, y: mCy - 55, z: 10 },
+      { id: 'mouth_smile', name: 'Mouth Smile', group: 'face', head: true, image: solid(34, 14, [200, 110, 120, 255]), x: mCx + 8, y: mCy - 48, z: 10 },
+      { id: 'mouth_cavity', name: 'Mouth Cavity', group: 'face', head: true, image: solid(30, 18, [120, 35, 48, 255]), x: mCx - 2, y: mCy - 52, z: 8.8 },
+      { id: 'mouth_teeth_upper', name: 'Upper Teeth', group: 'face', head: true, clippingId: 'mouth_cavity', image: solid(24, 6, [250, 248, 246, 255]), x: mCx + 1, y: mCy - 50, z: 8.85 },
+    ];
+
+    const res = alignMouthVariantsToLips(parts, LAYOUT);
+    expect(res.movedIds).toEqual(expect.arrayContaining(['mouth_open', 'mouth_smile', 'mouth_cavity']));
+    for (const id of ['mouth_open', 'mouth_smile', 'mouth_cavity']) {
+      const p = res.parts.find((q) => q.id === id)!;
+      expect(Math.abs(p.x + p.image.width / 2 - mCx)).toBeLessThan(6);
+      expect(Math.abs(p.y + p.image.height / 2 - mCy)).toBeLessThan(8);
+    }
+    const cav = res.parts.find((q) => q.id === 'mouth_cavity')!;
+    const teeth = res.parts.find((q) => q.id === 'mouth_teeth_upper')!;
+    expect(teeth.y).toBe(cav.y + 2);
   });
 });

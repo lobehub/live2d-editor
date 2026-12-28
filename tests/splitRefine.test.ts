@@ -11,6 +11,7 @@ import {
   ensureEyeIrisesInSclera,
   evaluateCompositeQA,
   evaluateSourceAlignment,
+  extendNeckUnderFace,
   inferOcclusionZOrder,
   isDynamicVariantId,
   isLayerMisplaced,
@@ -798,5 +799,189 @@ describe('splitRefine (See-through post-processing)', () => {
     expect(extractedIris).toBeDefined();
     // Bottom of extracted iris must NOT include the lower lash strip (y=43..46)
     expect(extractedIris.y + extractedIris.image.height).toBeLessThanOrEqual(43);
+  });
+
+  it('extendNeckUnderFace extends body neck skin upward strictly inside face interior without leaking outside face silhouette', () => {
+    const faceImg = createImage(80, 80);
+    fillRect(faceImg, 0, 0, 80, 80, [242, 224, 220, 255]); // face at (60..140, 40..120)
+    const bodyImg = createImage(100, 100);
+    // Neck stops cleanly at y=120 (exact bottom of chin, zero upward overlap!)
+    fillRect(bodyImg, 34, 0, 32, 30, [238, 218, 214, 255]); // neck at global (84..116, 120..150)
+    fillRect(bodyImg, 0, 30, 100, 70, [180, 30, 40, 255]); // torso/dress at global (50..150, 150..220)
+
+    const layout = {
+      axisX: 100,
+      bounds: { x: 40, y: 20, w: 120, h: 200 },
+      eyeL: { x: 74, y: 72, w: 16, h: 12 },
+      eyeR: { x: 110, y: 72, w: 16, h: 12 },
+      face: { x: 60, y: 40, w: 80, h: 80 },
+      mouth: { x: 92, y: 102, w: 16, h: 6 },
+      neckY: 120,
+    };
+    const parts = [
+      { id: 'body', name: 'Body', image: bodyImg, x: 50, y: 120, z: 3 },
+      { id: 'face', name: 'Face', image: faceImg, x: 60, y: 40, z: 7 },
+    ];
+
+    const res = extendNeckUnderFace(parts, layout);
+    expect(res.extended).toBe(true);
+    const nextBody = res.parts.find((p) => p.id === 'body')!;
+    // Neck now extends at least 12px upward behind face (y <= 108)
+    expect(nextBody.y).toBeLessThanOrEqual(108);
+    // At global (100, 112) inside face & neck column: opaque neck skin
+    const ly = 112 - nextBody.y;
+    const lx = 100 - nextBody.x;
+    const o = (ly * nextBody.image.width + lx) * 4;
+    expect(nextBody.image.data[o + 3]).toBeGreaterThan(200);
+    expect(nextBody.image.data[o]).toBeGreaterThan(200);
+    // Outside neck column at global (62, 112): stays transparent (does NOT fill cheeks!)
+    const cheekO = (ly * nextBody.image.width + (62 - nextBody.x)) * 4;
+    expect(nextBody.image.data[cheekO + 3]).toBe(0);
+  });
+
+  it('refinePlacedLayer does not isotropically shrink a featureless face oval surrounded by dark hair', () => {
+    const W = 160;
+    const H = 160;
+    const source = createImage(W, H);
+    fillRect(source, 0, 0, W, H, [120, 35, 32, 255]); // dark red hair surrounding face
+    // Real face at (40..120, 40..120) with dark red bangs over top 24px and dark eyes/mouth inside
+    fillRect(source, 40, 40, 80, 80, [242, 224, 220, 255]);
+    fillRect(source, 40, 40, 80, 24, [130, 40, 36, 255]); // bangs over forehead
+    fillRect(source, 54, 72, 16, 12, [40, 45, 90, 255]); // left eye
+    fillRect(source, 90, 72, 16, 12, [40, 45, 90, 255]); // right eye
+
+    // Featureless porcelain face base at exact (40..120, 40..120)
+    const face = createImage(80, 80);
+    fillRect(face, 0, 0, 80, 80, [242, 224, 220, 255]);
+
+    const refined = refinePlacedLayer('face', face, 40, 40, { source });
+    expect(refined).not.toBeNull();
+    // Must preserve full 80x80 jawline size (NEVER shrink to 75x75!)
+    expect(refined!.image.width).toBe(80);
+    expect(refined!.image.height).toBe(80);
+  });
+
+  it('stripOpaqueFlatBackdrop with stripEnclosedHoles clears trapped white interior pocket inside a lip ring', () => {
+    const img = createImage(60, 40);
+    fillRect(img, 0, 0, 60, 40, [255, 255, 255, 255]); // opaque white backdrop
+    // Closed pink lip ring at (14..46, 12..28) enclosing a pure-white mouth interior at (20..40, 16..24)
+    fillRect(img, 14, 12, 32, 16, [215, 118, 126, 255]);
+    fillRect(img, 20, 16, 20, 8, [255, 255, 255, 255]);
+
+    expect(stripOpaqueFlatBackdrop(img, 28, { stripEnclosedHoles: true })).toBe(true);
+    // Outer white cleared
+    expect(img.data[3]).toBe(0);
+    // Pink lip ring preserved
+    expect(img.data[(13 * 60 + 25) * 4 + 3]).toBe(255);
+    // Trapped pure-white interior pocket ALSO cleared!
+    expect(img.data[(20 * 60 + 30) * 4 + 3]).toBe(0);
+  });
+
+  it('refinePlacedLayer nose_shadow never copies saturated dark red hair pixels onto a soft skin nose shadow', () => {
+    const source = createImage(80, 80);
+    fillRect(source, 0, 0, 80, 80, [242, 224, 220, 255]);
+    // Soft nose shadow at (34..42, 34..38) with a dark red hair tip touching (40..44, 34..38)
+    fillRect(source, 34, 34, 6, 4, [198, 168, 164, 255]);
+    fillRect(source, 40, 34, 4, 4, [112, 32, 38, 255]);
+
+    const nose = createImage(10, 4);
+    fillRect(nose, 0, 0, 10, 4, [202, 174, 170, 220]);
+    const refined = refinePlacedLayer('nose_shadow', nose, 34, 34, { source });
+    expect(refined).not.toBeNull();
+    // Clean nose pixel at x=2 copies crisp source nose shadow
+    const okP = (1 * 10 + 2) * 4;
+    expect(refined!.image.data[okP]).toBe(198);
+    // Pixel overlapping the dark red hair tip at x=7 does NOT turn dark red!
+    const hairP = (1 * 10 + 7) * 4;
+    expect(refined!.image.data[hairP]).toBeGreaterThan(170);
+    expect(refined!.image.data[hairP + 1]).toBeGreaterThan(140);
+  });
+
+  it('extendNeckUnderFace bridges a pre-existing 6px rest-pose gap between neck and chin and extends behind face', () => {
+    const faceImg = createImage(80, 80);
+    fillRect(faceImg, 0, 0, 80, 80, [242, 224, 220, 255]); // face at (60..140, 40..120)
+    const bodyImg = createImage(100, 100);
+    // Neck starts at y=126 — leaving a 6px gap below face bottom (y=120)!
+    fillRect(bodyImg, 34, 0, 32, 30, [238, 218, 214, 255]);
+    fillRect(bodyImg, 0, 30, 100, 70, [180, 30, 40, 255]);
+
+    const layout = {
+      axisX: 100,
+      bounds: { x: 40, y: 20, w: 120, h: 200 },
+      eyeL: { x: 74, y: 72, w: 16, h: 12 },
+      eyeR: { x: 110, y: 72, w: 16, h: 12 },
+      face: { x: 60, y: 40, w: 80, h: 80 },
+      mouth: { x: 92, y: 102, w: 16, h: 6 },
+      neckY: 120,
+    };
+    const res = extendNeckUnderFace(
+      [
+        { id: 'body', name: 'Body', image: bodyImg, x: 50, y: 126, z: 3 },
+        { id: 'face', name: 'Face', image: faceImg, x: 60, y: 40, z: 7 },
+      ],
+      layout,
+    );
+    expect(res.extended).toBe(true);
+    const nextBody = res.parts.find((p) => p.id === 'body')!;
+    // Both the 6px gap at y=123 AND the hidden plug inside face at y=110 must now be opaque neck skin
+    for (const gy of [123, 110]) {
+      const o = ((gy - nextBody.y) * nextBody.image.width + (100 - nextBody.x)) * 4;
+      expect(nextBody.image.data[o + 3]).toBeGreaterThan(200);
+    }
+  });
+
+  it('restoreVisibleSourcePixels keeps face clean skin inside a hollow mouth_lip opening without baking a ghost mouth', () => {
+    const W = 120;
+    const H = 120;
+    const source = createImage(W, H);
+    fillRect(source, 0, 0, W, H, [242, 224, 222, 255]);
+    // Original pale-pink mouth with white tooth in source at (46..74, 72..84)
+    fillRect(source, 46, 72, 28, 12, [214, 152, 156, 255]);
+    fillRect(source, 52, 75, 16, 6, [252, 248, 248, 255]);
+
+    const face = createImage(100, 100);
+    fillRect(face, 0, 0, 100, 100, [240, 222, 220, 255]); // clean featureless skin
+    // Hollow mouth_lip ring around (46..74, 72..84) with transparent interior (52..68, 75..81)
+    const mouthLip = createImage(28, 12);
+    fillRect(mouthLip, 0, 0, 28, 12, [214, 152, 156, 255]);
+    fillRect(mouthLip, 6, 3, 16, 6, [0, 0, 0, 0]);
+
+    restoreVisibleSourcePixels(
+      [
+        { id: 'face', image: face, x: 10, y: 10, z: 7 },
+        { id: 'mouth_lip', image: mouthLip, x: 46, y: 72, z: 9.4 },
+      ],
+      source,
+    );
+    // Center of mouth opening on `face` (global 60, 78 -> local 50, 68) must stay clean skin, NOT turn white tooth!
+    const o = (68 * face.width + 50) * 4;
+    expect(face.data[o]).toBeLessThan(246);
+    expect(face.data[o + 1]).toBeLessThan(232);
+  });
+
+  it('refinePlacedLayer prunes hallucinated dark-red lip marks on nose_shadow and disconnected source-contradicting blobs on mouth_lip', () => {
+    const source = createImage(100, 100);
+    fillRect(source, 0, 0, 100, 100, [242, 226, 224, 255]);
+    // Soft nose shadow at (42..54, 42..48)
+    fillRect(source, 42, 42, 12, 6, [202, 174, 170, 255]);
+    // Real mouth at (38..62, 66..74)
+    fillRect(source, 38, 66, 24, 8, [214, 146, 150, 255]);
+
+    // Hallucinated nose_shadow with a dark-red upside-down lip directly below the nostrils (y=50..56)
+    const nose = createImage(24, 20);
+    fillRect(nose, 4, 2, 12, 6, [202, 174, 170, 240]); // real nose shadow
+    fillRect(nose, 2, 12, 18, 6, [132, 22, 28, 255]); // hallucinated dark red lip under nose!
+    const refinedNose = refinePlacedLayer('nose_shadow', nose, 38, 40, { source });
+    expect(refinedNose).not.toBeNull();
+    // Bottom of refined nose_shadow must NOT extend down to y=56 where the hallucinated red lip was
+    expect(refinedNose!.y + refinedNose!.image.height).toBeLessThanOrEqual(50);
+
+    // Hallucinated mouth_lip containing BOTH the real mouth AND a disconnected dark-red decoy lip up under the nose
+    const lip = createImage(32, 34);
+    fillRect(lip, 4, 2, 18, 6, [132, 22, 28, 255]); // decoy dark-red lip under nose (y=46..52)
+    fillRect(lip, 4, 22, 24, 8, [214, 146, 150, 255]); // real mouth (y=66..74)
+    const refinedLip = refinePlacedLayer('mouth_lip', lip, 34, 44, { source });
+    expect(refinedLip).not.toBeNull();
+    expect(refinedLip!.y).toBeGreaterThanOrEqual(62);
   });
 });

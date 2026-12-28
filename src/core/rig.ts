@@ -397,6 +397,31 @@ export function buildRig(parts: Part[], layout: Layout, canvas: { width: number;
     R: eyePartsBySide.R.length && headRoll !== 0 ? orientedBounds(eyePartsBySide.R, cosR, sinR, 0.45) : null,
   };
 
+  // Shared mouth union bounds/pivot across base lip layers (`mouth`, `mouth_lip`, `mouth_lip_upper`, `mouth_lip_lower`)
+  // so upper and lower lips deform around the exact same center/axes and never shear or crack apart on smile/open.
+  const mouthBaseParts = sorted.filter((p) => {
+    const r = faceRole(p.id);
+    return !!r && (r.kind === 'mouthBase' || r.kind === 'mouthLipUpper' || r.kind === 'mouthLipLower');
+  });
+  let mouthUnion: { x0: number; y0: number; x1: number; y1: number } | null = null;
+  for (const p of mouthBaseParts) {
+    mouthUnion ??= { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
+    mouthUnion.x0 = Math.min(mouthUnion.x0, p.x);
+    mouthUnion.y0 = Math.min(mouthUnion.y0, p.y);
+    mouthUnion.x1 = Math.max(mouthUnion.x1, p.x + p.image.width);
+    mouthUnion.y1 = Math.max(mouthUnion.y1, p.y + p.image.height);
+  }
+  const mouthOBB =
+    mouthBaseParts.length > 0 && headRoll !== 0
+      ? orientedBounds(mouthBaseParts, cosR, sinR, 0.35)
+      : mouthUnion
+        ? {
+            h: Math.max(1, mouthUnion.y1 - mouthUnion.y0),
+            pivot: { x: (mouthUnion.x0 + mouthUnion.x1) / 2, y: mouthUnion.y0 + (mouthUnion.y1 - mouthUnion.y0) * 0.35 },
+            w: Math.max(1, mouthUnion.x1 - mouthUnion.x0),
+          }
+        : null;
+
   const partById = new Map(sorted.map((p) => [p.id.toLowerCase(), p]));
   const armShoulderOf = (side: 'l' | 'r'): { x: number; y: number } | undefined => {
     const up = partById.get(`arm_${side}_upper`);
@@ -413,7 +438,7 @@ export function buildRig(parts: Part[], layout: Layout, canvas: { width: number;
     const id = p.id;
     const k = id.toLowerCase();
     const role = faceRole(id);
-    if (/^(body|body_inner)$/i.test(id)) add(id, { id: `neck_${id}`, type: 'neck' });
+    if (/^(body|body_inner|neck|chin_shadow_on_neck)$/i.test(id)) add(id, { id: `neck_${id}`, type: 'neck' });
     if (role && (role.kind === 'eyeBase' || role.kind === 'eyeStarry' || role.kind === 'eyeCrease')) {
       const u = eyeUnion[role.side]!;
       const obb = eyeOBB[role.side];
@@ -431,7 +456,7 @@ export function buildRig(parts: Part[], layout: Layout, canvas: { width: number;
         ...tiltField,
       });
     } else if (role && (role.kind === 'mouthBase' || role.kind === 'mouthLipUpper' || role.kind === 'mouthLipLower')) {
-      const obb = headRoll !== 0 ? orientedBounds([p], cosR, sinR, 0.3) : null;
+      const obb = mouthOBB ?? (headRoll !== 0 ? orientedBounds([p], cosR, sinR, 0.3) : null);
       const lipRole = role.kind === 'mouthLipUpper' ? 'upper' : role.kind === 'mouthLipLower' ? 'lower' : undefined;
       add(id, {
         id: `m_${id}`, type: 'mouthOpen', param: 'ParamMouthOpenY', form: 'ParamMouthForm', part: 'mouth',
@@ -454,7 +479,12 @@ export function buildRig(parts: Part[], layout: Layout, canvas: { width: number;
                   : role.kind === 'mouthSmile' || role.kind === 'mouthI'
                     ? 'smile'
                     : 'open';
-      const obb = headRoll !== 0 ? orientedBounds([p], cosR, sinR, 0.15) : null;
+      const obb =
+        (kind === 'cavity' || kind === 'teethUpper' || kind === 'teethLower' || kind === 'tongue') && mouthOBB
+          ? mouthOBB
+          : headRoll !== 0
+            ? orientedBounds([p], cosR, sinR, 0.15)
+            : null;
       add(id, {
         id: `mv_${id}`, type: 'mouthVariant', param: 'ParamMouthOpenY', form: 'ParamMouthForm', kind,
         ...(obb ? { h: obb.h, pivot: obb.pivot, w: obb.w } : {}),

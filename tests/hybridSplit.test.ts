@@ -461,4 +461,45 @@ describe('Phase 2 hybrid backbone pipeline', () => {
     expect(healedLeg.image.data[o + 1]).toBeGreaterThan(200);
     expect(healedLeg.image.data[o + 2]).toBeGreaterThan(200);
   });
+
+  it('extractResidualAccessories ignores warm cast shadows and thin hair-strand shadow contours on covered shoulder/neck skin while keeping real ornaments', () => {
+    const W = 240;
+    const H = 320;
+    const source = createImage(W, H);
+    fillRect(source, 0, 0, W, H, [255, 255, 255, 255]);
+    // Pale bare shoulder & neck skin (body: x=50..190, y=130..240) + red dress below (y=210..290)
+    fillRect(source, 50, 130, 140, 80, [242, 228, 232, 255]);
+    fillRect(source, 50, 210, 140, 80, [185, 28, 36, 255]);
+    // 1. Warm beige cast shadow on the left shoulder (diff ~56 from bare skin, low chromatic shift)
+    fillRect(source, 62, 150, 36, 28, [196, 166, 162, 255]);
+    // 2. Soft cool neck shadow directly under chin (diff ~52 from bare skin)
+    fillRect(source, 104, 134, 34, 24, [188, 174, 180, 255]);
+    // 3. Deeper warm-brown hair shadow on the right shoulder (diff ~112 from bare skin)
+    fillRect(source, 148, 146, 28, 26, [144, 108, 102, 255]);
+    // 4. Thin dark-brown stray hair-strand sliver on bare shoulder skin (7x42px)
+    fillRect(source, 56, 152, 7, 42, [110, 62, 52, 255]);
+    // 5. Genuine high-contrast gold star ornament on the red dress (diff > 80, brighter/distinct hue)
+    fillRect(source, 110, 230, 24, 24, [242, 202, 72, 255]);
+
+    const bodyImg = createImage(140, 160);
+    fillRect(bodyImg, 0, 0, 140, 80, [242, 228, 232, 255]); // clean bare shoulder/neck skin
+    fillRect(bodyImg, 0, 80, 140, 80, [185, 28, 36, 255]); // red dress missing the gold star
+    const backboneParts: Part[] = [
+      { id: 'body', name: 'Body', image: bodyImg, x: 50, y: 130, z: 3 },
+    ];
+    const layout: Layout = {
+      bounds: { x: 50, y: 40, w: 140, h: 250 },
+      axisX: 120,
+      face: { x: 82, y: 44, w: 76, h: 82 },
+      eyeL: { x: 94, y: 74, w: 16, h: 12 },
+      eyeR: { x: 130, y: 74, w: 16, h: 12 },
+      mouth: { x: 112, y: 108, w: 16, h: 6 },
+      neckY: 130,
+    };
+
+    const accessories = extractResidualAccessories(source, backboneParts, layout, { coreRadius: 2, minCorePixels: 10, minArea: 60 });
+    // ONLY the genuine gold star on the dress is extracted; shoulder & neck cast shadows are NOT split out!
+    expect(accessories).toHaveLength(1);
+    expect(accessories[0].y).toBeGreaterThanOrEqual(226);
+  });
 });
