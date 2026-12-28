@@ -89,8 +89,8 @@ const wizardStyles = createStaticStyles(({ css, cssVar }) => ({
     width: 100%;
     min-height: 0;
     overflow: hidden;
-    background: ${cssVar.colorFillQuaternary};
-    border: 1px solid ${cssVar.colorBorderSecondary};
+    background: transparent;
+    border: none;
     border-radius: 12px;
 
     @media (max-width: 720px) {
@@ -876,14 +876,16 @@ function WizardBody({
     snap.expressionLayers.find((l) => l.status === 'error' && isInsufficientCredits(l.error))?.error ??
     null;
 
+  const displaySourceUrl = snap.cutoutUrl ?? snap.sourceUrl;
+
   // Lightbox preview items
   const previewItems = useMemo<PreviewLayerItem[]>(() => {
     const items: PreviewLayerItem[] = [];
-    if (snap.sourceUrl) {
+    if (displaySourceUrl) {
       items.push({
         id: '__source__',
         label: snap.standardize.applied ? `${snap.name} (${t('wiz.suit.standardLabel')})` : snap.name,
-        src: snap.sourceUrl,
+        src: displaySourceUrl,
       });
     }
     if (snap.standardize.originalSourceUrl && snap.standardize.originalSourceUrl !== snap.sourceUrl) {
@@ -914,6 +916,7 @@ function WizardBody({
     }
     return items;
   }, [
+    displaySourceUrl,
     lang,
     snap.backbone.layers,
     snap.layers,
@@ -1352,7 +1355,7 @@ function WizardBody({
                 >
                   <img
                     alt={t('wiz.suit.originalLabel')}
-                    src={snap.standardize.originalSourceUrl ?? snap.sourceUrl}
+                    src={snap.standardize.originalCutoutUrl ?? snap.standardize.originalSourceUrl ?? displaySourceUrl}
                     style={{
                       borderRadius: 6,
                       display: 'block',
@@ -1389,7 +1392,7 @@ function WizardBody({
                 >
                   <img
                     alt={t('wiz.suit.standardLabel')}
-                    src={snap.standardize.candidateUrl}
+                    src={snap.standardize.candidateCutoutUrl ?? snap.standardize.candidateUrl}
                     style={{
                       borderRadius: 6,
                       display: 'block',
@@ -1452,14 +1455,21 @@ function WizardBody({
               >
                 <img
                   alt={snap.name}
+                  data-cutout={snap.cutoutUrl ? 'true' : 'false'}
                   onLoad={(ev) => {
                     const { naturalHeight, naturalWidth } = ev.currentTarget;
                     if (naturalWidth > 0 && naturalHeight > 0) {
                       setSourceDim({ h: naturalHeight, w: naturalWidth });
                     }
                   }}
-                  src={snap.sourceUrl}
-                  style={{ display: 'block', height: '100%', objectFit: 'contain', width: '100%' }}
+                  src={displaySourceUrl}
+                  style={{
+                    display: 'block',
+                    filter: snap.cutoutUrl ? 'drop-shadow(0 8px 20px rgba(0, 0, 0, 0.28))' : undefined,
+                    height: '100%',
+                    objectFit: 'contain',
+                    width: '100%',
+                  }}
                 />
               </PreviewThumbButton>
               <ArtworkScanOverlay
@@ -1596,13 +1606,13 @@ function WizardBody({
               <Text ellipsis fontSize={13} weight={600}>
                 {snap.name}
               </Text>
-              {sourceDim && (
+              {(snap.sourceDim || sourceDim) && (
                 <Text
                   fontSize={11}
                   style={{ flex: 'none', fontVariantNumeric: 'tabular-nums' }}
                   type={'secondary'}
                 >
-                  {sourceDim.w}×{sourceDim.h}
+                  {snap.sourceDim ? `${snap.sourceDim.width}×${snap.sourceDim.height}` : `${sourceDim!.w}×${sourceDim!.h}`}
                 </Text>
               )}
             </Flexbox>
@@ -1907,7 +1917,7 @@ function WizardBody({
                     fill
                     mode="analyze"
                     plannedChips={selectedPlanPreview.caps}
-                    sourceUrl={snap.sourceUrl}
+                    sourceUrl={displaySourceUrl}
                   />
                   <Flexbox align={'center'} className={wizardStyles.stageFooter} gap={8} horizontal justify={'space-between'}>
                     <Text fontSize={12} type={'secondary'}>{t('wiz.analyzing')}</Text>
@@ -2643,7 +2653,7 @@ function WizardBody({
                       fill={targetExprLayers.length === 0}
                       mode="backbone"
                       plannedChips={runningPlanChips}
-                      sourceUrl={snap.sourceUrl}
+                      sourceUrl={displaySourceUrl}
                       stage={snap.backbone.stage}
                     />
                   )}
