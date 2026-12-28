@@ -131,6 +131,63 @@ export const buildPrototypePrompt = (description: string, reference?: ReferenceM
     ...(reference ? [REFERENCE_SENTENCE[reference]] : []),
   ].join(' ');
 
+export interface StandardizePromptOptions {
+  /** Concise English character identity summary extracted during analysis (optional; model still reads the reference image directly). */
+  characterSummary?: string;
+  /** Detected suitability issue codes to target specifically during standardization. */
+  issues?: readonly string[];
+  /** Target framing: `full_body` completes head-to-toe standing figure; `keep` preserves the original framing (e.g. half-body). */
+  framing?: 'full_body' | 'keep';
+  /** Optional short user tweak note (e.g. "keep the Santa hat, add red boots"). */
+  userNote?: string;
+}
+
+/**
+ * Builds a minimal surgical-edit prompt that adjusts ONLY camera angle, pose, occlusion, and backdrop
+ * for clean Live2D splitting while locking the original artist's painting style, brushwork, facial beauty,
+ * lighting richness, and costume details (explicitly avoiding "redraw / cel-shading / A-pose" drift).
+ */
+export const buildStandardizePrompt = (opts: StandardizePromptOptions = {}): string => {
+  const issueSet = new Set(opts.issues ?? []);
+  const framing = opts.framing ?? 'keep';
+  const summary = opts.characterSummary?.trim();
+  const note = opts.userNote?.trim();
+
+  const deltas: string[] = [
+    issueSet.has('pose_perspective')
+      ? 'Camera and posture: gently level the camera to straight-on eye level and straighten the head and torso upright facing directly forward, removing the angle tilt and perspective distortion while keeping the exact same face, eye shape, expression, proportions, and organic hair/fabric flow identical.'
+      : 'Camera and posture: keep a clean straight-on eye-level upright front view facing forward with level head and squared shoulders, preserving natural organic flow in hair and fabric.',
+    issueSet.has('limb_occlusion')
+      ? 'Arms: gently lower and move the arms off the waist, hips, chest or skirt so both arms hang naturally and relaxed down at her sides with a clean gap between sleeves/hands and the torso/skirt, keeping the exact same sleeves, cuffs, folds, hands, and painting quality.'
+      : 'Arms: keep both arms hanging naturally and relaxed down at her sides with a small clean gap between sleeves/hands and the torso/skirt.',
+    issueSet.has('face_occlusion')
+      ? 'Eyes and bangs: shift only the stray hair strands, hands or shadows crossing the eyes and eyebrows slightly aside so both eyes and eyebrows are cleanly uncovered, preserving the exact same eye painting, eyelashes, skin shading, and hairstyle silhouette.'
+      : 'Eyes and face: keep both eyes open looking straight ahead and both eyebrows cleanly visible, preserving the exact original expression and facial rendering.',
+    framing === 'full_body'
+      ? 'Framing: gently extend the bottom just enough to complete the lower legs standing side-by-side naturally (feet level, facing forward) and matching footwear painted in the exact same brushwork, lighting, and original leg appearance (keep bare legs if bare, or matching tights only if already worn).'
+      : 'Framing: keep the exact same framing, zoom level, and crop scale as the original illustration so facial and costume details stay at maximum resolution, with comfortable margin around head and shoulders so nothing is clipped.',
+    'Background only: cleanly replace only the background behind the character with a pure solid white background (#FFFFFF) and remove any borders, frames, scenery, floor shadows, text, signatures or watermarks, keeping all subtle lighting, depth and shading on the character herself intact.',
+  ];
+
+  if (issueSet.has('subject_readiness')) {
+    deltas.push('Subject: keep ONLY the single main character cleanly isolated on the canvas in the same finished painting style.');
+  }
+
+  const lines: string[] = [
+    'Edit this exact illustration with ONLY the minimal camera-angle and pose adjustments below — do NOT redraw, re-stylize, simplify, or re-render the artwork in another style. Preserve the EXACT original artist painting style, brushwork, skin rendering, rich fabric folds and highlights, fine wispy hair strands, colour palette, facial beauty, eye rendering, and every costume detail identically.',
+    ...deltas.map((d, i) => `${i + 1}. ${d}`),
+  ];
+
+  if (summary) {
+    lines.push(`Identity and rendering details to keep unchanged: ${summary}.`);
+  }
+  if (note) {
+    lines.push(`Additional user instructions: ${note}.`);
+  }
+
+  return lines.join(' ');
+};
+
 /** The user's own description back out of a prototype prompt (what to show on a card), or null if it is not one of ours. */
 export const descriptionFromPrompt = (prompt: string): string | null => {
   if (!prompt.startsWith(PROMPT_HEAD)) return null;

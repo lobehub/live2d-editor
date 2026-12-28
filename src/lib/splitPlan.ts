@@ -786,11 +786,80 @@ export interface DetectedPartWithBox extends DetectedPart {
   box?: Rect;
 }
 
+/** Diagnostic categories checking whether an illustration is ready for clean Live2D splitting & rigging. */
+export type SuitabilityIssueCode =
+  | 'pose_perspective'
+  | 'limb_occlusion'
+  | 'face_occlusion'
+  | 'framing_crop'
+  | 'backdrop_noise'
+  | 'subject_readiness';
+
+export const SUITABILITY_ISSUE_CODES: readonly SuitabilityIssueCode[] = [
+  'pose_perspective',
+  'limb_occlusion',
+  'face_occlusion',
+  'framing_crop',
+  'backdrop_noise',
+  'subject_readiness',
+] as const;
+
+export type SuitabilitySeverity = 'high' | 'medium';
+export type SuitabilityVerdict = 'good' | 'warn' | 'recommend';
+export type ArtworkFraming = 'full_body' | 'three_quarter' | 'half_body' | 'bust_up';
+export type StandardizeFraming = 'full_body' | 'keep';
+
+export interface SuitabilityIssue {
+  code: SuitabilityIssueCode;
+  severity: SuitabilitySeverity;
+  /** Optional short English note describing what was spotted (falls back to localized label by `code`). */
+  detail?: string;
+  /** Optional short Chinese note describing what was spotted (falls back to localized label by `code`). */
+  detailZh?: string;
+  /** Optional normalised [0..1000] bounding box on the illustration highlighting the issue area. */
+  box?: Rect;
+}
+
+export interface ArtworkSuitability {
+  verdict: SuitabilityVerdict;
+  framing: ArtworkFraming;
+  /** Smart default target framing if the user chooses to standardize this artwork. */
+  recommendedFraming: StandardizeFraming;
+  issues: SuitabilityIssue[];
+  /** Concise English description of character identity (hair, eyes, outfit, accessories, art style) for zero-prompt conversion. */
+  characterSummary: string;
+}
+
+/** Deterministic 3-tier verdict so clean standing art passes silently while hard cases prompt conversion. */
+export function classifySuitabilityVerdict(issues: readonly SuitabilityIssue[]): SuitabilityVerdict {
+  let high = 0;
+  let medium = 0;
+  for (const item of issues) {
+    if (item.code === 'subject_readiness' && item.severity === 'high') return 'recommend';
+    if (item.severity === 'high') high++;
+    else medium++;
+  }
+  if (high >= 2) return 'recommend';
+  if (high === 1 || medium >= 2) return 'warn';
+  return 'good';
+}
+
+/**
+ * Recommends keeping the original framing by default for cropped illustrations so surgical editing preserves
+ * full face/costume resolution and original art style without shrinking the face or inventing lower outfits;
+ * already full-body illustrations keep `full_body`. Users can always opt into `full_body` in one click.
+ */
+export function recommendedStandardizeFraming(framing: ArtworkFraming): StandardizeFraming {
+  return framing === 'full_body' ? 'full_body' : 'keep';
+}
+
 /** Result of one pre-split artwork analysis pass (cached per artwork across tier switches). */
 export interface SplitArtworkAnalysis {
   groups: Record<AnalyzablePartKey, AnalyzedPartPresence>;
   extras: DetectedPartWithBox[];
   source: 'vision' | 'heuristic';
+  /** Live2D rig-readiness diagnosis returned in the same single VLM pass (or heuristic fallback). */
+  suitability?: ArtworkSuitability;
 }
 
 /** Stage 2 zero-cost structural subdivision switches (all operate strictly on original artwork pixels). */
@@ -835,10 +904,22 @@ export interface SplitCustomPlan {
 }
 
 export const ANALYZE_SPLIT_PROMPT =
-  'You inspect ONE anime character illustration before Live2D rigging to report which optional body/outfit parts are ACTUALLY visible in the image (do NOT mark a part present if it is cropped off or absent). ' +
+  'You inspect ONE anime character illustration before Live2D rigging to report: (1) which optional body/outfit parts are ACTUALLY visible, (2) any extra accessories, and (3) whether the illustration is suitable for direct Live2D splitting or should first be standardized into a clean front-view A-pose standing illustration. ' +
   'For each standard group key in "groups" (arms, hair_side, hair_tip, headwear, hair_ornament, ahoge, cat_ears, chest_bow, skirt, waist_ornament, legs, tail), return: present (boolean) and box ({x,y,w,h} in 0..1000 normalised image coordinates, or null when present is false). ' +
   'Definitions: arms = visible sleeves/arms; hair_side = distinct long side locks framing the cheeks/jaw; hair_tip = loose hair tips hanging below the shoulders; headwear = hat/cap/headband/headdress/hair frill/sleep mask worn on the head; hair_ornament = clips/ribbons/bells/tassels/earrings on hair or ears; ahoge = single stray antenna strand sticking up from crown; cat_ears = animal ears (fox/cat/wolf/bunny); chest_bow = bow/tie/brooch/necklace at collar; skirt = skirt or dress lower flare; waist_ornament = bows/tags/pouches/charms hanging at waist; legs = visible thighs/knees/stockings/shoes (false for bust-up/waist-up crops); tail = animal tail. ' +
-  'Also list up to 6 additional clearly visible independent accessories/props in "extras" NOT covered above (e.g. bag, backpack, cape, wings, glasses, scarf, halo, held item), each with name (English), nameZh (Chinese), description (English phrase with colour/position), soft (boolean), onHead (boolean), and optional box ({x,y,w,h} in 0..1000). Return an empty extras array if none.';
+  'Also list up to 6 additional clearly visible independent accessories/props in "extras" NOT covered above (e.g. bag, backpack, cape, wings, glasses, scarf, halo, held item), each with name (English), nameZh (Chinese), description (English phrase with colour/position), soft (boolean), onHead (boolean), and optional box ({x,y,w,h} in 0..1000). Return an empty extras array if none. ' +
+  'Also return "suitability" with: ' +
+  'framing ("full_body" head-to-toe | "three_quarter" cropped at thighs/knees/shins | "half_body" cropped at waist/hips | "bust_up" chest/shoulders up); ' +
+  'characterSummary (one concise English sentence <= 45 words capturing BOTH the character identity — hair colour/style, eye shape/colour, age/vibe, outfit, accessories, legwear or bare legs — AND the exact art style / rendering technique such as semi-painterly thin coloured lineart vs cel-shaded so she can be faithfully redrawn without style loss); ' +
+  'and issues (array of actual Live2D rigging obstacles only — return [] for a clean front-facing neutral standing illustration!). ' +
+  'Issue codes & severities: ' +
+  'pose_perspective (high if strong low/high camera angle, noticeable head/body tilt > 12 deg, heavy 3/4 or side turn > 25 deg, sitting/lying or foreshortening; medium for mild tilt/turn); ' +
+  'limb_occlusion (high if hand on hip, arms crossed, hands pressed over chest/waist/skirt/face, or large prop overlapping torso; medium if one arm slightly touches torso); ' +
+  'face_occlusion (high if bangs/hair/hand/shadow cover eyes or eyebrows, eyes closed, or extreme shouting/tongue expression; medium for light brow overlap); ' +
+  'framing_crop (high if head crown or arms are cut off by frame edges; medium if cropped at thighs/knees/waist); ' +
+  'backdrop_noise (high if busy scenery, strong dramatic cast shadows/backlighting, or text/watermark touching the character; omit or medium for a plain solid dark/white background or distant corner signature); ' +
+  'subject_readiness (high if multiple characters in frame, uncoloured sketch, or non-character scene). ' +
+  'For each issue include concise detail (English, <= 8 words), detailZh (Chinese, <= 12 chars), and box ({x,y,w,h} in 0..1000 or null).';
 
 const NULLABLE_RECT_SCHEMA = {
   anyOf: [RECT_SCHEMA, { type: 'null' }],
@@ -851,6 +932,19 @@ const GROUP_ITEM_SCHEMA = {
     present: { type: 'boolean' },
   },
   required: ['present', 'box'],
+  type: 'object',
+} as const;
+
+const SUITABILITY_ISSUE_SCHEMA = {
+  additionalProperties: false,
+  properties: {
+    box: NULLABLE_RECT_SCHEMA,
+    code: { enum: [...SUITABILITY_ISSUE_CODES], type: 'string' },
+    detail: { type: 'string' },
+    detailZh: { type: 'string' },
+    severity: { enum: ['high', 'medium'], type: 'string' },
+  },
+  required: ['code', 'severity', 'detail', 'detailZh', 'box'],
   type: 'object',
 } as const;
 
@@ -881,12 +975,71 @@ export const ANALYZE_SPLIT_SCHEMA = {
         required: [...ANALYZABLE_PART_KEYS],
         type: 'object',
       },
+      suitability: {
+        additionalProperties: false,
+        properties: {
+          characterSummary: { type: 'string' },
+          framing: { enum: ['full_body', 'three_quarter', 'half_body', 'bust_up'], type: 'string' },
+          issues: {
+            items: SUITABILITY_ISSUE_SCHEMA,
+            type: 'array',
+          },
+        },
+        required: ['framing', 'characterSummary', 'issues'],
+        type: 'object',
+      },
     },
-    required: ['groups', 'extras'],
+    required: ['groups', 'extras', 'suitability'],
     type: 'object',
   },
   strict: true,
 } as const;
+
+const SUITABILITY_CODE_SET = new Set<string>(SUITABILITY_ISSUE_CODES);
+const FRAMING_SET = new Set<string>(['full_body', 'three_quarter', 'half_body', 'bust_up']);
+
+function parseSuitability(raw: unknown): ArtworkSuitability | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const s = raw as Record<string, unknown>;
+  const framing: ArtworkFraming =
+    typeof s.framing === 'string' && FRAMING_SET.has(s.framing)
+      ? (s.framing as ArtworkFraming)
+      : 'full_body';
+  const characterSummary =
+    typeof s.characterSummary === 'string' ? s.characterSummary.trim().slice(0, 260) : '';
+
+  const byCode = new Map<SuitabilityIssueCode, SuitabilityIssue>();
+  const rawIssues = Array.isArray(s.issues) ? s.issues : [];
+  for (const item of rawIssues) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    if (typeof rec.code !== 'string' || !SUITABILITY_CODE_SET.has(rec.code)) continue;
+    const code = rec.code as SuitabilityIssueCode;
+    const severity: SuitabilitySeverity = rec.severity === 'high' ? 'high' : 'medium';
+    const detail = typeof rec.detail === 'string' ? rec.detail.trim().slice(0, 80) : '';
+    const detailZh = typeof rec.detailZh === 'string' ? rec.detailZh.trim().slice(0, 40) : '';
+    const box = validNormRect(rec.box) ?? undefined;
+    const prev = byCode.get(code);
+    if (!prev || (prev.severity === 'medium' && severity === 'high')) {
+      byCode.set(code, {
+        code,
+        severity,
+        ...(detail ? { detail } : {}),
+        ...(detailZh ? { detailZh } : {}),
+        ...(box ? { box } : {}),
+      });
+    }
+  }
+
+  const issues = [...byCode.values()].sort((a, b) => (a.severity === b.severity ? 0 : a.severity === 'high' ? -1 : 1));
+  return {
+    characterSummary,
+    framing,
+    issues,
+    recommendedFraming: recommendedStandardizeFraming(framing),
+    verdict: classifySuitabilityVerdict(issues),
+  };
+}
 
 /** Parses a vision LLM's `ANALYZE_SPLIT_SCHEMA` JSON response into a clean `SplitArtworkAnalysis`, or null when invalid. */
 export function parseSplitAnalysis(raw: unknown): SplitArtworkAnalysis | null {
@@ -911,7 +1064,8 @@ export function parseSplitAnalysis(raw: unknown): SplitArtworkAnalysis | null {
     return box ? { ...p, box } : p;
   });
 
-  return { extras, groups, source: 'vision' };
+  const suitability = parseSuitability(r.suitability);
+  return { extras, groups, source: 'vision', ...(suitability ? { suitability } : {}) };
 }
 
 /**
@@ -988,5 +1142,41 @@ export function fallbackSplitAnalysis(
     },
   };
 
-  return { extras, groups, source: 'heuristic' };
+  // Conservative local geometric suitability fallback (never false-positives 'recommend' on clean standing art)
+  const framing: ArtworkFraming = hasLegs
+    ? 'full_body'
+    : hasLowerBody
+      ? 'three_quarter'
+      : hasTorso
+        ? 'half_body'
+        : 'bust_up';
+  const issues: SuitabilityIssue[] = [];
+  const eyeCenterLY = layout.eyeL.y + layout.eyeL.h / 2;
+  const eyeCenterRY = layout.eyeR.y + layout.eyeR.h / 2;
+  if (Math.abs(eyeCenterLY - eyeCenterRY) > Math.max(4, f.h * 0.14)) {
+    issues.push({
+      box: norm(f.x, f.y, f.w, f.h),
+      code: 'pose_perspective',
+      severity: 'medium',
+    });
+  }
+  const topClipped = b.y <= height * 0.01;
+  const sideClipped = b.x <= width * 0.01 || b.x + b.w >= width * 0.99;
+  if (topClipped || sideClipped) {
+    issues.push({
+      box: norm(b.x, b.y, b.w, b.h),
+      code: 'framing_crop',
+      severity: topClipped ? 'high' : 'medium',
+    });
+  }
+
+  const suitability: ArtworkSuitability = {
+    characterSummary: '',
+    framing,
+    issues,
+    recommendedFraming: recommendedStandardizeFraming(framing),
+    verdict: classifySuitabilityVerdict(issues),
+  };
+
+  return { extras, groups, source: 'heuristic', suitability };
 }

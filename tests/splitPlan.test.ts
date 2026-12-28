@@ -297,3 +297,136 @@ describe('vision face layout parsing and mapping', () => {
     expect(LAYERS.headwear).not.toMatch(/complete the part hidden behind the hair/i);
   });
 });
+
+import {
+  ANALYZE_SPLIT_SCHEMA,
+  classifySuitabilityVerdict,
+  fallbackSplitAnalysis,
+  parseSplitAnalysis,
+  recommendedStandardizeFraming,
+} from '../src/lib/splitPlan.ts';
+import { buildStandardizePrompt } from '../src/platform/contract.ts';
+
+describe('pre-split suitability diagnosis & standardize prompt', () => {
+  const baseGroups = {
+    ahoge: { box: null, present: false },
+    arms: { box: { h: 250, w: 300, x: 350, y: 380 }, present: true },
+    cat_ears: { box: null, present: false },
+    chest_bow: { box: null, present: false },
+    hair_ornament: { box: null, present: false },
+    hair_side: { box: { h: 200, w: 260, x: 370, y: 180 }, present: true },
+    hair_tip: { box: null, present: false },
+    headwear: { box: { h: 120, w: 220, x: 390, y: 40 }, present: true },
+    legs: { box: null, present: false },
+    skirt: { box: { h: 260, w: 320, x: 340, y: 650 }, present: true },
+    tail: { box: null, present: false },
+    waist_ornament: { box: { h: 90, w: 200, x: 400, y: 620 }, present: true },
+  };
+
+  it('classifies verdicts deterministically across good, warn, and recommend thresholds', () => {
+    expect(classifySuitabilityVerdict([])).toBe('good');
+    expect(classifySuitabilityVerdict([{ code: 'framing_crop', severity: 'medium' }])).toBe('good');
+    expect(classifySuitabilityVerdict([{ code: 'limb_occlusion', severity: 'high' }])).toBe('warn');
+    expect(
+      classifySuitabilityVerdict([
+        { code: 'framing_crop', severity: 'medium' },
+        { code: 'backdrop_noise', severity: 'medium' },
+      ]),
+    ).toBe('warn');
+    expect(
+      classifySuitabilityVerdict([
+        { code: 'pose_perspective', severity: 'high' },
+        { code: 'limb_occlusion', severity: 'high' },
+      ]),
+    ).toBe('recommend');
+    expect(classifySuitabilityVerdict([{ code: 'subject_readiness', severity: 'high' }])).toBe('recommend');
+  });
+
+  it('recommends keeping original crop by default for cropped portraits to preserve max detail, and full_body when already full-body', () => {
+    expect(recommendedStandardizeFraming('full_body')).toBe('full_body');
+    expect(recommendedStandardizeFraming('three_quarter')).toBe('keep');
+    expect(recommendedStandardizeFraming('half_body')).toBe('keep');
+    expect(recommendedStandardizeFraming('bust_up')).toBe('keep');
+  });
+
+  it('parses suitability inside ANALYZE_SPLIT_SCHEMA responses, dedupes codes keeping highest severity, and remains backward compatible when omitted', () => {
+    expect(ANALYZE_SPLIT_SCHEMA.schema.required).toContain('suitability');
+
+    // Backward-compatible legacy payload without suitability
+    const legacy = parseSplitAnalysis({ extras: [], groups: baseGroups });
+    expect(legacy).not.toBeNull();
+    expect(legacy!.suitability).toBeUndefined();
+
+    // Rich suitability payload (like an angled hand-on-hip knee-cropped holiday illustration)
+    const rich = parseSplitAnalysis({
+      extras: [],
+      groups: baseGroups,
+      suitability: {
+        characterSummary: 'Red-haired anime girl in a Santa hat and off-shoulder red holiday dress with star belt',
+        framing: 'three_quarter',
+        issues: [
+          { box: { h: 120, w: 200, x: 400, y: 120 }, code: 'pose_perspective', detail: 'Low angle', detailZh: '仰拍歪头', severity: 'medium' },
+          { box: { h: 140, w: 220, x: 390, y: 110 }, code: 'pose_perspective', detail: 'Low-angle tilt', detailZh: '低角度仰拍歪头', severity: 'high' },
+          { box: { h: 180, w: 120, x: 560, y: 480 }, code: 'limb_occlusion', detail: 'Hand on hip', detailZh: '右手叉腰压裙', severity: 'high' },
+          { box: { h: 100, w: 300, x: 350, y: 890 }, code: 'framing_crop', detail: 'Cropped at knees', detailZh: '膝盖截断', severity: 'medium' },
+          { box: null, code: 'unknown_code', detail: 'ignored', detailZh: '忽略', severity: 'high' },
+        ],
+      },
+    });
+    expect(rich?.suitability).toBeDefined();
+    expect(rich!.suitability!.verdict).toBe('recommend');
+    expect(rich!.suitability!.framing).toBe('three_quarter');
+    expect(rich!.suitability!.recommendedFraming).toBe('keep');
+    expect(rich!.suitability!.issues.map((i) => `${i.code}:${i.severity}`)).toEqual([
+      'pose_perspective:high',
+      'limb_occlusion:high',
+      'framing_crop:medium',
+    ]);
+    expect(rich!.suitability!.issues[0].detailZh).toBe('低角度仰拍歪头');
+    expect(rich!.suitability!.characterSummary).toContain('Santa hat');
+  });
+
+  it('produces conservative heuristic suitability fallback without false-positive recommend on clean full-body art', () => {
+    const clean = fallbackSplitAnalysis(
+      {
+        axisX: 500,
+        bounds: { h: 1300, w: 500, x: 250, y: 120 },
+        eyeL: { h: 30, w: 40, x: 430, y: 310 },
+        eyeR: { h: 30, w: 40, x: 530, y: 312 },
+        face: { h: 180, w: 180, x: 410, y: 240 },
+        mouth: { h: 16, w: 32, x: 484, y: 380 },
+        neckY: 420,
+      },
+      1000,
+      1500,
+    );
+    expect(clean.suitability?.verdict).toBe('good');
+    expect(clean.suitability?.framing).toBe('full_body');
+    expect(clean.suitability?.issues).toEqual([]);
+  });
+
+  it('builds minimal surgical-edit standardization prompts without redraw/cel-shading drift', () => {
+    const prompt = buildStandardizePrompt({
+      characterSummary: 'semi-painterly red-haired girl in Santa hat and red dress, bare legs',
+      framing: 'full_body',
+      issues: ['pose_perspective', 'limb_occlusion', 'face_occlusion'],
+      userNote: 'add red velvet fur-trimmed ankle boots',
+    });
+    expect(prompt).toMatch(/Edit this exact illustration with ONLY the minimal/i);
+    expect(prompt).toMatch(/do NOT redraw, re-stylize/i);
+    expect(prompt).not.toMatch(/\bA-pose\b/i);
+    expect(prompt).not.toMatch(/cel-shading/i);
+    expect(prompt).not.toMatch(/cartoon/i);
+    expect(prompt).not.toMatch(/Flat even studio lighting/i);
+    expect(prompt).toMatch(/gently level the camera to straight-on eye level/i);
+    expect(prompt).toMatch(/gently lower and move the arms off the waist/i);
+    expect(prompt).toMatch(/shift only the stray hair strands/i);
+    expect(prompt).toMatch(/standing side-by-side naturally/i);
+    expect(prompt).toMatch(/Santa hat and red dress/);
+    expect(prompt).toMatch(/red velvet fur-trimmed ankle boots/);
+
+    const keepPrompt = buildStandardizePrompt({ framing: 'keep' });
+    expect(keepPrompt).toMatch(/keep the exact same framing, zoom level, and crop scale/i);
+    expect(keepPrompt).not.toMatch(/extend the bottom/i);
+  });
+});
