@@ -8,6 +8,8 @@ import { FX_PARAM_BY_KIND, hasExpressionFx, toggleExpressionFx } from '../core/c
 import type { FxKind } from '../core/variants.ts';
 import { deletePart, findMergeDownTarget, mergeParts, reorderPartZ, updatePartProps, type PartPropsPatch } from '../core/layerEdit.ts';
 import { splitPartAtPoint, splitPartByLine, type LineSplitOptions, type LocalSplitResult, type PointSplitOptions } from '../core/layerSplit.ts';
+import { decontaminatePartsEdges } from '../core/productionQA.ts';
+import type { BuildPartsPsdOptions } from '../core/psd.ts';
 import type { Layout, Part, RawImage } from '../core/types.ts';
 import type { PartManifest } from '../core/zip.ts';
 import { GLRenderer } from '../render/gl.ts';
@@ -1493,12 +1495,52 @@ export class Studio {
       this.say(`${t('failed')}: ${(e as Error).message}`);
     }
   };
-  exportPsd = (): void => {
+  /** Runs edge color decontamination across all non-soft layers (undoable), removing white/backdrop halos. */
+  decontaminateEdges = (): { cleanedLayers: number; cleanedPixels: number; haloBefore: number; haloAfter: number } | null => {
+    const m = this.snap.model;
+    if (!m) return null;
+    const res = decontaminatePartsEdges(m.parts);
+    if (res.cleanedPixels > 0) {
+      this.commitPartsEdit(res.parts);
+      this.say(
+        t('prodQa.decontamDone')
+          .replace('{layers}', String(res.cleanedLayers))
+          .replace('{before}', `${(res.haloBefore * 100).toFixed(1)}%`)
+          .replace('{after}', `${(res.haloAfter * 100).toFixed(1)}%`),
+      );
+    } else {
+      this.say(t('prodQa.decontamClean'));
+    }
+    return {
+      cleanedLayers: res.cleanedLayers,
+      cleanedPixels: res.cleanedPixels,
+      haloAfter: res.haloAfter,
+      haloBefore: res.haloBefore,
+    };
+  };
+
+  exportPsd = (
+    opts?: Pick<BuildPartsPsdOptions, 'folderScheme' | 'hideDynamicVariants' | 'naming' | 'padToCanvas'> & {
+      decontaminate?: boolean;
+      includeReferenceGuide?: boolean;
+    },
+  ): void => {
     const m = this.snap.model;
     if (!m) return;
     try {
-      const name = `${m.name}.psd`;
-      const psd = exportPartsPsd(m, { groupFolders: true, hidden: this.snap.hidden, opacity: this.snap.opacity });
+      const targetModel = opts?.decontaminate ? { ...m, parts: decontaminatePartsEdges(m.parts).parts } : m;
+      const suffix = opts?.folderScheme === 'cubism' ? '.cubism.psd' : '.psd';
+      const name = `${m.name}${suffix}`;
+      const psd = exportPartsPsd(targetModel, {
+        folderScheme: opts?.folderScheme ?? 'cubism',
+        groupFolders: true,
+        hidden: this.snap.hidden,
+        hideDynamicVariants: opts?.hideDynamicVariants ?? true,
+        naming: opts?.naming ?? 'id',
+        opacity: this.snap.opacity,
+        padToCanvas: opts?.padToCanvas ?? false,
+        ...(opts?.includeReferenceGuide ? { referenceGuide: m.source } : {}),
+      });
       downloadBytes(psd, name, 'image/vnd.adobe.photoshop');
       if (!this.snap.projectId) this.set({ unsaved: false });
       const size = psd.length >= 1024 * 1024 ? `${(psd.length / (1024 * 1024)).toFixed(1)} MB` : `${(psd.length / 1024).toFixed(0)} KB`;

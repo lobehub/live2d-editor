@@ -4,7 +4,8 @@ import { PanelBlock } from './PanelBlock';
 import { LayerPreviewModal, type PreviewLayerItem, PreviewThumbButton } from './LayerPreviewModal.tsx';
 import { LayerPaintModal } from './LayerPaintModal.tsx';
 import { LayerSplitModal } from './LayerSplitModal.tsx';
-import { ArrowDown, ArrowUp, Camera, ChevronDown, Eraser, Layers, Merge, Paintbrush, Redo2, Scissors, Send, SlidersHorizontal, Square, Trash2, Undo2, Eye, FileArchive, FileJson, EyeOff, RotateCcw, ScanSearch } from 'lucide-react';
+import { ProductionQaModal } from './ProductionQaModal.tsx';
+import { ArrowDown, ArrowUp, Camera, ChevronDown, Eraser, Layers, Merge, Paintbrush, Redo2, Scissors, Send, ShieldCheck, SlidersHorizontal, Sparkles, Square, Trash2, Undo2, Eye, FileArchive, FileJson, EyeOff, RotateCcw, ScanSearch } from 'lucide-react';
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { Controller } from '../../core/controller.ts';
@@ -157,6 +158,7 @@ function LayersTab() {
   const [previewId, setPreviewId] = useState<string | null>(null);
   const [splitId, setSplitId] = useState<string | null>(null);
   const [paintId, setPaintId] = useState<string | null>(null);
+  const [qaOpen, setQaOpen] = useState(false);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const parts = s.model ? [...s.model.rig.parts].reverse() : [];
   const splitTarget = useMemo(() => (splitId && s.model ? s.model.parts.find((p) => p.id === splitId) ?? null : null), [s.model, s.modelId, splitId]);
@@ -194,7 +196,10 @@ function LayersTab() {
           <Flexbox align={'center'} gap={4} horizontal>
             <ActionIcon data-testid="layers-undo" disabled={!s.canUndo} icon={Undo2} onClick={() => studio.undo()} size={'small'} title={t('layerEdit.undo')} />
             <ActionIcon data-testid="layers-redo" disabled={!s.canRedo} icon={Redo2} onClick={() => studio.redo()} size={'small'} title={t('layerEdit.redo')} />
-            <Button data-testid="layers-export-psd" disabled={!s.model} icon={Layers} onClick={studio.exportPsd} size={'small'} variant={'outline'}>{t('exportPsdShort')}</Button>
+            <ActionIcon data-testid="layers-decontaminate" disabled={!s.model} icon={Sparkles} onClick={() => { studio.decontaminateEdges(); }} size={'small'} title={t('prodQa.decontamBtn')} />
+            <Button data-testid="layers-prod-qa" disabled={!s.model} icon={ShieldCheck} onClick={() => setQaOpen(true)} size={'small'} variant={'outline'}>
+              {t('exportPsdShort')}
+            </Button>
           </Flexbox>
         </Flexbox>
         <Segmented block data-filters onChange={(v) => setFilter(v as LayerGroup | 'all')} options={options} size={'small'} value={filter} />
@@ -341,6 +346,7 @@ function LayersTab() {
         part={paintTarget}
         source={s.model?.source ?? null}
       />
+      <ProductionQaModal onClose={() => setQaOpen(false)} onTouchUpPart={(pid) => setPaintId(pid)} open={qaOpen} />
     </Flexbox>
   );
 }
@@ -405,6 +411,7 @@ function SettingsTab() {
   }, [s.projectId, s.projectsRev]);
   const [confirming, setConfirming] = useState(false);
   const [removing, setRemoving] = useState(false);
+  const [qaOpen, setQaOpen] = useState(false);
   const [name, setName] = useState('');
   const [renaming, setRenaming] = useState(false);
   useEffect(() => { setName(project?.name ?? ''); }, [project?.id, project?.name]);
@@ -443,10 +450,14 @@ function SettingsTab() {
       </PanelBlock>
       <PanelBlock gap={8} padding={12}>
         <Text weight={600}>{t('tab.export')}</Text>
+        <Button block data-testid="settings-prod-qa" disabled={!s.model} icon={ShieldCheck} onClick={() => setQaOpen(true)} variant={'primary'}>
+          {t('prodQa.openBtn')}
+        </Button>
         {rows.map((r) => (
           <Button block disabled={!s.model} icon={r.icon} id={r.id} key={r.id} onClick={r.run}>{r.label}</Button>
         ))}
       </PanelBlock>
+      <ProductionQaModal onClose={() => setQaOpen(false)} open={qaOpen} />
       {currentId && (
         <PanelBlock data-testid="settings-advanced" gap={8} padding={12}>
           <Text weight={600}>{t('tab.advanced')}</Text>

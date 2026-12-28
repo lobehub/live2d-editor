@@ -1,4 +1,5 @@
 import { createImage } from './image.ts';
+import { decontaminateAlphaEdges, isSoftTranslucentPart } from './productionQA.ts';
 import type { BlendMode, Box, Layout, Part, RawImage } from './types.ts';
 import { trimTransparent } from './zip.ts';
 
@@ -2908,8 +2909,13 @@ export function refinePlacedLayer(
 
   const trimmed = trimTransparent(curImg);
   if (!trimmed) return null;
-  padAlphaEdges(trimmed.image, 4, TINY_PARTS.has(id) ? 12 : noiseAlpha);
-  return { image: trimmed.image, x: px + trimmed.dx, y: py + trimmed.dy };
+  const minRim = TINY_PARTS.has(id) ? 12 : noiseAlpha;
+  let finalImg = trimmed.image;
+  if (!isSoftTranslucentPart({ id })) {
+    finalImg = decontaminateAlphaEdges(finalImg, { minRimAlpha: minRim }).image;
+  }
+  padAlphaEdges(finalImg, 4, minRim);
+  return { image: finalImg, x: px + trimmed.dx, y: py + trimmed.dy };
 }
 
 /**
