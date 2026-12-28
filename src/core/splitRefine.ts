@@ -1774,23 +1774,90 @@ export function restoreVisibleSourcePixels(
       !SKIP_SOURCE_RESTORE_PARTS.has(layer.id) &&
       strength > 0;
 
-    // Protect `face` / `face_base` inside the base mouth footprint when a dedicated `mouth` / `mouth_lip` layer exists,
-    // so transparent gaps inside hollow lips never cause source restoration to bake a second ghost mouth onto `face`.
-    let faceMouthGuard: Box | null = null;
-    if (/^(face|face_base)$/i.test(layer.id)) {
-      let mx0 = Infinity;
-      let my0 = Infinity;
-      let mx1 = -Infinity;
-      let my1 = -Infinity;
-      for (const l of topDown) {
-        if (!/^(mouth|mouth_lip|mouth_closed|mouth_lip_upper|mouth_lip_lower)$/i.test(l.layer.id)) continue;
-        mx0 = Math.min(mx0, Math.floor(l.layer.x) - 2);
-        my0 = Math.min(my0, Math.floor(l.layer.y) - 2);
-        mx1 = Math.max(mx1, Math.ceil(l.layer.x + l.layer.image.width) + 2);
-        my1 = Math.max(my1, Math.ceil(l.layer.y + l.layer.image.height) + 2);
+    // Protect `face` / `face_base` from stamping moving facial overlays (`eye_*`, `brow_*`, `mouth*`) and
+    // 1–4px anti-aliased hair-edge outlines (`front_hair*`, `hair_side_*`, `headwear`) back onto clean porcelain skin.
+    const isFaceBase = /^(face|face_base)$/i.test(layer.id);
+    const faceFeatureGuards: Box[] = [];
+    let hairRimMask: Uint8Array | null = null;
+    if (isFaceBase) {
+      const featureGroups: [RegExp, number][] = [
+        [/^(mouth|mouth_lip|mouth_closed|mouth_lip_upper|mouth_lip_lower)$/i, 6],
+        [/^eye_l(?:_(?:sclera|iris|pupil|lashes(?:_upper|_lower)?))?$/i, 4],
+        [/^eye_r(?:_(?:sclera|iris|pupil|lashes(?:_upper|_lower)?))?$/i, 4],
+        [/^brow_l$/i, 4],
+        [/^brow_r$/i, 4],
+      ];
+      for (const [re, pad] of featureGroups) {
+        let gx0 = Infinity;
+        let gy0 = Infinity;
+        let gx1 = -Infinity;
+        let gy1 = -Infinity;
+        for (const l of topDown) {
+          if (!re.test(l.layer.id)) continue;
+          gx0 = Math.min(gx0, Math.floor(l.layer.x) - pad);
+          gy0 = Math.min(gy0, Math.floor(l.layer.y) - pad);
+          gx1 = Math.max(gx1, Math.ceil(l.layer.x + l.layer.image.width) + pad);
+          gy1 = Math.max(gy1, Math.ceil(l.layer.y + l.layer.image.height) + pad);
+        }
+        if (gx1 > gx0 && gy1 > gy0) {
+          faceFeatureGuards.push({ x: gx0, y: gy0, w: gx1 - gx0, h: gy1 - gy0 });
+        }
       }
-      if (mx1 > mx0 && my1 > my0) {
-        faceMouthGuard = { x: mx0, y: my0, w: mx1 - mx0, h: my1 - my0 };
+
+      // Build a 4px-dilated local mask of overlying hair/headwear layers so anti-aliased hair fringes never trace onto `face`
+      const hairLayers = topDown.filter(
+        (l) => l.layer.z > layer.z && /^(front_hair(?:_[lcr])?|hair_bangs|hair_side_[lr](?:_low)?|headwear)$/i.test(l.layer.id),
+      );
+      if (hairLayers.length > 0 && lw > 0 && lh > 0) {
+        const rawHair = new Uint8Array(lw * lh);
+        let anyHair = false;
+        for (const hl of hairLayers) {
+          const hox = Math.round(hl.layer.x) - ox;
+          const hoy = Math.round(hl.layer.y) - oy;
+          const hw = hl.layer.image.width;
+          const hh = hl.layer.image.height;
+          const hd = hl.layer.image.data;
+          const x0 = Math.max(0, hox);
+          const y0 = Math.max(0, hoy);
+          const x1 = Math.min(lw, hox + hw);
+          const y1 = Math.min(lh, hoy + hh);
+          for (let y = y0; y < y1; y++) {
+            const hy = y - hoy;
+            const dRow = y * lw;
+            const hRow = hy * hw;
+            for (let x = x0; x < x1; x++) {
+              if (hd[(hRow + (x - hox)) * 4 + 3] >= 16) {
+                rawHair[dRow + x] = 1;
+                anyHair = true;
+              }
+            }
+          }
+        }
+        if (anyHair) {
+          // Separable 4px dilation over face's local bbox
+          const r = 4;
+          const horiz = new Uint8Array(lw * lh);
+          for (let y = 0; y < lh; y++) {
+            const row = y * lw;
+            let sum = 0;
+            for (let x = 0; x < Math.min(lw, r + 1); x++) sum += rawHair[row + x];
+            for (let x = 0; x < lw; x++) {
+              if (sum > 0) horiz[row + x] = 1;
+              if (x - r >= 0) sum -= rawHair[row + x - r];
+              if (x + r + 1 < lw) sum += rawHair[row + x + r + 1];
+            }
+          }
+          hairRimMask = new Uint8Array(lw * lh);
+          for (let x = 0; x < lw; x++) {
+            let sum = 0;
+            for (let y = 0; y < Math.min(lh, r + 1); y++) sum += horiz[y * lw + x];
+            for (let y = 0; y < lh; y++) {
+              if (sum > 0) hairRimMask[y * lw + x] = 1;
+              if (y - r >= 0) sum -= horiz[(y - r) * lw + x];
+              if (y + r + 1 < lh) sum += horiz[(y + r + 1) * lw + x];
+            }
+          }
+        }
       }
     }
 
@@ -1837,7 +1904,8 @@ export function restoreVisibleSourcePixels(
 
       // Pass 2: restore crisp visible source RGB and tone-match occluded AI-inpainted pixels
       let touched = false;
-      const diffSpan = Math.max(1, maxMatchDiff - fullMatchDiff);
+      const effFullDiff = isFaceBase ? Math.min(fullMatchDiff, 22) : fullMatchDiff;
+      const effMaxDiff = isFaceBase ? Math.min(maxMatchDiff, 38) : maxMatchDiff;
       const alphaSpan = Math.max(1, 192 - minAlpha);
       for (let y = 0; y < lh; y++) {
         const sy = oy + y;
@@ -1857,18 +1925,24 @@ export function restoreVisibleSourcePixels(
           const baseB = toneSignificant ? clampByte(ld[lo + 2] + dB) : ld[lo + 2];
 
           let restored = false;
-          const inFaceMouthGuard =
-            faceMouthGuard !== null &&
-            sx >= faceMouthGuard.x &&
-            sx <= faceMouthGuard.x + faceMouthGuard.w &&
-            sy >= faceMouthGuard.y &&
-            sy <= faceMouthGuard.y + faceMouthGuard.h;
-          if (inBounds && vis > 0.02 && !inFaceMouthGuard) {
+          let inFaceFeatureGuard = false;
+          if (faceFeatureGuards.length > 0) {
+            for (const g of faceFeatureGuards) {
+              if (sx >= g.x && sx <= g.x + g.w && sy >= g.y && sy <= g.y + g.h) {
+                inFaceFeatureGuard = true;
+                break;
+              }
+            }
+          }
+          if (inBounds && vis > 0.02 && !inFaceFeatureGuard) {
             const so = sIdx * 4;
             if (sd[so + 3] >= sourceAlphaThreshold) {
               const diff = (Math.abs(ld[lo] - sd[so]) + Math.abs(ld[lo + 1] - sd[so + 1]) + Math.abs(ld[lo + 2] - sd[so + 2])) / 3;
-              if (diff < maxMatchDiff) {
-                const wColor = diff <= fullMatchDiff ? 1 : (maxMatchDiff - diff) / diffSpan;
+              // Along the 4px hair rim on `face`, reject any hair-outline fringe differing noticeably from clean skin
+              const localMaxDiff = hairRimMask && hairRimMask[lRow + x] ? Math.min(effMaxDiff, 16) : effMaxDiff;
+              if (diff < localMaxDiff) {
+                const localFull = Math.min(effFullDiff, localMaxDiff * 0.65);
+                const wColor = diff <= localFull ? 1 : (localMaxDiff - diff) / Math.max(1, localMaxDiff - localFull);
                 // Ramp alpha weight across anti-aliased edges [minAlpha..192] so edge pixels never pick up background halo
                 const wAlpha = la >= 192 ? 1 : (la - minAlpha) / alphaSpan;
                 const w = vis * wColor * wAlpha * strength;
@@ -4216,4 +4290,528 @@ export function extendArmUnderBody(parts: Part[], layout: Layout): ArmExtendResu
 
   void layout;
   return { parts: nextParts, extendedSides };
+}
+
+/**
+ * Harmonically erases residual eye ghosts (blue/colored iris arcs, dark lash lines) and mouth ghosts
+ * left on `face` / `face_base` under the placed `eye_*` and `mouth*` footprints, so blinking, gaze,
+ * and lip-sync never reveal baked-in duplicate features underneath. Mutates `face` in place without
+ * altering its alpha silhouette, and skips regions that are already clean skin.
+ */
+export function cleanFaceFeatureResidue(
+  face: RawImage,
+  faceX: number,
+  faceY: number,
+  featureBoxes: readonly Box[],
+  opts: { minDiff?: number; iterations?: number } = {},
+): boolean {
+  if (!featureBoxes.length) return false;
+  const minDiff = opts.minDiff ?? 16;
+  const iterations = opts.iterations ?? 72;
+  const fw = face.width;
+  const fh = face.height;
+  const fd = face.data;
+  if (fw < 8 || fh < 8) return false;
+
+  const fox = Math.round(faceX);
+  const foy = Math.round(faceY);
+  let cleanedAny = false;
+
+  for (const box of featureBoxes) {
+    const pad = Math.max(3, Math.min(8, Math.round(Math.min(box.w, box.h) * 0.16)));
+    const ring = pad + 6;
+    const x0 = Math.max(1, Math.floor(box.x) - pad - fox);
+    const y0 = Math.max(1, Math.floor(box.y) - pad - foy);
+    const x1 = Math.min(fw - 2, Math.ceil(box.x + box.w) + pad - fox);
+    const y1 = Math.min(fh - 2, Math.ceil(box.y + box.h) + pad - foy);
+    if (x1 <= x0 + 2 || y1 <= y0 + 2) continue;
+
+    // Sample clean surrounding skin ring outside [x0..x1, y0..y1] within `ring` px
+    const rx0 = Math.max(0, x0 - ring);
+    const ry0 = Math.max(0, y0 - ring);
+    const rx1 = Math.min(fw - 1, x1 + ring);
+    const ry1 = Math.min(fh - 1, y1 + ring);
+
+    const ringR: number[] = [];
+    const ringG: number[] = [];
+    const ringB: number[] = [];
+    for (let y = ry0; y <= ry1; y++) {
+      for (let x = rx0; x <= rx1; x++) {
+        if (x >= x0 && x <= x1 && y >= y0 && y <= y1) continue;
+        const o = (y * fw + x) * 4;
+        if (fd[o + 3] < 210) continue;
+        ringR.push(fd[o]);
+        ringG.push(fd[o + 1]);
+        ringB.push(fd[o + 2]);
+      }
+    }
+    if (ringR.length < 16) continue;
+    ringR.sort((a, b) => a - b);
+    ringG.sort((a, b) => a - b);
+    ringB.sort((a, b) => a - b);
+    const mid = Math.floor(ringR.length * 0.55);
+    const skinR = ringR[mid];
+    const skinG = ringG[mid];
+    const skinB = ringB[mid];
+
+    // Check whether the interior actually contains non-skin residue (colored iris, dark lash, or lip mark)
+    let residuePx = 0;
+    let totalIn = 0;
+    for (let y = y0; y <= y1; y++) {
+      for (let x = x0; x <= x1; x++) {
+        const o = (y * fw + x) * 4;
+        if (fd[o + 3] < 200) continue;
+        totalIn++;
+        const diff = (Math.abs(fd[o] - skinR) + Math.abs(fd[o + 1] - skinG) + Math.abs(fd[o + 2] - skinB)) / 3;
+        // Also catch colored blue/cool iris ghosts even if luminance is similar to pale skin
+        const coolShift = fd[o + 2] - fd[o] - (skinB - skinR);
+        if (diff >= minDiff || coolShift >= 14) residuePx++;
+      }
+    }
+    if (totalIn < 12 || residuePx < Math.max(6, Math.round(totalIn * 0.03))) continue;
+
+    // Harmonically diffuse surrounding skin into the interior mask
+    const px0 = Math.max(0, x0 - 2);
+    const py0 = Math.max(0, y0 - 2);
+    const px1 = Math.min(fw - 1, x1 + 2);
+    const py1 = Math.min(fh - 1, y1 + 2);
+    const rw = px1 - px0 + 1;
+    const rh = py1 - py0 + 1;
+    const mask = new Uint8Array(rw * rh);
+    const bufR = new Float32Array(rw * rh);
+    const bufG = new Float32Array(rw * rh);
+    const bufB = new Float32Array(rw * rh);
+
+    for (let y = 0; y < rh; y++) {
+      const fy = py0 + y;
+      for (let x = 0; x < rw; x++) {
+        const fx = px0 + x;
+        const idx = y * rw + x;
+        const o = (fy * fw + fx) * 4;
+        const inside = fx >= x0 && fx <= x1 && fy >= y0 && fy <= y1 && fd[o + 3] >= 180;
+        if (inside) {
+          mask[idx] = 1;
+          bufR[idx] = skinR;
+          bufG[idx] = skinG;
+          bufB[idx] = skinB;
+        } else if (fd[o + 3] >= 180) {
+          bufR[idx] = fd[o];
+          bufG[idx] = fd[o + 1];
+          bufB[idx] = fd[o + 2];
+        } else {
+          bufR[idx] = skinR;
+          bufG[idx] = skinG;
+          bufB[idx] = skinB;
+        }
+      }
+    }
+
+    const omega = 1.45;
+    for (let iter = 0; iter < iterations; iter++) {
+      for (let y = 1; y < rh - 1; y++) {
+        const row = y * rw;
+        for (let x = 1; x < rw - 1; x++) {
+          const idx = row + x;
+          if (!mask[idx]) continue;
+          const nr = 0.25 * (bufR[idx - 1] + bufR[idx + 1] + bufR[idx - rw] + bufR[idx + rw]);
+          const ng = 0.25 * (bufG[idx - 1] + bufG[idx + 1] + bufG[idx - rw] + bufG[idx + rw]);
+          const nb = 0.25 * (bufB[idx - 1] + bufB[idx + 1] + bufB[idx - rw] + bufB[idx + rw]);
+          bufR[idx] += omega * (nr - bufR[idx]);
+          bufG[idx] += omega * (ng - bufG[idx]);
+          bufB[idx] += omega * (nb - bufB[idx]);
+        }
+      }
+    }
+
+    for (let y = 0; y < rh; y++) {
+      const fy = py0 + y;
+      const row = y * rw;
+      for (let x = 0; x < rw; x++) {
+        const idx = row + x;
+        if (!mask[idx]) continue;
+        // Soft 2px blend at box border so lighting transitions seamlessly
+        const edge = Math.min(px0 + x - x0, x1 - (px0 + x), py0 + y - y0, y1 - (py0 + y));
+        const w = edge === 0 ? 0.5 : edge === 1 ? 0.85 : 1;
+        const o = (fy * fw + (px0 + x)) * 4;
+        fd[o] = Math.max(0, Math.min(255, Math.round(fd[o] * (1 - w) + bufR[idx] * w)));
+        fd[o + 1] = Math.max(0, Math.min(255, Math.round(fd[o + 1] * (1 - w) + bufG[idx] * w)));
+        fd[o + 2] = Math.max(0, Math.min(255, Math.round(fd[o + 2] * (1 - w) + bufB[idx] * w)));
+      }
+    }
+    cleanedAny = true;
+  }
+
+  return cleanedAny;
+}
+
+/** Collects bounding boxes of dedicated `eye_l`, `eye_r`, and `mouth` feature groups from a part list for face residue cleanup. */
+export function facialFeatureBoxesOf(parts: readonly Part[]): Box[] {
+  const groups: RegExp[] = [
+    /^eye_l(?:_(?:sclera|iris|pupil|lashes(?:_upper|_lower)?))?$/i,
+    /^eye_r(?:_(?:sclera|iris|pupil|lashes(?:_upper|_lower)?))?$/i,
+    /^(mouth|mouth_lip|mouth_closed|mouth_lip_upper|mouth_lip_lower)$/i,
+  ];
+  const boxes: Box[] = [];
+  for (const re of groups) {
+    let x0 = Infinity;
+    let y0 = Infinity;
+    let x1 = -Infinity;
+    let y1 = -Infinity;
+    for (const p of parts) {
+      if (!re.test(p.id)) continue;
+      if (p.x < x0) x0 = p.x;
+      if (p.y < y0) y0 = p.y;
+      if (p.x + p.image.width > x1) x1 = p.x + p.image.width;
+      if (p.y + p.image.height > y1) y1 = p.y + p.image.height;
+    }
+    if (x1 > x0 && y1 > y0) boxes.push({ x: x0, y: y0, w: x1 - x0, h: y1 - y0 });
+  }
+  return boxes;
+}
+
+export interface HairRootExtendResult {
+  parts: Part[];
+  extendedIds: string[];
+}
+
+/**
+ * Prevents split hair seams & floating bust-cut hair voids during head turns and hair sway:
+ * 1. Extends the top root of `hair_tip_{l,r}` upward strictly behind its upper `hair_side_{l,r}` / `front_hair` occluder
+ *    and extends the top root of `hair_side_{l,r}` upward strictly behind `front_hair*` / `headwear` (2px inset, zero rest leak).
+ * 2. For `hair_tip_{l,r}` whose inner edge was cut diagonally along `body`'s outer bust/shoulder silhouette (without crossing
+ *    over the front chest), tucks it cleanly behind `body` and extends its cut inner edge strictly inside `body`'s opaque interior.
+ * Front cheek-framing edges of `hair_side_{l,r}` are NEVER filled inward so foreground hair wisps remain crisp & transparent.
+ */
+export function extendHairRootsUnderParent(parts: Part[], layout: Layout): HairRootExtendResult {
+  let nextParts = parts;
+  const extendedIds: string[] = [];
+
+  const opaqueInAny = (occluders: Part[], gx: number, gy: number, inset = 2): boolean => {
+    for (const occ of occluders) {
+      const ow = occ.image.width;
+      const oh = occ.image.height;
+      const od = occ.image.data;
+      const lx = gx - Math.round(occ.x);
+      const ly = gy - Math.round(occ.y);
+      if (lx < inset || lx >= ow - inset || ly < inset || ly >= oh - inset) continue;
+      if (od[(ly * ow + lx) * 4 + 3] < 200) continue;
+      if (
+        od[(ly * ow + (lx - inset)) * 4 + 3] >= 165 &&
+        od[(ly * ow + (lx + inset)) * 4 + 3] >= 165 &&
+        od[((ly - inset) * ow + lx) * 4 + 3] >= 165
+      ) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  // Pass 1: Upward hidden root extension under overlying parent hair/headwear
+  const rootConfigs: { id: string; parentRe: RegExp; heightRatio: number; minH: number; maxH: number }[] = [
+    { id: 'hair_tip_l', parentRe: /^(hair_side_l|front_hair(?:_[lcr])?|hair_bangs)$/i, heightRatio: 0.22, minH: 14, maxH: 44 },
+    { id: 'hair_tip_r', parentRe: /^(hair_side_r|front_hair(?:_[lcr])?|hair_bangs)$/i, heightRatio: 0.22, minH: 14, maxH: 44 },
+    { id: 'hair_side_l', parentRe: /^(front_hair(?:_[lcr])?|hair_bangs|headwear)$/i, heightRatio: 0.18, minH: 12, maxH: 36 },
+    { id: 'hair_side_r', parentRe: /^(front_hair(?:_[lcr])?|hair_bangs|headwear)$/i, heightRatio: 0.18, minH: 12, maxH: 36 },
+  ];
+
+  for (const cfg of rootConfigs) {
+    const idx = nextParts.findIndex((p) => p.id.toLowerCase() === cfg.id);
+    if (idx < 0) continue;
+    const child = nextParts[idx];
+    const parents = nextParts.filter((p) => cfg.parentRe.test(p.id) && p.z > child.z);
+    if (parents.length === 0) continue;
+
+    const cw = child.image.width;
+    const ch = child.image.height;
+    const cd = child.image.data;
+    const cox = Math.round(child.x);
+    const coy = Math.round(child.y);
+    if (cw < 6 || ch < 12) continue;
+
+    const extHeight = Math.max(cfg.minH, Math.min(cfg.maxH, Math.round(layout.face.h * cfg.heightRatio)));
+    const scanMaxLocalY = Math.min(ch - 1, Math.max(12, Math.round(ch * 0.35)));
+    const colTopY = new Int32Array(cw).fill(-1);
+    const colEntryDy = new Int32Array(cw).fill(-1);
+    const colR = new Uint8Array(cw);
+    const colG = new Uint8Array(cw);
+    const colB = new Uint8Array(cw);
+    let minWriteY = coy;
+    let activeCols = 0;
+
+    for (let lx = 0; lx < cw; lx++) {
+      let topLocal = -1;
+      for (let ly = 0; ly <= scanMaxLocalY; ly++) {
+        if (cd[(ly * cw + lx) * 4 + 3] >= 160) {
+          topLocal = ly;
+          break;
+        }
+      }
+      if (topLocal < 0) continue;
+      const gx = cox + lx;
+      const topGlobalY = coy + topLocal;
+      let entryDy = -1;
+      for (let probe = 0; probe <= 10; probe++) {
+        if (opaqueInAny(parents, gx, topGlobalY - probe, 2)) {
+          entryDy = probe;
+          break;
+        }
+      }
+      if (entryDy < 0) continue;
+
+      let sr = 0;
+      let sg = 0;
+      let sb = 0;
+      let cnt = 0;
+      for (let dy = 0; dy <= 5; dy++) {
+        const sy = topLocal + dy;
+        if (sy >= ch) break;
+        const o = (sy * cw + lx) * 4;
+        if (cd[o + 3] >= 180) {
+          sr += cd[o];
+          sg += cd[o + 1];
+          sb += cd[o + 2];
+          cnt++;
+        }
+      }
+      if (cnt === 0) continue;
+      colTopY[lx] = topGlobalY;
+      colEntryDy[lx] = entryDy;
+      colR[lx] = Math.round(sr / cnt);
+      colG[lx] = Math.round(sg / cnt);
+      colB[lx] = Math.round(sb / cnt);
+      activeCols++;
+
+      const startDy = entryDy <= 4 ? 1 : entryDy;
+      for (let dy = startDy; dy <= entryDy + extHeight; dy++) {
+        const gy = topGlobalY - dy;
+        if (dy > entryDy && !opaqueInAny(parents, gx, gy, 2)) break;
+        if (gy < minWriteY) minWriteY = gy;
+      }
+    }
+
+    if (activeCols < 4) continue;
+
+    const padTop = Math.max(0, coy - minWriteY);
+    const newH = ch + padTop;
+    const newY = coy - padTop;
+    const outImg = createImage(cw, newH);
+    for (let y = 0; y < ch; y++) {
+      outImg.data.set(cd.subarray(y * cw * 4, (y + 1) * cw * 4), (y + padTop) * cw * 4);
+    }
+    const od = outImg.data;
+    let written = 0;
+
+    for (let lx = 0; lx < cw; lx++) {
+      const topGlobalY = colTopY[lx];
+      const entryDy = colEntryDy[lx];
+      if (topGlobalY < 0 || entryDy < 0) continue;
+      const gx = cox + lx;
+      let sr = 0;
+      let sg = 0;
+      let sb = 0;
+      let cnt = 0;
+      for (let j = Math.max(0, lx - 2); j <= Math.min(cw - 1, lx + 2); j++) {
+        if (colTopY[j] < 0) continue;
+        sr += colR[j];
+        sg += colG[j];
+        sb += colB[j];
+        cnt++;
+      }
+      const baseR = sr / Math.max(1, cnt);
+      const baseG = sg / Math.max(1, cnt);
+      const baseB = sb / Math.max(1, cnt);
+
+      const startDy = entryDy <= 4 ? 1 : entryDy;
+      for (let dy = startDy; dy <= entryDy + extHeight; dy++) {
+        const gy = topGlobalY - dy;
+        if (dy > entryDy && !opaqueInAny(parents, gx, gy, 2)) break;
+        const ny = gy - newY;
+        if (ny < 0 || ny >= newH) break;
+        const o = (ny * cw + lx) * 4;
+        if (od[o + 3] >= 240) continue;
+        const insideDy = Math.max(0, dy - entryDy);
+        const t = insideDy / extHeight;
+        const fade = insideDy > extHeight - 4 ? Math.max(0, (extHeight - insideDy + 1) / 5) : 1;
+        const shade = 1 - 0.08 * t;
+        const alpha = Math.round(255 * fade);
+        if (alpha <= od[o + 3]) continue;
+        od[o] = Math.round(baseR * shade);
+        od[o + 1] = Math.round(baseG * shade);
+        od[o + 2] = Math.round(baseB * shade);
+        od[o + 3] = alpha;
+        written++;
+      }
+    }
+
+    if (written >= 16) {
+      padAlphaEdges(outImg, 4, 16);
+      if (nextParts === parts) nextParts = [...parts];
+      nextParts[idx] = { ...child, image: outImg, y: newY };
+      extendedIds.push(child.id);
+    }
+  }
+
+  // Pass 2: Rear-tucked `hair_tip_{l,r}` carved along `body`'s outer bust/shoulder edge -> tuck behind `body` & extend inward
+  const body = nextParts.find((p) => /^(body|body_inner|jacket_torso)$/i.test(p.id));
+  if (body && body.image.width >= 16 && body.image.height >= 16) {
+    const backHairZ = nextParts.reduce((m, p) => (/^back_hair/i.test(p.id) ? Math.max(m, p.z) : m), 1);
+    const bodyArr = [body];
+    for (const side of ['l', 'r'] as const) {
+      const tipId = `hair_tip_${side}`;
+      const idx = nextParts.findIndex((p) => p.id.toLowerCase() === tipId);
+      if (idx < 0) continue;
+      const tip = nextParts[idx];
+      const tw = tip.image.width;
+      const th = tip.image.height;
+      const td = tip.image.data;
+      const tox = Math.round(tip.x);
+      const toy = Math.round(tip.y);
+      if (tw < 8 || th < 20) continue;
+
+      // Skip tips that genuinely drape over the front interior of `body`
+      let opaqueCount = 0;
+      let inBodyCount = 0;
+      for (let y = 0; y < th; y++) {
+        const gy = toy + y;
+        const row = y * tw;
+        for (let x = 0; x < tw; x++) {
+          if (td[(row + x) * 4 + 3] < 140) continue;
+          opaqueCount++;
+          if (opaqueInAny(bodyArr, tox + x, gy, 5)) inBodyCount++;
+        }
+      }
+      if (opaqueCount < 24 || inBodyCount / opaqueCount > 0.14) continue;
+
+      const inwardDir = side === 'l' ? 1 : -1;
+      const extWidth = Math.max(12, Math.min(32, Math.round(layout.face.w * 0.16)));
+      const rowInnerX = new Int32Array(th).fill(-1);
+      const rowEntryDx = new Int32Array(th).fill(-1);
+      const rowR = new Int32Array(th).fill(-1);
+      const rowG = new Int32Array(th).fill(-1);
+      const rowB = new Int32Array(th).fill(-1);
+      let abutRows = 0;
+      let minWriteX = tox;
+      let maxWriteX = tox + tw - 1;
+
+      for (let ly = 0; ly < th; ly++) {
+        let minX = tw;
+        let maxX = -1;
+        const row = ly * tw;
+        for (let lx = 0; lx < tw; lx++) {
+          if (td[(row + lx) * 4 + 3] >= 140) {
+            if (lx < minX) minX = lx;
+            if (lx > maxX) maxX = lx;
+          }
+        }
+        if (maxX < minX) continue;
+        const innerLocal = side === 'l' ? maxX : minX;
+        const ix = tox + innerLocal;
+        const gy = toy + ly;
+        let entryDx = -1;
+        for (let probe = 0; probe <= 6; probe++) {
+          if (opaqueInAny(bodyArr, ix + inwardDir * probe, gy, 2)) {
+            entryDx = probe;
+            break;
+          }
+        }
+        if (entryDx < 0) continue;
+
+        let sr = 0;
+        let sg = 0;
+        let sb = 0;
+        let cnt = 0;
+        for (let s = 0; s < 5; s++) {
+          const sx = innerLocal - inwardDir * s;
+          if (sx < 0 || sx >= tw) break;
+          const o = (row + sx) * 4;
+          if (td[o + 3] >= 160) {
+            sr += td[o];
+            sg += td[o + 1];
+            sb += td[o + 2];
+            cnt++;
+          }
+        }
+        if (cnt === 0) continue;
+        rowInnerX[ly] = ix;
+        rowEntryDx[ly] = entryDx;
+        rowR[ly] = Math.round(sr / cnt);
+        rowG[ly] = Math.round(sg / cnt);
+        rowB[ly] = Math.round(sb / cnt);
+        abutRows++;
+
+        const startStep = entryDx <= 3 ? 1 : entryDx;
+        for (let step = startStep; step <= entryDx + extWidth; step++) {
+          const gx = ix + inwardDir * step;
+          if (step > entryDx && !opaqueInAny(bodyArr, gx, gy, 2)) break;
+          if (gx < minWriteX) minWriteX = gx;
+          if (gx > maxWriteX) maxWriteX = gx;
+        }
+      }
+
+      if (abutRows < Math.max(8, Math.round(th * 0.12))) continue;
+
+      const padLeft = Math.max(0, tox - minWriteX);
+      const padRight = Math.max(0, maxWriteX - (tox + tw - 1));
+      const newW = tw + padLeft + padRight;
+      const newX = tox - padLeft;
+      const outImg = createImage(newW, th);
+      for (let y = 0; y < th; y++) {
+        outImg.data.set(td.subarray(y * tw * 4, (y + 1) * tw * 4), (y * newW + padLeft) * 4);
+      }
+      const od = outImg.data;
+      let written = 0;
+
+      for (let ly = 0; ly < th; ly++) {
+        const ix = rowInnerX[ly];
+        const entryDx = rowEntryDx[ly];
+        if (ix < 0 || entryDx < 0) continue;
+        const gy = toy + ly;
+        let sr = 0;
+        let sg = 0;
+        let sb = 0;
+        let cnt = 0;
+        for (let rj = Math.max(0, ly - 2); rj <= Math.min(th - 1, ly + 2); rj++) {
+          if (rowR[rj] < 0) continue;
+          sr += rowR[rj];
+          sg += rowG[rj];
+          sb += rowB[rj];
+          cnt++;
+        }
+        const baseR = sr / Math.max(1, cnt);
+        const baseG = sg / Math.max(1, cnt);
+        const baseB = sb / Math.max(1, cnt);
+
+        const startStep = entryDx <= 3 ? 1 : entryDx;
+        for (let step = startStep; step <= entryDx + extWidth; step++) {
+          const gx = ix + inwardDir * step;
+          if (step > entryDx && !opaqueInAny(bodyArr, gx, gy, 2)) break;
+          const nx = gx - newX;
+          if (nx < 0 || nx >= newW) break;
+          const o = (ly * newW + nx) * 4;
+          if (od[o + 3] >= 240) continue;
+          const insideStep = Math.max(0, step - entryDx);
+          const t = insideStep / extWidth;
+          const fade = insideStep > extWidth - 4 ? Math.max(0, (extWidth - insideStep + 1) / 5) : 1;
+          const shade = 1 - 0.12 * t;
+          const alpha = Math.round(255 * fade);
+          if (alpha <= od[o + 3]) continue;
+          od[o] = Math.round(baseR * shade);
+          od[o + 1] = Math.round(baseG * shade);
+          od[o + 2] = Math.round(baseB * shade);
+          od[o + 3] = alpha;
+          written++;
+        }
+      }
+
+      if (written >= 16) {
+        padAlphaEdges(outImg, 4, 16);
+        if (nextParts === parts) nextParts = [...parts];
+        const tuckedZ = tip.z >= body.z ? Number(Math.max(backHairZ + 0.12, body.z - 0.18).toFixed(2)) : tip.z;
+        nextParts[idx] = { ...tip, image: outImg, x: newX, z: tuckedZ };
+        if (!extendedIds.includes(tip.id)) extendedIds.push(tip.id);
+      }
+    }
+  }
+
+  return { parts: nextParts, extendedIds };
 }

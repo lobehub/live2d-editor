@@ -27,9 +27,9 @@ export const LAYER_PREFIX =
   'Output ONE transparent PNG layer of this illustration for a Live2D rig, same canvas, same position and scale as the input, fully transparent everywhere except the layer, no background. The layer is: ';
 
 const HAIR_SIDE_PROMPT = (side: 'LEFT' | 'RIGHT') =>
-  `only the side hair locks on the ${side} side of the image: the long locks that frame the face and fall past the cheek and jaw down to the shoulder, down to where the tip piece begins. Complete the outline that the bangs, the face and the shoulder covered, so each lock is a whole shape with its own rounded root. No bangs, no crown, no tip hair below the shoulder, no face, no skin, no clothes.`;
+  `only the side hair locks on the ${side} side of the image: the locks that frame the cheek and jaw from the temple down to the shoulder line (stop at the shoulder line — do NOT duplicate the long loose hair tips hanging below the shoulder). Complete the rounded root tucked under the bangs/hat and any small notch occluded by an ear or earring, while keeping the open cheek and face area cleanly transparent. No bangs, no crown, no tip hair below the shoulder, no face, no skin, no clothes.`;
 const HAIR_TIP_PROMPT = (side: 'LEFT' | 'RIGHT') =>
-  `only the loose hair ends on the ${side} side of the image: everything that hangs below the shoulder line (the tips of the side locks and of the back hair on that side). Complete the outline that the body, arm and other hair covered, so each tip is a whole pointed shape with a clean root edge at the top. No bangs, no crown, no face, no skin, no clothes.`;
+  `only the loose hair ends on the ${side} side of the image: the hair tips hanging below the shoulder line. Paint a generous rounded root overlapping upward behind the side hair above the shoulder (never cut flat straight across at the top), and complete the inner hair volume hidden behind the shoulder, bust or arm instead of carving a sharp diagonal cutout along the chest. No bangs, no crown, no face, no skin, no clothes.`;
 
 /** What each layer is. Written for any character: no hair style or outfit is assumed. */
 export const LAYERS = {
@@ -549,6 +549,22 @@ const LEGACY_PROMPTS: [string, string][] = [
   [
     'leg_r',
     'only the leg on the RIGHT side of the image, from the top of the thigh to the foot: skin, sock or stocking and the shoe, complete as one piece; paint the upper thigh that the skirt covered. No skirt, no other leg, no body.',
+  ],
+  [
+    'hair_side_l',
+    'only the side hair locks on the LEFT side of the image: the long locks that frame the face and fall past the cheek and jaw down to the shoulder, down to where the tip piece begins. Complete the outline that the bangs, the face and the shoulder covered, so each lock is a whole shape with its own rounded root. No bangs, no crown, no tip hair below the shoulder, no face, no skin, no clothes.',
+  ],
+  [
+    'hair_side_r',
+    'only the side hair locks on the RIGHT side of the image: the long locks that frame the face and fall past the cheek and jaw down to the shoulder, down to where the tip piece begins. Complete the outline that the bangs, the face and the shoulder covered, so each lock is a whole shape with its own rounded root. No bangs, no crown, no tip hair below the shoulder, no face, no skin, no clothes.',
+  ],
+  [
+    'hair_tip_l',
+    'only the loose hair ends on the LEFT side of the image: everything that hangs below the shoulder line (the tips of the side locks and of the back hair on that side). Complete the outline that the body, arm and other hair covered, so each tip is a whole pointed shape with a clean root edge at the top. No bangs, no crown, no face, no skin, no clothes.',
+  ],
+  [
+    'hair_tip_r',
+    'only the loose hair ends on the RIGHT side of the image: everything that hangs below the shoulder line (the tips of the side locks and of the back hair on that side). Complete the outline that the body, arm and other hair covered, so each tip is a whole pointed shape with a clean root edge at the top. No bangs, no crown, no face, no skin, no clothes.',
   ],
   [
     'front_hair',

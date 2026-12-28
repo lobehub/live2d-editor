@@ -8,6 +8,7 @@ import {
   ensureEyeIrisesInSclera,
   evaluateCompositeQA,
   extendArmUnderBody,
+  extendHairRootsUnderParent,
   extendNeckUnderFace,
   isDynamicVariantId,
   padAlphaEdges,
@@ -1902,9 +1903,10 @@ export function assembleHybridBackbone(
     restoredPixels = restoreStats.restoredPixels;
   }
 
-  // 5.5. Extend upper neck behind face and heal pinched rear upper arms behind body so motion never opens hollow gaps
+  // 5.5. Extend upper neck behind face, heal pinched rear arms behind body, and hide-extend hair roots/rear tips
   parts = extendNeckUnderFace(parts, layout).parts;
   parts = extendArmUnderBody(parts, layout).parts;
+  parts = extendHairRootsUnderParent(parts, layout).parts;
 
   // 6. Procedural commercial lighting & clipping layers (derived AFTER lossless restoration so eye highlights are crisp)
   const proceduralParts: string[] = [];
