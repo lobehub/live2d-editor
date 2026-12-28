@@ -1,4 +1,5 @@
 import { createImageTopic, decomposeBackbone, detectFaceLayout, detectParts, fetchGeneratedBlob, generateImage, uploadReference } from '../platform/index.ts';
+import { applyCommercialStage2, type CommercialStage2Stats } from '../core/commercialSplit.ts';
 import { assembleHybridBackbone, deriveProceduralLayers, extractResidualAccessories, type HybridBackboneStats, subdivideHairLayers } from '../core/hybridSplit.ts';
 import { cleanReferenceBackground, isFaceLayoutCorrupted, resolveFaceLayoutFromLayers, sanitizeLayout, type FullLayerSample } from '../core/segmentation.ts';
 import {
@@ -381,6 +382,7 @@ async function fileDimensions(f: File): Promise<{ height: number; width: number 
   return dims;
 }
 export interface SplitEnhancementSummary {
+  commercial?: CommercialStage2Stats;
   proceduralParts: string[];
   residualAccessoryParts: string[];
   subdividedHairParts: string[];
@@ -545,9 +547,9 @@ export async function mergeBackboneOverlays(
       } else {
         const m = metaOf(piece.id);
         const facePart = manifestParts.find((p) => /^(face|face_base)$/i.test(p.id));
-        const frontHairPart = manifestParts.find((p) => /^(front_hair|hair_bangs)$/i.test(p.id));
-        const mouthPart = manifestParts.find((p) => /^(mouth|mouth_lip|mouth_closed)$/i.test(p.id));
-        const eyeParts = manifestParts.filter((p) => /^eye_[lr](?:_(sclera|iris|lashes\w*|highlight\w*))?$/i.test(p.id));
+        const frontHairPart = manifestParts.find((p) => /^(front_hair(?:_[lcr])?|hair_bangs)$/i.test(p.id));
+        const mouthPart = manifestParts.find((p) => /^(mouth|mouth_lip(?:_upper|_lower)?|mouth_closed)$/i.test(p.id));
+        const eyeParts = manifestParts.filter((p) => /^eye_[lr](?:_(sclera|iris|pupil|shadow|lashes\w*|highlight\w*|eyelid_crease))?$/i.test(p.id));
 
         const faceZ = facePart?.z ?? 7;
         const frontHairZ = frontHairPart?.z ?? Math.max(faceZ + 4, 11);
@@ -771,6 +773,7 @@ export async function assembleSplit(ctx: SplitCtx, name: string, ids: SplitLayer
   const subdividedHairParts: string[] = [];
   const residualAccessoryParts: string[] = [];
   const proceduralParts: string[] = [];
+  let commercial: CommercialStage2Stats | undefined;
 
   let qa: CompositeQAReport | undefined;
   let occlusionConflicts: OcclusionConflict[] | undefined;
@@ -849,7 +852,26 @@ export async function assembleSplit(ctx: SplitCtx, name: string, ids: SplitLayer
       proceduralParts.push(...proc.addedIds);
     }
 
-    // 7. Static composite Auto-QA against source illustration
+    // 7. Stage 2 commercial recursive subdivision (eyes, continuous mouth, articulated arms, multi-strand hair, expression FX)
+    const wantCommercialEyes = eyeSplitComplete;
+    const wantCommercialMouth = drawnIds.has('mouth') || drawnIds.has('mouth_lip');
+    const wantArticulatedArms = drawnIds.has('arm_l') || drawnIds.has('arm_r');
+    const wantFineHair = coreFullReady && !plannedIds.has('hair_side_l') && !plannedIds.has('hair_tip_l');
+    const wantFx = drawnIds.has('face');
+    if (wantCommercialEyes || wantCommercialMouth || wantArticulatedArms || wantFineHair || wantFx) {
+      const stage2 = applyCommercialStage2(assembledParts, scaledLayout, scaledSrc, {
+        arms: wantArticulatedArms ? {} : false,
+        eyes: wantCommercialEyes ? {} : false,
+        fineHair: wantFineHair ? {} : false,
+        fx: wantFx ? {} : false,
+        mouth: wantCommercialMouth ? {} : false,
+      });
+      assembledParts = stage2.parts;
+      commercial = stage2.stats;
+      proceduralParts.push(...stage2.stats.fxParts);
+    }
+
+    // 8. Static composite Auto-QA against source illustration
     const qaInputs = assembledParts.map((p) => ({
       id: p.id,
       image: p.image,
@@ -896,10 +918,19 @@ export async function assembleSplit(ctx: SplitCtx, name: string, ids: SplitLayer
       ...(p.parentId ? { parentId: p.parentId } : {}),
     })),
   };
-  const hasEnhancement = subdividedHairParts.length > 0 || residualAccessoryParts.length > 0 || proceduralParts.length > 0;
+  const hasCommercial =
+    !!commercial &&
+    (commercial.eyeParts.length > 0 ||
+      commercial.mouthParts.length > 0 ||
+      commercial.armParts.length > 0 ||
+      commercial.hairParts.length > 0 ||
+      commercial.fxParts.length > 0);
+  const hasEnhancement = subdividedHairParts.length > 0 || residualAccessoryParts.length > 0 || proceduralParts.length > 0 || hasCommercial;
   return {
     ...(cleanedFace ? { cleanedFace } : {}),
-    ...(hasEnhancement ? { enhancement: { proceduralParts, residualAccessoryParts, subdividedHairParts } } : {}),
+    ...(hasEnhancement
+      ? { enhancement: { ...(hasCommercial ? { commercial } : {}), proceduralParts, residualAccessoryParts, subdividedHairParts } }
+      : {}),
     entries,
     manifest,
     ...(occlusionConflicts ? { occlusionConflicts } : {}),

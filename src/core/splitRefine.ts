@@ -710,7 +710,7 @@ export function isLayerMisplaced(
 
 /** Dynamic expression variants that differ from the rest-pose source illustration. */
 export function isDynamicVariantId(id: string): boolean {
-  return /^(?:eyes?_(?:[lr]_)?(?:closed|smile|starry)|mouth_(?:open|a|i|o|smile|cavity))$/.test(id);
+  return /^(?:eyes?_(?:[lr]_)?(?:closed|smile|starry)|mouth_(?:open|a|i|o|smile|cavity|teeth(?:_upper|_lower)?|tongue)|fx_[a-z0-9_]+)$/.test(id);
 }
 
 /**

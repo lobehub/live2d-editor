@@ -1,3 +1,4 @@
+import { applyCommercialStage2, type CommercialStage2Options, type CommercialStage2Stats } from './commercialSplit.ts';
 import { createImage } from './image.ts';
 import { assemblePsdLayers, readPsd, type SeeThroughSidecar } from './psd.ts';
 import { extractForeground } from './segmentation.ts';
@@ -55,6 +56,8 @@ export interface HybridBackboneOptions {
   solveDag?: boolean;
   /** Restore crisp original `source` pixels on visible areas and tone-match occluded zones (default true). */
   restoreSource?: boolean;
+  /** Stage 2 commercial recursive subdivision: clipped eyes, layered continuous mouth, articulated arms, fine hair strands & expression FX (default enabled). */
+  commercial?: CommercialStage2Options | false;
 }
 
 export interface HybridBackboneStats {
@@ -62,6 +65,7 @@ export interface HybridBackboneStats {
   subdividedHairParts: string[];
   residualAccessoryParts: string[];
   proceduralParts: string[];
+  commercial?: CommercialStage2Stats;
   totalPartCount: number;
   restoredPixels: number;
   dagChanged: string[];
@@ -1259,7 +1263,17 @@ export function assembleHybridBackbone(
     proceduralParts.push(...proc.addedIds);
   }
 
-  // 7. Static composite Auto-QA (evaluated on the final rest-pose layer stack)
+  // 7. Stage 2 commercial recursive subdivision (eyes, continuous layered mouth, articulated arms, multi-strand hair, expression FX)
+  let commercial: CommercialStage2Stats | undefined;
+  if (opts.commercial !== false) {
+    const stage2 = applyCommercialStage2(parts, layout, source, opts.commercial ?? {});
+    parts = stage2.parts;
+    commercial = stage2.stats;
+    subdividedHairParts.push(...stage2.stats.hairParts);
+    proceduralParts.push(...stage2.stats.fxParts);
+  }
+
+  // 8. Static composite Auto-QA (evaluated on the final rest-pose layer stack)
   const qaInputs: RestoreLayerInput[] = parts.map((p) => ({
     id: p.id,
     image: p.image,
@@ -1281,6 +1295,7 @@ export function assembleHybridBackbone(
       subdividedHairParts,
       residualAccessoryParts,
       proceduralParts,
+      ...(commercial ? { commercial } : {}),
       totalPartCount: parts.length,
       restoredPixels,
       dagChanged,

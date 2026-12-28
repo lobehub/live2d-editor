@@ -24,11 +24,12 @@ export function depthOf(id: string): number {
   if (k === 'hair_ornament') return 1.15;
   if (k.startsWith('hair_side')) return 1.1;
   if (k.startsWith('hair_tip')) return 0.6;
-  if (k === 'front_hair' || k === 'hair_bangs') return 1.2;
+  if (k === 'front_hair' || k.startsWith('front_hair_') || k === 'hair_bangs') return 1.2;
+  if (k.startsWith('fx_')) return 1.24;
   return 0;
 }
 
-const HEAD_RE = /^(acc_\w+_head_|headwear|back_hair|twintail_[lr]|hair_|front_hair|ahoge|cat_ear|ear_|face|blush|nose|eye_|brow_|mouth)/i;
+const HEAD_RE = /^(acc_\w+_head_|headwear|back_hair|twintail_[lr]|hair_|front_hair|ahoge|cat_ear|ear_|face|blush|nose|eye_|brow_|mouth|fx_)/i;
 export const HEAD_PARTS: PartId[] = ['back_hair', 'twintail_l', 'twintail_r', 'face', 'eye_l', 'eye_r', 'mouth', 'front_hair'];
 
 export function isHeadPart(id: AnyPartId): boolean {
@@ -50,15 +51,22 @@ interface SwayRule {
 
 /** which parts hang loose and swing, and with which spring */
 const SWAY: SwayRule[] = [
-  { re: /^(front_hair|hair_bangs)$/i, physics: 'hair_front', name: 'Front hair', gain: 'ParamPhysicsGain', stiffness: 70, damping: 5.5, inertia: 16, idle: 0.5, weightPower: 1.4, manual: 'ParamHairFront' },
+  { re: /^(front_hair|front_hair_c|hair_bangs)$/i, physics: 'hair_front', name: 'Front hair', gain: 'ParamPhysicsGain', stiffness: 70, damping: 5.5, inertia: 16, idle: 0.5, weightPower: 1.4, manual: 'ParamHairFront' },
+  { re: /^front_hair_l$/i, physics: 'hair_front_l', name: 'Left bangs', gain: 'ParamPhysicsGain', stiffness: 62, damping: 4.8, inertia: 18, idle: 0.65, weightPower: 1.35, manual: 'ParamHairFront' },
+  { re: /^front_hair_r$/i, physics: 'hair_front_r', name: 'Right bangs', gain: 'ParamPhysicsGain', stiffness: 64, damping: 5.0, inertia: 18, idle: 0.65, weightPower: 1.35, manual: 'ParamHairFront' },
   { re: /^back_hair$/i, physics: 'hair_back', name: 'Back hair', gain: 'ParamPhysicsGain', stiffness: 45, damping: 4, inertia: 20, idle: 0.7, weightPower: 1.2, manual: 'ParamHairBack' },
   { re: /^twintail_l$/i, physics: 'tail_l', name: 'Twintail L', gain: 'ParamTwintailSway', stiffness: 34, damping: 2.6, inertia: 26, idle: 1.2, weightPower: 1.0, manual: 'ParamHairTailL' },
   { re: /^twintail_r$/i, physics: 'tail_r', name: 'Twintail R', gain: 'ParamTwintailSway', stiffness: 34, damping: 2.6, inertia: 26, idle: 1.2, weightPower: 1.0, manual: 'ParamHairTailR' },
   { re: /^hair_side_l$/i, physics: 'hair_side_l', name: 'Side hair L', gain: 'ParamTwintailSway', stiffness: 40, damping: 3, inertia: 22, idle: 1.0, weightPower: 1.1, manual: 'ParamHairTailL' },
   { re: /^hair_side_r$/i, physics: 'hair_side_r', name: 'Side hair R', gain: 'ParamTwintailSway', stiffness: 40, damping: 3, inertia: 22, idle: 1.0, weightPower: 1.1, manual: 'ParamHairTailR' },
+  { re: /^hair_side_l_low$/i, physics: 'hair_side_l_low', name: 'Side hair L (tip)', gain: 'ParamTwintailSway', stiffness: 26, damping: 2.2, inertia: 28, idle: 1.35, weightPower: 1.0, manual: '' },
+  { re: /^hair_side_r_low$/i, physics: 'hair_side_r_low', name: 'Side hair R (tip)', gain: 'ParamTwintailSway', stiffness: 26, damping: 2.2, inertia: 28, idle: 1.35, weightPower: 1.0, manual: '' },
   { re: /^hair_tip_l$/i, physics: 'hair_tip_l', name: 'Hair tip L', gain: 'ParamTwintailSway', stiffness: 24, damping: 2.2, inertia: 30, idle: 1.4, weightPower: 1.0, manual: '' },
   { re: /^hair_tip_r$/i, physics: 'hair_tip_r', name: 'Hair tip R', gain: 'ParamTwintailSway', stiffness: 24, damping: 2.2, inertia: 30, idle: 1.4, weightPower: 1.0, manual: '' },
   { re: /^back_hair_low$/i, physics: 'hair_back_low', name: 'Back hair (tips)', gain: 'ParamPhysicsGain', stiffness: 30, damping: 2.8, inertia: 24, idle: 1.1, weightPower: 1.0, manual: '' },
+  { re: /^back_hair_low_l$/i, physics: 'hair_back_low_l', name: 'Back hair L (tips)', gain: 'ParamPhysicsGain', stiffness: 26, damping: 2.5, inertia: 26, idle: 1.25, weightPower: 1.0, manual: '' },
+  { re: /^back_hair_low_c$/i, physics: 'hair_back_low_c', name: 'Back hair C (tips)', gain: 'ParamPhysicsGain', stiffness: 31, damping: 2.8, inertia: 23, idle: 1.05, weightPower: 1.0, manual: '' },
+  { re: /^back_hair_low_r$/i, physics: 'hair_back_low_r', name: 'Back hair R (tips)', gain: 'ParamPhysicsGain', stiffness: 27, damping: 2.5, inertia: 26, idle: 1.25, weightPower: 1.0, manual: '' },
   { re: /^twintail_l_low$/i, physics: 'tail_l_low', name: 'Twintail L (tip)', gain: 'ParamTwintailSway', stiffness: 22, damping: 2.0, inertia: 32, idle: 1.5, weightPower: 1.0, manual: '' },
   { re: /^twintail_r_low$/i, physics: 'tail_r_low', name: 'Twintail R (tip)', gain: 'ParamTwintailSway', stiffness: 22, damping: 2.0, inertia: 32, idle: 1.5, weightPower: 1.0, manual: '' },
   { re: /^tail$/i, physics: 'body_tail', name: 'Tail', gain: 'ParamSkirtSway', stiffness: 28, damping: 2.4, inertia: 26, idle: 1.3, weightPower: 1.0, manual: '' },
@@ -178,13 +186,20 @@ export function buildPhysics(ids: Iterable<string>): PhysicsDef[] {
   for (const id of ids) {
     for (const r of SWAY) {
       if (r.re.test(id) && !defs.has(r.physics)) {
-        const parent = r.physics.endsWith('_low') ? r.physics.replace(/_low$/, '') : r.physics.startsWith('hair_tip_') ? r.physics.replace('hair_tip_', 'hair_side_') : undefined;
+        const parent = r.physics.endsWith('_low')
+          ? r.physics.replace(/_low$/, '')
+          : /^hair_back_low_[lcr]$/.test(r.physics)
+            ? 'hair_back'
+            : r.physics.startsWith('hair_tip_')
+              ? r.physics.replace('hair_tip_', 'hair_side_')
+              : undefined;
         defs.set(r.physics, { id: r.physics, name: r.name, gainParam: r.gain, stiffness: r.stiffness, damping: r.damping, inertia: r.inertia, idle: r.idle, ...(parent ? { parent } : {}) });
       }
     }
   }
   const all = [...ids];
-  if (all.some((i) => /^arm_[lr]$/i.test(i))) defs.set('arm', { id: 'arm', name: 'Arms', gainParam: 'ParamPhysicsGain', stiffness: 50, damping: 3.5, inertia: 10, idle: 0.3 });
+  if (all.some((i) => /^arm_[lr](?:_upper)?$/i.test(i))) defs.set('arm', { id: 'arm', name: 'Arms', gainParam: 'ParamPhysicsGain', stiffness: 50, damping: 3.5, inertia: 10, idle: 0.3 });
+  if (all.some((i) => /^arm_[lr]_(?:forearm|hand)$/i.test(i))) defs.set('arm_forearm', { id: 'arm_forearm', name: 'Forearms', gainParam: 'ParamPhysicsGain', stiffness: 36, damping: 2.8, inertia: 14, idle: 0.45, parent: 'arm' });
   if (all.some((i) => /^cat_ear_/i.test(i))) defs.set('cat_ear', { id: 'cat_ear', name: 'Cat ears', gainParam: 'ParamPhysicsGain', stiffness: 80, damping: 3.5, inertia: 14, idle: 0.4 });
   if (all.some((i) => /^(body|jacket_torso)$/i.test(i))) defs.set('bust', { id: 'bust', name: 'Bust', gainParam: 'ParamBustSway', stiffness: 90, damping: 4, inertia: 1, idle: 0.02 });
   // parents are simulated before their children
@@ -196,7 +211,7 @@ function clippedByEyeball(id: string, parts: Part[]): boolean {
   const me = parts.find((q) => q.id === id);
   if (!me) return false;
   if (me.clippingId && /^eye_[lr]_sclera$/i.test(me.clippingId) && parts.some((q) => q.id === me.clippingId)) return true;
-  const m = /^eye_([lr])_(iris|highlight\w*|starry)$/i.exec(id);
+  const m = /^eye_([lr])_(iris|pupil|shadow|highlight\w*|starry)$/i.exec(id);
   if (!m) return false;
   const side = m[1].toLowerCase();
   const sclera = parts.find((q) => new RegExp(`^eye_${side}_sclera$`, 'i').test(q.id));
@@ -372,6 +387,18 @@ export function buildRig(parts: Part[], layout: Layout, canvas: { width: number;
     R: eyePartsBySide.R.length && headRoll !== 0 ? orientedBounds(eyePartsBySide.R, cosR, sinR, 0.45) : null,
   };
 
+  const partById = new Map(sorted.map((p) => [p.id.toLowerCase(), p]));
+  const armShoulderOf = (side: 'l' | 'r'): { x: number; y: number } | undefined => {
+    const up = partById.get(`arm_${side}_upper`);
+    if (!up) return undefined;
+    return up.pivot ?? { x: up.x + up.image.width / 2, y: up.y + up.image.height * 0.08 };
+  };
+  const armElbowOf = (side: 'l' | 'r'): { x: number; y: number } | undefined => {
+    const fa = partById.get(`arm_${side}_forearm`);
+    if (!fa) return undefined;
+    return fa.pivot ?? { x: fa.x + fa.image.width / 2, y: fa.y + fa.image.height * 0.08 };
+  };
+
   for (const p of sorted) {
     const id = p.id;
     const k = id.toLowerCase();
@@ -381,30 +408,50 @@ export function buildRig(parts: Part[], layout: Layout, canvas: { width: number;
       const u = eyeUnion[role.side]!;
       const obb = eyeOBB[role.side];
       const whole = /^eye_[lr]$/i.test(id);
-      const gazeGain = whole || /iris|highlight|starry/.test(k) ? 1 : 0;
+      const isPupil = /pupil/.test(k);
+      const isLowerLash = /lashes_lower/.test(k);
+      const gazeGain = isPupil ? 1.08 : whole || /iris|highlight|starry/.test(k) ? 1 : 0;
       add(id, {
         id: `eye_${id}`, type: 'eyeOpen', param: `ParamEye${role.side}Open`, smile: `ParamEye${role.side}Smile`, gazeX: 'ParamEyeBallX', gazeY: 'ParamEyeBallY',
         brow: hasBrows ? '' : 'ParamBrowY', masked: clippedByEyeball(id, parts), jelly: /highlight/i.test(id), part: id,
         pivot: obb ? obb.pivot : { x: (u.x0 + u.x1) / 2, y: u.y0 + (u.y1 - u.y0) * 0.45 },
         eyeW: obb ? obb.w : u.x1 - u.x0,
         gazeGain,
+        ...(isLowerLash ? { lidRole: 'lower' as const } : {}),
         ...tiltField,
       });
-    } else if (role && role.kind === 'mouthBase') {
+    } else if (role && (role.kind === 'mouthBase' || role.kind === 'mouthLipUpper' || role.kind === 'mouthLipLower')) {
       const obb = headRoll !== 0 ? orientedBounds([p], cosR, sinR, 0.3) : null;
+      const lipRole = role.kind === 'mouthLipUpper' ? 'upper' : role.kind === 'mouthLipLower' ? 'lower' : undefined;
       add(id, {
         id: `m_${id}`, type: 'mouthOpen', param: 'ParamMouthOpenY', form: 'ParamMouthForm', part: 'mouth',
         ...(obb ? { h: obb.h, pivot: obb.pivot, w: obb.w } : {}),
+        ...(lipRole ? { lipRole } : {}),
         ...tiltField,
       });
-    } else if (role && (role.kind === 'mouthOpen' || role.kind === 'mouthCavity' || role.kind === 'mouthA' || role.kind === 'mouthI' || role.kind === 'mouthTeeth' || role.kind === 'mouthPout' || role.kind === 'mouthSmile')) {
-      const kind = role.kind === 'mouthCavity' ? 'cavity' : role.kind === 'mouthPout' ? 'o' : role.kind === 'mouthSmile' || role.kind === 'mouthI' ? 'smile' : 'open';
+    } else if (role && (role.kind === 'mouthOpen' || role.kind === 'mouthCavity' || role.kind === 'mouthA' || role.kind === 'mouthI' || role.kind === 'mouthTeeth' || role.kind === 'mouthTeethUpper' || role.kind === 'mouthTeethLower' || role.kind === 'mouthTongue' || role.kind === 'mouthPout' || role.kind === 'mouthSmile')) {
+      const kind =
+        role.kind === 'mouthCavity'
+          ? 'cavity'
+          : role.kind === 'mouthTeethUpper'
+            ? 'teethUpper'
+            : role.kind === 'mouthTeethLower'
+              ? 'teethLower'
+              : role.kind === 'mouthTongue'
+                ? 'tongue'
+                : role.kind === 'mouthPout'
+                  ? 'o'
+                  : role.kind === 'mouthSmile' || role.kind === 'mouthI'
+                    ? 'smile'
+                    : 'open';
       const obb = headRoll !== 0 ? orientedBounds([p], cosR, sinR, 0.15) : null;
       add(id, {
         id: `mv_${id}`, type: 'mouthVariant', param: 'ParamMouthOpenY', form: 'ParamMouthForm', kind,
         ...(obb ? { h: obb.h, pivot: obb.pivot, w: obb.w } : {}),
         ...tiltField,
       });
+    } else if (role && role.kind === 'fx') {
+      add(id, { id: `fx_${id}`, type: 'fxFloat', kind: role.fxKind });
     } else if (/^brow_/i.test(id)) {
       const cxp = p.x + p.image.width / 2;
       add(id, { id: `brow_${id}`, type: 'brow', y: 'ParamBrowY', angle: 'ParamBrowAngle', sign: cxp < layout.axisX ? 1 : -1, ...tiltField });
@@ -412,15 +459,33 @@ export function buildRig(parts: Part[], layout: Layout, canvas: { width: number;
       add(id, { id: `ear_${id}`, type: 'catEar', physics: 'cat_ear', sign: p.x + p.image.width / 2 > layout.axisX ? 1 : -1 });
     } else if (/^leg_[lr]$/i.test(id)) {
       add(id, { id: `leg_${id}`, type: 'legSwing', param: `ParamLeg${id.slice(-1).toUpperCase()}`, sign: p.x + p.image.width / 2 > layout.axisX ? -1 : 1 });
-    } else if (/^arm_[lr]$/i.test(id)) {
-      // the arm on the right of the image is the model's left arm and swings the opposite way
-      add(id, { id: `arm_${id}`, type: 'armSwing', param: `ParamArm${id.slice(-1).toUpperCase()}`, sign: p.x + p.image.width / 2 > layout.axisX ? -1 : 1, physics: 'arm' });
+    } else if (/^arm_([lr])(?:_(upper|forearm|hand))?$/i.test(id)) {
+      const am = /^arm_([lr])(?:_(upper|forearm|hand))?$/i.exec(id)!;
+      const side = am[1].toLowerCase() as 'l' | 'r';
+      const seg = am[2]?.toLowerCase();
+      const param = `ParamArm${side.toUpperCase()}`;
+      const upper = partById.get(`arm_${side}_upper`) ?? p;
+      const sign: 1 | -1 = upper.x + upper.image.width / 2 > layout.axisX ? -1 : 1;
+      const shoulderPivot = armShoulderOf(side);
+      const elbowPivot = armElbowOf(side);
+      if (seg === 'hand') {
+        const wristPivot = p.pivot ?? { x: p.x + p.image.width / 2, y: p.y + p.image.height * 0.1 };
+        add(id, { id: `wrist_${id}`, type: 'armJoint', param, sign, physics: 'arm_forearm', pivot: wristPivot, gain: 0.35 });
+        if (elbowPivot) add(id, { id: `elbow_${id}`, type: 'armJoint', param, sign, physics: 'arm_forearm', pivot: elbowPivot, gain: 0.55 });
+        add(id, { id: `arm_${id}`, type: 'armSwing', param, sign, physics: 'arm', ...(shoulderPivot ? { pivot: shoulderPivot } : {}) });
+      } else if (seg === 'forearm') {
+        const ep = elbowPivot ?? { x: p.x + p.image.width / 2, y: p.y + p.image.height * 0.1 };
+        add(id, { id: `elbow_${id}`, type: 'armJoint', param, sign, physics: 'arm_forearm', pivot: ep, gain: 0.55 });
+        add(id, { id: `arm_${id}`, type: 'armSwing', param, sign, physics: 'arm', ...(shoulderPivot ? { pivot: shoulderPivot } : {}) });
+      } else {
+        add(id, { id: `arm_${id}`, type: 'armSwing', param, sign, physics: 'arm', ...(shoulderPivot ? { pivot: shoulderPivot } : {}) });
+      }
     }
     for (const r of SWAY) {
       if (r.re.test(id)) add(id, { id: `sway_${id}`, type: 'hairSway', physics: r.physics, manual: r.manual, part: id, weightPower: r.weightPower });
     }
     // a tip segment rides on its parent: its own swing first, then the parent's (so the tip swings more than the root)
-    const low = /^(.+)_low$/i.exec(id);
+    const low = /^(.+)_low(?:_[lcr])?$/i.exec(id);
     if (low && idSet.has(low[1].toLowerCase())) (own[id] ??= []).push(`sway_${ids.find((i) => i.toLowerCase() === low[1].toLowerCase())}`);
     if (/^(body|jacket_torso)$/i.test(id) && !(k === 'body' && idSet.has('jacket_torso'))) add(id, { id: `bust_${id}`, type: 'bust', physics: 'bust', part: id });
   }

@@ -77,11 +77,17 @@ function applyDeformer(ctx: FrameCtx, d: Deformer, part: RigPart, x: number, y: 
       let lx = dx * ct + dy * st;
       let ly = -dx * st + dy * ct;
       const ew = d.eyeW ?? b.w;
-      ly *= o;
-      if (d.pivot) {
-        // lids and lashes bend as they close: the middle sags below the corners (a ‿ curve) instead of staying a straight squash
-        const c = Math.min(1, Math.abs(lx) / Math.max(1, ew / 2));
-        ly += (1 - o) * (1 - c * c) * ew * 0.025;
+      if (d.lidRole === 'lower') {
+        // lower lashes stay mostly anchored along the lower eyelid, lifting subtly on smile and closing gently on blink
+        ly *= 0.75 + 0.25 * o;
+        ly -= smile * ew * 0.04;
+      } else {
+        ly *= o;
+        if (d.pivot) {
+          // lids and lashes bend as they close: the middle sags below the corners (a ‿ curve) instead of staying a straight squash
+          const c = Math.min(1, Math.abs(lx) / Math.max(1, ew / 2));
+          ly += (1 - o) * (1 - c * c) * ew * 0.025;
+        }
       }
       const g = d.gazeGain ?? 1;
       // with a stencil mask the eyeball clips the iris, so it can travel much further without leaving the eye
@@ -142,7 +148,14 @@ function applyDeformer(ctx: FrameCtx, d: Deformer, part: RigPart, x: number, y: 
     case 'armSwing': {
       // about the shoulder: the arm slider, breathing, body lean and a little inertia
       const rad = d.sign * ((v[d.param] ?? 0) * 0.25 + ((v.ParamBreath ?? 0) - 0.5) * 0.048) + 0.25 * (v.ParamBodyAngleZ ?? 0) * DEG + (ctx.phys[d.physics] ?? 0) * 0.012 * d.sign;
-      rot(x, y, part.anchor.x, part.anchor.y, rad / DEG, out);
+      const piv = d.pivot ?? part.anchor;
+      rot(x, y, piv.x, piv.y, rad / DEG, out);
+      return;
+    }
+    case 'armJoint': {
+      // secondary hierarchical elbow / wrist bend with lagged forearm physics
+      const rad = d.sign * ((v[d.param] ?? 0) * 0.22 * d.gain + (ctx.phys[d.physics] ?? 0) * 0.015 * d.gain);
+      rot(x, y, d.pivot.x, d.pivot.y, rad / DEG, out);
       return;
     }
     case 'mouthOpen': {
@@ -161,7 +174,16 @@ function applyDeformer(ctx: FrameCtx, d: Deformer, part: RigPart, x: number, y: 
       const lx0 = dx * ct + dy * st;
       const ly0 = -dx * st + dy * ct;
       const nx = Math.max(-1, Math.min(1, lx0 / Math.max(1, mw / 2)));
-      const ly = ly0 * (1 + m * 1.5) - f * nx * nx * mh * 0.22 * (1 - m * 0.5);
+      let ly: number;
+      if (d.lipRole === 'upper') {
+        // Upper lip rises slightly in the center as the mouth opens while corners curve with smile/frown
+        ly = ly0 * (1 + m * 0.25) - m * (1 - nx * nx * 0.65) * Math.max(mh, mw * 0.28) * 0.36 - f * nx * nx * Math.max(mh, 6) * 0.28;
+      } else if (d.lipRole === 'lower') {
+        // Lower lip drops cleanly downward to expose the clipped mouth cavity, teeth and tongue
+        ly = ly0 * (1 + m * 0.45) + m * (1 - nx * nx * 0.45) * Math.max(mh, mw * 0.32) * 1.15 - f * nx * nx * Math.max(mh, 6) * 0.18 * (1 - m * 0.5);
+      } else {
+        ly = ly0 * (1 + m * 1.5) - f * nx * nx * mh * 0.22 * (1 - m * 0.5);
+      }
       const lx = lx0 * (1 - m * 0.08 + f * 0.12);
       out[0] = px + lx * ct - ly * st;
       out[1] = py + lx * st + ly * ct;
@@ -182,12 +204,51 @@ function applyDeformer(ctx: FrameCtx, d: Deformer, part: RigPart, x: number, y: 
       const lx0 = dx * ct + dy * st;
       const ly0 = -dx * st + dy * ct;
       // the cavity opens with the mouth from a thin slit (almost fully behind the lips) to full height
-      const sy = d.kind === 'cavity' ? 0.35 + 0.75 * m : d.kind === 'open' ? 0.7 + 0.4 * m : d.kind === 'o' ? 0.9 + 0.15 * m : 1;
+      const sy =
+        d.kind === 'cavity'
+          ? 0.25 + 0.85 * m
+          : d.kind === 'teethUpper'
+            ? 0.85 + 0.15 * m
+            : d.kind === 'teethLower'
+              ? 0.8 + 0.25 * m
+              : d.kind === 'tongue'
+                ? 0.65 + 0.4 * m
+                : d.kind === 'open'
+                  ? 0.7 + 0.4 * m
+                  : d.kind === 'o'
+                    ? 0.9 + 0.15 * m
+                    : 1;
       const nx = Math.max(-1, Math.min(1, lx0 / Math.max(1, mw / 2)));
-      const ly = ly0 * sy - f * nx * nx * mh * 0.18 * (d.kind === 'o' ? 0.3 : 1);
+      let ly = ly0 * sy - f * nx * nx * mh * 0.18 * (d.kind === 'o' ? 0.3 : 1);
+      if (d.kind === 'teethLower') ly += m * mh * 0.35;
+      else if (d.kind === 'tongue') ly += m * mh * 0.18;
       const lx = lx0 * (1 + f * (d.kind === 'o' ? 0.03 : 0.1));
       out[0] = px + lx * ct - ly * st;
       out[1] = py + lx * st + ly * ct;
+      return;
+    }
+    case 'fxFloat': {
+      const t = v._fxTime ?? 0;
+      const cx = b.x + b.w / 2;
+      const cy = b.y + b.h / 2;
+      if (d.kind === 'tear') {
+        const drop = (Math.sin(t * 4.5) * 0.5 + 0.5) * b.h * 0.14;
+        out[0] = x;
+        out[1] = y + drop;
+      } else if (d.kind === 'sweat') {
+        const drop = (Math.sin(t * 2.6) * 0.5 + 0.5) * b.h * 0.16;
+        out[0] = x;
+        out[1] = y + drop;
+      } else if (d.kind === 'anger') {
+        const sc = 1 + Math.sin(t * 7.5) * 0.08;
+        out[0] = cx + (x - cx) * sc;
+        out[1] = cy + (y - cy) * sc;
+      } else if (d.kind === 'sparkle' || d.kind === 'heart') {
+        const bob = Math.sin(t * 3.2) * b.h * 0.1;
+        const sc = 1 + Math.sin(t * 4.8) * 0.06;
+        out[0] = cx + (x - cx) * sc;
+        out[1] = cy + (y - cy) * sc - bob;
+      }
       return;
     }
     case 'hairSway': {

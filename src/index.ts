@@ -74,6 +74,22 @@ export {
   type SourceForegroundMask,
 } from './core/splitRefine.ts';
 export {
+  applyCommercialStage2,
+  deriveExpressionFxLayers,
+  subdivideArticulatedArms,
+  subdivideCommercialEyes,
+  subdivideCommercialMouth,
+  subdivideFineHairStrands,
+  type ArticulatedArmOptions,
+  type CommercialEyeOptions,
+  type CommercialMouthOptions,
+  type CommercialStage2Options,
+  type CommercialStage2Result,
+  type CommercialStage2Stats,
+  type ExpressionFxOptions,
+  type FineHairStrandOptions,
+} from './core/commercialSplit.ts';
+export {
   assembleHybridBackbone,
   deriveProceduralLayers,
   extractResidualAccessories,

@@ -6,27 +6,28 @@ export type MotionId = 'nod' | 'tilt' | 'talk' | 'breeze' | 'jump' | 'shake' | '
 
 const E = (o: Partial<Record<string, number>>): Values => ({
   ParamEyeLOpen: 1, ParamEyeROpen: 1, ParamEyeLSmile: 0, ParamEyeRSmile: 0, ParamEyeStarry: 0, ParamCatEarGlow: 0.9, ParamBrowY: 0, ParamBrowAngle: 0, ParamMouthOpenY: 0,
-  ParamMouthForm: 0.25, ParamMouthFunnel: 0, ParamCheek: 0.2, ParamEyeBallX: 0, ParamEyeBallY: 0, ...o,
+  ParamMouthForm: 0.25, ParamMouthFunnel: 0, ParamCheek: 0.2, ParamEyeBallX: 0, ParamEyeBallY: 0,
+  ParamFxTear: 0, ParamFxSweat: 0, ParamFxAnger: 0, ParamFxSparkle: 0, ParamFxHeart: 0, ParamFxGloom: 0, ...o,
 }) as Values;
 
 /** every preset lists all expression parameters so switching always resets the previous face */
 export const EXPRESSIONS: Record<ExpressionId, Values> = {
   normal: E({}),
-  happy: E({ ParamCatEarGlow: 1.38, ParamEyeLSmile: 0.9, ParamEyeRSmile: 0.9, ParamEyeStarry: 0.35, ParamBrowY: 0.45, ParamMouthForm: 1, ParamCheek: 0.75 }),
+  happy: E({ ParamCatEarGlow: 1.38, ParamEyeLSmile: 0.9, ParamEyeRSmile: 0.9, ParamEyeStarry: 0.35, ParamBrowY: 0.45, ParamMouthForm: 1, ParamCheek: 0.75, ParamFxSparkle: 0.75, ParamFxHeart: 0.45 }),
   smug: E({ ParamCatEarGlow: 1.2, ParamEyeLOpen: 0.78, ParamEyeROpen: 0.78, ParamEyeLSmile: 0.2, ParamEyeRSmile: 0.2, ParamBrowY: 0.3, ParamBrowAngle: -0.4, ParamMouthForm: 1, ParamCheek: 0.3 }),
-  tsun: E({ ParamCatEarGlow: 1.05, ParamEyeLOpen: 0.82, ParamEyeROpen: 0.82, ParamBrowY: -0.35, ParamBrowAngle: 0.8, ParamMouthForm: -0.3, ParamCheek: 0.25 }),
-  shy: E({ ParamCatEarGlow: 0.72, ParamEyeLOpen: 0.85, ParamEyeROpen: 0.85, ParamBrowY: 0.2, ParamMouthForm: 0.4, ParamCheek: 1, ParamEyeBallY: -0.3 }),
-  wink: E({ ParamCatEarGlow: 1.28, ParamEyeRSmile: 1, ParamEyeStarry: 0.25, ParamBrowY: 0.2, ParamMouthForm: 1, ParamCheek: 0.55 }),
-  surprised: E({ ParamCatEarGlow: 1.5, ParamEyeStarry: 1, ParamBrowY: 0.9, ParamMouthOpenY: 0.75, ParamMouthFunnel: 0.15, ParamCheek: 0.35 }),
+  tsun: E({ ParamCatEarGlow: 1.05, ParamEyeLOpen: 0.82, ParamEyeROpen: 0.82, ParamBrowY: -0.35, ParamBrowAngle: 0.8, ParamMouthForm: -0.3, ParamCheek: 0.25, ParamFxAnger: 0.45 }),
+  shy: E({ ParamCatEarGlow: 0.72, ParamEyeLOpen: 0.85, ParamEyeROpen: 0.85, ParamBrowY: 0.2, ParamMouthForm: 0.4, ParamCheek: 1, ParamEyeBallY: -0.3, ParamFxSweat: 0.65, ParamFxHeart: 0.85 }),
+  wink: E({ ParamCatEarGlow: 1.28, ParamEyeRSmile: 1, ParamEyeStarry: 0.25, ParamBrowY: 0.2, ParamMouthForm: 1, ParamCheek: 0.55, ParamFxSparkle: 0.6, ParamFxHeart: 0.65 }),
+  surprised: E({ ParamCatEarGlow: 1.5, ParamEyeStarry: 1, ParamBrowY: 0.9, ParamMouthOpenY: 0.75, ParamMouthFunnel: 0.15, ParamCheek: 0.35, ParamFxSweat: 0.85, ParamFxSparkle: 0.7 }),
   sleep: E({ ParamCatEarGlow: 0.32, ParamEyeLOpen: 0.05, ParamEyeROpen: 0.05, ParamMouthForm: 0.1, ParamCheek: 0.3 }),
-  angry: E({ ParamCatEarGlow: 1.45, ParamEyeLOpen: 0.7, ParamEyeROpen: 0.7, ParamBrowY: -0.7, ParamBrowAngle: 1, ParamMouthOpenY: 0.25, ParamMouthForm: -0.8, ParamCheek: 0.45 }),
-  sad: E({ ParamCatEarGlow: 0.4, ParamEyeLOpen: 0.8, ParamEyeROpen: 0.8, ParamBrowY: 0.35, ParamBrowAngle: -0.9, ParamMouthForm: -0.6, ParamCheek: 0.15, ParamEyeBallY: -0.35 }),
+  angry: E({ ParamCatEarGlow: 1.45, ParamEyeLOpen: 0.7, ParamEyeROpen: 0.7, ParamBrowY: -0.7, ParamBrowAngle: 1, ParamMouthOpenY: 0.25, ParamMouthForm: -0.8, ParamCheek: 0.45, ParamFxAnger: 1, ParamFxGloom: 0.45 }),
+  sad: E({ ParamCatEarGlow: 0.4, ParamEyeLOpen: 0.8, ParamEyeROpen: 0.8, ParamBrowY: 0.35, ParamBrowAngle: -0.9, ParamMouthForm: -0.6, ParamCheek: 0.15, ParamEyeBallY: -0.35, ParamFxTear: 0.45, ParamFxGloom: 0.65 }),
   // wailing: eyes squeezed shut, brows pulled up and slanted, mouth wide open with the corners dragged down, cheeks flushed
-  cry: E({ ParamCatEarGlow: 0.3, ParamEyeLOpen: 0.04, ParamEyeROpen: 0.04, ParamBrowY: 0.7, ParamBrowAngle: -1, ParamMouthOpenY: 0.92, ParamMouthForm: -1, ParamMouthFunnel: 0.1, ParamCheek: 0.95, ParamEyeBallY: -0.2 }),
+  cry: E({ ParamCatEarGlow: 0.3, ParamEyeLOpen: 0.04, ParamEyeROpen: 0.04, ParamBrowY: 0.7, ParamBrowAngle: -1, ParamMouthOpenY: 0.92, ParamMouthForm: -1, ParamMouthFunnel: 0.1, ParamCheek: 0.95, ParamEyeBallY: -0.2, ParamFxTear: 1, ParamFxGloom: 0.8 }),
   // a yawn: eyes fully handed over to the closed layer (open <= 0.06) and the mouth a pure wide 'ah' (open >= 0.68, no funnel) so no two drawings cross-fade into a doubled eye/mouth; eyes nearly shut, mouth wide in an O, brows drooping — reads as sleepy rather than a half-lidded smile
-  sleepy: E({ ParamCatEarGlow: 0.45, ParamEyeLOpen: 0.04, ParamEyeROpen: 0.04, ParamBrowY: 0.15, ParamBrowAngle: -0.5, ParamMouthOpenY: 0.75, ParamMouthForm: -0.15, ParamMouthFunnel: 0, ParamCheek: 0.35, ParamEyeBallY: -0.4 }),
-  laugh: E({ ParamCatEarGlow: 1.4, ParamEyeLSmile: 1, ParamEyeRSmile: 1, ParamBrowY: 0.6, ParamMouthOpenY: 0.8, ParamMouthForm: 1, ParamCheek: 0.9 }),
-  pout: E({ ParamCatEarGlow: 0.9, ParamEyeLOpen: 0.88, ParamEyeROpen: 0.88, ParamBrowY: -0.2, ParamBrowAngle: 0.5, ParamMouthOpenY: 0.05, ParamMouthForm: -0.4, ParamMouthFunnel: 0.7, ParamCheek: 0.6, ParamEyeBallX: 0.3 }),
+  sleepy: E({ ParamCatEarGlow: 0.45, ParamEyeLOpen: 0.04, ParamEyeROpen: 0.04, ParamBrowY: 0.15, ParamBrowAngle: -0.5, ParamMouthOpenY: 0.75, ParamMouthForm: -0.15, ParamMouthFunnel: 0, ParamCheek: 0.35, ParamEyeBallY: -0.4, ParamFxSweat: 0.35 }),
+  laugh: E({ ParamCatEarGlow: 1.4, ParamEyeLSmile: 1, ParamEyeRSmile: 1, ParamBrowY: 0.6, ParamMouthOpenY: 0.8, ParamMouthForm: 1, ParamCheek: 0.9, ParamFxSparkle: 0.95 }),
+  pout: E({ ParamCatEarGlow: 0.9, ParamEyeLOpen: 0.88, ParamEyeROpen: 0.88, ParamBrowY: -0.2, ParamBrowAngle: 0.5, ParamMouthOpenY: 0.05, ParamMouthForm: -0.4, ParamMouthFunnel: 0.7, ParamCheek: 0.6, ParamEyeBallX: 0.3, ParamFxGloom: 0.35 }),
 };
 
 /** speech shapes (あ い う え お) driven through MouthOpenY / MouthForm / MouthFunnel */
@@ -196,6 +197,7 @@ export class Controller {
     // LED pulse: the glow breathes slowly
     if (this.toggles.glow) v.ParamCatEarGlow += 0.09 * Math.sin(this.time * 2.55) + 0.03 * Math.sin(this.time * 5.2);
     v._jump = 0;
+    v._fxTime = this.time;
 
     // motions
     this.motions = this.motions.filter((m) => {
