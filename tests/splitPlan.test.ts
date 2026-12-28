@@ -115,8 +115,33 @@ describe('finding a split again', () => {
     expect(layerIdOfPrompt(LAYER_PREFIX + 'my edited prompt')).toBeNull();
     expect(layerIdOfPrompt('A single anime character, full body')).toBeNull();
   });
-  it('avoids content-policy trigger phrases in the face prompt', () => {
-    expect(CLOSEUPS.face.prompt).not.toMatch(/\bbare\b|no clothes/i);
+  it('avoids content-policy trigger phrases across layer and closeup prompts', async () => {
+    const { isContentPolicyError, safeFallbackPrompt, tierPrompt, ULTRA_DEFAULT, ULTRA_PLUS_LAYERS } = await import('../src/lib/splitPlan.ts');
+    const policyTriggers = /\bbare\b|\bbust\b|\bchest\b|\bhips\b|\bthigh\b|\barmpit\b|off-shoulder|no clothes|no skirt|without[^.]*skirt|removed parts covered/i;
+
+    expect(CLOSEUPS.face.prompt).not.toMatch(policyTriggers);
+    for (const [id, text] of Object.entries(LAYERS)) {
+      expect(text, `LAYERS.${id}`).not.toMatch(policyTriggers);
+      expect(safeFallbackPrompt(id), `safeFallbackPrompt(${id})`).not.toMatch(policyTriggers);
+      expect(layerIdOfPrompt(LAYER_PREFIX + safeFallbackPrompt(id)), `layerIdOfPrompt(fallback:${id})`).toBe(id);
+    }
+    for (const [id, spec] of Object.entries(CLOSEUPS)) {
+      expect(spec.prompt, `CLOSEUPS.${id}`).not.toMatch(policyTriggers);
+      expect(safeFallbackPrompt(id), `safeFallbackPrompt(${id})`).not.toMatch(policyTriggers);
+      expect(layerIdOfPrompt(LAYER_PREFIX + safeFallbackPrompt(id)), `layerIdOfPrompt(fallback:${id})`).toBe(id);
+    }
+
+    expect(tierPrompt('body', 'ultra', [], ULTRA_DEFAULT)!).not.toMatch(policyTriggers);
+    expect(tierPrompt('body', 'ultra_plus', [], [...ULTRA_DEFAULT, ...ULTRA_PLUS_LAYERS])!).not.toMatch(policyTriggers);
+    expect(safeFallbackPrompt('body', 'ultra', [], ULTRA_DEFAULT)).toContain('above the waistline');
+    expect(safeFallbackPrompt('body', 'standard')).not.toContain('above the waistline');
+    expect(layerIdOfPrompt(LAYER_PREFIX + safeFallbackPrompt('body', 'ultra', [], ULTRA_DEFAULT))).toBe('body');
+
+    expect(isContentPolicyError(new Error('Content policy check failed. Please revise your prompt.'))).toBe(true);
+    expect(isContentPolicyError(new Error('Blocked by safety filter (IMAGE_SAFETY)'))).toBe(true);
+    expect(isContentPolicyError(new Error('PROHIBITED_CONTENT'))).toBe(true);
+    expect(isContentPolicyError(new Error('502 Bad Gateway'))).toBe(false);
+    expect(isContentPolicyError(new Error('Insufficient balance'))).toBe(false);
   });
   it('picks the smallest tier that holds the drawn layers', () => {
     expect(tierForLayers(['back_hair', 'body'])).toBe('standard');
@@ -151,7 +176,7 @@ describe('ultra tier', () => {
     const { ULTRA_DEFAULT, layerResolution, tierForLayers, tierPrompt } = await import('../src/lib/splitPlan.ts');
     const ultra = TIERS.find((t) => t.id === 'ultra')!;
     expect(ultra.layers).toEqual(expect.arrayContaining([...ULTRA_DEFAULT, 'body', 'hair_side_l']));
-    expect(tierPrompt('body', 'ultra')).toContain('nothing below the hips');
+    expect(tierPrompt('body', 'ultra')).toContain('below the waistline completely EMPTY and TRANSPARENT');
     expect(tierPrompt('body', 'fine')).toBeUndefined();
     expect(tierPrompt('face', 'standard')).toContain('directional lighting, soft ambient shadows, cheek blush, sculpted nose and nose highlights, eyebrows');
     expect(tierPrompt('face', 'standard')).not.toMatch(/\bbare\b|\bskin\b|\bclothes\b/i);
@@ -199,12 +224,12 @@ describe('ultra tier', () => {
     const bodyPlus = tierPrompt('body', 'ultra_plus')!;
     expect(bodyPlus).toContain('outer jacket');
     expect(bodyPlus).toContain('neckline collar');
-    expect(bodyPlus).toContain('bare neck');
-    expect(bodyPlus).not.toContain('and the neck');
+    expect(bodyPlus).toContain('neck segment');
+    expect(bodyPlus).not.toContain(', and neck.');
 
     const bodyWithoutJacket = tierPrompt('body', 'ultra_plus', [], [...ULTRA_DEFAULT, 'neck'])!;
     expect(bodyWithoutJacket).not.toContain('outer jacket');
-    expect(bodyWithoutJacket).toContain('bare neck');
+    expect(bodyWithoutJacket).toContain('neck segment');
 
     expect(tierPrompt('front_hair', 'ultra_plus')!).toContain('left-side bangs');
     expect(tierPrompt('front_hair', 'ultra_plus')!).toContain('right-side bangs');

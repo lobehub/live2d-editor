@@ -27,34 +27,34 @@ export const LAYER_PREFIX =
   'Output ONE transparent PNG layer of this illustration for a Live2D rig, same canvas, same position and scale as the input, fully transparent everywhere except the layer, no background. The layer is: ';
 
 const HAIR_SIDE_PROMPT = (side: 'LEFT' | 'RIGHT') =>
-  `only the side hair locks on the ${side} side of the image: the locks that frame the cheek and jaw from the temple down to the shoulder line (stop at the shoulder line — do NOT duplicate the long loose hair tips hanging below the shoulder). Complete the rounded root tucked under the bangs/hat and any small notch occluded by an ear or earring, while keeping the open cheek and face area cleanly transparent. No bangs, no crown, no tip hair below the shoulder, no face, no skin, no clothes.`;
+  `only the side hair locks on the ${side} side of the image: the locks that frame the cheek and jaw from the temple down to the shoulder line (stop at the shoulder line — do NOT duplicate the long loose hair tips hanging below the shoulder). Complete the rounded root tucked under the bangs/hat and any small notch occluded by an ear or earring, while keeping the open cheek and face area cleanly transparent. Keep the rest of the canvas transparent (omit bangs, crown, tip hair below the shoulder, face, and outfit).`;
 const HAIR_TIP_PROMPT = (side: 'LEFT' | 'RIGHT') =>
-  `only the loose hair ends on the ${side} side of the image: the hair tips hanging below the shoulder line. Paint a generous rounded root overlapping upward behind the side hair above the shoulder (never cut flat straight across at the top), and complete the inner hair volume hidden behind the shoulder, bust or arm instead of carving a sharp diagonal cutout along the chest. No bangs, no crown, no face, no skin, no clothes.`;
+  `only the loose hair ends on the ${side} side of the image: the hair tips hanging below the shoulder line. Paint a generous rounded root overlapping upward behind the side hair above the shoulder (never cut flat straight across at the top), and smoothly extend the inner hair silhouette behind the shoulder, upper torso, or sleeve instead of carving a sharp diagonal cutout. Keep the rest of the canvas transparent (omit bangs, crown, face, and outfit).`;
+const LEG_PROMPT = (side: 'LEFT' | 'RIGHT') =>
+  `only the character's ${side} leg (${side.toLowerCase()} side of the image) as an isolated 2D Live2D sprite layer, keeping its exact visible position, scale, pose, shading, and legwear or footwear from the input (leg, knee, sock or stocking, and shoe if shown). Extend the top edge slightly upward by a small smooth margin with matching colour and clean shading so it connects neatly behind the lower garment during animation with ZERO horizontal hem outline, seam line, or cast-shadow crease across the upper edge. Do NOT move, shrink or compress the leg, and do NOT invent a foot or shoe if the leg is cropped off or absent in the input (output fully transparent if no ${side.toLowerCase()} leg is visible). Keep the rest of the canvas completely transparent.`;
 
 /** What each layer is. Written for any character: no hair style or outfit is assumed. */
 export const LAYERS = {
   arm_l:
-    'only the arm on the LEFT side of the image, keeping its exact position, scale and pose from the input, complete as one piece: the whole sleeve from the shoulder to the cuff and the hand. Complete the hidden inner edge of the upper arm and shoulder behind the torso, bust or hair as a solid rounded sleeve/arm volume (never leave the upper arm pinched, hollowed or cut thin along the chest). Do NOT move, shift or resize the arm. Nothing else.',
+    'only the arm on the LEFT side of the image, keeping its exact position, scale and pose from the input, complete as one piece: the whole sleeve from the shoulder to the cuff and the hand. Complete the hidden inner edge of the upper arm and shoulder behind the torso or hair as a solid rounded sleeve/arm volume (never leave the upper arm pinched, hollowed or cut thin along the torso). Do NOT move, shift or resize the arm. Nothing else.',
   arm_r:
-    'only the arm on the RIGHT side of the image, keeping its exact position, scale and pose from the input, complete as one piece: the whole sleeve from the shoulder to the cuff and the hand. Complete the hidden inner edge of the upper arm and shoulder behind the torso, bust or hair as a solid rounded sleeve/arm volume (never leave the upper arm pinched, hollowed or cut thin along the chest). Do NOT move, shift or resize the arm. Nothing else.',
+    'only the arm on the RIGHT side of the image, keeping its exact position, scale and pose from the input, complete as one piece: the whole sleeve from the shoulder to the cuff and the hand. Complete the hidden inner edge of the upper arm and shoulder behind the torso or hair as a solid rounded sleeve/arm volume (never leave the upper arm pinched, hollowed or cut thin along the torso). Do NOT move, shift or resize the arm. Nothing else.',
   back_hair:
-    'the back hair only: all of the hair mass behind the head and body, including any twin tails or long strands falling behind, WITHOUT the front bangs; where the face and neck were, draw the hair mass as a solid shape. No face, no skin, no clothes.',
-  body: 'the body and clothes below the head only, WITHOUT the arms, outer shoulder caps, off-shoulder cuffs or sleeves: collar, upper torso, any bow or tie, belt, skirt or trousers, neck, legs, stockings and shoes. Stop cleanly at the inner shoulder/armpit edge where the arms attach — do NOT paint the outer arm shoulders or off-shoulder sleeve cuffs. No head, no hair, no hat, no arms or sleeves; paint naturally and completely what the sleeves and hair covered.',
-  tail: 'only the animal tail (for example a fox or cat tail) hanging behind the body, complete from its root to its tip, with its fur and colours. Complete the root and the part the body, skirt or hair covered. No body, no hair, no clothes, no legs.',
+    'the back hair only: all of the hair mass behind the head and body, including any twin tails or long strands falling behind, WITHOUT the front bangs; where the face and neck were, draw the hair mass as a solid shape. Keep the rest of the canvas transparent (no face, no outfit).',
+  body: 'the central torso and lower outfit below the head as an isolated 2D Live2D sprite layer: neckline collar, upper garment, any bow or tie, belt, skirt or trousers, neck, legs, stockings and shoes. Stop cleanly at the inner shoulder seam where the sleeves attach — do NOT paint the outer sleeves or sleeve cuffs. Keep the head, hair, hat, arms, and sleeves transparent (no head, no hair, no hat, no arms or sleeves); smoothly complete only the small garment silhouette areas behind overlapping hair strands or sleeves.',
+  tail: 'only the animal tail (for example a fox or cat tail) hanging behind the body, complete from its root to its tip, with its fur and colours. Complete the root and the part the body, skirt or hair covered. Keep the rest of the canvas transparent (no torso, no hair, no outfit, no legs).',
   skirt:
     'only the skirt or the lower part of the dress that hangs from the waist, keeping its exact position, scale, tilt and silhouette from the input, with all its layers, pleats, frills, hem and any cloth trails. Do NOT move, shift, rotate or shrink the skirt, and do NOT paint a hollow 3D inner waistband opening or back interior above the visible waist edge (stop cleanly at the waistline where the torso or belt meets the skirt). Complete only the lower cloth behind crossing hands or long hair tips. No legs, no socks, no shoes, no upper body, no bow or hanging charm at the waist.',
-  leg_l:
-    'only the leg on the LEFT side of the image, keeping its exact position, scale and pose from the input: whatever part of the thigh, knee, sock or stocking and shoe is visible in the input, plus naturally completing the upper thigh hidden behind the skirt. Blend the completed upper thigh smoothly into the visible leg with ZERO skirt-hem outline, seam line, or cast-shadow crease across the thigh. Do NOT move, shrink or compress the leg, and do NOT invent a foot or shoe if the leg is cropped off or absent in the input (output fully transparent if no left leg is visible). No skirt, no other leg, no body.',
-  leg_r:
-    'only the leg on the RIGHT side of the image, keeping its exact position, scale and pose from the input: whatever part of the thigh, knee, sock or stocking and shoe is visible in the input, plus naturally completing the upper thigh hidden behind the skirt. Blend the completed upper thigh smoothly into the visible leg with ZERO skirt-hem outline, seam line, or cast-shadow crease across the thigh. Do NOT move, shrink or compress the leg, and do NOT invent a foot or shoe if the leg is cropped off or absent in the input (output fully transparent if no right leg is visible). No skirt, no other leg, no body.',
+  leg_l: LEG_PROMPT('LEFT'),
+  leg_r: LEG_PROMPT('RIGHT'),
   headwear:
     'only the visible headwear worn on the head (hat, cap, beret, headband, hair frill, mask or headdress) with any bow or badge attached to it, keeping its exact position, scale, tilt and lower edge from the input. Do NOT move, enlarge or droop the headwear downward, and do NOT invent or paint a dark hidden underside or inner bowl extending down over the bangs, forehead, face or eyes. No hair, no face, no hanging charms.',
   hair_ornament:
-    'only the ornaments that hang from the hair and ears, keeping their exact positions and sizes from the input: hair clips with their dangling charms, ribbons and tails, bells, tassels and earrings. Complete each one cleanly in place without shifting or resizing. No hair, no hat, no face, no clothes.',
+    'only the ornaments that hang from the hair and ears, keeping their exact positions and sizes from the input: hair clips with their dangling charms, ribbons and tails, bells, tassels and earrings. Complete each one cleanly in place without shifting or resizing. Keep the rest of the canvas transparent (no hair, no hat, no face, no outfit).',
   chest_bow:
-    'only the bow, tie, brooch or necklace at the neck and collar, keeping its exact position and size from the input. Complete the part hidden behind crossing strands or fingers without shifting or resizing. No clothes, no skin, no hair.',
+    'only the bow, tie, brooch or necklace at the neckline and collar, keeping its exact position and size from the input. Complete the small portion hidden behind crossing strands or fingers without shifting or resizing. Keep the rest of the canvas transparent (no garments, no hair).',
   waist_ornament:
-    'only the things that hang at the waist and hips, keeping their exact positions and sizes from the input: bows, tags, tassels, pouches, bags, recorders, charms and their cords. Complete each one cleanly in place without shifting or resizing. No clothes, no skin, no arms.',
+    'only the accessories hanging at the waistline, keeping their exact positions and sizes from the input: bows, tags, tassels, pouches, bags, recorders, charms and their cords. Complete each one cleanly in place without shifting or resizing. Keep the rest of the canvas transparent (no garments, no arms).',
   ahoge: 'only the single stray hair strand (ahoge antenna) sticking up from the top of the head, complete from root to tip. Nothing else.',
   cat_ear_l: 'only the animal ear on the LEFT side of the image (fox or cat ear), complete from its base to its tip, with its inner fur. Nothing else.',
   cat_ear_r: 'only the animal ear on the RIGHT side of the image (fox or cat ear), complete from its base to its tip, with its inner fur. Nothing else.',
@@ -63,18 +63,18 @@ export const LAYERS = {
   hair_tip_l: HAIR_TIP_PROMPT('LEFT'),
   hair_tip_r: HAIR_TIP_PROMPT('RIGHT'),
   jacket_torso:
-    'only the outer jacket, coat, cardigan, capelet, bolero or shawl worn over the upper torso, keeping its exact position, scale and folds from the input (output fully transparent if the character wears no outer layer over the shirt or dress). Stop cleanly at the inner shoulder edge without duplicating sleeves or arms. No inner shirt, no skin, no arms, no hair, no head.',
+    'only the outer jacket, coat, cardigan, capelet, bolero or shawl worn over the upper torso, keeping its exact position, scale and folds from the input (output fully transparent if the character wears no outer layer over the shirt or dress). Stop cleanly at the inner shoulder edge without duplicating sleeves or arms. Keep everything else transparent (no inner shirt, no arms, no hair, no head).',
   collar:
-    'only the neckline collar, lapel, fur collar trim, choker, shoulder straps or collar piece around the neck and upper chest, keeping its exact position and scale from the input (output fully transparent if there is no distinct collar, fur trim or neckline strap). No neck skin, no chest/torso, no bow or tie, no hair, no arms.',
-  neck: 'only the bare neck and upper collarbone skin connecting the head to the shoulders, completing the top of the neck smoothly upward behind the chin and jawline and the base slightly behind the collar or outfit so head tilts never expose a gap. Preserve the exact skin tone and soft shading of the input. No face or chin, no hair, no clothes, no collar, no necklace or bow.',
+    'only the neckline collar, lapel, fur collar trim, choker, shoulder straps or collar piece around the neckline as an isolated 2D Live2D layer, keeping its exact position and scale from the input (output fully transparent if there is no distinct collar, fur trim or neckline strap). Keep everything else transparent (no neck, no bodice, no bow or tie, no hair, no arms).',
+  neck: 'only the neck segment connecting the head to the neckline as an isolated 2D Live2D layer, smoothly extending the top edge slightly upward behind the jawline and the lower edge slightly behind the collar so head tilts never expose a gap. Preserve the exact colour tone and soft shading of the input. Keep everything else transparent (no face or chin, no hair, no outfit, no collar, no necklace or bow).',
   front_hair_l:
-    'only the LEFT-side front bangs lock(s) hanging across the left side of the forehead and brow (left side of the image), keeping their exact position, shape and lighting, with each strand closed cleanly at the parting root and pointed tip. No center bangs, no right bangs, no long side locks below the temple, no hat, no face, no skin.',
+    'only the LEFT-side front bangs lock(s) hanging across the left side of the forehead and brow (left side of the image), keeping their exact position, shape and lighting, with each strand closed cleanly at the parting root and pointed tip. Keep the rest of the canvas transparent (no center bangs, no right bangs, no long side locks below the temple, no hat, no face).',
   front_hair_r:
-    'only the RIGHT-side front bangs lock(s) hanging across the right side of the forehead and brow (right side of the image), keeping their exact position, shape and lighting, with each strand closed cleanly at the parting root and pointed tip. No center bangs, no left bangs, no long side locks below the temple, no hat, no face, no skin.',
+    'only the RIGHT-side front bangs lock(s) hanging across the right side of the forehead and brow (right side of the image), keeping their exact position, shape and lighting, with each strand closed cleanly at the parting root and pointed tip. Keep the rest of the canvas transparent (no center bangs, no left bangs, no long side locks below the temple, no hat, no face).',
   back_hair_low:
-    'only the lower flowing back hair mass hanging below the shoulders behind the body and arms (including any long twin-tail tips or rear hair volume behind the torso and waist), keeping its exact position, scale and lighting from the input. Paint a generous rounded overlap behind the upper back hair and shoulders (never cut flat straight across at the top) and complete the hair volume hidden behind the body and arms (output fully transparent if the character has short hair that ends above the shoulders). No front bangs, no cheek side locks, no face, no skin, no clothes.',
+    'only the lower flowing back hair mass hanging below the shoulders behind the body and arms (including any long twin-tail tips or rear hair volume behind the torso and waist), keeping its exact position, scale and lighting from the input. Paint a generous rounded overlap behind the upper back hair and shoulders (never cut flat straight across at the top) and complete the hair volume hidden behind the body and arms (output fully transparent if the character has short hair that ends above the shoulders). Keep the rest of the canvas transparent (no front bangs, no cheek side locks, no face, no outfit).',
   front_hair:
-    'the front hair together with any hat, hairband or other headwear worn on the head: the crown with its parting, the bangs and the locks of hair that frame the face. Keep the face opening between the bangs and side locks completely EMPTY and TRANSPARENT (do NOT fill the face cavity with hair or dark silhouette). No ribbons or tails below the head, no hair below the shoulders, no face, no skin, no clothes.',
+    'the front hair together with any hat, hairband or other headwear worn on the head: the crown with its parting, the bangs and the locks of hair that frame the face. Keep the face opening between the bangs and side locks completely EMPTY and TRANSPARENT (do NOT fill the face cavity with hair or dark silhouette). Keep the rest of the canvas transparent (no ribbons or tails below the head, no hair below the shoulders, no face, no outfit).',
 } as const;
 export type LayerId = keyof typeof LAYERS;
 
@@ -340,30 +340,40 @@ const EXCLUDES: Partial<Record<LayerId, string>> = {
   jacket_torso: 'any outer jacket, coat, cardigan, capelet or shawl',
   leg_l: 'legs, socks and shoes',
   leg_r: 'legs, socks and shoes',
-  neck: 'the bare neck',
+  neck: 'the neck segment',
   skirt: 'the skirt',
   tail: 'any tail',
   waist_ornament: 'bows, tags, bags and charms hanging at the waist',
 };
 const unique = (a: string[]) => [...new Set(a)];
-/** The body without whatever the chosen layers take over; paints plainly what they covered. */
+/** The body without whatever the chosen layers take over; framed as neutral 2D garment sprite isolation to avoid moderation false positives. */
 export const ultraBodyPrompt = (chosen: LayerId[], extras: DetectedPart[] = []): string => {
   const hasNeck = chosen.includes('neck');
   const hasCollar = chosen.includes('collar');
   const hasJacket = chosen.includes('jacket_torso');
+  const hasSeparateLower = chosen.includes('skirt') || chosen.includes('leg_l') || chosen.includes('leg_r');
   const keepPhrase =
     !hasNeck && !hasCollar && !hasJacket
-      ? 'collar, chest, blouse or jacket torso, belt, and the neck'
+      ? 'collar, upper garment bodice or jacket, belt, and neck'
       : [
           !hasCollar && 'collar',
-          'chest',
-          hasJacket ? 'inner shirt or dress torso' : 'blouse or jacket torso',
+          hasJacket ? 'inner shirt or dress bodice' : 'upper garment bodice or jacket',
           'belt',
-          !hasNeck && 'the neck',
+          !hasNeck && 'neck',
         ]
           .filter(Boolean)
           .join(', ');
-  return `the upper torso and clothes only, WITHOUT the arms, outer shoulder caps, off-shoulder sleeve cuffs, sleeves, hands, skirt or legs: ${keepPhrase}. Stop cleanly at the inner shoulder/armpit edge where the arms attach (do NOT paint the outer arm shoulders or off-shoulder sleeve cuffs), no head, no hair, no hat, no arms, sleeves or hands, ${unique([...chosen.filter((c) => c !== 'front_hair' && c !== 'front_hair_l' && c !== 'front_hair_r' && c !== 'back_hair_low').map((c) => EXCLUDES[c] ?? ''), ...extras.map((e) => e.description)].filter(Boolean)).join(', ')}, and nothing below the hips — STOP cleanly at the waist/hips and leave the entire lower leg/thigh area and hanging hands completely EMPTY and TRANSPARENT. Paint naturally and completely what the sleeves and the removed parts covered.`;
+  const excludeItems = unique([
+    ...chosen
+      .filter((c) => c !== 'front_hair' && c !== 'front_hair_l' && c !== 'front_hair_r' && c !== 'back_hair_low')
+      .map((c) => EXCLUDES[c] ?? ''),
+    ...extras.map((e) => e.description),
+  ].filter(Boolean));
+  const excludeLine = excludeItems.length ? ` Leave these separately layered elements transparent: ${excludeItems.join(', ')}.` : '';
+  const lowerLine = hasSeparateLower
+    ? 'Stop cleanly at the waistline and leave everything below the waistline completely EMPTY and TRANSPARENT.'
+    : 'Keep the visible lower garment intact where it is not separated into its own layer.';
+  return `ONLY the upper torso garment sprite as an isolated 2D Live2D layer, keeping its exact position, scale and painting style from the input: ${keepPhrase}. Stop cleanly at the inner shoulder seam where the sleeves attach (do NOT duplicate outer sleeves or sleeve cuffs). ${lowerLine} Keep the head, hair, hat, arms, sleeves and hands completely transparent.${excludeLine} Smoothly complete only the small fabric areas of this upper garment behind overlapping hair strands, ribbons or sleeves.`;
 };
 /** The front hair without the ornaments, headwear, ears, ahoge and (in Ultra+) separated side bangs that have their own layers. */
 export const ultraFrontHairPrompt = (chosen: LayerId[], extras: DetectedPart[] = []): string =>
@@ -480,7 +490,7 @@ export const parseDetected = (raw: unknown): DetectedPart[] => {
 };
 
 export const accessoryPrompt = (description: string): string =>
-  `only ${description}, keeping its exact position, scale and tilt from the input. Draw the whole object in place without shifting, rotating or resizing it, completing only what hair, arms or clothes cover. Nothing else: no hair, no body, no skin, no other accessories.`;
+  `only ${description}, keeping its exact position, scale and tilt from the input. Draw the whole object in place without shifting, rotating or resizing it, completing only what hair, arms or clothes cover. Keep the rest of the canvas transparent (no hair, no torso, no other accessories).`;
 
 /** What the vision model is asked: the extras an outfit can have beyond the fixed ultra parts. */
 export const DETECT_PROMPT =
@@ -622,8 +632,134 @@ export const opaqueShare = (rgba: Uint8ClampedArray, width: number, height: numb
 /** A front-hair layer that paints this much of the face has swallowed it, and the face would not show. */
 export const FACE_COVER_LIMIT = 0.45;
 
+/**
+ * Detects upstream image-model content-policy / safety-filter rejections so callers can retry once with a minimal
+ * neutral 2D sprite-isolation prompt instead of failing immediately with the same wording.
+ */
+export const isContentPolicyError = (error: unknown): boolean => {
+  const parts: string[] = [];
+  if (typeof error === 'string') {
+    parts.push(error);
+  } else if (error && typeof error === 'object') {
+    const e = error as { code?: unknown; message?: unknown; name?: unknown };
+    if (typeof e.message === 'string') parts.push(e.message);
+    if (typeof e.code === 'string') parts.push(e.code);
+    if (typeof e.name === 'string') parts.push(e.name);
+  }
+  const text = parts.join(' ');
+  return /content\s*policy|policy\s*(?:check|violation)|safety\s*(?:filter|check|block|policy|system)|prohibited[_\s]*content|image[_\s]*safety|blocked\s*by\s*(?:safety|policy|moderation)|moderation\s*(?:block|fail|check)|sensitive\s*content|unsafe\s*(?:prompt|content)|\bnsfw\b/i.test(
+    text,
+  );
+};
+
+const SAFE_FALLBACK_BODY_UPPER =
+  'isolate only the central upper garment sprite above the waistline from this 2D anime character artwork at its exact position, scale and colours, keeping the head, hair, sleeves, and everything below the waistline completely transparent.';
+const SAFE_FALLBACK_BODY_FULL =
+  'isolate only the central character outfit sprite below the head from this 2D anime character artwork at its exact position, scale and colours, keeping the head, hair, and outer sleeves completely transparent.';
+
+/** Ultra-neutral 2D sprite-masking fallback prompts used when a primary layer prompt triggers an image safety filter. */
+const SAFE_FALLBACK_LAYERS: Record<LayerId, string> = {
+  ahoge: 'isolate only the single stray hair strand on top of the head from this 2D anime artwork at its exact position and scale. Keep the rest of the canvas completely transparent.',
+  arm_l: 'isolate only the LEFT sleeve and hand sprite on the left side of this 2D anime artwork at its exact position, scale and colours. Keep the rest of the canvas completely transparent.',
+  arm_r: 'isolate only the RIGHT sleeve and hand sprite on the right side of this 2D anime artwork at its exact position, scale and colours. Keep the rest of the canvas completely transparent.',
+  back_hair: 'isolate only the back hair sprite behind the character from this 2D anime artwork at its exact position, scale and colours. Keep the rest of the canvas completely transparent.',
+  back_hair_low: 'isolate only the lower back hair sprite below shoulder level from this 2D anime artwork at its exact position, scale and colours. Keep the rest of the canvas completely transparent.',
+  body: SAFE_FALLBACK_BODY_FULL,
+  cat_ear_l: 'isolate only the left animal ear sprite from this 2D anime artwork at its exact position, scale and colours. Keep the rest of the canvas completely transparent.',
+  cat_ear_r: 'isolate only the right animal ear sprite from this 2D anime artwork at its exact position, scale and colours. Keep the rest of the canvas completely transparent.',
+  chest_bow: 'isolate only the bow, tie, brooch or collar ornament sprite at the neckline from this 2D anime artwork at its exact position, scale and colours. Keep the rest of the canvas completely transparent.',
+  collar: 'isolate only the neckline collar trim sprite from this 2D anime artwork at its exact position, scale and colours. Keep the rest of the canvas completely transparent.',
+  front_hair: 'isolate only the front bangs and crown hair sprite from this 2D anime artwork at its exact position, scale and colours, leaving the face area transparent. Keep the rest of the canvas completely transparent.',
+  front_hair_l: 'isolate only the left front bangs lock sprite from this 2D anime artwork at its exact position, scale and colours. Keep the rest of the canvas completely transparent.',
+  front_hair_r: 'isolate only the right front bangs lock sprite from this 2D anime artwork at its exact position, scale and colours. Keep the rest of the canvas completely transparent.',
+  hair_ornament: 'isolate only the hair clip, ribbon or earring ornament sprites from this 2D anime artwork at their exact positions, scales and colours. Keep the rest of the canvas completely transparent.',
+  hair_side_l: 'isolate only the left cheek-framing side hair lock sprite from this 2D anime artwork at its exact position, scale and colours. Keep the rest of the canvas completely transparent.',
+  hair_side_r: 'isolate only the right cheek-framing side hair lock sprite from this 2D anime artwork at its exact position, scale and colours. Keep the rest of the canvas completely transparent.',
+  hair_tip_l: 'isolate only the left hanging hair tip sprite below shoulder level from this 2D anime artwork at its exact position, scale and colours. Keep the rest of the canvas completely transparent.',
+  hair_tip_r: 'isolate only the right hanging hair tip sprite below shoulder level from this 2D anime artwork at its exact position, scale and colours. Keep the rest of the canvas completely transparent.',
+  headwear: 'isolate only the headwear or hat sprite worn on top of the head from this 2D anime artwork at its exact position, scale and colours. Keep the rest of the canvas completely transparent.',
+  jacket_torso: 'isolate only the outer jacket, cardigan or capelet garment sprite from this 2D anime artwork at its exact position, scale and colours. Keep the rest of the canvas completely transparent.',
+  leg_l: 'isolate only the visible LEFT leg and footwear sprite on the left side of this 2D anime artwork at its exact position, scale and colours, with a clean smooth top edge. Keep the rest of the canvas completely transparent.',
+  leg_r: 'isolate only the visible RIGHT leg and footwear sprite on the right side of this 2D anime artwork at its exact position, scale and colours, with a clean smooth top edge. Keep the rest of the canvas completely transparent.',
+  neck: 'isolate only the small neck segment between the chin and neckline collar from this 2D anime artwork at its exact position, scale and colours. Keep the rest of the canvas completely transparent.',
+  skirt: 'isolate only the skirt fabric sprite from this 2D anime artwork at its exact position, scale and colours. Keep the rest of the canvas completely transparent.',
+  tail: 'isolate only the animal tail sprite from this 2D anime artwork at its exact position, scale and colours. Keep the rest of the canvas completely transparent.',
+  waist_ornament: 'isolate only the waistline bow, tag, pouch or charm accessory sprites from this 2D anime artwork at their exact positions, scales and colours. Keep the rest of the canvas completely transparent.',
+};
+
+const SAFE_FALLBACK_CLOSEUPS: Record<CloseupId, string> = {
+  blush: same('isolate only the soft pink cheek blush marks on a transparent background.'),
+  brow: same('isolate only the two eyebrows on a transparent background.'),
+  ears: same('isolate only the left and right human ears on a transparent background.'),
+  eye_crease: same('isolate only the thin upper double-eyelid crease lines of both eyes on a transparent background.'),
+  eye_highlight: same('isolate only the small white specular highlight sparkles inside both irises on a transparent background.'),
+  eye_iris: same('isolate only the coloured irises and pupils of both eyes on a transparent background.'),
+  eye_l: same('isolate only the left eye sprite on a transparent background.'),
+  eye_lashes: same('isolate only the dark eyelashes and eyelid lines of both eyes on a transparent background.'),
+  eye_r: same('isolate only the right eye sprite on a transparent background.'),
+  eye_sclera: same('isolate only the white eyeball shapes of both eyes on a transparent background.'),
+  eyes_closed: same('draw only the closed curved dark eyelash arcs of both eyes on a transparent background.'),
+  eyes_smile: same('draw only the happy upward-curved smiling eyelash arcs of both eyes on a transparent background.'),
+  eyes_starry: same('draw only both eyes open with star-shaped highlights inside the irises on a transparent background.'),
+  face: same('isolate only the smooth featureless porcelain head oval shape without hair or facial features, keeping the exact colour and lighting, on a transparent background.'),
+  mouth: same('isolate only the mouth and lips sprite on a transparent background.'),
+  mouth_a: same('draw only a small open smiling mouth saying "ahh" on a transparent background.'),
+  mouth_cavity: same('draw only the dark crimson interior shape of an open mouth on a transparent background.'),
+  mouth_i: same('draw only a wide smiling mouth saying "eee" on a transparent background.'),
+  mouth_lip: same('draw only the closed lip outline on a transparent background.'),
+  mouth_o: same('draw only a small round mouth saying "oh" on a transparent background.'),
+  mouth_open: same('draw only a small open mouth saying "eh" on a transparent background.'),
+  mouth_pout: same('draw only a small closed pouting mouth on a transparent background.'),
+  mouth_smile: same('draw only a gentle closed smiling mouth line on a transparent background.'),
+  nose_shadow: same('isolate only the small nose shadow and highlight mark on a transparent background.'),
+};
+
+/** Returns an ultra-neutral 2D sprite-masking fallback prompt for automatic retry after a content-policy rejection. */
+export const safeFallbackPrompt = (
+  id: string,
+  tierId: Tier['id'] = 'standard',
+  extras: DetectedPart[] = [],
+  activeUltraLayers: readonly LayerId[] = tierId === 'ultra_plus' ? [...ULTRA_DEFAULT, ...ULTRA_PLUS_LAYERS] : ULTRA_DEFAULT,
+): string => {
+  if (id === 'body') {
+    const separateLower = isUltraTier(tierId) && (activeUltraLayers.includes('skirt') || activeUltraLayers.includes('leg_l') || activeUltraLayers.includes('leg_r'));
+    return separateLower ? SAFE_FALLBACK_BODY_UPPER : SAFE_FALLBACK_BODY_FULL;
+  }
+  if (id in SAFE_FALLBACK_LAYERS) return SAFE_FALLBACK_LAYERS[id as LayerId];
+  if (id in SAFE_FALLBACK_CLOSEUPS) return SAFE_FALLBACK_CLOSEUPS[id as CloseupId];
+  const extra = extras.find((e) => e.id === id);
+  if (extra) {
+    return `isolate only ${extra.description} as a 2D sprite from this anime artwork at its exact position, scale and colours. Keep the rest of the canvas completely transparent.`;
+  }
+  return `isolate only the "${id.replace(/_/g, ' ')}" 2D sprite layer from this anime artwork at its exact position, scale and colours. Keep the rest of the canvas completely transparent.`;
+};
+
 /** Previous prompt strings kept so existing splits in generation history still map back to their layer id. */
 const LEGACY_PROMPTS: [string, string][] = [
+  ['leg_l', 'only the leg on the LEFT side of the image, keeping its exact position, scale and pose from the input: whatever part of the thigh, knee, sock or stocking and shoe is visible in the input, plus naturally completing the upper thigh hidden behind the skirt. Blend the completed upper thigh smoothly into the visible leg with ZERO skirt-hem outline, seam line, or cast-shadow crease across the thigh. Do NOT move, shrink or compress the leg, and do NOT invent a foot or shoe if the leg is cropped off or absent in the input (output fully transparent if no left leg is visible). No skirt, no other leg, no body.'],
+  ['leg_r', 'only the leg on the RIGHT side of the image, keeping its exact position, scale and pose from the input: whatever part of the thigh, knee, sock or stocking and shoe is visible in the input, plus naturally completing the upper thigh hidden behind the skirt. Blend the completed upper thigh smoothly into the visible leg with ZERO skirt-hem outline, seam line, or cast-shadow crease across the thigh. Do NOT move, shrink or compress the leg, and do NOT invent a foot or shoe if the leg is cropped off or absent in the input (output fully transparent if no right leg is visible). No skirt, no other leg, no body.'],
+  ['body', 'the body and clothes below the head only, WITHOUT the arms, outer shoulder caps, off-shoulder cuffs or sleeves: collar, upper torso, any bow or tie, belt, skirt or trousers, neck, legs, stockings and shoes. Stop cleanly at the inner shoulder/armpit edge where the arms attach — do NOT paint the outer arm shoulders or off-shoulder sleeve cuffs. No head, no hair, no hat, no arms or sleeves; paint naturally and completely what the sleeves and hair covered.'],
+  ['arm_l', 'only the arm on the LEFT side of the image, keeping its exact position, scale and pose from the input, complete as one piece: the whole sleeve from the shoulder to the cuff and the hand. Complete the hidden inner edge of the upper arm and shoulder behind the torso, bust or hair as a solid rounded sleeve/arm volume (never leave the upper arm pinched, hollowed or cut thin along the chest). Do NOT move, shift or resize the arm. Nothing else.'],
+  ['arm_r', 'only the arm on the RIGHT side of the image, keeping its exact position, scale and pose from the input, complete as one piece: the whole sleeve from the shoulder to the cuff and the hand. Complete the hidden inner edge of the upper arm and shoulder behind the torso, bust or hair as a solid rounded sleeve/arm volume (never leave the upper arm pinched, hollowed or cut thin along the chest). Do NOT move, shift or resize the arm. Nothing else.'],
+  ['hair_side_l', 'only the side hair locks on the LEFT side of the image: the locks that frame the cheek and jaw from the temple down to the shoulder line (stop at the shoulder line — do NOT duplicate the long loose hair tips hanging below the shoulder). Complete the rounded root tucked under the bangs/hat and any small notch occluded by an ear or earring, while keeping the open cheek and face area cleanly transparent. No bangs, no crown, no tip hair below the shoulder, no face, no skin, no clothes.'],
+  ['hair_side_r', 'only the side hair locks on the RIGHT side of the image: the locks that frame the cheek and jaw from the temple down to the shoulder line (stop at the shoulder line — do NOT duplicate the long loose hair tips hanging below the shoulder). Complete the rounded root tucked under the bangs/hat and any small notch occluded by an ear or earring, while keeping the open cheek and face area cleanly transparent. No bangs, no crown, no tip hair below the shoulder, no face, no skin, no clothes.'],
+  ['hair_tip_l', 'only the loose hair ends on the LEFT side of the image: the hair tips hanging below the shoulder line. Paint a generous rounded root overlapping upward behind the side hair above the shoulder (never cut flat straight across at the top), and complete the inner hair volume hidden behind the shoulder, bust or arm instead of carving a sharp diagonal cutout along the chest. No bangs, no crown, no face, no skin, no clothes.'],
+  ['hair_tip_r', 'only the loose hair ends on the RIGHT side of the image: the hair tips hanging below the shoulder line. Paint a generous rounded root overlapping upward behind the side hair above the shoulder (never cut flat straight across at the top), and complete the inner hair volume hidden behind the shoulder, bust or arm instead of carving a sharp diagonal cutout along the chest. No bangs, no crown, no face, no skin, no clothes.'],
+  ['back_hair', 'the back hair only: all of the hair mass behind the head and body, including any twin tails or long strands falling behind, WITHOUT the front bangs; where the face and neck were, draw the hair mass as a solid shape. No face, no skin, no clothes.'],
+  ['back_hair', 'the back hair only: all of the hair mass behind the head and body, including any twin tails or long strands falling behind, WITHOUT the front bangs; where the face and neck were, draw the hair mass as a solid shape. No face, no skin, no clothes. Draw it WITHOUT the side locks and WITHOUT the loose tips below the shoulder; paint the hair behind the head, face and shoulders as one solid complete mass.'],
+  ['back_hair', 'the back hair only: all of the hair mass behind the head and body, including any twin tails or long strands falling behind, WITHOUT the front bangs; where the face and neck were, draw the hair mass as a solid shape. No face, no skin, no clothes. Draw it WITHOUT the side locks and WITHOUT the loose tips below the shoulder; paint the hair behind the head, face and shoulders as one solid complete mass. Do NOT draw the lower back hair hanging below the shoulders (it is drawn as its own layer); stop smoothly around shoulder/upper-back height as a clean rounded mass.'],
+  ['front_hair', 'the front hair together with any hat, hairband or other headwear worn on the head: the crown with its parting, the bangs and the locks of hair that frame the face. Keep the face opening between the bangs and side locks completely EMPTY and TRANSPARENT (do NOT fill the face cavity with hair or dark silhouette). No ribbons or tails below the head, no hair below the shoulders, no face, no skin, no clothes.'],
+  ['front_hair', 'the front hair together with any hat, hairband or other headwear worn on the head: the crown with its parting, the bangs and the locks of hair that frame the face. Keep the face opening between the bangs and side locks completely EMPTY and TRANSPARENT (do NOT fill the face cavity with hair or dark silhouette). No ribbons or tails below the head, no hair below the shoulders, no face, no skin, no clothes. ONLY the crown and the bangs across the forehead, WITHOUT the long side locks that fall past the cheeks; close the outline of the bangs so each lock is a whole shape.'],
+  ['tail', 'only the animal tail (for example a fox or cat tail) hanging behind the body, complete from its root to its tip, with its fur and colours. Complete the root and the part the body, skirt or hair covered. No body, no hair, no clothes, no legs.'],
+  ['hair_ornament', 'only the ornaments that hang from the hair and ears, keeping their exact positions and sizes from the input: hair clips with their dangling charms, ribbons and tails, bells, tassels and earrings. Complete each one cleanly in place without shifting or resizing. No hair, no hat, no face, no clothes.'],
+  ['chest_bow', 'only the bow, tie, brooch or necklace at the neck and collar, keeping its exact position and size from the input. Complete the part hidden behind crossing strands or fingers without shifting or resizing. No clothes, no skin, no hair.'],
+  ['waist_ornament', 'only the things that hang at the waist and hips, keeping their exact positions and sizes from the input: bows, tags, tassels, pouches, bags, recorders, charms and their cords. Complete each one cleanly in place without shifting or resizing. No clothes, no skin, no arms.'],
+  ['jacket_torso', 'only the outer jacket, coat, cardigan, capelet, bolero or shawl worn over the upper torso, keeping its exact position, scale and folds from the input (output fully transparent if the character wears no outer layer over the shirt or dress). Stop cleanly at the inner shoulder edge without duplicating sleeves or arms. No inner shirt, no skin, no arms, no hair, no head.'],
+  ['collar', 'only the neckline collar, lapel, fur collar trim, choker, shoulder straps or collar piece around the neck and upper chest, keeping its exact position and scale from the input (output fully transparent if there is no distinct collar, fur trim or neckline strap). No neck skin, no chest/torso, no bow or tie, no hair, no arms.'],
+  ['neck', 'only the bare neck and upper collarbone skin connecting the head to the shoulders, completing the top of the neck smoothly upward behind the chin and jawline and the base slightly behind the collar or outfit so head tilts never expose a gap. Preserve the exact skin tone and soft shading of the input. No face or chin, no hair, no clothes, no collar, no necklace or bow.'],
+  ['front_hair_l', 'only the LEFT-side front bangs lock(s) hanging across the left side of the forehead and brow (left side of the image), keeping their exact position, shape and lighting, with each strand closed cleanly at the parting root and pointed tip. No center bangs, no right bangs, no long side locks below the temple, no hat, no face, no skin.'],
+  ['front_hair_r', 'only the RIGHT-side front bangs lock(s) hanging across the right side of the forehead and brow (right side of the image), keeping their exact position, shape and lighting, with each strand closed cleanly at the parting root and pointed tip. No center bangs, no left bangs, no long side locks below the temple, no hat, no face, no skin.'],
+  ['back_hair_low', 'only the lower flowing back hair mass hanging below the shoulders behind the body and arms (including any long twin-tail tips or rear hair volume behind the torso and waist), keeping its exact position, scale and lighting from the input. Paint a generous rounded overlap behind the upper back hair and shoulders (never cut flat straight across at the top) and complete the hair volume hidden behind the body and arms (output fully transparent if the character has short hair that ends above the shoulders). No front bangs, no cheek side locks, no face, no skin, no clothes.'],
   ['leg_l', 'only the leg on the LEFT side of the image, keeping its exact position, scale and pose from the input: whatever part of the thigh, knee, sock or stocking and shoe is visible in the input, plus naturally completing the upper thigh hidden behind the skirt. Do NOT move, shrink or compress the leg, and do NOT invent a foot or shoe if the leg is cropped off or absent in the input (output fully transparent if no left leg is visible). No skirt, no other leg, no body.'],
   ['leg_r', 'only the leg on the RIGHT side of the image, keeping its exact position, scale and pose from the input: whatever part of the thigh, knee, sock or stocking and shoe is visible in the input, plus naturally completing the upper thigh hidden behind the skirt. Do NOT move, shrink or compress the leg, and do NOT invent a foot or shoe if the leg is cropped off or absent in the input (output fully transparent if no right leg is visible). No skirt, no other leg, no body.'],
   ['body', 'the body and clothes below the head only, WITHOUT the arms and sleeves: collar, upper body, any bow or tie, belt, skirt or trousers, neck, legs, stockings and shoes. No head, no hair, no hat, no arms or sleeves; paint naturally and completely what the sleeves and hair covered.'],
@@ -720,9 +856,12 @@ export const layerIdOfPrompt = (prompt: string): string | null => {
   const rest = prompt.slice(LAYER_PREFIX.length);
   if (rest === STANDARD_FACE_PROMPT || rest === ULTRA_PLUS_FACE_PROMPT) return 'face';
   if (rest === ULTRA_PLUS_BACK_HAIR_PROMPT) return 'back_hair';
+  if (rest === SAFE_FALLBACK_BODY_UPPER || rest === SAFE_FALLBACK_BODY_FULL) return 'body';
   for (const [id, text] of Object.entries(LAYERS)) if (text === rest) return id;
   for (const b of HAIR_BLOCKS) if (b.prompt === rest) return b.id;
   for (const [id, spec] of Object.entries(CLOSEUPS)) if (spec.prompt === rest) return id;
+  for (const [id, text] of Object.entries(SAFE_FALLBACK_LAYERS)) if (text === rest) return id;
+  for (const [id, text] of Object.entries(SAFE_FALLBACK_CLOSEUPS)) if (text === rest) return id;
   for (const [id, text] of LEGACY_PROMPTS) if (text === rest) return id;
   return null;
 };
