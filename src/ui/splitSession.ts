@@ -3,8 +3,46 @@ import type { CompositeQAReport } from '../core/splitRefine.ts';
 import { isInsufficientCredits } from '../lib/billing.ts';
 import { checkBackboneStatus, NotSignedInError } from '../platform/index.ts';
 import { scaleLayoutHint, type SplitLayoutHint } from '../lib/samples.ts';
-import { BACKBONE_EXPRESSION_IDS, backboneRedrawIdOf, backboneTierExpressions, type DetectedPart, isCustomLayer, LAYERS, PACK_EXTRAS, TIERS, type Tier, tierForLayers } from '../lib/splitPlan.ts';
-import { type Assembled, assembleSplit, type BackboneAssembled, cropGeomOf, type DoneLayer, detectExtras, drawLayer, layerDefaultPrompt, mergeBackboneOverlays, type PlacedCache, prepareSplit, refineSplitCrops, runBackboneSplit, type SplitCtx, type SplitEnhancementSummary, type SplitLayerId, startVisionFaceLayout, syncCtxLayout } from './nbSplit.ts';
+import {
+  BACKBONE_EXPRESSION_IDS,
+  backboneRedrawIdOf,
+  backboneTierExpressions,
+  type CloseupId,
+  defaultSubdivisionForTier,
+  type DetectedPart,
+  isCustomLayer,
+  type LayerId,
+  LAYERS,
+  PACK_EXTRAS,
+  type SplitArtworkAnalysis,
+  type SplitCustomPlan,
+  type SplitSubdivisionOptions,
+  TIERS,
+  type Tier,
+  tierForLayers,
+  ULTRA_DEFAULT,
+} from '../lib/splitPlan.ts';
+import {
+  analyzeArtwork,
+  type Assembled,
+  assembleSplit,
+  type BackboneAssembled,
+  cropGeomOf,
+  type DoneLayer,
+  detectExtras,
+  drawLayer,
+  layerDefaultPrompt,
+  mergeBackboneOverlays,
+  type PlacedCache,
+  prepareSplit,
+  refineSplitCrops,
+  runBackboneSplit,
+  type SplitCtx,
+  type SplitEnhancementSummary,
+  type SplitLayerId,
+  startVisionFaceLayout,
+  syncCtxLayout,
+} from './nbSplit.ts';
 import { rawToCanvas } from './imageio.ts';
 
 export type LayerStatus = 'idle' | 'queued' | 'running' | 'done' | 'error';
@@ -58,11 +96,17 @@ export interface BackboneRunState {
 }
 
 export interface SplitSnapshot {
+  /** Cached pre-split artwork analysis (detected standard parts + extras + bounding boxes). */
+  analysis: SplitArtworkAnalysis | null;
+  /** True while pre-split artwork analysis is running. */
+  analyzing: boolean;
   assembling: boolean;
   /** Dedicated multi-layer GPU backbone (See-through V3 + hybrid assembly) state. */
   backbone: BackboneRunState;
   /** Structured billing/quota error that paused the split batch, cleared on next run. */
   billingError: unknown;
+  /** Latest custom plan confirmed by the user in the analysis step (null until confirmed). */
+  customPlan: SplitCustomPlan | null;
   /** a vision model is looking for accessories */
   detecting: boolean;
   /** Zero-GPU Phase 2 automatic enhancements added during the latest Nano Banana assembly. */
@@ -181,14 +225,23 @@ export class SplitSession {
   private extras: DetectedPart[] = [];
   private readonly chosen = new Set<string>();
   private detected = false;
+  private analysis: SplitArtworkAnalysis | null = null;
+  private analysisPromise: Promise<SplitArtworkAnalysis | null> | null = null;
+  private customPlan: SplitCustomPlan | null = null;
+  private skippedLayerIds = new Set<string>();
+  private enabledExpressions: Set<CloseupId> | null = null;
+  private subdivisions: SplitSubdivisionOptions | undefined = undefined;
   /** while a split is being opened again, nothing may replace the model on the stage: its fine-tuning is kept until a layer is redrawn */
   private muted = false;
 
   constructor(private readonly source: Blob, name: string, private readonly hooks: Hooks) {
     this.snap = {
+      analysis: null,
+      analyzing: false,
       assembling: false,
       backbone: { available: false, error: '', layers: [], provider: null, stage: 'idle', startedAt: null, stats: null, status: 'idle', tierId: this.backboneTier },
       billingError: null,
+      customPlan: null,
       detecting: false,
       enhancement: null,
       error: '',
@@ -351,16 +404,55 @@ export class SplitSession {
     }
   }
 
+  /** Active (non-skipped) ultra optional layers so `body` and `front_hair` prompts keep skipped parts cleanly intact. */
+  private activeUltraLayers(): LayerId[] {
+    return ULTRA_DEFAULT.filter((id) => !this.skippedLayerIds.has(id));
+  }
+
   /** body, front hair and detected accessories read differently in the ultra tier: an unedited prompt follows the tier and the choice */
   private syncPrompts(): void {
+    const activeUltra = this.activeUltraLayers();
     for (const id of ['body', 'front_hair', ...this.extras.map((e) => e.id)]) {
       const st = this.states.get(id);
-      if (st && !st.edited) this.states.set(id, { ...st, prompt: layerDefaultPrompt(id, this.tier.id, this.chosenExtras()) });
+      if (st && !st.edited) this.states.set(id, { ...st, prompt: layerDefaultPrompt(id, this.tier.id, this.chosenExtras(), activeUltra) });
     }
   }
 
   private chosenExtras(): DetectedPart[] {
     return this.extras.filter((e) => this.chosen.has(e.id));
+  }
+
+  /**
+   * Runs one pre-split artwork analysis pass (vision + geometric layout) and caches it for the session so switching
+   * tiers or modes never re-runs analysis. Also seeds `extras` so ultra mode does not perform a duplicate vision call.
+   */
+  async analyze(): Promise<SplitArtworkAnalysis | null> {
+    if (!this.ctx || this.disposed) return null;
+    if (this.analysis) return this.analysis;
+    if (this.analysisPromise) return this.analysisPromise;
+    this.snap = { ...this.snap, analyzing: true };
+    this.refresh();
+    this.analysisPromise = (async () => {
+      try {
+        const res = await analyzeArtwork(this.ctx!);
+        if (this.disposed) return null;
+        this.analysis = res;
+        if (!this.detected) {
+          this.detected = true;
+          this.extras = res.extras;
+          for (const e of res.extras) this.chosen.add(e.id);
+          this.syncPrompts();
+        }
+        return res;
+      } finally {
+        this.analysisPromise = null;
+        if (!this.disposed) {
+          this.snap = { ...this.snap, analysis: this.analysis, analyzing: false };
+          this.refresh();
+        }
+      }
+    })();
+    return this.analysisPromise;
   }
 
   /** Looks for accessories once, when the ultra tier is first chosen. A failure just means there are none to offer. */
@@ -390,12 +482,12 @@ export class SplitSession {
 
   setPrompt(id: SplitLayerId, text: string): void {
     const s = this.state(id);
-    this.states.set(id, { ...s, edited: text !== layerDefaultPrompt(id, this.tier.id, this.chosenExtras()), prompt: text });
+    this.states.set(id, { ...s, edited: text !== layerDefaultPrompt(id, this.tier.id, this.chosenExtras(), this.activeUltraLayers()), prompt: text });
     this.refresh();
   }
 
   resetPrompt(id: SplitLayerId): void {
-    this.setPrompt(id, layerDefaultPrompt(id, this.tier.id, this.chosenExtras()));
+    this.setPrompt(id, layerDefaultPrompt(id, this.tier.id, this.chosenExtras(), this.activeUltraLayers()));
   }
 
   /** the layers of the chosen tier that are not drawn yet (or failed) */
@@ -412,9 +504,25 @@ export class SplitSession {
    * When `previewFirst` is true (default for new characters / new looks), switches the stage immediately to a local preview
    * of the new artwork before GPU queueing or accessory detection begins so entering the editor never shows the previous character.
    */
-  async start(mode: SplitMode, tierId: Tier['id'], opts: { previewFirst?: boolean } = {}): Promise<boolean> {
+  async start(
+    mode: SplitMode,
+    tierId: Tier['id'],
+    opts: { plan?: SplitCustomPlan; previewFirst?: boolean } = {},
+  ): Promise<boolean> {
     if (!this.ctx || this.disposed) return false;
     const previewFirst = opts.previewFirst !== false;
+    const plan = opts.plan ?? null;
+    this.customPlan = plan;
+    this.skippedLayerIds = new Set(plan?.skippedLayerIds ?? []);
+    this.subdivisions = plan?.subdivisions ?? defaultSubdivisionForTier(tierId);
+    this.enabledExpressions = plan ? new Set(plan.enabledExpressions) : null;
+    if (plan) {
+      const allowExtra = new Set(plan.enabledExtraIds);
+      this.chosen.clear();
+      for (const e of this.extras) {
+        if (allowExtra.has(e.id)) this.chosen.add(e.id);
+      }
+    }
     this.started = true;
     this.startRequested = true;
     if (mode === 'backbone') {
@@ -425,15 +533,21 @@ export class SplitSession {
         await this.assemble();
         if (this.disposed) return false;
       }
-      const ok = await this.runBackbone({ tierId });
+      const ok = await this.runBackbone({
+        skipParts: this.skippedLayerIds,
+        subdivisions: this.subdivisions,
+        tierId,
+      });
       if (!ok || this.disposed) return false;
-      const exprs = backboneTierExpressions(tierId);
-      if (exprs.length > 0) this.runExpressions([...exprs]);
+      const exprs = plan ? [...plan.enabledExpressions] : [...backboneTierExpressions(tierId)];
+      if (exprs.length > 0) this.runExpressions(exprs);
       return true;
     }
     this.mode = 'layers';
     this.layersModeTouched = true;
     this.setTier(tierId);
+    this.syncPrompts();
+    this.refresh();
     if (previewFirst && !this.assembledOnce) {
       await this.assemble();
       if (this.disposed) return false;
@@ -565,7 +679,7 @@ export class SplitSession {
    * occlusion DAG + lossless source restoration + procedural lighting) and applies the assembled rig to stage.
    * Returns `true` when applied, or `false` when cancelled/unavailable/failed.
    */
-  async runBackbone(opts?: { tierId?: Tier['id'] }): Promise<boolean> {
+  async runBackbone(opts?: { skipParts?: ReadonlySet<string>; subdivisions?: SplitSubdivisionOptions; tierId?: Tier['id'] }): Promise<boolean> {
     if (!this.ctx || this.disposed || this.snap.backbone.status === 'running') return false;
     this.backboneAbort?.abort();
     const ctl = new AbortController();
@@ -573,6 +687,8 @@ export class SplitSession {
     this.started = true;
     this.mode = 'backbone';
     if (opts?.tierId) this.backboneTier = opts.tierId;
+    if (opts?.skipParts) this.skippedLayerIds = new Set(opts.skipParts);
+    if (opts?.subdivisions) this.subdivisions = opts.subdivisions;
     this.snap = {
       ...this.snap,
       backbone: {
@@ -610,7 +726,10 @@ export class SplitSession {
     };
 
     try {
-      const split = await runBackboneSplit(this.ctx, this.snap.name, ctl.signal, onStatus);
+      const split = await runBackboneSplit(this.ctx, this.snap.name, ctl.signal, onStatus, {
+        skipParts: this.skippedLayerIds,
+        subdivisions: this.subdivisions ?? defaultSubdivisionForTier(this.backboneTier),
+      });
       if (ctl.signal.aborted || this.disposed) return false;
       if (!split) {
         this.mode = 'layers';
@@ -724,13 +843,22 @@ export class SplitSession {
   }
 
   private ids(): SplitLayerId[] {
-    return [...this.tier.layers, ...(this.tier.id === 'ultra' ? this.chosenExtras().map((e) => e.id) : []), ...this.tier.closeups];
+    const layers = this.tier.layers.filter((id) => !this.skippedLayerIds.has(id));
+    const extras = this.tier.id === 'ultra' ? this.chosenExtras().map((e) => e.id) : [];
+    const closeups = this.tier.closeups.filter((id) => {
+      if (this.skippedLayerIds.has(id)) return false;
+      if (this.enabledExpressions && BACKBONE_EXPRESSION_SET.has(id)) {
+        return this.enabledExpressions.has(id);
+      }
+      return true;
+    });
+    return [...layers, ...extras, ...closeups];
   }
 
   private state(id: SplitLayerId): Omit<SplitLayerState, 'id'> {
     let s = this.states.get(id);
     if (!s) {
-      s = { edited: false, error: '', prompt: layerDefaultPrompt(id, this.tier.id, this.chosenExtras()), status: 'idle', thumb: null, version: 0, warn: '' };
+      s = { edited: false, error: '', prompt: layerDefaultPrompt(id, this.tier.id, this.chosenExtras(), this.activeUltraLayers()), status: 'idle', thumb: null, version: 0, warn: '' };
       this.states.set(id, s);
     }
     return s;
@@ -887,7 +1015,7 @@ export class SplitSession {
         }
         const ids = this.ids();
         const usable = new Map([...this.done].filter(([id]) => ids.includes(id)));
-        const split = await assembleSplit(this.ctx, this.snap.name, ids, usable, this.cache);
+        const split = await assembleSplit(this.ctx, this.snap.name, ids, usable, this.cache, this.subdivisions);
         if (this.abort.signal.aborted) break;
         this.snap = { ...this.snap, enhancement: split.enhancement ?? null, qa: split.qa ?? null };
         for (const id of ids) {
@@ -958,7 +1086,9 @@ export class SplitSession {
     const extrasById = new Map(this.extras.map((e) => [e.id, e]));
     this.snap = {
       ...this.snap,
+      analysis: this.analysis,
       backbone: { ...this.snap.backbone, layers: this.backboneLayerItems(), tierId: this.backboneTier },
+      customPlan: this.customPlan,
       expressionLayers: BACKBONE_EXPRESSION_IDS.map((id) => ({ id, ...this.state(id) })),
       extras: this.tier.id === 'ultra' ? this.extras.map((e) => ({ checked: this.chosen.has(e.id), id: e.id, name: e.name, nameZh: e.nameZh })) : [],
       ids,

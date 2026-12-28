@@ -1,5 +1,6 @@
 import { applyCommercialStage2, type CommercialStage2Options, type CommercialStage2Stats } from './commercialSplit.ts';
 import { createImage } from './image.ts';
+import { mergeParts } from './layerEdit.ts';
 import { assemblePsdLayers, readPsd, type SeeThroughSidecar } from './psd.ts';
 import { extractForeground } from './segmentation.ts';
 import {
@@ -56,8 +57,10 @@ export interface HybridBackboneOptions {
   solveDag?: boolean;
   /** Restore crisp original `source` pixels on visible areas and tone-match occluded zones (default true). */
   restoreSource?: boolean;
-  /** Stage 2 commercial recursive subdivision: clipped eyes, layered continuous mouth, articulated arms, fine hair strands & expression FX (default enabled). */
+  /** Stage 2 commercial recursive subdivision: clipped eyes, layered continuous mouth, articulated arms, fine hair strands & expression FX (default enabled; FX off by default). */
   commercial?: CommercialStage2Options | false;
+  /** Optional part ids the user chose NOT to split out separately; merged back into their parent layer cleanly without holes. */
+  skipParts?: ReadonlySet<string>;
 }
 
 export interface HybridBackboneStats {
@@ -1190,6 +1193,39 @@ export function deriveProceduralLayers(
  *  7. Procedural Category-C lighting & clipping layers (`eye_*_highlight`, `hair_shadow_on_face`, `chin_shadow_on_neck`)
  *  8. Static Composite Auto-QA (`evaluateCompositeQA`)
  */
+/** Picks the natural parent layer onto which a user-skipped optional part should be folded without leaving a hole. */
+function skippedPartParentId(id: string, available: ReadonlySet<string>): string | null {
+  const k = id.toLowerCase();
+  if (/^(headwear|hair_ornament|ahoge|hair_side_[lr])$/i.test(k)) {
+    if (available.has('front_hair')) return 'front_hair';
+    if (available.has('back_hair')) return 'back_hair';
+  }
+  if (/^(cat_ear_[lr]|hair_tip_[lr]|back_hair_low)$/i.test(k)) {
+    if (available.has('back_hair')) return 'back_hair';
+    if (available.has('front_hair')) return 'front_hair';
+  }
+  if (/^(arm_[lr]|skirt|leg_[lr]|chest_bow|waist_ornament|tail)$/i.test(k)) {
+    if (available.has('body')) return 'body';
+  }
+  return null;
+}
+
+/** Folds any user-skipped optional parts seamlessly back into their parent layer so no pixels are lost. */
+export function foldSkippedParts(parts: Part[], skipParts?: ReadonlySet<string>): Part[] {
+  if (!skipParts || skipParts.size === 0) return parts;
+  let cur = [...parts];
+  for (const skipId of skipParts) {
+    const match = cur.find((p) => p.id.toLowerCase() === skipId.toLowerCase());
+    if (!match) continue;
+    const avail = new Set(cur.map((p) => p.id));
+    const parentId = skippedPartParentId(match.id, avail);
+    if (!parentId || parentId === match.id) continue;
+    const merged = mergeParts(cur, match.id, parentId);
+    if (merged) cur = merged;
+  }
+  return cur;
+}
+
 export function assembleHybridBackbone(
   source: RawImage,
   psdBytes: Uint8Array,
@@ -1202,13 +1238,19 @@ export function assembleHybridBackbone(
   // 1. Align & upscale backbone layers cleanly onto full source canvas
   const rescaled = rescaleBackbonePartsToSource(base.parts, base.layout, base.canvas, sourceCanvas);
   const backbonePartCount = rescaled.parts.length;
-  let parts = rescaled.parts;
+  let parts = foldSkippedParts(rescaled.parts, opts.skipParts);
   const layout = rescaled.layout;
 
   // 2. Recursive hair subdivision (front_hair -> bangs + side hair; long back_hair -> upper + lower tips)
   const subdividedHairParts: string[] = [];
   if (opts.subdivideHair !== false) {
-    const sub = subdivideHairLayers(parts, layout, opts.subdivideHair ?? {});
+    const skip = opts.skipParts;
+    const hairOpts: HairSubdivideOptions = {
+      ...(opts.subdivideHair ?? {}),
+      ...(skip?.has('hair_side_l') && skip?.has('hair_side_r') ? { splitSideHair: false } : {}),
+      ...(skip?.has('hair_tip_l') && skip?.has('hair_tip_r') ? { splitBackTips: false } : {}),
+    };
+    const sub = subdivideHairLayers(parts, layout, hairOpts);
     parts = sub.parts;
     subdividedHairParts.push(...sub.addedIds);
   }

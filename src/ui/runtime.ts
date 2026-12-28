@@ -4,6 +4,8 @@ import { autoZones } from '../core/touchZones.ts';
 import { Controller, type ExpressionId, type MotionId } from '../core/controller.ts';
 import { PhysicsSimulator } from '../core/physics.ts';
 import { detectLayout } from '../core/segmentation.ts';
+import { FX_PARAM_BY_KIND, hasExpressionFx, toggleExpressionFx } from '../core/commercialSplit.ts';
+import type { FxKind } from '../core/variants.ts';
 import { deletePart, findMergeDownTarget, mergeParts, reorderPartZ, updatePartProps, type PartPropsPatch } from '../core/layerEdit.ts';
 import { splitPartAtPoint, splitPartByLine, type LineSplitOptions, type LocalSplitResult, type PointSplitOptions } from '../core/layerSplit.ts';
 import type { Layout, Part, RawImage } from '../core/types.ts';
@@ -1288,6 +1290,29 @@ export class Studio {
     this.hidden.delete(id);
     this.opacity.delete(id);
     return this.commitPartsEdit(next);
+  };
+
+  /** Returns whether the live model currently has the optional procedural expression FX add-on mounted. */
+  hasExpressionFx = (kind: FxKind): boolean => {
+    const m = this.snap.model;
+    return m ? hasExpressionFx(m.parts, kind) : false;
+  };
+
+  /**
+   * Mounts or removes an optional non-artwork procedural expression FX overlay (`tear`, `sweat`, `anger`,
+   * `sparkle`, `heart`, `gloom`) on demand in the editor with zero GPU/API cost, immediately previewing it on stage.
+   */
+  toggleExpressionFx = (kind: FxKind, enabled: boolean): boolean => {
+    const m = this.snap.model;
+    if (!m) return false;
+    const next = toggleExpressionFx(m.parts, m.layout, kind, enabled);
+    if (next.length === m.parts.length && next.every((p, i) => p === m.parts[i])) return false;
+    const ok = this.commitPartsEdit(next);
+    if (ok) {
+      const paramId = FX_PARAM_BY_KIND[kind];
+      this.controller.setBase(paramId, enabled ? 1 : 0);
+    }
+    return ok;
   };
 
   /** Replaces a single part with a locally split `{ parent, child }` pair and rebuilds the rig without disturbing camera or pose. */
