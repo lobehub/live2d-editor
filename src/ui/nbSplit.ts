@@ -14,6 +14,7 @@ import {
   extendHairRootsUnderParent,
   extendNeckUnderFace,
   facialFeatureBoxesOf,
+  harmonizeFaceVariantsToFace,
   isLayerMisplaced,
   type OcclusionConflict,
   refinePlacedLayer,
@@ -862,17 +863,18 @@ export async function assembleSplit(
       plannedFullIds.every((id) => drawnIds.has(id));
     if (coreFullReady && (subdivisions ? subdivisions.residual : true)) {
       // Ultra splits already draw dedicated headwear/hair_ornament/chest_bow/waist_ornament + detected accessories,
-      // so raise covered-diff threshold to prevent shoulder/neck cast shadows from being split into floating shards.
+      // so skip pixel-diff residual carving on Ultra (which otherwise picks up arm/leg alignment diffs as fake accessories).
       const hasDedicatedOrnaments =
         plannedIds.has('hair_ornament') && plannedIds.has('headwear') && plannedIds.has('chest_bow');
-      const extracted = extractResidualAccessories(scaledSrc, assembledParts, scaledLayout, {
-        foreground: fgMask,
-        ...(hasDedicatedOrnaments ? { minCoveredDiff: 78 } : {}),
-      });
-      for (const acc of extracted) {
-        residualIds.add(acc.id);
-        residualAccessoryParts.push(acc.id);
-        assembledParts.push(acc);
+      if (!hasDedicatedOrnaments) {
+        const extracted = extractResidualAccessories(scaledSrc, assembledParts, scaledLayout, {
+          foreground: fgMask,
+        });
+        for (const acc of extracted) {
+          residualIds.add(acc.id);
+          residualAccessoryParts.push(acc.id);
+          assembledParts.push(acc);
+        }
       }
     }
 
@@ -950,6 +952,9 @@ export async function assembleSplit(
       assembledParts = stage2.parts;
       commercial = stage2.stats;
     }
+
+    // 7.5. Harmonize closed/smile/starry eyes and open mouth rims against exact local face skin tone
+    assembledParts = harmonizeFaceVariantsToFace(assembledParts).parts;
 
     // 8. Static composite Auto-QA against source illustration
     const qaInputs = assembledParts.map((p) => ({

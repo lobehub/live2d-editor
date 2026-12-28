@@ -3,7 +3,7 @@ import { alignMouthVariantsToLips } from '../core/commercialSplit.ts';
 import { assemblePsdLayers, buildPartsPsd, readPsd, type BuildPartsPsdOptions, type SeeThroughSidecar } from '../core/psd.ts';
 import { buildRig } from '../core/rig.ts';
 import { buildParts, detectLayout, extractForeground, PART_IDS } from '../core/segmentation.ts';
-import { carveDuplicateLimbsFromBody, cleanFaceFeatureResidue, extendArmUnderBody, extendHairRootsUnderParent, extendNeckUnderFace, facialFeatureBoxesOf, sanitizeEyeHighlightsInSclera } from '../core/splitRefine.ts';
+import { carveDuplicateLimbsFromBody, cleanFaceFeatureResidue, extendArmUnderBody, extendHairRootsUnderParent, extendNeckUnderFace, facialFeatureBoxesOf, harmonizeFaceVariantsToFace, pruneBogusResidualLimbAccessories, sanitizeEyeHighlightsInSclera } from '../core/splitRefine.ts';
 import type { Box, Layout, Part, RawImage, Rig } from '../core/types.ts';
 import { assembleLayered, buildPartsZip, layoutFromParts, makeManifest, type PartManifest, readZip, rigToJson } from '../core/zip.ts';
 import { createImage } from '../core/image.ts';
@@ -124,18 +124,20 @@ export async function importLayered(files: File[]): Promise<Model> {
 /** Builds a model from layer pixels already in memory (for example straight from the Nano Banana 3 split). */
 export function layeredModel(name: string, entries: { name: string; image: RawImage }[], manifest: PartManifest | null): Model {
   const res = assembleLayered(entries, manifest);
-  const sanitized = sanitizeEyeHighlightsInSclera(res.parts).parts;
+  const prunedAcc = pruneBogusResidualLimbAccessories(res.parts).parts;
+  const sanitized = sanitizeEyeHighlightsInSclera(prunedAcc).parts;
   const layout = res.layout ?? layoutFromParts(sanitized, res.canvas);
   const mouthAligned = alignMouthVariantsToLips(sanitized, layout).parts;
   const limbsCarved = carveDuplicateLimbsFromBody(mouthAligned, layout).parts;
   const neckHealed = extendNeckUnderFace(limbsCarved, layout).parts;
   const armHealed = extendArmUnderBody(neckHealed, layout).parts;
-  const parts = extendHairRootsUnderParent(armHealed, layout).parts;
-  const facePart = parts.find((p) => p.id === 'face' || p.id === 'face_base');
+  const hairHealed = extendHairRootsUnderParent(armHealed, layout).parts;
+  const facePart = hairHealed.find((p) => p.id === 'face' || p.id === 'face_base');
   if (facePart) {
-    const boxes = facialFeatureBoxesOf(parts);
+    const boxes = facialFeatureBoxesOf(hairHealed);
     if (boxes.length > 0) cleanFaceFeatureResidue(facePart.image, facePart.x, facePart.y, boxes);
   }
+  const parts = harmonizeFaceVariantsToFace(hairHealed).parts;
   const source = composite(parts, res.canvas);
   void PART_IDS;
   return makeModel(name, source, parts, layout, null, 'layered', res.warnings);

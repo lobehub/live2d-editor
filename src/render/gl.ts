@@ -37,7 +37,10 @@ void main(){
     c.rgb += vec3(0.20, 0.46, 0.09) * lime * uLed * 0.7;
     c.rgb = min(c.rgb, vec3(1.0));
   }
-  if (uSpark > 0.001) c.rgb = min(vec3(1.0), c.rgb * (1.0 + uSpark * 0.32)); // eye sparkle boost
+  if (uSpark > 0.001) {
+    float hi = smoothstep(0.62, 0.95, max(c.r, max(c.g, c.b)));
+    c.rgb = min(vec3(1.0), c.rgb + vec3(hi * uSpark * 0.14) * c.a); // gentle specular sparkle lift without blowing out iris/skin
+  }
   o = c * uAlpha;
 }`;
 const FS_LINE = `#version 300 es

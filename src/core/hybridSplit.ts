@@ -629,6 +629,30 @@ export function extractResidualAccessories(
   const comp = compositeRestParts(backboneParts, sw, sh, topFacial);
   const cd = comp.data;
 
+  // Build dilated limb-coverage mask (`arm_*` / `leg_*`) so displaced hands, cuffs, or thigh slivers
+  // are never carved out as floating body accessories.
+  const rawLimbMask = new Uint8Array(total);
+  let hasLimbParts = false;
+  for (const p of backboneParts) {
+    if (!/^(?:arm|leg)_[lr](?:_(?:upper|forearm|hand))?$/i.test(p.id)) continue;
+    hasLimbParts = true;
+    const ox = Math.round(p.x);
+    const oy = Math.round(p.y);
+    const { width: lw, height: lh, data: ld } = p.image;
+    const x0 = Math.max(0, -ox);
+    const y0 = Math.max(0, -oy);
+    const x1 = Math.min(lw, sw - ox);
+    const y1 = Math.min(lh, sh - oy);
+    for (let y = y0; y < y1; y++) {
+      const sRow = y * lw;
+      const dRow = (oy + y) * sw + ox;
+      for (let x = x0; x < x1; x++) {
+        if (ld[(sRow + x) * 4 + 3] >= 48) rawLimbMask[dRow + x] = 1;
+      }
+    }
+  }
+  const limbMask = hasLimbParts ? dilateBinary(rawLimbMask, sw, sh, 8) : rawLimbMask;
+
   const diffThreshold = opts.diffThreshold ?? 46;
   const minDim = Math.min(sw, sh);
   const coreRadius = opts.coreRadius ?? Math.max(2, Math.min(6, Math.round(minDim * 0.0024)));
@@ -741,6 +765,8 @@ export function extractResidualAccessories(
     let coveredArea = 0;
     let coveredDiffSum = 0;
     let shadowLikeCount = 0;
+    let limbOverlapCount = 0;
+    let skinLikeCount = 0;
     let lumaSum = 0;
     let lumaSqSum = 0;
     let satSum = 0;
@@ -757,6 +783,7 @@ export function extractResidualAccessories(
       const y = (p / sw) | 0;
       area++;
       if (coreSeeds[p]) coreArea++;
+      if (limbMask[p]) limbOverlapCount++;
       const po = p * 4;
       const pr = sd[po];
       const pg = sd[po + 1];
@@ -765,6 +792,15 @@ export function extractResidualAccessories(
       const maxC = Math.max(pr, pg, pb);
       const minC = Math.min(pr, pg, pb);
       const sat = maxC > 0 ? (maxC - minC) / maxC : 0;
+      if (
+        !(minC >= 235 && maxC - minC <= 12) &&
+        luma >= 145 &&
+        sat <= 0.42 &&
+        pr >= pg - 8 &&
+        pr >= pb - 12
+      ) {
+        skinLikeCount++;
+      }
       if (cd[po + 3] < 96) {
         uncoveredArea++;
       } else {
@@ -845,9 +881,22 @@ export function extractResidualAccessories(
     const isCastShadowOrRibbon =
       isCoveredOnly &&
       (shadowLikeRatio >= 0.55 || meanCoveredDiff < minCoveredDiff || coreFillRatio < 0.22 || isThinCoveredSliver);
-    // Reject hollow lineart shells (very low core fill), flat white background pockets, cast shadows, or oversized spans (>65% of character height)
+    // Reject hands/cuffs overlapping existing arm/leg layers and bare-skin thigh/limb shards below the neck
+    const cy = sumY / Math.max(1, area);
+    const limbOverlapRatio = limbOverlapCount / Math.max(1, area);
+    const skinLikeRatio = skinLikeCount / Math.max(1, area);
+    const isLimbOrSkinShard = cy > layout.neckY && (limbOverlapRatio >= 0.22 || skinLikeRatio >= 0.42);
+    // Reject hollow lineart shells (very low core fill), flat white background pockets, cast shadows, limb/skin shards, or oversized spans (>65% of character height)
     const tooLarge = spanH > layout.bounds.h * 0.65 && spanW > layout.bounds.w * 0.65;
-    if (coreArea >= minCorePixels && area >= minArea && coreFillRatio >= 0.08 && !tooLarge && !isFlatWhiteHole && !isCastShadowOrRibbon) {
+    if (
+      coreArea >= minCorePixels &&
+      area >= minArea &&
+      coreFillRatio >= 0.08 &&
+      !tooLarge &&
+      !isFlatWhiteHole &&
+      !isCastShadowOrRibbon &&
+      !isLimbOrSkinShard
+    ) {
       surviving.push({ id, area, coreArea, sumX, sumY, minX, maxX, minY, maxY });
     }
   }

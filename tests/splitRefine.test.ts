@@ -17,10 +17,12 @@ import {
   extendHairRootsUnderParent,
   extendNeckUnderFace,
   facialFeatureBoxesOf,
+  harmonizeFaceVariantsToFace,
   inferOcclusionZOrder,
   isDynamicVariantId,
   isLayerMisplaced,
   padAlphaEdges,
+  pruneBogusResidualLimbAccessories,
   refinePlacedLayer,
   restoreVisibleSourcePixels,
   sanitizeEyeHighlightsInSclera,
@@ -1236,5 +1238,78 @@ describe('splitRefine (See-through post-processing)', () => {
     // Skirt and its white fur trim hem remain 100% untouched!
     expect(nextSkirt.image.height).toBe(92);
     expect(nextSkirt.image.data[(86 * nextSkirt.image.width + 60) * 4 + 3]).toBe(255);
+  });
+
+  it('harmonizeFaceVariantsToFace strips warm peach eyelid skin block on eye_l_closed while preserving dark lashes and harmonizes mouth_a outer skin rim', () => {
+    // Cool porcelain face
+    const faceImg = createImage(120, 120);
+    fillRect(faceImg, 0, 0, 120, 120, [224, 212, 222, 255]);
+
+    // eye_l_closed with a big warm peach skin rectangle around a dark curved lash stroke
+    const closedEye = createImage(40, 28);
+    fillRect(closedEye, 0, 0, 40, 28, [236, 184, 160, 255]); // warm peach AI skin block!
+    fillRect(closedEye, 6, 13, 28, 3, [54, 24, 22, 255]); // crisp dark lash stroke!
+
+    // mouth_a with warm peach rim around dark crimson mouth + white teeth
+    const mouthA = createImage(32, 26);
+    fillRect(mouthA, 0, 0, 32, 26, [236, 184, 160, 255]); // warm peach outer skin rim
+    fillRect(mouthA, 4, 4, 24, 18, [120, 42, 52, 255]); // dark crimson interior
+    fillRect(mouthA, 8, 5, 16, 4, [250, 248, 250, 255]); // white teeth
+
+    const parts = [
+      { id: 'face', name: 'Face', image: faceImg, x: 20, y: 20, z: 7 },
+      { id: 'eye_l_closed', name: 'L Eye Closed', image: closedEye, x: 35, y: 55, z: 10 },
+      { id: 'mouth_a', name: 'Mouth A', image: mouthA, x: 64, y: 92, z: 10 },
+    ];
+
+    const res = harmonizeFaceVariantsToFace(parts);
+    expect(res.harmonizedIds).toEqual(expect.arrayContaining(['eye_l_closed', 'mouth_a']));
+
+    const nextClosed = res.parts.find((p) => p.id === 'eye_l_closed')!;
+    // Warm peach skin block far above/below lash was stripped away, so height shrunk tightly around the lash!
+    expect(nextClosed.image.height).toBeLessThan(18);
+    // Dark lash stroke remains crisp and 100% opaque
+    const midY = Math.floor(nextClosed.image.height / 2);
+    const midX = Math.floor(nextClosed.image.width / 2);
+    const lo = (midY * nextClosed.image.width + midX) * 4;
+    expect(nextClosed.image.data[lo + 3]).toBe(255);
+    expect(nextClosed.image.data[lo]).toBeLessThan(90);
+
+    const nextMouth = res.parts.find((p) => p.id === 'mouth_a')!;
+    // Outer rim pixel tone-matched toward cool face (blue channel lifted significantly vs warm 160)
+    const rimB = nextMouth.image.data[(1 * nextMouth.image.width + 1) * 4 + 2];
+    expect(rimB).toBeGreaterThan(188);
+    // Interior crimson & white teeth remain untouched
+    const teethO = (6 * nextMouth.image.width + 14) * 4;
+    expect(nextMouth.image.data[teethO]).toBe(250);
+    const cavO = (14 * nextMouth.image.width + 14) * 4;
+    expect(nextMouth.image.data[cavO]).toBe(120);
+  });
+
+  it('pruneBogusResidualLimbAccessories drops hand/thigh residual shards while preserving genuine ornamental brooches', () => {
+    const handShard = createImage(40, 60);
+    fillRect(handShard, 0, 0, 40, 20, [242, 240, 244, 255]); // white cuff
+    fillRect(handShard, 6, 20, 28, 40, [232, 202, 206, 255]); // hand skin
+
+    const thighShard = createImage(30, 50);
+    fillRect(thighShard, 0, 0, 30, 50, [234, 208, 212, 255]); // bare pink thigh triangle
+
+    const goldBrooch = createImage(26, 26);
+    fillRect(goldBrooch, 0, 0, 26, 26, [246, 198, 42, 255]); // genuine golden star charm
+
+    const armR = createImage(44, 100);
+    fillRect(armR, 0, 0, 44, 100, [180, 26, 36, 255]); // global x=180..224, y=120..220
+
+    const parts = [
+      { id: 'arm_r', name: 'Right Arm', image: armR, x: 180, y: 120, z: 4.5 },
+      { id: 'acc_soft_body_res1', name: 'Gold Brooch', image: goldBrooch, x: 108, y: 150, z: 30 },
+      { id: 'acc_soft_body_res2', name: 'Bogus Hand', image: handShard, x: 182, y: 180, z: 31 },
+      { id: 'acc_soft_body_res3', name: 'Bogus Thigh', image: thighShard, x: 120, y: 240, z: 32 },
+    ];
+
+    const res = pruneBogusResidualLimbAccessories(parts);
+    expect(res.removedIds).toEqual(expect.arrayContaining(['acc_soft_body_res2', 'acc_soft_body_res3']));
+    expect(res.removedIds).not.toContain('acc_soft_body_res1');
+    expect(res.parts.map((p) => p.id)).toEqual(['arm_r', 'acc_soft_body_res1']);
   });
 });

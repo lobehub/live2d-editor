@@ -111,17 +111,17 @@ export const CLOSEUPS = {
   },
   eyes_closed: {
     crop: 'eyes',
-    prompt: same('both eyes gently CLOSED: relaxed closed eyelids showing a curved dark lash line, no iris visible, one closed eye in the place of each open eye.'),
+    prompt: same('ONLY the dark curved closed eyelashes and delicate eyelid crease line of BOTH eyes on a completely transparent background — no iris, no white sclera, and NO opaque peach/skin eyelid block painted around the lashes. Keep the exact lash colour, thickness, position and lighting of the input.'),
     split: { role: 'closed', z: 10 },
   },
   eyes_smile: {
     crop: 'eyes',
-    prompt: same('both eyes closed in a happy smiling arc (like ^ ^), joyful, curved upward lash lines, one in the place of each open eye.'),
+    prompt: same('ONLY the happy smiling upward-curved dark eyelash arcs (like ^ ^) of BOTH eyes on a completely transparent background — no iris, no white sclera, and NO opaque peach/skin eyelid block painted around the lashes. Keep the exact lash colour, thickness and position of the input.'),
     split: { role: 'smile', z: 10 },
   },
   eyes_starry: {
     crop: 'eyes',
-    prompt: same('both eyes wide open and sparkling, with big bright star-shaped highlights and extra small sparkles inside the irises, shiny excited eyes, each complete with eyeball, iris and lashes.'),
+    prompt: same('both eyes wide open with crisp star-shaped highlights inside the irises, preserving the EXACT painting style, original colour temperature and soft natural brightness of the input (do NOT oversaturate, do NOT blow out neon glow, and do NOT paint any opaque skin patch outside the eyelashes/eyeballs).'),
     split: { role: 'starry', z: 10 },
   },
   face: {
@@ -138,7 +138,7 @@ export const CLOSEUPS = {
   },
   mouth_cavity: { crop: 'face', prompt: same("only the inside of the open mouth, as a flat shape of dark red (deep crimson) filling the whole mouth opening when the mouth is opened wide as if saying 'ahh'. Just the plain dark red fill: NO teeth, NO tongue, NO lips, NO skin.") },
   mouth_lip: { crop: 'face', prompt: same("only the lips: the lip line or lips of the closed mouth, drawn so that they can lie on top of a mouth interior (the area between the lips stays empty and transparent). No teeth, no tongue, no skin.") },
-  mouth_a: { crop: 'face', prompt: same("only the mouth, opened WIDE as if shouting 'ahh': a large open mouth with a visible pink tongue and upper teeth.") },
+  mouth_a: { crop: 'face', prompt: same("only the mouth, opened happily as if saying 'ahh' or laughing: a compact, naturally proportioned open mouth (fitting comfortably between the nose and chin without looking oversized) with a soft pink tongue and subtle upper teeth, preserving the exact colour temperature and lighting of the input, with NO surrounding cheek or chin skin.") },
   mouth_i: { crop: 'face', prompt: same("only the mouth, wide and stretched sideways as if saying 'eee': lips pulled wide showing clenched upper and lower teeth.") },
   mouth_o: { crop: 'face', prompt: same("only the mouth, a small round 'o' shape, as if saying 'oh'.") },
   mouth_open: { crop: 'face', prompt: same("only the mouth, open as if saying 'eh': a small open mouth with a pink tongue and a hint of upper teeth.") },
@@ -526,6 +526,10 @@ export const FACE_COVER_LIMIT = 0.45;
 
 /** Previous prompt strings kept so existing splits in generation history still map back to their layer id. */
 const LEGACY_PROMPTS: [string, string][] = [
+  ['eyes_closed', same('both eyes gently CLOSED: relaxed closed eyelids showing a curved dark lash line, no iris visible, one closed eye in the place of each open eye.')],
+  ['eyes_smile', same('both eyes closed in a happy smiling arc (like ^ ^), joyful, curved upward lash lines, one in the place of each open eye.')],
+  ['eyes_starry', same('both eyes wide open and sparkling, with big bright star-shaped highlights and extra small sparkles inside the irises, shiny excited eyes, each complete with eyeball, iris and lashes.')],
+  ['mouth_a', same("only the mouth, opened WIDE as if shouting 'ahh': a large open mouth with a visible pink tongue and upper teeth.")],
   ['eye_highlight', same('only the small bright white highlight sparkles inside the irises of BOTH eyes. Nothing else.')],
   [
     'face',

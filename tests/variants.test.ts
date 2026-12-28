@@ -154,3 +154,23 @@ it('uses cavity fill for layered lips but never behind complete mouth drawings',
   layers.add('mouth_a');
   expect(visibility(v, layers).cavity).toBe(0);
 });
+
+describe('expression presets: surprised and sleepy stay natural', () => {
+  const has = new Set(['eye_l', 'eye_l_closed', 'eye_l_smile', 'eye_l_starry', 'mouth', 'mouth_open', 'mouth_a', 'mouth_i', 'mouth_o', 'mouth_smile']);
+  const a = (id: string, v: Record<string, number>) => partAlpha(id, vals(v), visibility(vals(v), has));
+
+  it('surprised uses clean wide eyes (no neon starry overlay) and a compact surprised O mouth instead of giant laughing mouth_a', () => {
+    expect(a('eye_l_starry', EXPRESSIONS.surprised)).toBe(0);
+    expect(a('eye_l', EXPRESSIONS.surprised)).toBe(1);
+    expect(a('mouth_o', EXPRESSIONS.surprised)).toBeGreaterThan(0.9);
+    expect(a('mouth_a', EXPRESSIONS.surprised)).toBe(0);
+  });
+
+  it('sleepy uses droopy half-lidded eyes (not fully shut) and a small drowsy O yawn instead of giant laughing mouth_a', () => {
+    expect(EXPRESSIONS.sleepy.ParamEyeLOpen).toBeGreaterThanOrEqual(0.35);
+    expect(EXPRESSIONS.sleepy.ParamEyeLOpen).toBeLessThanOrEqual(0.55);
+    expect(a('eye_l_closed', EXPRESSIONS.sleepy)).toBe(0);
+    expect(a('mouth_o', EXPRESSIONS.sleepy)).toBeGreaterThan(0.8);
+    expect(a('mouth_a', EXPRESSIONS.sleepy)).toBe(0);
+  });
+});
