@@ -1902,10 +1902,58 @@ export function restoreVisibleSourcePixels(
       const dB = hasToneShift ? clampShift((sumDB / toneSamples) * 0.7) : 0;
       const toneSignificant = hasToneShift && (Math.abs(dR) >= 1 || Math.abs(dG) >= 1 || Math.abs(dB) >= 1);
 
+      // Build a 5px-dilated local rim mask of ALL higher-Z layers already accumulated in `occludedCov`
+      // so dark outlines / cast-shadow fringes of overlying skirts, sleeves, hair, or collars never stamp onto
+      // smooth underlying layers (`leg_*`, `body`, `face`, `neck`).
+      let occluderRimMask: Uint8Array | null = null;
+      if (lw > 0 && lh > 0) {
+        const rawOcc = new Uint8Array(lw * lh);
+        let anyOcc = false;
+        for (let y = 0; y < lh; y++) {
+          const sy = oy + y;
+          if (sy < 0 || sy >= sh) continue;
+          const lRow = y * lw;
+          const sRow = sy * sw;
+          for (let x = 0; x < lw; x++) {
+            const sx = ox + x;
+            if (sx < 0 || sx >= sw) continue;
+            if (occludedCov[sRow + sx] >= 0.35) {
+              rawOcc[lRow + x] = 1;
+              anyOcc = true;
+            }
+          }
+        }
+        if (anyOcc) {
+          const r = 5;
+          const horiz = new Uint8Array(lw * lh);
+          for (let y = 0; y < lh; y++) {
+            const row = y * lw;
+            let sum = 0;
+            for (let x = 0; x < Math.min(lw, r + 1); x++) sum += rawOcc[row + x];
+            for (let x = 0; x < lw; x++) {
+              if (sum > 0) horiz[row + x] = 1;
+              if (x - r >= 0) sum -= rawOcc[row + x - r];
+              if (x + r + 1 < lw) sum += rawOcc[row + x + r + 1];
+            }
+          }
+          occluderRimMask = new Uint8Array(lw * lh);
+          for (let x = 0; x < lw; x++) {
+            let sum = 0;
+            for (let y = 0; y < Math.min(lh, r + 1); y++) sum += horiz[y * lw + x];
+            for (let y = 0; y < lh; y++) {
+              if (sum > 0) occluderRimMask[y * lw + x] = 1;
+              if (y - r >= 0) sum -= horiz[(y - r) * lw + x];
+              if (y + r + 1 < lh) sum += horiz[(y + r + 1) * lw + x];
+            }
+          }
+        }
+      }
+
       // Pass 2: restore crisp visible source RGB and tone-match occluded AI-inpainted pixels
       let touched = false;
       const effFullDiff = isFaceBase ? Math.min(fullMatchDiff, 22) : fullMatchDiff;
       const effMaxDiff = isFaceBase ? Math.min(maxMatchDiff, 38) : maxMatchDiff;
+      const isSkinUnderLayer = isFaceBase || /^(?:leg_[lr](?:_\w+)?|neck|body|body_inner)$/i.test(layer.id);
       const alphaSpan = Math.max(1, 192 - minAlpha);
       for (let y = 0; y < lh; y++) {
         const sy = oy + y;
@@ -1938,8 +1986,15 @@ export function restoreVisibleSourcePixels(
             const so = sIdx * 4;
             if (sd[so + 3] >= sourceAlphaThreshold) {
               const diff = (Math.abs(ld[lo] - sd[so]) + Math.abs(ld[lo + 1] - sd[so + 1]) + Math.abs(ld[lo + 2] - sd[so + 2])) / 3;
-              // Along the 4px hair rim on `face`, reject any hair-outline fringe differing noticeably from clean skin
-              const localMaxDiff = hairRimMask && hairRimMask[lRow + x] ? Math.min(effMaxDiff, 16) : effMaxDiff;
+              // Along the 4–5px rim of overlying hair, skirt hem, or sleeves, reject high-contrast dark outlines
+              // so overlying layer contours never stamp onto smooth skin or cloth underneath.
+              const onHairRim = !!(hairRimMask && hairRimMask[lRow + x]);
+              const onOccluderRim = !!(occluderRimMask && occluderRimMask[lRow + x]);
+              const localMaxDiff = onHairRim
+                ? Math.min(effMaxDiff, 16)
+                : onOccluderRim
+                  ? Math.min(effMaxDiff, isSkinUnderLayer ? 15 : 22)
+                  : effMaxDiff;
               if (diff < localMaxDiff) {
                 const localFull = Math.min(effFullDiff, localMaxDiff * 0.65);
                 const wColor = diff <= localFull ? 1 : (localMaxDiff - diff) / Math.max(1, localMaxDiff - localFull);
@@ -6248,4 +6303,129 @@ export function restoreTuckedFrontHands(parts: Part[]): { parts: Part[]; restore
   }
 
   return { parts: nextParts, restoredIds };
+}
+
+/**
+ * Heals any 1–5px arched dark skirt-hem outline or AI inpaint crease baked across `leg_l*` / `leg_r*`
+ * right along `skirt*`'s bottom contour `hemY(gx)`. Strictly guards sock/stocking borders (only heals
+ * when clean skin/cloth 7–11px above and below the hem band closely match in colour) and keeps the
+ * leg's outer silhouette untouched.
+ */
+export function healSkirtHemCreaseOnLegs(parts: Part[]): { parts: Part[]; healedIds: string[] } {
+  const skirts = parts.filter((p) => /^skirt(?:_(?:waist|[lcr]))?$/i.test(p.id));
+  if (skirts.length === 0) return { parts, healedIds: [] };
+
+  let nextParts = parts;
+  const healedIds: string[] = [];
+
+  for (let idx = 0; idx < parts.length; idx++) {
+    const leg = parts[idx];
+    if (!/^leg_[lr](?:_thigh)?$/i.test(leg.id)) continue;
+    const lw = leg.image.width;
+    const lh = leg.image.height;
+    const ld = leg.image.data;
+    const lox = Math.round(leg.x);
+    const loy = Math.round(leg.y);
+    if (lw < 16 || lh < 24) continue;
+
+    // Compute skirt bottom opaque Y (`hemY`) in global coords for each column of `leg`
+    const hemY = new Int32Array(lw).fill(-1);
+    let hemCols = 0;
+    for (let lx = 0; lx < lw; lx++) {
+      const gx = lox + lx;
+      let maxGy = -1;
+      for (const sk of skirts) {
+        const sx = gx - Math.round(sk.x);
+        if (sx < 0 || sx >= sk.image.width) continue;
+        const sh = sk.image.height;
+        const sw = sk.image.width;
+        const sd = sk.image.data;
+        const soy = Math.round(sk.y);
+        for (let sy = sh - 1; sy >= 0; sy--) {
+          if (sd[(sy * sw + sx) * 4 + 3] >= 128) {
+            const gy = soy + sy;
+            if (gy > maxGy) maxGy = gy;
+            break;
+          }
+        }
+      }
+      if (maxGy >= loy + 10 && maxGy <= loy + lh - 11) {
+        hemY[lx] = maxGy - loy;
+        hemCols++;
+      }
+    }
+    if (hemCols < 8) continue;
+
+    const outImg = createImage(lw, lh);
+    outImg.data.set(ld);
+    const od = outImg.data;
+    let healedPx = 0;
+
+    // Require interior columns (>= 4px inside left/right opaque leg edge) so outer leg outlines stay crisp
+    const bandHalf = 6;
+    const sampleSpan = 4;
+
+    for (let lx = 4; lx < lw - 4; lx++) {
+      const hy = hemY[lx];
+      if (hy < bandHalf + sampleSpan || hy >= lh - bandHalf - sampleSpan) continue;
+      // Ensure left/right neighbors at `hy` are solidly opaque inside the leg
+      if (
+        ld[(hy * lw + (lx - 4)) * 4 + 3] < 200 ||
+        ld[(hy * lw + (lx + 4)) * 4 + 3] < 200
+      ) {
+        continue;
+      }
+
+      // Sample clean skin 7..10px above and below the hem band
+      let upR = 0, upG = 0, upB = 0, upN = 0;
+      let dnR = 0, dnG = 0, dnB = 0, dnN = 0;
+      for (let d = bandHalf + 1; d <= bandHalf + sampleSpan; d++) {
+        const uo = ((hy - d) * lw + lx) * 4;
+        if (ld[uo + 3] >= 200) {
+          upR += ld[uo]; upG += ld[uo + 1]; upB += ld[uo + 2]; upN++;
+        }
+        const doff = ((hy + d) * lw + lx) * 4;
+        if (ld[doff + 3] >= 200) {
+          dnR += ld[doff]; dnG += ld[doff + 1]; dnB += ld[doff + 2]; dnN++;
+        }
+      }
+      if (upN < 2 || dnN < 2) continue;
+      upR /= upN; upG /= upN; upB /= upN;
+      dnR /= dnN; dnG /= dnN; dnB /= dnN;
+
+      // Guard: skip if above & below differ strongly (e.g. bare thigh meeting a dark stocking right at the hem)
+      const upDnDiff = (Math.abs(upR - dnR) + Math.abs(upG - dnG) + Math.abs(upB - dnB)) / 3;
+      if (upDnDiff > 30) continue;
+
+      for (let dy = -bandHalf; dy <= bandHalf; dy++) {
+        const ly = hy + dy;
+        const o = (ly * lw + lx) * 4;
+        if (ld[o + 3] < 180) continue;
+        const t = (dy + bandHalf + 1) / (2 * bandHalf + 2);
+        const ir = upR * (1 - t) + dnR * t;
+        const ig = upG * (1 - t) + dnG * t;
+        const ib = upB * (1 - t) + dnB * t;
+        const iLuma = 0.299 * ir + 0.587 * ig + 0.114 * ib;
+        const pLuma = 0.299 * ld[o] + 0.587 * ld[o + 1] + 0.114 * ld[o + 2];
+        const diff = (Math.abs(ld[o] - ir) + Math.abs(ld[o + 1] - ig) + Math.abs(ld[o + 2] - ib)) / 3;
+        // Heal dark arched hem outline / shadow crease contrasting against smooth interpolated thigh skin
+        if (iLuma - pLuma >= 7 || diff >= 12) {
+          const edgeFade = 1 - Math.abs(dy) / (bandHalf + 2);
+          const blend = Math.min(1, 0.72 + 0.28 * edgeFade);
+          od[o] = Math.round(ld[o] * (1 - blend) + ir * blend);
+          od[o + 1] = Math.round(ld[o + 1] * (1 - blend) + ig * blend);
+          od[o + 2] = Math.round(ld[o + 2] * (1 - blend) + ib * blend);
+          healedPx++;
+        }
+      }
+    }
+
+    if (healedPx >= 16) {
+      if (nextParts === parts) nextParts = [...parts];
+      nextParts[idx] = { ...leg, image: outImg };
+      healedIds.push(leg.id);
+    }
+  }
+
+  return { parts: nextParts, healedIds };
 }
