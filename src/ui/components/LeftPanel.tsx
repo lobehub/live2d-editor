@@ -126,6 +126,24 @@ export function LeftPanel() {
     });
     setSession(null);
   }, [s.splitCancelRev]);
+  const attachPendingSplit = () => {
+    const pending = studio.pendingSplit;
+    studio.pendingSplit = null;
+    if (!pending) return false;
+    const snap = studio.getSnapshot();
+    const restoredName = snap.projectName || snap.model?.name || 'restored';
+    const token = studio.bindSplitToLook('main');
+    const next = new SplitSession(pending.source, restoredName, {
+      onAssemble: (split, first, hasDrawn) => studio.applySplit(split, first, hasDrawn, token),
+      onAuthError: wb.expire,
+      onBillingError: () => { void account.refreshBilling(); },
+      onSettle: () => { studio.settleSplit(token); void account.refreshBilling(); },
+      onStart: () => studio.startSplit(token),
+    });
+    setSession(next);
+    void next.init({ assemble: false, layout: pending.layout }).then(() => next.restore(pending.layers, { assemble: false, geoms: pending.geoms, tierId: pending.tierId }));
+    return true;
+  };
   // a project, draft, sample or file opened on the stage replaces what the split was showing: drop the old session instead of listing its layers
   const loadRev = useRef(s.loadRev);
   useEffect(() => {
@@ -137,25 +155,18 @@ export function LeftPanel() {
     });
     setSession(null);
     // a work saved with its split goes back to the layer list; its fine-tuned model on the stage is left as it is
-    const pending = studio.pendingSplit;
-    studio.pendingSplit = null;
-    // opening a character lands on the control page; only a work that carries a saved split reopens on the split page
-    setTab(pending ? 'split' : 'control');
-    if (pending) {
-      const snap = studio.getSnapshot();
-      const restoredName = snap.projectName || snap.model?.name || 'restored';
-      const token = studio.bindSplitToLook('main');
-      const next = new SplitSession(pending.source, restoredName, {
-        onAssemble: (split, first, hasDrawn) => studio.applySplit(split, first, hasDrawn, token),
-        onAuthError: wb.expire,
-        onBillingError: () => { void account.refreshBilling(); },
-        onSettle: () => { studio.settleSplit(token); void account.refreshBilling(); },
-        onStart: () => studio.startSplit(token),
-      });
-      setSession(next);
-      void next.init({ assemble: false, layout: pending.layout }).then(() => next.restore(pending.layers, { assemble: false, geoms: pending.geoms, tierId: pending.tierId }));
-    }
+    const hadSyncSplit = attachPendingSplit();
+    // opening a character lands on the control page; only a work that carries a synchronous split reopens on the split page
+    setTab(hadSyncSplit ? 'split' : 'control');
   }, [s.loadRev]);
+  // background split hydration: attach the restored split session silently once its layers finish downloading
+  const splitReadyRev = useRef(s.splitReadyRev);
+  useEffect(() => {
+    if (s.splitReadyRev === splitReadyRev.current) return;
+    splitReadyRev.current = s.splitReadyRev;
+    if (session || wizard) return;
+    attachPendingSplit();
+  }, [s.splitReadyRev]);
   // what the split panel holds is stored with the work, so it can come back to it
   useEffect(() => {
     studio.splitProvider = () => session?.exportState() ?? null;
