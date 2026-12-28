@@ -7,6 +7,7 @@ import {
   type CompositeQAReport,
   ensureEyeIrisesInSclera,
   evaluateCompositeQA,
+  extendArmUnderBody,
   extendNeckUnderFace,
   isDynamicVariantId,
   padAlphaEdges,
@@ -1901,8 +1902,9 @@ export function assembleHybridBackbone(
     restoredPixels = restoreStats.restoredPixels;
   }
 
-  // 5.5. Extend upper neck skin strictly behind face's opaque chin interior so head turns never open a throat gap
+  // 5.5. Extend upper neck behind face and heal pinched rear upper arms behind body so motion never opens hollow gaps
   parts = extendNeckUnderFace(parts, layout).parts;
+  parts = extendArmUnderBody(parts, layout).parts;
 
   // 6. Procedural commercial lighting & clipping layers (derived AFTER lossless restoration so eye highlights are crisp)
   const proceduralParts: string[] = [];

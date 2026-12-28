@@ -11,6 +11,7 @@ import {
   ensureEyeIrisesInSclera,
   evaluateCompositeQA,
   evaluateSourceAlignment,
+  extendArmUnderBody,
   extendNeckUnderFace,
   inferOcclusionZOrder,
   isDynamicVariantId,
@@ -983,5 +984,108 @@ describe('splitRefine (See-through post-processing)', () => {
     const refinedLip = refinePlacedLayer('mouth_lip', lip, 34, 44, { source });
     expect(refinedLip).not.toBeNull();
     expect(refinedLip!.y).toBeGreaterThanOrEqual(62);
+  });
+
+  it('extendArmUnderBody heals a pinched rear arm_r behind body without leaking outside body and preserves shoulder pivot', () => {
+    const bodyImg = createImage(120, 220);
+    // Torso/bust occupying global x=60..180, y=80..300
+    fillRect(bodyImg, 0, 0, 120, 220, [175, 24, 34, 255]);
+
+    // Pinched right arm at global x=180..224, y=90..290 (height 200)
+    // - y=0..16: shoulder cap (18px wide)
+    // - y=16..76: severely pinched along bust edge (only 3px wide!)
+    // - y=76..155: full crimson sleeve (40px wide, x=0..40)
+    // - y=155..200: cuff & hand (24px wide)
+    const armImg = createImage(44, 200);
+    fillRect(armImg, 0, 0, 18, 16, [235, 205, 200, 255]);
+    fillRect(armImg, 0, 16, 3, 60, [150, 20, 28, 255]);
+    fillRect(armImg, 0, 76, 40, 80, [156, 22, 30, 255]);
+    fillRect(armImg, 8, 156, 24, 44, [235, 205, 200, 255]);
+
+    const layout = {
+      axisX: 120,
+      bounds: { x: 40, y: 20, w: 200, h: 300 },
+      eyeL: { x: 96, y: 46, w: 14, h: 10 },
+      eyeR: { x: 130, y: 46, w: 14, h: 10 },
+      face: { x: 84, y: 24, w: 72, h: 56 },
+      mouth: { x: 112, y: 66, w: 16, h: 6 },
+      neckY: 80,
+    };
+    const origPivot = { x: 184, y: 106 };
+    const parts = [
+      { id: 'back_hair', name: 'Back Hair', image: createImage(10, 10), x: 80, y: 20, z: 1 },
+      { id: 'body', name: 'Body', image: bodyImg, x: 60, y: 80, z: 3 },
+      { id: 'arm_r', name: 'Right Arm', image: armImg, x: 180, y: 90, z: 4.5, pivot: origPivot },
+    ];
+
+    const res = extendArmUnderBody(parts, layout);
+    expect(res.extendedSides).toEqual(['r']);
+    const healed = res.parts.find((p) => p.id === 'arm_r')!;
+    // Extended leftward strictly behind body (x < 180), tucked behind body (z < 3), pivot preserved
+    expect(healed.x).toBeLessThanOrEqual(155);
+    expect(healed.z).toBeLessThan(3);
+    expect(healed.pivot).toEqual(origPivot);
+
+    // At pinched upper-arm row (global y=135, inside body at x=165): now opaque crimson sleeve!
+    const lx = 165 - healed.x;
+    const ly = 135 - healed.y;
+    const o = (ly * healed.image.width + lx) * 4;
+    expect(healed.image.data[o + 3]).toBeGreaterThan(200);
+    expect(healed.image.data[o]).toBeGreaterThan(110);
+    expect(healed.image.data[o + 1]).toBeLessThan(40);
+  });
+
+  it('extendArmUnderBody heals subdivided saved arm_r_upper using forearm width while leaving front-crossing hand-on-hip arm_l untouched', () => {
+    const bodyImg = createImage(120, 220);
+    fillRect(bodyImg, 0, 0, 120, 220, [175, 24, 34, 255]); // global x=60..180, y=80..300
+
+    // Subdivided pinched right arm (upper pinched to 3px, forearm full 38px)
+    const upperR = createImage(20, 90);
+    fillRect(upperR, 0, 0, 16, 14, [235, 205, 200, 255]);
+    fillRect(upperR, 0, 14, 3, 76, [152, 20, 28, 255]);
+    const forearmR = createImage(38, 70);
+    fillRect(forearmR, 0, 0, 38, 70, [156, 22, 30, 255]);
+    const handR = createImage(24, 40);
+    fillRect(handR, 0, 0, 24, 40, [235, 205, 200, 255]);
+
+    // Front-crossing left arm (hand rests on hip INSIDE body at x=60..92, y=180..240!)
+    const armL = createImage(52, 160);
+    fillRect(armL, 48, 0, 4, 60, [152, 20, 28, 255]); // thin upper part
+    fillRect(armL, 12, 60, 40, 100, [156, 22, 30, 255]); // forearm/hand crossing into body (global x=52..92!)
+
+    const layout = {
+      axisX: 120,
+      bounds: { x: 40, y: 20, w: 200, h: 300 },
+      eyeL: { x: 96, y: 46, w: 14, h: 10 },
+      eyeR: { x: 130, y: 46, w: 14, h: 10 },
+      face: { x: 84, y: 24, w: 72, h: 56 },
+      mouth: { x: 112, y: 66, w: 16, h: 6 },
+      neckY: 80,
+    };
+    const parts = [
+      { id: 'back_hair', name: 'Back Hair', image: createImage(10, 10), x: 80, y: 20, z: 1 },
+      { id: 'body', name: 'Body', image: bodyImg, x: 60, y: 80, z: 3 },
+      { id: 'arm_l', name: 'Left Arm', image: armL, x: 40, y: 90, z: 4.5 },
+      { id: 'arm_r_upper', name: 'R Upper', image: upperR, x: 180, y: 90, z: 4.5 },
+      { id: 'arm_r_forearm', name: 'R Forearm', image: forearmR, x: 180, y: 175, z: 4.54 },
+      { id: 'arm_r_hand', name: 'R Hand', image: handR, x: 188, y: 242, z: 4.58 },
+    ];
+
+    const res = extendArmUnderBody(parts, layout);
+    // Only rear pinched right arm is healed & tucked; front-crossing left arm stays in front of body untouched!
+    expect(res.extendedSides).toEqual(['r']);
+    const nextArmL = res.parts.find((p) => p.id === 'arm_l')!;
+    expect(nextArmL.z).toBe(4.5);
+    expect(nextArmL.image.width).toBe(52);
+
+    const nextUpperR = res.parts.find((p) => p.id === 'arm_r_upper')!;
+    const nextForearmR = res.parts.find((p) => p.id === 'arm_r_forearm')!;
+    const nextHandR = res.parts.find((p) => p.id === 'arm_r_hand')!;
+    expect(nextUpperR.x).toBeLessThanOrEqual(155);
+    expect(nextUpperR.z).toBeLessThan(3);
+    expect(nextForearmR.z).toBeLessThan(3);
+    expect(nextHandR.z).toBeLessThan(3);
+    expect(nextUpperR.z).toBeLessThan(nextForearmR.z);
+    expect(nextForearmR.z).toBeLessThan(nextHandR.z);
   });
 });

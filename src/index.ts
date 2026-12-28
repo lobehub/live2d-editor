@@ -44,6 +44,7 @@ export {
   dropStrayNoise,
   evaluateCompositeQA,
   evaluateSourceAlignment,
+  extendArmUnderBody,
   extendNeckUnderFace,
   inferOcclusionZOrder,
   isDynamicVariantId,
