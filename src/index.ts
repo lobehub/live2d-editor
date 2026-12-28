@@ -11,6 +11,7 @@
  */
 export { App as Editor } from './ui/App.tsx';
 export type { EditorSlots } from './ui/slots.tsx';
+export type { WorkspaceMode } from './ui/workspaceMode.ts';
 export { addMessages, detectLang, getLang, localeOf, setLang, subscribeLang, t, useLang, type Lang } from './ui/i18n.ts';
 export { type Account, useAccount } from './ui/account.tsx';
 export { configureEditor, type EditorConfig } from './config.ts';

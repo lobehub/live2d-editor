@@ -16,6 +16,7 @@ import type { MeshRenderer, View } from '../render/types.ts';
 import { getLang, initLang, setLang, t, type Lang } from './i18n.ts';
 import { forgetLastWork, readLastLook, readLastWork, writeLastWork } from './lastWork.ts';
 import { readThemeMode, rememberThemeMode, resolveTheme, type Theme, type ThemeMode } from './themeMode.ts';
+import { effectiveRenderState, readWorkspaceMode, rememberWorkspaceMode, type WorkspaceMode } from './workspaceMode.ts';
 import { blobToRaw, downloadBytes } from './imageio.ts';
 import { canvasToPngBytes } from './imageio.ts';
 import { deleteDraft, deleteProject, fetchProjectFile, getDraft, listDrafts, listProjects, getProject, newProjectId, ProjectError, saveDraft, saveProject, type SplitMeta } from '../platform/index.ts';
@@ -28,6 +29,7 @@ import { PackDraft, type Tier } from './packDraft.ts';
 import { blobThumbnail, makeModel, exportPartsPsd, exportPartsZip, projectManifest, projectThumbnail, exportRigJson, importLayered, layeredModel, loadLayeredFromUrl, rebuildFromLayout, splitLocal, type Model } from './model.ts';
 
 export type { Theme } from './themeMode.ts';
+export type { WorkspaceMode } from './workspaceMode.ts';
 export type StageBg = 'grid' | 'alpha' | 'green' | 'dark';
 export const STAGE_BGS: StageBg[] = ['grid', 'alpha', 'green', 'dark'];
 
@@ -37,6 +39,8 @@ export interface Snapshot {
   theme: Theme;
   /** the choice behind `theme`: a fixed one, or following the system */
   themeMode: ThemeMode;
+  /** edit mode shows full workbench panels; preview mode hides edit chrome for clean stage interaction */
+  workspaceMode: WorkspaceMode;
   model: Model | null;
   /** bumps when the model's layers change (re-draw thumbnails) */
   modelId: number;
@@ -138,7 +142,7 @@ export class Studio {
   private tick = 0;
   private disposed = false;
 
-  constructor() {
+  constructor(defaultMode?: WorkspaceMode) {
     initLang();
     // an edit of her settings is a change of the work: it is autosaved like a change of the pictures
     this.pack.onEdit = () => {
@@ -149,7 +153,7 @@ export class Studio {
     if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && this.draftTimer) void this.flushDraft(); });
     const mode = readThemeMode();
     this.snap = {
-      lang: getLang(), theme: resolveTheme(mode), themeMode: mode, model: null, modelId: 0, toggles: { ...this.controller.toggles }, mesh: false, browOverlay: true, explode: false, explodeAmount: 0.6, framing: 'full', touch: true, touchVoice: false, touchTier: 'mid', bubble: null, stageBg: 'grid',
+      lang: getLang(), theme: resolveTheme(mode), themeMode: mode, workspaceMode: readWorkspaceMode(defaultMode), model: null, modelId: 0, toggles: { ...this.controller.toggles }, mesh: false, browOverlay: true, explode: false, explodeAmount: 0.6, framing: 'full', touch: true, touchVoice: false, touchTier: 'mid', bubble: null, stageBg: 'grid',
       expression: 'normal', playing: [], fps: 0, triangles: 0, loading: false, message: null, inspector: false, unsaved: false, loadRev: 0, projectId: null, projectName: '', draftId: null, draftAt: null, saving: null, projectsRev: 0, confirmLoad: false,
       hidden: this.hidden, opacity: this.opacity, solo: null, canUndo: false, canRedo: false, rev: 0, looks: [], lookId: 'main',
     };
@@ -191,10 +195,24 @@ export class Studio {
       if (this.snap.model) this.fitView();
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (!(e.metaKey || e.ctrlKey) || e.altKey) return;
       const el = e.target as HTMLElement | null;
       if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable)) return;
       const key = e.key.toLowerCase();
+      if (!e.metaKey && !e.ctrlKey && !e.altKey) {
+        const hasDialog = typeof document !== 'undefined' && !!document.querySelector('[role="dialog"]');
+        if (!hasDialog && !e.shiftKey && key === 'p') {
+          this.toggleWorkspaceMode();
+          e.preventDefault();
+          return;
+        }
+        if (!hasDialog && key === 'escape' && this.snap.workspaceMode === 'preview') {
+          this.setWorkspaceMode('edit');
+          e.preventDefault();
+          return;
+        }
+      }
+      if (!(e.metaKey || e.ctrlKey) || e.altKey) return;
+      if (this.snap.workspaceMode !== 'edit') return;
       if (key === 'z' && !e.shiftKey) {
         if (this.undo()) e.preventDefault();
       } else if ((key === 'z' && e.shiftKey) || (key === 'y' && !e.shiftKey)) {
@@ -214,7 +232,8 @@ export class Studio {
       const m = this.snap.model;
       if (m && this.renderer) {
         const ph = this.physics.step(dt, m.rig.physics, v, this.controller.toggles.physics, this.controller.settings);
-        this.renderer.render(v, ph, { view: this.view, mesh: this.snap.mesh, browOverlay: this.snap.browOverlay, hidden: this.hidden, opacity: this.opacity, solo: this.solo, explode: this.snap.explode ? { amount: this.snap.explodeAmount, yaw: this.orbit.yaw, pitch: this.orbit.pitch } : null });
+        const eff = effectiveRenderState({ explode: this.snap.explode, mesh: this.snap.mesh, solo: this.solo, workspaceMode: this.snap.workspaceMode });
+        this.renderer.render(v, ph, { view: this.view, mesh: eff.mesh, browOverlay: this.snap.browOverlay, hidden: this.hidden, opacity: this.opacity, solo: eff.solo, explode: eff.explode ? { amount: this.snap.explodeAmount, yaw: this.orbit.yaw, pitch: this.orbit.pitch } : null });
       } else if (this.renderer && this.blank) {
         // the work on the stage was deleted: one empty frame wipes the last picture
         this.blank = false;
@@ -340,7 +359,8 @@ export class Studio {
       this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (this.touches.size >= 2) this.gesture = true;
     }
-    if (e.button === 0 && e.pointerType !== 'touch' && this.snap.explode) {
+    const explodeActive = this.snap.workspaceMode === 'edit' && this.snap.explode;
+    if (e.button === 0 && e.pointerType !== 'touch' && explodeActive) {
       this.orbiting = true;
       this.last = { x: e.clientX, y: e.clientY };
     }
@@ -354,8 +374,9 @@ export class Studio {
     const wasOrbit = this.orbiting && Math.hypot(e.clientX - this.downAt.x, e.clientY - this.downAt.y) >= 4;
     this.orbiting = false;
     const wasGesture = this.gesture;
+    const explodeActive = this.snap.workspaceMode === 'edit' && this.snap.explode;
     if (this.touches.delete(e.pointerId) && this.touches.size === 0) this.gesture = false;
-    if (e.button === 0 && !wasGesture && !wasOrbit && !this.snap.explode && Math.hypot(e.clientX - this.downAt.x, e.clientY - this.downAt.y) < 4 && !this.touchAt(e.clientX, e.clientY)) this.controller.triggerMotion('jump');
+    if (e.button === 0 && !wasGesture && !wasOrbit && !explodeActive && Math.hypot(e.clientX - this.downAt.x, e.clientY - this.downAt.y) < 4 && !this.touchAt(e.clientX, e.clientY)) this.controller.triggerMotion('jump');
   };
   onWheel = (e: WheelEvent): void => {
     const r = this.canvas!.getBoundingClientRect();
@@ -1427,6 +1448,18 @@ export class Studio {
   setThemeMode = (mode: ThemeMode): void => {
     rememberThemeMode(mode);
     this.set({ theme: resolveTheme(mode), themeMode: mode });
+  };
+  setWorkspaceMode = (mode: WorkspaceMode): void => {
+    if (this.snap.workspaceMode === mode) return;
+    rememberWorkspaceMode(mode);
+    if (mode === 'preview') this.orbiting = false;
+    this.set({
+      workspaceMode: mode,
+      ...(mode === 'preview' && this.snap.inspector ? { inspector: false } : {}),
+    });
+  };
+  toggleWorkspaceMode = (): void => {
+    this.setWorkspaceMode(this.snap.workspaceMode === 'preview' ? 'edit' : 'preview');
   };
   setLanguage = (l: Lang): void => {
     setLang(l);

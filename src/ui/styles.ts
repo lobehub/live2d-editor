@@ -35,7 +35,30 @@ export const styles = createStaticStyles(({ css, cssVar }) => ({
     }
     &[data-stage='alpha']::before,
     &[data-stage='green']::before,
-    &[data-stage='dark']::before {
+    &[data-stage='dark']::before,
+    &[data-mode='preview']::before {
+      display: none;
+    }
+
+    &[data-mode='preview'] > [data-panel='left'] {
+      pointer-events: none;
+      transform: translateX(-20px);
+      opacity: 0;
+      visibility: hidden;
+    }
+
+    &[data-mode='preview'] > [data-panel='right'] {
+      pointer-events: none;
+      transform: translateX(20px);
+      opacity: 0;
+      visibility: hidden;
+    }
+
+    &[data-mode='preview'] > [data-top] {
+      inset-inline: 12px;
+    }
+
+    &[data-mode='preview'] > [data-dock] {
       display: none;
     }
 
@@ -101,6 +124,11 @@ export const styles = createStaticStyles(({ css, cssVar }) => ({
     flex-direction: column;
     overflow: hidden;
     width: 320px;
+    transition: opacity 0.18s ease, transform 0.2s ease, visibility 0.2s ease;
+
+    @media (prefers-reduced-motion: reduce) {
+      transition: none;
+    }
 
     &::-webkit-scrollbar {
       display: none;
@@ -113,6 +141,11 @@ export const styles = createStaticStyles(({ css, cssVar }) => ({
     overflow-y: auto;
     width: 320px;
     scrollbar-width: thin;
+    transition: opacity 0.18s ease, transform 0.2s ease, visibility 0.2s ease;
+
+    @media (prefers-reduced-motion: reduce) {
+      transition: none;
+    }
   `,
   top: css`
     pointer-events: none;
@@ -212,5 +245,46 @@ export const styles = createStaticStyles(({ css, cssVar }) => ({
     position: sticky;
     z-index: 2;
     inset-block-start: 0;
+  `,
+  previewDock: css`
+    pointer-events: none;
+    position: absolute;
+    z-index: 10;
+    inset-block-end: calc(16px + env(safe-area-inset-bottom));
+    inset-inline: 12px;
+    display: flex;
+    justify-content: center;
+  `,
+  previewDockCard: css`
+    pointer-events: auto;
+    max-width: 100%;
+    border-radius: 999px;
+    box-shadow: ${cssVar.boxShadowSecondary};
+  `,
+  previewQuickExprs: css`
+    @media (max-width: 768px) {
+      display: none;
+    }
+  `,
+  previewMoreExprBtn: css`
+    white-space: nowrap;
+  `,
+  previewDesktopLabel: css`
+    @media (max-width: 768px) {
+      display: none;
+    }
+  `,
+  previewMobileLabel: css`
+    display: none;
+
+    @media (max-width: 768px) {
+      display: inline;
+    }
+  `,
+  previewDivider: css`
+    flex: none;
+    width: 1px;
+    height: 18px;
+    background: ${cssVar.colorBorderSecondary};
   `,
 }));
