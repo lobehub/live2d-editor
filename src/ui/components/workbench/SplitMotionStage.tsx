@@ -156,15 +156,24 @@ const motionStyles = createStaticStyles(({ css, cssVar }) => ({
   // ---- Right-column exploded Live2D dissection stage ----
   stageCard: css`
     position: relative;
+    display: flex;
+    flex-direction: column;
     overflow: hidden;
     border: 1px solid ${cssVar.colorBorderSecondary};
     border-radius: 12px;
     background: ${cssVar.colorBgContainer};
   `,
+  stageCardFill: css`
+    flex: 1;
+    min-height: 0;
+  `,
   viewport: css`
     position: relative;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
     overflow: hidden;
-    padding: 16px;
+    padding: 18px 16px;
     background:
       radial-gradient(
         circle at 28% 50%,
@@ -176,10 +185,15 @@ const motionStyles = createStaticStyles(({ css, cssVar }) => ({
     background-size: 100% 100%, 16px 16px, 100% 100%;
     border-block-end: 1px solid ${cssVar.colorBorderSecondary};
   `,
+  viewportFill: css`
+    flex: 1;
+    min-height: 196px;
+    padding: 20px 18px;
+  `,
   stackWrap: css`
     position: relative;
     flex: 0 0 184px;
-    height: 164px;
+    height: 174px;
     perspective: 720px;
   `,
   stackWrapCompact: css`
@@ -196,8 +210,8 @@ const motionStyles = createStaticStyles(({ css, cssVar }) => ({
   `,
   layerCard: css`
     position: absolute;
-    width: 82px;
-    height: 112px;
+    width: 86px;
+    height: 118px;
     overflow: hidden;
     border-radius: 9px;
     border: 1px solid color-mix(in srgb, ${cssVar.colorBorder} 85%, transparent);
@@ -680,6 +694,7 @@ const ANALYZE_SUBSTEPS = [
 export function SplitDissectionStage({
   compact = false,
   elapsedSec,
+  fill = false,
   mode,
   plannedChips = [],
   sourceUrl,
@@ -687,6 +702,7 @@ export function SplitDissectionStage({
 }: {
   compact?: boolean;
   elapsedSec: number;
+  fill?: boolean;
   mode: 'analyze' | 'backbone';
   plannedChips?: string[];
   sourceUrl: string;
@@ -705,9 +721,12 @@ export function SplitDissectionStage({
   const activeAnalyzeStep = ANALYZE_SUBSTEPS.reduce((acc, s, idx) => (elapsedSec >= s.atSec ? idx : acc), 0);
 
   return (
-    <div className={motionStyles.stageCard} data-testid={`wiz-motion-stage-${mode}`}>
+    <div
+      className={`${motionStyles.stageCard} ${fill ? motionStyles.stageCardFill : ''}`}
+      data-testid={`wiz-motion-stage-${mode}`}
+    >
       {/* Visual 3D Exploded Layer Dissection Viewport */}
-      <div className={motionStyles.viewport}>
+      <div className={`${motionStyles.viewport} ${fill ? motionStyles.viewportFill : ''}`}>
         <Flexbox align={'center'} gap={16} horizontal style={{ flexWrap: 'wrap' }}>
           {/* 3D Isometric Exploded Layer Stack */}
           <div className={`${motionStyles.stackWrap} ${compact ? motionStyles.stackWrapCompact : ''}`}>
@@ -786,10 +805,10 @@ export function SplitDissectionStage({
       </div>
 
       {/* Bottom contextual details */}
-      <Flexbox gap={12} style={{ padding: '12px 16px' }}>
+      <Flexbox gap={12} style={{ flex: 'none', padding: '14px 16px' }}>
         {mode === 'analyze' ? (
           <>
-            <div style={{ display: 'grid', gap: '6px 12px', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' }}>
+            <div style={{ display: 'grid', gap: '8px 12px', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' }}>
               {ANALYZE_SUBSTEPS.map((s, idx) => {
                 const isDone = idx < activeAnalyzeStep;
                 const isCurrent = idx === activeAnalyzeStep;
@@ -824,11 +843,47 @@ export function SplitDissectionStage({
               })}
             </div>
 
-            {/* Incoming part chips skeleton preview so height stays stable */}
-            <Flexbox gap={6} horizontal style={{ opacity: 0.7 }} wrap={'wrap'}>
-              {[68, 56, 74, 62, 82, 58].map((w, i) => (
-                <div className={motionStyles.skeletonPill} key={i} style={{ width: w }} />
-              ))}
+            {/* Structured preview of the upcoming grouped checklist so the card feels complete & jump-free */}
+            <Flexbox
+              gap={8}
+              style={{
+                borderBlockStart: '1px solid var(--lobe-color-border-secondary)',
+                paddingBlockStart: 10,
+              }}
+            >
+              <Text fontSize={11} type={'secondary'}>
+                {t('wiz.analyzeStage.previewLabel')}
+              </Text>
+              <Flexbox gap={7}>
+                <div style={{ alignItems: 'center', display: 'grid', gap: 8, gridTemplateColumns: '64px minmax(0, 1fr)' }}>
+                  <Text fontSize={11} type={'secondary'}>{t('wiz.subGroup.headHair')}</Text>
+                  <Flexbox gap={6} horizontal style={{ opacity: 0.72 }} wrap={'wrap'}>
+                    {[52, 68, 72, 60].map((w, i) => (
+                      <div className={motionStyles.skeletonPill} key={i} style={{ width: w }} />
+                    ))}
+                  </Flexbox>
+                </div>
+                <div style={{ alignItems: 'center', display: 'grid', gap: 8, gridTemplateColumns: '64px minmax(0, 1fr)' }}>
+                  <Text fontSize={11} type={'secondary'}>{t('wiz.subGroup.bodyOutfit')}</Text>
+                  <Flexbox gap={6} horizontal style={{ opacity: 0.72 }} wrap={'wrap'}>
+                    {[48, 56, 68, 50].map((w, i) => (
+                      <div className={motionStyles.skeletonPill} key={i} style={{ width: w }} />
+                    ))}
+                  </Flexbox>
+                </div>
+                {plannedChips.length > 0 && (
+                  <div style={{ alignItems: 'center', display: 'grid', gap: 8, gridTemplateColumns: '64px minmax(0, 1fr)' }}>
+                    <Text fontSize={11} type={'secondary'}>{t('wiz.preview.motionLabel')}</Text>
+                    <Flexbox gap={5} horizontal wrap={'wrap'}>
+                      {plannedChips.map((label) => (
+                        <Tag key={label} size={'small'}>
+                          {label}
+                        </Tag>
+                      ))}
+                    </Flexbox>
+                  </div>
+                )}
+              </Flexbox>
             </Flexbox>
           </>
         ) : (
