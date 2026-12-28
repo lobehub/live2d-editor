@@ -30,12 +30,32 @@ export interface ArticulatedArmOptions {
   minAreaPx?: number;
 }
 
+export interface ArticulatedLegOptions {
+  /** Minimum leg length in pixels to subdivide into thigh + calf (and foot on full-body legs) (default 64). */
+  minLengthPx?: number;
+  /** Minimum opaque pixel count to subdivide a leg (default 400). */
+  minAreaPx?: number;
+}
+
+export interface LayeredSkirtOptions {
+  /** Minimum skirt width in pixels to split into left / center / right independent panels (default 60). */
+  minWidthPx?: number;
+  /** Minimum skirt height in pixels to subdivide (default 40). */
+  minHeightPx?: number;
+  /** Minimum opaque pixel count to subdivide a skirt (default 600). */
+  minAreaPx?: number;
+  /** Separate a stable upper waistband strip (`skirt_waist`) above the 3 swaying panels when tall enough (default true). */
+  splitWaist?: boolean;
+}
+
 export interface FineHairStrandOptions {
   /** Subdivide bangs (`front_hair`) into left / center / right independent locks (default true). */
   splitBangs?: boolean;
   /** Subdivide tall side hair locks (`hair_side_l/r`) into upper lock + hanging lower tip (default true). */
   splitSideTips?: boolean;
-  /** Subdivide wide `back_hair_low` into left / center / right fan locks (default true). */
+  /** Subdivide tall dedicated hair tip locks (`hair_tip_l/r`) into upper + lower tip segments (default true). */
+  splitHairTips?: boolean;
+  /** Subdivide wide `back_hair_low` (or lower hanging `back_hair`) into left / center / right fan locks (default true). */
   splitBackFan?: boolean;
 }
 
@@ -70,6 +90,8 @@ export interface CommercialStage2Options {
   eyes?: CommercialEyeOptions | false;
   mouth?: CommercialMouthOptions | false;
   arms?: ArticulatedArmOptions | false;
+  legs?: ArticulatedLegOptions | false;
+  skirt?: LayeredSkirtOptions | false;
   fineHair?: FineHairStrandOptions | false;
   /** Procedural non-artwork expression FX overlays; OFF by default so splitting only outputs parts present in the artwork. */
   fx?: ExpressionFxOptions | false;
@@ -79,6 +101,8 @@ export interface CommercialStage2Stats {
   eyeParts: string[];
   mouthParts: string[];
   armParts: string[];
+  legParts: string[];
+  skirtParts: string[];
   hairParts: string[];
   fxParts: string[];
 }
@@ -1112,6 +1136,366 @@ export function subdivideArticulatedArms(
 }
 
 /**
+ * Stage 2 Pillar 3B — Articulated Leg Joint Segmentation:
+ * Segments each rigid `leg_l` / `leg_r` layer along its hip→knee→ankle axis into:
+ *  - `leg_{l,r}_thigh` (pivot = hip)
+ *  - `leg_{l,r}_calf` (pivot = knee, `parentId: leg_{l,r}_thigh`)
+ *  - `leg_{l,r}_foot` (pivot = ankle, `parentId: leg_{l,r}_calf`) on full-body legs
+ * Uses overlapping feathered joint caps so rest-pose compositing stays lossless and motion never opens cracks.
+ */
+export function subdivideArticulatedLegs(
+  parts: Part[],
+  layout: Layout,
+  opts: ArticulatedLegOptions = {},
+): { parts: Part[]; addedIds: string[] } {
+  const minLengthPx = opts.minLengthPx ?? 64;
+  const minAreaPx = opts.minAreaPx ?? 400;
+
+  const byId = new Map(parts.map((p) => [p.id, p]));
+  const out: Part[] = [];
+  const addedIds: string[] = [];
+
+  for (const p of parts) {
+    const m = /^leg_([lr])$/i.exec(p.id);
+    if (!m) {
+      out.push(p);
+      continue;
+    }
+    const side = m[1].toLowerCase() as 'l' | 'r';
+    const sideLabel = side === 'l' ? 'Left' : 'Right';
+    const sideZh = side === 'l' ? '左' : '右';
+    const thighId = `leg_${side}_thigh`;
+    const calfId = `leg_${side}_calf`;
+    const footId = `leg_${side}_foot`;
+    if (byId.has(thighId) || byId.has(calfId) || byId.has(footId)) {
+      out.push(p);
+      continue;
+    }
+
+    const { width: w, height: h, data } = p.image;
+    let area = 0;
+    let topSumX = 0;
+    let topSumY = 0;
+    let topCnt = 0;
+    let botSumX = 0;
+    let botSumY = 0;
+    let botCnt = 0;
+    const topBand = Math.max(4, Math.floor(h * 0.14));
+    const botBand = Math.min(h - 1, Math.floor(h * 0.86));
+
+    for (let y = 0; y < h; y++) {
+      const gy = p.y + y;
+      const row = y * w;
+      for (let x = 0; x < w; x++) {
+        if (data[(row + x) * 4 + 3] < 40) continue;
+        area++;
+        const gx = p.x + x;
+        if (y < topBand) {
+          topSumX += gx;
+          topSumY += gy;
+          topCnt++;
+        }
+        if (y >= botBand) {
+          botSumX += gx;
+          botSumY += gy;
+          botCnt++;
+        }
+      }
+    }
+
+    if (area < minAreaPx || h < minLengthPx || topCnt === 0 || botCnt === 0) {
+      out.push(p);
+      continue;
+    }
+
+    const hip = p.pivot ?? {
+      x: Math.round(topSumX / topCnt),
+      y: Math.round(topSumY / topCnt),
+    };
+    const distalX = botSumX / botCnt;
+    const distalY = botSumY / botCnt;
+    const ux0 = distalX - hip.x;
+    const uy0 = distalY - hip.y;
+    const uLen = Math.max(1, Math.hypot(ux0, uy0));
+    const ux = ux0 / uLen;
+    const uy = uy0 / uLen;
+
+    let minS = Infinity;
+    let maxS = -Infinity;
+    for (let y = 0; y < h; y++) {
+      const gy = p.y + y;
+      const row = y * w;
+      for (let x = 0; x < w; x++) {
+        if (data[(row + x) * 4 + 3] < 40) continue;
+        const s = (p.x + x - hip.x) * ux + (gy - hip.y) * uy;
+        if (s < minS) minS = s;
+        if (s > maxS) maxS = s;
+      }
+    }
+
+    const span = maxS - minS;
+    if (span < minLengthPx) {
+      out.push(p);
+      continue;
+    }
+
+    const jointCenter = (targetS: number): { x: number; y: number } => {
+      let sx = 0;
+      let sy = 0;
+      let cnt = 0;
+      const tol = Math.max(4, span * 0.06);
+      for (let y = 0; y < h; y++) {
+        const gy = p.y + y;
+        const row = y * w;
+        for (let x = 0; x < w; x++) {
+          if (data[(row + x) * 4 + 3] < 40) continue;
+          const gx = p.x + x;
+          const s = (gx - hip.x) * ux + (gy - hip.y) * uy;
+          if (Math.abs(s - targetS) <= tol) {
+            sx += gx;
+            sy += gy;
+            cnt++;
+          }
+        }
+      }
+      if (cnt > 0) return { x: Math.round(sx / cnt), y: Math.round(sy / cnt) };
+      return { x: Math.round(hip.x + ux * targetS), y: Math.round(hip.y + uy * targetS) };
+    };
+
+    const axisCoord = (gx: number, gy: number) => (gx - hip.x) * ux + (gy - hip.y) * uy;
+    const hasFoot = span >= Math.max(minLengthPx * 1.65, layout.face.h * 1.55);
+    const kneeS = minS + span * (hasFoot ? 0.46 : 0.54);
+    const feather = Math.max(3, Math.round(span * 0.04));
+
+    const cutKnee = partitionPartByAxis(p, kneeS, feather, axisCoord, true);
+    if (!cutKnee.first || !cutKnee.second) {
+      out.push(p);
+      continue;
+    }
+
+    const kneePivot = jointCenter(kneeS);
+
+    if (hasFoot) {
+      const ankleS = minS + span * 0.82;
+      const lowerPart: Part = { ...p, image: cutKnee.second.image, x: cutKnee.second.x, y: cutKnee.second.y };
+      const cutAnkle = partitionPartByAxis(lowerPart, ankleS, Math.max(2, Math.round(feather * 0.85)), axisCoord, true);
+      if (cutAnkle.first && cutAnkle.second) {
+        const anklePivot = jointCenter(ankleS);
+        out.push({
+          ...p,
+          id: thighId,
+          name: `${sideLabel} Thigh`,
+          nameZh: `${sideZh}大腿`,
+          group: 'body',
+          head: false,
+          pivot: hip,
+          image: cutKnee.first.image,
+          x: cutKnee.first.x,
+          y: cutKnee.first.y,
+          z: p.z,
+        });
+        out.push({
+          ...p,
+          id: calfId,
+          name: `${sideLabel} Calf`,
+          nameZh: `${sideZh}小腿`,
+          group: 'body',
+          head: false,
+          parentId: thighId,
+          pivot: kneePivot,
+          image: cutAnkle.first.image,
+          x: cutAnkle.first.x,
+          y: cutAnkle.first.y,
+          z: Number((p.z + 0.03).toFixed(2)),
+        });
+        out.push({
+          ...p,
+          id: footId,
+          name: `${sideLabel} Foot`,
+          nameZh: `${sideZh}脚`,
+          group: 'body',
+          head: false,
+          parentId: calfId,
+          pivot: anklePivot,
+          image: cutAnkle.second.image,
+          x: cutAnkle.second.x,
+          y: cutAnkle.second.y,
+          z: Number((p.z + 0.06).toFixed(2)),
+        });
+        addedIds.push(thighId, calfId, footId);
+        continue;
+      }
+    }
+
+    out.push({
+      ...p,
+      id: thighId,
+      name: `${sideLabel} Thigh`,
+      nameZh: `${sideZh}大腿`,
+      group: 'body',
+      head: false,
+      pivot: hip,
+      image: cutKnee.first.image,
+      x: cutKnee.first.x,
+      y: cutKnee.first.y,
+      z: p.z,
+    });
+    out.push({
+      ...p,
+      id: calfId,
+      name: `${sideLabel} Calf`,
+      nameZh: `${sideZh}小腿`,
+      group: 'body',
+      head: false,
+      parentId: thighId,
+      pivot: kneePivot,
+      image: cutKnee.second.image,
+      x: cutKnee.second.x,
+      y: cutKnee.second.y,
+      z: Number((p.z + 0.03).toFixed(2)),
+    });
+    addedIds.push(thighId, calfId);
+  }
+
+  return { parts: out, addedIds };
+}
+
+/**
+ * Stage 2 Pillar 3C — Layered Multi-Panel Skirt Subdivision:
+ * Splits a wide `skirt` into a stable upper waistband (`skirt_waist`, when tall enough) plus 3 independent
+ * flowing skirt panels (`skirt_l`, `skirt_c`, `skirt_r`) with complementary alpha overlap so each panel ripples
+ * out of phase on its own physics spring without opening waist seams or breaking rest-pose fidelity.
+ */
+export function subdivideLayeredSkirt(
+  parts: Part[],
+  layout: Layout,
+  opts: LayeredSkirtOptions = {},
+): { parts: Part[]; addedIds: string[] } {
+  const minWidthPx = opts.minWidthPx ?? 60;
+  const minHeightPx = opts.minHeightPx ?? 40;
+  const minAreaPx = opts.minAreaPx ?? 600;
+  const splitWaist = opts.splitWaist ?? true;
+
+  const byId = new Map(parts.map((p) => [p.id, p]));
+  const out: Part[] = [];
+  const addedIds: string[] = [];
+
+  for (const p of parts) {
+    if (p.id !== 'skirt' || byId.has('skirt_l') || byId.has('skirt_c') || byId.has('skirt_r')) {
+      out.push(p);
+      continue;
+    }
+    const { width: w, height: h, data } = p.image;
+    if (w < minWidthPx || h < minHeightPx) {
+      out.push(p);
+      continue;
+    }
+    let area = 0;
+    for (let i = 3; i < data.length; i += 4) {
+      if (data[i] >= 40) area++;
+    }
+    if (area < minAreaPx) {
+      out.push(p);
+      continue;
+    }
+
+    let lowerSkirt: Part = p;
+    let waistPart: Part | null = null;
+    if (splitWaist && h >= 72) {
+      const waistY = p.y + h * 0.25;
+      const vFeather = Math.max(3, Math.round(h * 0.04));
+      const cutWaist = partitionPartByAxis(p, waistY, vFeather, (_gx, gy) => gy, false);
+      if (cutWaist.first && cutWaist.second) {
+        waistPart = {
+          ...p,
+          id: 'skirt_waist',
+          name: 'Skirt Waist',
+          nameZh: '裙腰',
+          group: 'body',
+          head: false,
+          image: cutWaist.first.image,
+          x: cutWaist.first.x,
+          y: cutWaist.first.y,
+          z: Number((p.z + 0.04).toFixed(2)),
+        };
+        lowerSkirt = {
+          ...p,
+          image: cutWaist.second.image,
+          x: cutWaist.second.x,
+          y: cutWaist.second.y,
+        };
+      }
+    }
+
+    const searchR = Math.max(4, Math.round(lowerSkirt.image.width * 0.08));
+    const cutL = lowerSkirt.x + findHairValleyX(lowerSkirt.image, lowerSkirt.image.width * 0.34, searchR);
+    const cutR = lowerSkirt.x + findHairValleyX(lowerSkirt.image, lowerSkirt.image.width * 0.66, searchR);
+    const hFeather = Math.max(3, Math.round(lowerSkirt.image.width * 0.03));
+
+    const s1 = partitionPartByAxis(lowerSkirt, cutL, hFeather, (gx) => gx, false);
+    if (!s1.first || !s1.second) {
+      out.push(p);
+      continue;
+    }
+    const midRight: Part = { ...lowerSkirt, image: s1.second.image, x: s1.second.x, y: s1.second.y };
+    const s2 = partitionPartByAxis(midRight, cutR, hFeather, (gx) => gx, true);
+    if (!s2.first || !s2.second) {
+      out.push(p);
+      continue;
+    }
+
+    const parentField = waistPart ? { parentId: 'skirt_waist' as const } : {};
+    out.push({
+      ...p,
+      id: 'skirt_l',
+      name: 'Left Skirt Panel',
+      nameZh: '左裙摆',
+      group: 'body',
+      head: false,
+      ...parentField,
+      image: s1.first.image,
+      x: s1.first.x,
+      y: s1.first.y,
+      z: Number((p.z - 0.03).toFixed(2)),
+    });
+    out.push({
+      ...p,
+      id: 'skirt_r',
+      name: 'Right Skirt Panel',
+      nameZh: '右裙摆',
+      group: 'body',
+      head: false,
+      ...parentField,
+      image: s2.second.image,
+      x: s2.second.x,
+      y: s2.second.y,
+      z: Number((p.z - 0.02).toFixed(2)),
+    });
+    out.push({
+      ...p,
+      id: 'skirt_c',
+      name: 'Center Skirt Panel',
+      nameZh: '中裙摆',
+      group: 'body',
+      head: false,
+      ...parentField,
+      image: s2.first.image,
+      x: s2.first.x,
+      y: s2.first.y,
+      z: p.z,
+    });
+    if (waistPart) {
+      out.push(waistPart);
+      addedIds.push('skirt_waist');
+    }
+    addedIds.push('skirt_l', 'skirt_c', 'skirt_r');
+  }
+
+  void layout;
+  return { parts: out, addedIds };
+}
+
+/**
  * Finds the column `x` near `targetX` (within `[targetX - searchR, targetX + searchR]`) that minimizes
  * vertical opaque coverage — i.e., a natural valley between hair bangs locks.
  */
@@ -1152,6 +1536,7 @@ export function subdivideFineHairStrands(
 ): { parts: Part[]; addedIds: string[] } {
   const splitBangs = opts.splitBangs ?? true;
   const splitSideTips = opts.splitSideTips ?? true;
+  const splitHairTips = opts.splitHairTips ?? true;
   const splitBackFan = opts.splitBackFan ?? true;
 
   const byId = new Map(parts.map((p) => [p.id, p]));
@@ -1250,7 +1635,119 @@ export function subdivideFineHairStrands(
       }
     }
 
-    // 3. Wide back_hair_low -> 3 fanned back-hair tip locks (`back_hair_low_l`, canonical `back_hair_low`, `back_hair_low_r`)
+    // 2B. Tall dedicated hair tip (`hair_tip_l` / `hair_tip_r`) -> upper tip + lower tip end for 2-stage whiplash physics
+    const tipMatch = /^hair_tip_([lr])$/i.exec(p.id);
+    if (splitHairTips && tipMatch) {
+      const side = tipMatch[1].toLowerCase();
+      const lowId = `hair_tip_${side}_low`;
+      if (!byId.has(lowId) && p.image.height >= Math.max(56, layout.face.h * 0.72)) {
+        const splitY = p.y + p.image.height * 0.54;
+        const feather = Math.max(3, Math.round(p.image.height * 0.05));
+        const res = partitionPartByAxis(p, splitY, feather, (_gx, gy) => gy, false);
+        if (res.first && res.second) {
+          out.push({
+            ...p,
+            id: lowId,
+            name: side === 'l' ? 'Left Hair Tip End' : 'Right Hair Tip End',
+            nameZh: side === 'l' ? '左发梢末端' : '右发梢末端',
+            group: 'hair',
+            head: true,
+            parentId: p.id,
+            image: res.second.image,
+            x: res.second.x,
+            y: res.second.y,
+            z: Number((p.z - 0.04).toFixed(2)),
+          });
+          out.push({
+            ...p,
+            image: res.first.image,
+            x: res.first.x,
+            y: res.first.y,
+          });
+          addedIds.push(lowId);
+          continue;
+        }
+      }
+    }
+
+    // 3A. Long whole `back_hair` without an existing `back_hair_low` (e.g. Nano Banana Fine/Ultra):
+    // separate upper crown/behind-head mass from lower hanging back hair and fan lower into 3 swinging locks.
+    if (
+      splitBackFan &&
+      p.id === 'back_hair' &&
+      !byId.has('back_hair_low') &&
+      !byId.has('back_hair_low_l') &&
+      !byId.has('back_hair_low_r') &&
+      p.image.width >= Math.max(60, layout.face.w * 0.9) &&
+      p.y + p.image.height > layout.neckY + layout.face.h * 0.45 &&
+      p.image.height >= Math.max(80, layout.face.h * 1.15)
+    ) {
+      const splitY = Math.max(p.y + p.image.height * 0.42, Math.min(p.y + p.image.height * 0.62, layout.neckY + layout.face.h * 0.14));
+      const vFeather = Math.max(3, Math.round(p.image.height * 0.04));
+      const vSplit = partitionPartByAxis(p, splitY, vFeather, (_gx, gy) => gy, false);
+      if (vSplit.first && vSplit.second && vSplit.second.image.width >= Math.max(60, layout.face.w * 0.85) && vSplit.second.image.height >= 32) {
+        const lowerPart: Part = { ...p, image: vSplit.second.image, x: vSplit.second.x, y: vSplit.second.y };
+        const cutL = lowerPart.x + lowerPart.image.width * 0.34;
+        const cutR = lowerPart.x + lowerPart.image.width * 0.66;
+        const hFeather = Math.max(3, Math.round(lowerPart.image.width * 0.03));
+        const s1 = partitionPartByAxis(lowerPart, cutL, hFeather, (gx) => gx, false);
+        if (s1.first && s1.second) {
+          const rest: Part = { ...lowerPart, image: s1.second.image, x: s1.second.x, y: s1.second.y };
+          const s2 = partitionPartByAxis(rest, cutR, hFeather, (gx) => gx, true);
+          if (s2.first && s2.second) {
+            out.push({
+              ...p,
+              id: 'back_hair_low_l',
+              name: 'Left Back Hair Tips',
+              nameZh: '左后发梢',
+              group: 'hair',
+              head: true,
+              parentId: 'back_hair',
+              image: s1.first.image,
+              x: s1.first.x,
+              y: s1.first.y,
+              z: Number((p.z - 0.03).toFixed(2)),
+            });
+            out.push({
+              ...p,
+              id: 'back_hair_low_r',
+              name: 'Right Back Hair Tips',
+              nameZh: '右后发梢',
+              group: 'hair',
+              head: true,
+              parentId: 'back_hair',
+              image: s2.second.image,
+              x: s2.second.x,
+              y: s2.second.y,
+              z: Number((p.z - 0.02).toFixed(2)),
+            });
+            out.push({
+              ...p,
+              id: 'back_hair_low',
+              name: 'Center Back Hair Tips',
+              nameZh: '中后发梢',
+              group: 'hair',
+              head: true,
+              parentId: 'back_hair',
+              image: s2.first.image,
+              x: s2.first.x,
+              y: s2.first.y,
+              z: Number((p.z - 0.01).toFixed(2)),
+            });
+            out.push({
+              ...p,
+              image: vSplit.first.image,
+              x: vSplit.first.x,
+              y: vSplit.first.y,
+            });
+            addedIds.push('back_hair_low_l', 'back_hair_low', 'back_hair_low_r');
+            continue;
+          }
+        }
+      }
+    }
+
+    // 3B. Wide back_hair_low -> 3 fanned back-hair tip locks (`back_hair_low_l`, canonical `back_hair_low`, `back_hair_low_r`)
     if (
       splitBackFan &&
       p.id === 'back_hair_low' &&
@@ -1662,7 +2159,9 @@ export function applyCommercialStage2(
     eyeParts: [],
     fxParts: [],
     hairParts: [],
+    legParts: [],
     mouthParts: [],
+    skirtParts: [],
   };
 
   if (opts.eyes !== false) {
@@ -1679,6 +2178,16 @@ export function applyCommercialStage2(
     const res = subdivideArticulatedArms(cur, layout, opts.arms ?? {});
     cur = res.parts;
     stats.armParts.push(...res.addedIds);
+  }
+  if (opts.legs !== false) {
+    const res = subdivideArticulatedLegs(cur, layout, opts.legs ?? {});
+    cur = res.parts;
+    stats.legParts.push(...res.addedIds);
+  }
+  if (opts.skirt !== false) {
+    const res = subdivideLayeredSkirt(cur, layout, opts.skirt ?? {});
+    cur = res.parts;
+    stats.skirtParts.push(...res.addedIds);
   }
   if (opts.fineHair !== false) {
     const res = subdivideFineHairStrands(cur, layout, opts.fineHair ?? {});

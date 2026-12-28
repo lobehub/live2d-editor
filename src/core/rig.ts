@@ -63,6 +63,8 @@ const SWAY: SwayRule[] = [
   { re: /^hair_side_r_low$/i, physics: 'hair_side_r_low', name: 'Side hair R (tip)', gain: 'ParamTwintailSway', stiffness: 26, damping: 2.2, inertia: 28, idle: 1.35, weightPower: 1.0, manual: '' },
   { re: /^hair_tip_l$/i, physics: 'hair_tip_l', name: 'Hair tip L', gain: 'ParamTwintailSway', stiffness: 24, damping: 2.2, inertia: 30, idle: 1.4, weightPower: 1.0, manual: '' },
   { re: /^hair_tip_r$/i, physics: 'hair_tip_r', name: 'Hair tip R', gain: 'ParamTwintailSway', stiffness: 24, damping: 2.2, inertia: 30, idle: 1.4, weightPower: 1.0, manual: '' },
+  { re: /^hair_tip_l_low$/i, physics: 'hair_tip_l_low', name: 'Hair tip L (end)', gain: 'ParamTwintailSway', stiffness: 19, damping: 1.9, inertia: 34, idle: 1.6, weightPower: 1.0, manual: '' },
+  { re: /^hair_tip_r_low$/i, physics: 'hair_tip_r_low', name: 'Hair tip R (end)', gain: 'ParamTwintailSway', stiffness: 19, damping: 1.9, inertia: 34, idle: 1.6, weightPower: 1.0, manual: '' },
   { re: /^back_hair_low$/i, physics: 'hair_back_low', name: 'Back hair (tips)', gain: 'ParamPhysicsGain', stiffness: 30, damping: 2.8, inertia: 24, idle: 1.1, weightPower: 1.0, manual: '' },
   { re: /^back_hair_low_l$/i, physics: 'hair_back_low_l', name: 'Back hair L (tips)', gain: 'ParamPhysicsGain', stiffness: 26, damping: 2.5, inertia: 26, idle: 1.25, weightPower: 1.0, manual: '' },
   { re: /^back_hair_low_c$/i, physics: 'hair_back_low_c', name: 'Back hair C (tips)', gain: 'ParamPhysicsGain', stiffness: 31, damping: 2.8, inertia: 23, idle: 1.05, weightPower: 1.0, manual: '' },
@@ -74,7 +76,11 @@ const SWAY: SwayRule[] = [
   { re: /^waist_ornament$/i, physics: 'waist_ornament', name: 'Waist ornaments', gain: 'ParamSkirtSway', stiffness: 40, damping: 2.8, inertia: 14, idle: 0.7, weightPower: 1.1, manual: '' },
   { re: /^acc_soft_/i, physics: 'acc_soft', name: 'Loose accessories', gain: 'ParamSkirtSway', stiffness: 32, damping: 2.5, inertia: 22, idle: 1.1, weightPower: 1.1, manual: '' },
   { re: /^ahoge$/i, physics: 'ahoge', name: 'Ahoge', gain: 'ParamPhysicsGain', stiffness: 120, damping: 5, inertia: 22, idle: 0.9, weightPower: 1.0, manual: '' },
-  { re: /^skirt/i, physics: 'skirt', name: 'Skirt', gain: 'ParamSkirtSway', stiffness: 60, damping: 4, inertia: 7, idle: 0.25, weightPower: 1.0, manual: '' },
+  { re: /^skirt_waist$/i, physics: 'skirt_waist', name: 'Skirt waist', gain: 'ParamSkirtSway', stiffness: 95, damping: 6.0, inertia: 3, idle: 0.1, weightPower: 1.0, manual: '' },
+  { re: /^skirt_l$/i, physics: 'skirt_l', name: 'Skirt L', gain: 'ParamSkirtSway', stiffness: 52, damping: 3.4, inertia: 9, idle: 0.34, weightPower: 1.15, manual: '' },
+  { re: /^skirt_c$/i, physics: 'skirt_c', name: 'Skirt C', gain: 'ParamSkirtSway', stiffness: 62, damping: 4.0, inertia: 7, idle: 0.26, weightPower: 1.1, manual: '' },
+  { re: /^skirt_r$/i, physics: 'skirt_r', name: 'Skirt R', gain: 'ParamSkirtSway', stiffness: 54, damping: 3.5, inertia: 9, idle: 0.34, weightPower: 1.15, manual: '' },
+  { re: /^skirt(?!_(?:waist|l|c|r)$)/i, physics: 'skirt', name: 'Skirt', gain: 'ParamSkirtSway', stiffness: 60, damping: 4, inertia: 7, idle: 0.25, weightPower: 1.0, manual: '' },
   { re: /^(hip_pouch_ribbon_[lr]|ribbon_[lr]|ribbon_bow|strap_[lr])$/i, physics: 'ribbon', name: 'Ribbon / pouch', gain: 'ParamSkirtSway', stiffness: 55, damping: 3, inertia: 12, idle: 0.5, weightPower: 1.2, manual: '' },
 ];
 
@@ -183,21 +189,24 @@ export function buildMesh(part: Part): MeshData {
 
 export function buildPhysics(ids: Iterable<string>): PhysicsDef[] {
   const defs = new Map<string, PhysicsDef>();
-  for (const id of ids) {
+  const all = [...ids];
+  const hasSkirtWaist = all.some((i) => /^skirt_waist$/i.test(i));
+  for (const id of all) {
     for (const r of SWAY) {
       if (r.re.test(id) && !defs.has(r.physics)) {
         const parent = r.physics.endsWith('_low')
           ? r.physics.replace(/_low$/, '')
           : /^hair_back_low_[lcr]$/.test(r.physics)
             ? 'hair_back'
-            : r.physics.startsWith('hair_tip_')
-              ? r.physics.replace('hair_tip_', 'hair_side_')
-              : undefined;
+            : /^skirt_[lcr]$/.test(r.physics) && hasSkirtWaist
+              ? 'skirt_waist'
+              : r.physics.startsWith('hair_tip_')
+                ? r.physics.replace('hair_tip_', 'hair_side_')
+                : undefined;
         defs.set(r.physics, { id: r.physics, name: r.name, gainParam: r.gain, stiffness: r.stiffness, damping: r.damping, inertia: r.inertia, idle: r.idle, ...(parent ? { parent } : {}) });
       }
     }
   }
-  const all = [...ids];
   if (all.some((i) => /^arm_[lr](?:_upper)?$/i.test(i))) defs.set('arm', { id: 'arm', name: 'Arms', gainParam: 'ParamPhysicsGain', stiffness: 50, damping: 3.5, inertia: 10, idle: 0.3 });
   if (all.some((i) => /^arm_[lr]_(?:forearm|hand)$/i.test(i))) defs.set('arm_forearm', { id: 'arm_forearm', name: 'Forearms', gainParam: 'ParamPhysicsGain', stiffness: 36, damping: 2.8, inertia: 14, idle: 0.45, parent: 'arm' });
   if (all.some((i) => /^cat_ear_/i.test(i))) defs.set('cat_ear', { id: 'cat_ear', name: 'Cat ears', gainParam: 'ParamPhysicsGain', stiffness: 80, damping: 3.5, inertia: 14, idle: 0.4 });
@@ -433,6 +442,16 @@ export function buildRig(parts: Part[], layout: Layout, canvas: { width: number;
     if (!fa) return undefined;
     return fa.pivot ?? { x: fa.x + fa.image.width / 2, y: fa.y + fa.image.height * 0.08 };
   };
+  const legHipOf = (side: 'l' | 'r'): { x: number; y: number } | undefined => {
+    const th = partById.get(`leg_${side}_thigh`);
+    if (!th) return undefined;
+    return th.pivot ?? { x: th.x + th.image.width / 2, y: th.y + th.image.height * 0.06 };
+  };
+  const legKneeOf = (side: 'l' | 'r'): { x: number; y: number } | undefined => {
+    const cf = partById.get(`leg_${side}_calf`);
+    if (!cf) return undefined;
+    return cf.pivot ?? { x: cf.x + cf.image.width / 2, y: cf.y + cf.image.height * 0.08 };
+  };
 
   for (const p of sorted) {
     const id = p.id;
@@ -497,8 +516,27 @@ export function buildRig(parts: Part[], layout: Layout, canvas: { width: number;
       add(id, { id: `brow_${id}`, type: 'brow', y: 'ParamBrowY', angle: 'ParamBrowAngle', sign: cxp < layout.axisX ? 1 : -1, ...tiltField });
     } else if (/^cat_ear_[lr]$/i.test(id)) {
       add(id, { id: `ear_${id}`, type: 'catEar', physics: 'cat_ear', sign: p.x + p.image.width / 2 > layout.axisX ? 1 : -1 });
-    } else if (/^leg_[lr]$/i.test(id)) {
-      add(id, { id: `leg_${id}`, type: 'legSwing', param: `ParamLeg${id.slice(-1).toUpperCase()}`, sign: p.x + p.image.width / 2 > layout.axisX ? -1 : 1 });
+    } else if (/^leg_([lr])(?:_(thigh|calf|foot))?$/i.test(id)) {
+      const lm = /^leg_([lr])(?:_(thigh|calf|foot))?$/i.exec(id)!;
+      const side = lm[1].toLowerCase() as 'l' | 'r';
+      const seg = lm[2]?.toLowerCase();
+      const param = `ParamLeg${side.toUpperCase()}`;
+      const thigh = partById.get(`leg_${side}_thigh`) ?? p;
+      const sign: 1 | -1 = thigh.x + thigh.image.width / 2 > layout.axisX ? -1 : 1;
+      const hipPivot = legHipOf(side);
+      const kneePivot = legKneeOf(side);
+      if (seg === 'foot') {
+        const anklePivot = p.pivot ?? { x: p.x + p.image.width / 2, y: p.y + p.image.height * 0.12 };
+        add(id, { id: `ankle_${id}`, type: 'legJoint', param, sign, pivot: anklePivot, gain: 0.3 });
+        if (kneePivot) add(id, { id: `knee_${id}`, type: 'legJoint', param, sign, pivot: kneePivot, gain: 0.55 });
+        add(id, { id: `leg_${id}`, type: 'legSwing', param, sign, ...(hipPivot ? { pivot: hipPivot } : {}) });
+      } else if (seg === 'calf') {
+        const kp = kneePivot ?? { x: p.x + p.image.width / 2, y: p.y + p.image.height * 0.08 };
+        add(id, { id: `knee_${id}`, type: 'legJoint', param, sign, pivot: kp, gain: 0.55 });
+        add(id, { id: `leg_${id}`, type: 'legSwing', param, sign, ...(hipPivot ? { pivot: hipPivot } : {}) });
+      } else {
+        add(id, { id: `leg_${id}`, type: 'legSwing', param, sign, ...(hipPivot ? { pivot: hipPivot } : {}) });
+      }
     } else if (/^arm_([lr])(?:_(upper|forearm|hand))?$/i.test(id)) {
       const am = /^arm_([lr])(?:_(upper|forearm|hand))?$/i.exec(id)!;
       const side = am[1].toLowerCase() as 'l' | 'r';

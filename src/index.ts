@@ -90,11 +90,14 @@ export {
   FX_PART_IDS,
   hasExpressionFx,
   subdivideArticulatedArms,
+  subdivideArticulatedLegs,
   subdivideCommercialEyes,
   subdivideCommercialMouth,
   subdivideFineHairStrands,
+  subdivideLayeredSkirt,
   toggleExpressionFx,
   type ArticulatedArmOptions,
+  type ArticulatedLegOptions,
   type CommercialEyeOptions,
   type CommercialMouthOptions,
   type CommercialStage2Options,
@@ -102,6 +105,7 @@ export {
   type CommercialStage2Stats,
   type ExpressionFxOptions,
   type FineHairStrandOptions,
+  type LayeredSkirtOptions,
 } from './core/commercialSplit.ts';
 export {
   assembleHybridBackbone,

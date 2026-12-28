@@ -156,22 +156,28 @@ describe('Pre-split artwork analysis and custom skip plan', () => {
       arms: false,
       eyes: false,
       fineHair: false,
+      legs: false,
       mouth: false,
       residual: true,
+      skirt: false,
     });
     expect(defaultSubdivisionForTier('fine')).toEqual({
       arms: false,
       eyes: true,
       fineHair: true,
+      legs: false,
       mouth: true,
       residual: true,
+      skirt: false,
     });
     expect(defaultSubdivisionForTier('ultra')).toEqual({
       arms: true,
       eyes: true,
       fineHair: true,
+      legs: true,
       mouth: true,
       residual: true,
+      skirt: true,
     });
   });
 
