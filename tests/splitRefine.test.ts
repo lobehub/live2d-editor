@@ -1380,4 +1380,55 @@ describe('splitRefine (See-through post-processing)', () => {
     expect(restoredHandZ).toBeGreaterThan(4.04);
     expect(restoredHandZ).toBeLessThan(4.8);
   });
+
+  it('carveDuplicateLimbsFromBody carves outer-protruding off-shoulder sleeve/shoulder cap off body while preserving collarbone/chest and harmonizes mouth_smile skin box', () => {
+    // Torso (x=100..200, y=60..190) PLUS protruding duplicate left off-shoulder cap + white fur cuff (x=48..100, y=72..126)
+    const bodyImg = createImage(152, 130);
+    fillRect(bodyImg, 52, 0, 100, 130, [180, 26, 36, 255]); // torso core (global x=100..200, y=60..190)
+    fillRect(bodyImg, 0, 12, 56, 34, [238, 214, 218, 255]); // duplicate left bare shoulder mound (global x=48..104)
+    fillRect(bodyImg, 0, 46, 56, 20, [246, 244, 248, 255]); // duplicate left white fur off-shoulder cuff (global x=48..104)
+
+    // Front left upper arm (z=4.5 > body.z=3) owning the real outer shoulder + white fur cuff + red sleeve
+    const armLUpper = createImage(74, 96);
+    fillRect(armLUpper, 12, 0, 62, 34, [238, 214, 218, 255]); // shoulder (global x=48..110, y=72..106)
+    fillRect(armLUpper, 8, 34, 66, 20, [246, 244, 248, 255]); // fur cuff (global x=44..110, y=106..126)
+    fillRect(armLUpper, 0, 54, 62, 42, [180, 26, 36, 255]); // red upper sleeve (global x=36..98, y=126..168)
+
+    const layout = {
+      axisX: 150,
+      bounds: { x: 36, y: 20, w: 180, h: 200 },
+      eyeL: { x: 126, y: 34, w: 14, h: 10 },
+      eyeR: { x: 160, y: 34, w: 14, h: 10 },
+      face: { x: 114, y: 18, w: 72, h: 42 },
+      mouth: { x: 142, y: 48, w: 16, h: 6 },
+      neckY: 60,
+    };
+
+    const res = carveDuplicateLimbsFromBody(
+      [
+        { id: 'body', name: 'Body', image: bodyImg, x: 48, y: 60, z: 3 },
+        { id: 'arm_l_upper', name: 'Left Upper Arm', image: armLUpper, x: 36, y: 72, z: 4.5 },
+      ],
+      layout,
+    );
+    expect(res.carvedIds).toContain('body');
+    const nextBody = res.parts.find((p) => p.id === 'body')!;
+    // Protruding outer shoulder + fur cuff on x=48..96 was carved off body, while torso & medial underlap (>=98) remain intact!
+    expect(nextBody.x).toBeGreaterThanOrEqual(92);
+    expect(nextBody.x + nextBody.image.width).toBe(200);
+
+    // Also verify mouth_smile rectangular grey/peach skin sticker is cleanly stripped around the lip line
+    const faceImg = createImage(100, 100);
+    fillRect(faceImg, 0, 0, 100, 100, [224, 214, 222, 255]);
+    const mouthSmile = createImage(36, 26);
+    fillRect(mouthSmile, 0, 0, 36, 26, [206, 198, 204, 255]); // faint grey skin rectangle!
+    fillRect(mouthSmile, 8, 12, 20, 3, [196, 118, 110, 255]); // actual closed smile lip line!
+    const harm = harmonizeFaceVariantsToFace([
+      { id: 'face', name: 'Face', image: faceImg, x: 20, y: 20, z: 7 },
+      { id: 'mouth_smile', name: 'Mouth Smile', image: mouthSmile, x: 52, y: 82, z: 10 },
+    ]);
+    expect(harm.harmonizedIds).toContain('mouth_smile');
+    const nextSmile = harm.parts.find((p) => p.id === 'mouth_smile')!;
+    expect(nextSmile.image.height).toBeLessThan(16);
+  });
 });

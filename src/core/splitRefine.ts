@@ -5370,13 +5370,163 @@ export function carveDuplicateLimbsFromBody(parts: Part[], layout: Layout): Dupl
     }
   }
 
-  void layout;
+  // 3. Carve outer-protruding duplicate shoulder caps / off-shoulder sleeves left on `body` when a front arm
+  // (`arm_{l,r}_upper` or `arm_{l,r}` with `z > body.z`) already owns the outer shoulder & sleeve.
+  if (bodyIdx >= 0) {
+    const underlap = Math.max(8, Math.min(18, Math.round(layout.face.w * 0.08)));
+    for (const side of ['l', 'r'] as const) {
+      const body = nextParts[bodyIdx];
+      const upperArm =
+        nextParts.find((p) => p.id.toLowerCase() === `arm_${side}_upper`) ??
+        nextParts.find((p) => p.id.toLowerCase() === `arm_${side}`);
+      if (!upperArm || upperArm.z <= body.z) continue;
+
+      const isWholeArm = upperArm.id.toLowerCase() === `arm_${side}`;
+      const uH = upperArm.image.height;
+      const uW = upperArm.image.width;
+      const uD = upperArm.image.data;
+      const uOx = Math.round(upperArm.x);
+      const uOy = Math.round(upperArm.y);
+      const upperSpanRows = isWholeArm ? Math.max(16, Math.ceil(uH * 0.45)) : uH;
+
+      // Estimate arm's medial (inner) shoulder edge in global X from the upper-arm band
+      const innerXs: number[] = [];
+      for (let y = 0; y < upperSpanRows; y++) {
+        const row = y * uW;
+        if (side === 'l') {
+          for (let x = uW - 1; x >= 0; x--) {
+            if (uD[(row + x) * 4 + 3] >= 140) {
+              innerXs.push(uOx + x);
+              break;
+            }
+          }
+        } else {
+          for (let x = 0; x < uW; x++) {
+            if (uD[(row + x) * 4 + 3] >= 140) {
+              innerXs.push(uOx + x);
+              break;
+            }
+          }
+        }
+      }
+      if (innerXs.length < 10) continue;
+      innerXs.sort((a, b) => a - b);
+      // Use upper-quartile medial edge so the torso/collarbone/armpit keeps a generous tucked underlap
+      const medialX =
+        side === 'l'
+          ? innerXs[Math.min(innerXs.length - 1, Math.floor(innerXs.length * 0.78))]
+          : innerXs[Math.max(0, Math.floor(innerXs.length * 0.22))];
+
+      const shoulderField = buildLimbField([{ part: upperArm }], 6);
+      if (!shoulderField) continue;
+
+      const bw = body.image.width;
+      const bh = body.image.height;
+      const bd = body.image.data;
+      const box = Math.round(body.x);
+      const boy = Math.round(body.y);
+      const upperMaxGy = uOy + upperSpanRows + 8;
+
+      const cand = new Uint8Array(bw * bh);
+      let candCount = 0;
+      let totalBodyOpaque = 0;
+      for (let y = 0; y < bh; y++) {
+        const gy = boy + y;
+        const fy = gy - shoulderField.y0;
+        const row = y * bw;
+        for (let x = 0; x < bw; x++) {
+          const bo = (row + x) * 4;
+          if (bd[bo + 3] < 24) continue;
+          totalBodyOpaque++;
+          if (gy > upperMaxGy || fy < 0 || fy >= shoulderField.h) continue;
+          const gx = box + x;
+          // Strictly lateral to medial shoulder edge minus tucked underlap (never touches collarbone/chest/neck)
+          const isLateralOverhang = side === 'l' ? gx < medialX - underlap : gx > medialX + underlap;
+          if (!isLateralOverhang) continue;
+          const fx = gx - shoulderField.x0;
+          if (fx < 0 || fx >= shoulderField.w) continue;
+          const fi = fy * shoulderField.w + fx;
+          if (!shoulderField.mask[fi]) continue;
+          const armDiff =
+            (Math.abs(bd[bo] - shoulderField.rgb[fi * 3]) +
+              Math.abs(bd[bo + 1] - shoulderField.rgb[fi * 3 + 1]) +
+              Math.abs(bd[bo + 2] - shoulderField.rgb[fi * 3 + 2])) /
+            3;
+          if (armDiff <= 54) {
+            cand[row + x] = 1;
+            candCount++;
+          }
+        }
+      }
+
+      if (candCount < 32 || candCount > totalBodyOpaque * 0.28) continue;
+
+      // Flood-fill only from `body`'s outer lateral boundary so interior torso pixels can never be hollowed
+      const carve = new Uint8Array(bw * bh);
+      const stack = new Int32Array(bw * bh);
+      let sp = 0;
+      for (let y = 0; y < bh; y++) {
+        const row = y * bw;
+        for (let x = 0; x < bw; x++) {
+          const idx = row + x;
+          if (!cand[idx]) continue;
+          const touchesOuter =
+            x === 0 ||
+            x === bw - 1 ||
+            y === 0 ||
+            y === bh - 1 ||
+            bd[(idx - 1) * 4 + 3] < 24 ||
+            bd[(idx + 1) * 4 + 3] < 24 ||
+            bd[(idx - bw) * 4 + 3] < 24 ||
+            bd[(idx + bw) * 4 + 3] < 24;
+          if (touchesOuter && !carve[idx]) {
+            carve[idx] = 1;
+            stack[sp++] = idx;
+          }
+        }
+      }
+      while (sp > 0) {
+        const p = stack[--sp];
+        const x = p % bw;
+        const y = (p / bw) | 0;
+        if (x > 0 && cand[p - 1] && !carve[p - 1]) { carve[p - 1] = 1; stack[sp++] = p - 1; }
+        if (x < bw - 1 && cand[p + 1] && !carve[p + 1]) { carve[p + 1] = 1; stack[sp++] = p + 1; }
+        if (y > 0 && cand[p - bw] && !carve[p - bw]) { carve[p - bw] = 1; stack[sp++] = p - bw; }
+        if (y < bh - 1 && cand[p + bw] && !carve[p + bw]) { carve[p + bw] = 1; stack[sp++] = p + bw; }
+      }
+      let carvedPx = 0;
+      for (let i = 0; i < bw * bh; i++) {
+        if (carve[i]) carvedPx++;
+      }
+      if (carvedPx < 32) continue;
+
+      const outImg = createImage(bw, bh);
+      outImg.data.set(bd);
+      for (let i = 0; i < bw * bh; i++) {
+        if (carve[i]) outImg.data[i * 4 + 3] = 0;
+      }
+      const trimmed = trimTransparent(outImg);
+      if (trimmed) {
+        padAlphaEdges(trimmed.image, 4, 16);
+        if (nextParts === parts) nextParts = [...parts];
+        nextParts[bodyIdx] = {
+          ...body,
+          image: trimmed.image,
+          x: box + trimmed.dx,
+          y: boy + trimmed.dy,
+        };
+        if (!carvedIds.includes(body.id)) carvedIds.push(body.id);
+      }
+    }
+  }
+
   return { parts: nextParts, carvedIds };
 }
 
 const CLOSED_EYE_VARIANT_RE = /^eye_[lr]_(?:closed|smile)$/i;
+const CLOSED_MOUTH_VARIANT_RE = /^mouth_smile$/i;
 const STARRY_EYE_VARIANT_RE = /^eye_[lr]_starry$/i;
-const MOUTH_VARIANT_HARMONIZE_RE = /^mouth_(?:open|a|i|o|smile|pout|lip_open)$/i;
+const MOUTH_VARIANT_HARMONIZE_RE = /^mouth_(?:open|a|i|o|pout|lip_open)$/i;
 const RESIDUAL_BODY_ACC_RE = /^acc_(?:soft|hard)_body_res\d+$/i;
 const LIMB_PART_RE = /^(?:arm_[lr](?:_(?:upper|forearm|hand))?|leg_[lr](?:_(?:thigh|calf|foot))?)$/i;
 
@@ -5453,14 +5603,144 @@ export function harmonizeFaceVariantsToFace(parts: Part[]): { parts: Part[]; har
   for (let pIdx = 0; pIdx < parts.length; pIdx++) {
     const part = parts[pIdx];
     const isClosedEye = CLOSED_EYE_VARIANT_RE.test(part.id);
-    const isStarryEye = !isClosedEye && STARRY_EYE_VARIANT_RE.test(part.id);
-    const isMouthVar = !isClosedEye && !isStarryEye && MOUTH_VARIANT_HARMONIZE_RE.test(part.id);
-    if (!isClosedEye && !isStarryEye && !isMouthVar) continue;
+    const isClosedMouth = !isClosedEye && CLOSED_MOUTH_VARIANT_RE.test(part.id);
+    const isStarryEye = !isClosedEye && !isClosedMouth && STARRY_EYE_VARIANT_RE.test(part.id);
+    const isMouthVar = !isClosedEye && !isClosedMouth && !isStarryEye && MOUTH_VARIANT_HARMONIZE_RE.test(part.id);
+    if (!isClosedEye && !isClosedMouth && !isStarryEye && !isMouthVar) continue;
 
     const { width: w, height: h, data: sd } = part.image;
     const ox = Math.round(part.x);
     const oy = Math.round(part.y);
     const total = w * h;
+
+    if (isClosedMouth) {
+      // Closed smile line (`mouth_smile`): detect opaque rectangular chin/cheek skin sticker painted around the lips
+      // by sampling the variant's own outer border colour, then keep only the lip strokes + soft 3px halo.
+      const brs: number[] = [];
+      const bgs: number[] = [];
+      const bbs: number[] = [];
+      let borderTotal = 0;
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          if (x > 1 && x < w - 2 && y > 1 && y < h - 2) continue;
+          borderTotal++;
+          const o = (y * w + x) * 4;
+          if (sd[o + 3] < 40) continue;
+          brs.push(sd[o]);
+          bgs.push(sd[o + 1]);
+          bbs.push(sd[o + 2]);
+        }
+      }
+      // Only strip when an opaque skin-like sticker fills a meaningful share of the outer border
+      if (brs.length < Math.max(12, Math.round(borderTotal * 0.25))) continue;
+      brs.sort((a, b) => a - b);
+      bgs.sort((a, b) => a - b);
+      bbs.sort((a, b) => a - b);
+      const bMid = brs.length >> 1;
+      const bgR = brs[bMid];
+      const bgG = bgs[bMid];
+      const bgB = bbs[bMid];
+      const bgLuma = 0.299 * bgR + 0.587 * bgG + 0.114 * bgB;
+      const bgMax = Math.max(bgR, bgG, bgB);
+      const bgMin = Math.min(bgR, bgG, bgB);
+      const bgSat = bgMax > 0 ? (bgMax - bgMin) / bgMax : 0;
+      if (bgLuma < 140 || bgSat > 0.45) continue;
+
+      const dist = new Uint8Array(total);
+      dist.fill(255);
+      const queue = new Int32Array(total);
+      let qh = 0;
+      let qt = 0;
+      let lipCoreCount = 0;
+      let opaqueCount = 0;
+
+      for (let y = 0; y < h; y++) {
+        const row = y * w;
+        for (let x = 0; x < w; x++) {
+          const idx = row + x;
+          const o = idx * 4;
+          const a = sd[o + 3];
+          if (a < 20) continue;
+          opaqueCount++;
+          const r = sd[o];
+          const g = sd[o + 1];
+          const b = sd[o + 2];
+          const luma = 0.299 * r + 0.587 * g + 0.114 * b;
+          const bgDiff = Math.abs(r - bgR) + Math.abs(g - bgG) + Math.abs(b - bgB);
+          const lipTint = r - g - (bgR - bgG);
+          const isLip = a >= 40 && (luma < bgLuma - 14 || bgDiff >= 32 || lipTint >= 12);
+          if (isLip) {
+            dist[idx] = 0;
+            queue[qt++] = idx;
+            lipCoreCount++;
+          }
+        }
+      }
+
+      if (lipCoreCount < 10 || opaqueCount < 24) continue;
+
+      while (qh < qt) {
+        const cur = queue[qh++];
+        const d = dist[cur];
+        if (d >= 4) continue;
+        const x = cur % w;
+        const y = (cur / w) | 0;
+        const nd = d + 1;
+        if (x > 0 && dist[cur - 1] > nd) { dist[cur - 1] = nd; queue[qt++] = cur - 1; }
+        if (x < w - 1 && dist[cur + 1] > nd) { dist[cur + 1] = nd; queue[qt++] = cur + 1; }
+        if (y > 0 && dist[cur - w] > nd) { dist[cur - w] = nd; queue[qt++] = cur - w; }
+        if (y < h - 1 && dist[cur + w] > nd) { dist[cur + w] = nd; queue[qt++] = cur + w; }
+      }
+
+      const outImg = createImage(w, h);
+      outImg.data.set(sd);
+      const od = outImg.data;
+      let changed = 0;
+
+      for (let y = 0; y < h; y++) {
+        const gy = oy + y;
+        const row = y * w;
+        for (let x = 0; x < w; x++) {
+          const idx = row + x;
+          const o = idx * 4;
+          const a = od[o + 3];
+          if (a === 0 || dist[idx] === 0) continue;
+          const [fr, fg, fb, onFace] = sampleFace(ox + x, gy);
+          if (!onFace) continue;
+          const d = dist[idx];
+          if (d > 3) {
+            od[o + 3] = 0;
+            changed++;
+          } else {
+            const alphaScale = d === 1 ? 0.72 : d === 2 ? 0.36 : 0.12;
+            const fLuma = 0.299 * fr + 0.587 * fg + 0.114 * fb;
+            const luma = 0.299 * od[o] + 0.587 * od[o + 1] + 0.114 * od[o + 2];
+            const shadeRatio = Math.min(1.02, luma / Math.max(1, fLuma));
+            od[o] = Math.round(od[o] * 0.25 + Math.min(255, fr * shadeRatio) * 0.75);
+            od[o + 1] = Math.round(od[o + 1] * 0.25 + Math.min(255, fg * shadeRatio) * 0.75);
+            od[o + 2] = Math.round(od[o + 2] * 0.25 + Math.min(255, fb * shadeRatio) * 0.75);
+            od[o + 3] = Math.round(a * alphaScale);
+            changed++;
+          }
+        }
+      }
+
+      if (changed > 0) {
+        const trimmed = trimTransparent(outImg);
+        if (trimmed) {
+          padAlphaEdges(trimmed.image, 4, 16);
+          if (nextParts === parts) nextParts = [...parts];
+          nextParts[pIdx] = {
+            ...part,
+            image: trimmed.image,
+            x: ox + trimmed.dx,
+            y: oy + trimmed.dy,
+          };
+          harmonizedIds.push(part.id);
+        }
+      }
+      continue;
+    }
 
     if (isClosedEye) {
       // 1. Identify dark lash / crease strokes vs painted warm eyelid skin patches
