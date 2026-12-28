@@ -1,4 +1,4 @@
-import { Button, Flexbox, Modal, Tag, Text, Tooltip } from '@lobehub/ui';
+import { Button, createStaticStyles, Flexbox, Modal, Tag, Text, Tooltip } from '@lobehub/ui';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -60,6 +60,105 @@ const PREF_MODE_KEY = 'l2d.split.mode';
 const PREF_TIER_KEY = 'l2d.split.tier';
 const TIER_RANK: Record<Tier['id'], number> = { standard: 0, fine: 1, ultra: 2 };
 const BACKBONE_EXPR_SET = new Set<string>(BACKBONE_EXPRESSION_IDS);
+
+const wizardStyles = createStaticStyles(({ css, cssVar }) => ({
+  layerGrid: css`
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
+    gap: 8px;
+    align-content: start;
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding-inline-end: 2px;
+
+    @media (max-width: 720px) {
+      flex: none;
+      max-height: 44vh;
+    }
+  `,
+  leftCol: css`
+    display: flex;
+    flex: 0 0 216px;
+    flex-direction: column;
+    gap: 8px;
+    max-width: 100%;
+
+    @media (max-width: 720px) {
+      flex: none;
+    }
+  `,
+  main: css`
+    display: flex;
+    flex: 1;
+    gap: 16px;
+    align-items: stretch;
+    min-height: 0;
+
+    @media (max-width: 720px) {
+      flex: none;
+      flex-direction: column;
+    }
+  `,
+  rightCol: css`
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: 12px;
+    min-width: 0;
+    min-height: 0;
+
+    @media (max-width: 720px) {
+      flex: none;
+      min-height: auto;
+    }
+  `,
+  root: css`
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: 16px;
+    min-height: 0;
+
+    @media (max-width: 720px) {
+      flex: none;
+      min-height: auto;
+    }
+  `,
+  stageFooter: css`
+    flex: none;
+    margin-block-start: auto;
+    padding-block-start: 10px;
+    border-block-start: 1px solid ${cssVar.colorBorderSecondary};
+  `,
+  stageScroll: css`
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: 12px;
+    min-height: 0;
+    overflow-y: auto;
+    padding-inline-end: 2px;
+
+    @media (max-width: 720px) {
+      flex: none;
+      overflow-y: visible;
+      padding-inline-end: 0;
+    }
+  `,
+  stageShell: css`
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: 12px;
+    min-height: 0;
+
+    @media (max-width: 720px) {
+      flex: none;
+      min-height: auto;
+    }
+  `,
+}));
 
 const STAGE_PROGRESS: Record<BackboneStage, number> = {
   assembling: 94,
@@ -213,11 +312,13 @@ export function SplitWizardModal(props: SplitWizardModalProps) {
     <Modal
       destroyOnHidden
       footer={null}
+      height={'min(680px, calc(100dvh - 64px))'}
       maskClosable={!started}
       onCancel={handleClose}
       open={open}
+      styles={{ body: { display: 'flex', flexDirection: 'column', minHeight: 0 } }}
       title={t('wiz.title')}
-      width={'min(940px, 94vw)'}
+      width={'min(760px, 92vw)'}
     >
       <WizardBody {...props} session={session} />
     </Modal>
@@ -630,14 +731,15 @@ function WizardBody({
   }, [activeTier, skippedCount, snap.customPlan, targetExprLayers.length]);
 
   return (
-    <Flexbox data-testid="split-wizard" gap={16}>
+    <div className={wizardStyles.root} data-testid="split-wizard">
       {/* 4-Step indicator */}
       <Flexbox
         align={'center'}
-        gap={12}
+        gap={10}
         horizontal
         style={{
           borderBlockEnd: '1px solid var(--lobe-color-border-secondary)',
+          flex: 'none',
           paddingBlockEnd: 12,
         }}
         wrap={'wrap'}
@@ -662,9 +764,9 @@ function WizardBody({
       </Flexbox>
 
       {/* Main two-column layout */}
-      <Flexbox gap={20} horizontal style={{ alignItems: 'flex-start', flexWrap: 'wrap' }}>
+      <div className={wizardStyles.main}>
         {/* Left: Artwork preview + interactive analysis bbox overlay */}
-        <Flexbox gap={8} style={{ flex: '0 0 246px', maxWidth: '100%' }}>
+        <div className={wizardStyles.leftCol}>
           <div style={{ position: 'relative', width: '100%' }}>
             <PreviewThumbButton
               iconSize={20}
@@ -675,7 +777,7 @@ function WizardBody({
                 background: 'var(--lobe-color-fill-quaternary)',
                 border: '1px solid var(--lobe-color-border-secondary)',
                 borderRadius: 12,
-                maxHeight: '50vh',
+                maxHeight: '56vh',
                 width: '100%',
               }}
               testId="wizard-source-preview"
@@ -780,175 +882,179 @@ function WizardBody({
               </Text>
             )}
           </Flexbox>
-        </Flexbox>
+        </div>
 
         {/* Right: Stage body */}
-        <Flexbox gap={14} style={{ flex: 1, minWidth: 340 }}>
+        <div className={wizardStyles.rightCol}>
           {stage === 'preparing' && (
-            <Flexbox align={'center'} gap={10} justify={'center'} style={{ minHeight: 260 }}>
+            <Flexbox align={'center'} gap={10} justify={'center'} style={{ flex: 1, minHeight: 260 }}>
               <Loader2 className="spin" size={24} />
               <Text type={'secondary'}>{t('wiz.preparing')}</Text>
             </Flexbox>
           )}
 
           {stage === 'initError' && (
-            <Flexbox gap={10} style={{ minHeight: 220 }}>
-              {snap.error === 'noForeground' ? (
-                <Text data-testid="wizard-error" type={'danger'}>{t('noForeground')}</Text>
-              ) : (
-                <CreditNotice error={snap.error} onRetry={() => void session.init({ assemble: false })} wb={wb} />
-              )}
-              <Flexbox horizontal justify={'flex-end'}>
+            <div className={wizardStyles.stageShell}>
+              <div className={wizardStyles.stageScroll}>
+                {snap.error === 'noForeground' ? (
+                  <Text data-testid="wizard-error" type={'danger'}>{t('noForeground')}</Text>
+                ) : (
+                  <CreditNotice error={snap.error} onRetry={() => void session.init({ assemble: false })} wb={wb} />
+                )}
+              </div>
+              <Flexbox className={wizardStyles.stageFooter} horizontal justify={'flex-end'}>
                 <Button onClick={onCancel}>{t('art.cancel')}</Button>
               </Flexbox>
-            </Flexbox>
+            </div>
           )}
 
           {/* STEP 1: Mode & Tier Selection */}
           {stage === 'configure' && (
-            <>
-              <Flexbox gap={8}>
-                <Text fontSize={13} weight={600}>{t('wiz.modeTitle')}</Text>
-                <div style={{ display: 'grid', gap: 10, gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' }}>
-                  <button
-                    aria-pressed={selectedMode === 'backbone'}
-                    data-testid="wiz-mode-seethrough"
-                    disabled={!snap.backbone.available}
-                    onClick={() => {
-                      if (!snap.backbone.available) return;
-                      setSelectedMode('backbone');
-                    }}
-                    style={cardStyle(selectedMode === 'backbone', !snap.backbone.available)}
-                    type="button"
-                  >
-                    <Flexbox gap={6}>
-                      <Flexbox align={'center'} gap={6} horizontal justify={'space-between'}>
-                        <Flexbox align={'center'} gap={6} horizontal>
-                          <Cpu size={15} />
-                          <Text fontSize={14} weight={600}>{t('wiz.mode.seethrough')}</Text>
-                        </Flexbox>
-                        <Tag color={snap.backbone.available ? 'blue' : undefined} size={'small'}>
-                          {snap.backbone.available ? t('wiz.mode.seethroughTag') : t('wiz.mode.unavailable')}
-                        </Tag>
-                      </Flexbox>
-                      <Text fontSize={12} style={{ lineHeight: 1.5 }} type={'secondary'}>
-                        {snap.backbone.available ? t('wiz.mode.seethroughDesc') : t('sp.backbone.unavailable')}
-                      </Text>
-                    </Flexbox>
-                  </button>
-
-                  <button
-                    aria-pressed={selectedMode === 'layers'}
-                    data-testid="wiz-mode-banana"
-                    onClick={() => setSelectedMode('layers')}
-                    style={cardStyle(selectedMode === 'layers')}
-                    type="button"
-                  >
-                    <Flexbox gap={6}>
-                      <Flexbox align={'center'} gap={6} horizontal justify={'space-between'}>
-                        <Flexbox align={'center'} gap={6} horizontal>
-                          <Sparkles size={15} />
-                          <Text fontSize={14} weight={600}>{t('wiz.mode.banana')}</Text>
-                        </Flexbox>
-                        <Tag size={'small'}>{t('wiz.mode.bananaTag')}</Tag>
-                      </Flexbox>
-                      <Text fontSize={12} style={{ lineHeight: 1.5 }} type={'secondary'}>
-                        {t('wiz.mode.bananaDesc')}
-                      </Text>
-                    </Flexbox>
-                  </button>
-                </div>
-              </Flexbox>
-
-              <Flexbox gap={8}>
-                <Text fontSize={13} weight={600}>{t('wiz.tierTitle')}</Text>
-                <div style={{ display: 'grid', gap: 8, gridTemplateColumns: 'repeat(3, minmax(0, 1fr))' }}>
-                  {TIERS.map((tier) => {
-                    const selected = selectedTier === tier.id;
-                    const name = tierShortLabel(tier.id);
-                    const exprCount = backboneTierExpressions(tier.id).length;
-                    const nbCount = tierImages(tier);
-                    const bbUsd = snap.backbone.unitPriceUsd;
-                    const credits =
-                      selectedMode === 'backbone'
-                        ? backboneTierCredits(tier.id, wb.pricing, bbUsd)
-                        : tierCredits(tier, wb.pricing);
-
-                    const countBadge =
-                      selectedMode === 'backbone'
-                        ? exprCount === 0
-                          ? t('wiz.bbTier.standardCount')
-                          : t('wiz.bbTier.exprCount').replace('{n}', String(exprCount))
-                        : t('wiz.nbTier.count').replace('{n}', String(nbCount));
-
-                    const priceLine =
-                      selectedMode === 'backbone'
-                        ? bbUsd !== null && credits !== undefined
-                          ? t('wiz.bbTier.totalPrice').replace('{usd}', formatUsd(credits))
-                          : exprCount === 0
-                            ? t('wiz.bbTier.standardPrice')
-                            : credits !== undefined
-                              ? t('wiz.bbTier.exprPrice').replace('{usd}', formatUsd(credits))
-                              : t('wiz.bbTier.exprPriceNoUsd').replace('{n}', String(exprCount))
-                        : credits !== undefined
-                          ? t('wiz.nbTier.price').replace('{usd}', formatUsd(credits))
-                          : '';
-
-                    const desc =
-                      selectedMode === 'backbone'
-                        ? t(`wiz.bbTier.${tier.id}.desc`)
-                        : t(`wiz.nbTier.${tier.id}.desc`);
-
-                    return (
-                      <button
-                        aria-pressed={selected}
-                        data-testid={`wiz-tier-${tier.id}`}
-                        disabled={!tier.available}
-                        key={tier.id}
-                        onClick={() => applyTierPreset(tier.id)}
-                        style={cardStyle(selected, !tier.available)}
-                        type="button"
-                      >
-                        <Flexbox gap={5}>
-                          <Flexbox align={'center'} gap={4} horizontal justify={'space-between'}>
-                            <Text fontSize={13} weight={600}>{name}</Text>
-                            {tier.id === 'fine' && <Tag size={'small'}>{t('sw.tagRec')}</Tag>}
+            <div className={wizardStyles.stageShell}>
+              <div className={wizardStyles.stageScroll}>
+                <Flexbox gap={8}>
+                  <Text fontSize={13} weight={600}>{t('wiz.modeTitle')}</Text>
+                  <div style={{ display: 'grid', gap: 10, gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' }}>
+                    <button
+                      aria-pressed={selectedMode === 'backbone'}
+                      data-testid="wiz-mode-seethrough"
+                      disabled={!snap.backbone.available}
+                      onClick={() => {
+                        if (!snap.backbone.available) return;
+                        setSelectedMode('backbone');
+                      }}
+                      style={cardStyle(selectedMode === 'backbone', !snap.backbone.available)}
+                      type="button"
+                    >
+                      <Flexbox gap={6}>
+                        <Flexbox align={'center'} gap={6} horizontal justify={'space-between'}>
+                          <Flexbox align={'center'} gap={6} horizontal>
+                            <Cpu size={15} />
+                            <Text fontSize={14} weight={600}>{t('wiz.mode.seethrough')}</Text>
                           </Flexbox>
-                          <Text fontSize={12} style={{ fontWeight: 500 }}>
-                            {countBadge}
-                          </Text>
-                          {priceLine && (
-                            <Text fontSize={11} style={{ fontVariantNumeric: 'tabular-nums' }} type={'secondary'}>
-                              {priceLine}
-                            </Text>
-                          )}
-                          <Text fontSize={11} style={{ lineHeight: 1.45 }} type={'secondary'}>
-                            {desc}
-                          </Text>
+                          <Tag color={snap.backbone.available ? 'blue' : undefined} size={'small'}>
+                            {snap.backbone.available ? t('wiz.mode.seethroughTag') : t('wiz.mode.unavailable')}
+                          </Tag>
                         </Flexbox>
-                      </button>
-                    );
-                  })}
-                </div>
-              </Flexbox>
+                        <Text fontSize={12} style={{ lineHeight: 1.5 }} type={'secondary'}>
+                          {snap.backbone.available ? t('wiz.mode.seethroughDesc') : t('sp.backbone.unavailable')}
+                        </Text>
+                      </Flexbox>
+                    </button>
 
-              <Flexbox
-                style={{
-                  background: 'var(--lobe-color-fill-quaternary)',
-                  borderRadius: 8,
-                  padding: '8px 12px',
-                }}
-              >
-                <Text fontSize={12} style={{ lineHeight: 1.5 }} type={'secondary'}>
-                  {t('wiz.analyzeHint')}
-                </Text>
-              </Flexbox>
+                    <button
+                      aria-pressed={selectedMode === 'layers'}
+                      data-testid="wiz-mode-banana"
+                      onClick={() => setSelectedMode('layers')}
+                      style={cardStyle(selectedMode === 'layers')}
+                      type="button"
+                    >
+                      <Flexbox gap={6}>
+                        <Flexbox align={'center'} gap={6} horizontal justify={'space-between'}>
+                          <Flexbox align={'center'} gap={6} horizontal>
+                            <Sparkles size={15} />
+                            <Text fontSize={14} weight={600}>{t('wiz.mode.banana')}</Text>
+                          </Flexbox>
+                          <Tag size={'small'}>{t('wiz.mode.bananaTag')}</Tag>
+                        </Flexbox>
+                        <Text fontSize={12} style={{ lineHeight: 1.5 }} type={'secondary'}>
+                          {t('wiz.mode.bananaDesc')}
+                        </Text>
+                      </Flexbox>
+                    </button>
+                  </div>
+                </Flexbox>
 
-              <Flexbox align={'center'} gap={8} horizontal justify={'space-between'} style={{ marginTop: 4 }}>
-                <Text fontSize={12} type={'secondary'}>
+                <Flexbox gap={8}>
+                  <Text fontSize={13} weight={600}>{t('wiz.tierTitle')}</Text>
+                  <div style={{ display: 'grid', gap: 8, gridTemplateColumns: 'repeat(3, minmax(0, 1fr))' }}>
+                    {TIERS.map((tier) => {
+                      const selected = selectedTier === tier.id;
+                      const name = tierShortLabel(tier.id);
+                      const exprCount = backboneTierExpressions(tier.id).length;
+                      const nbCount = tierImages(tier);
+                      const bbUsd = snap.backbone.unitPriceUsd;
+                      const credits =
+                        selectedMode === 'backbone'
+                          ? backboneTierCredits(tier.id, wb.pricing, bbUsd)
+                          : tierCredits(tier, wb.pricing);
+
+                      const countBadge =
+                        selectedMode === 'backbone'
+                          ? exprCount === 0
+                            ? t('wiz.bbTier.standardCount')
+                            : t('wiz.bbTier.exprCount').replace('{n}', String(exprCount))
+                          : t('wiz.nbTier.count').replace('{n}', String(nbCount));
+
+                      const priceLine =
+                        selectedMode === 'backbone'
+                          ? bbUsd !== null && credits !== undefined
+                            ? t('wiz.bbTier.totalPrice').replace('{usd}', formatUsd(credits))
+                            : exprCount === 0
+                              ? t('wiz.bbTier.standardPrice')
+                              : credits !== undefined
+                                ? t('wiz.bbTier.exprPrice').replace('{usd}', formatUsd(credits))
+                                : t('wiz.bbTier.exprPriceNoUsd').replace('{n}', String(exprCount))
+                          : credits !== undefined
+                            ? t('wiz.nbTier.price').replace('{usd}', formatUsd(credits))
+                            : '';
+
+                      const desc =
+                        selectedMode === 'backbone'
+                          ? t(`wiz.bbTier.${tier.id}.desc`)
+                          : t(`wiz.nbTier.${tier.id}.desc`);
+
+                      return (
+                        <button
+                          aria-pressed={selected}
+                          data-testid={`wiz-tier-${tier.id}`}
+                          disabled={!tier.available}
+                          key={tier.id}
+                          onClick={() => applyTierPreset(tier.id)}
+                          style={cardStyle(selected, !tier.available)}
+                          type="button"
+                        >
+                          <Flexbox gap={5}>
+                            <Flexbox align={'center'} gap={4} horizontal justify={'space-between'}>
+                              <Text fontSize={13} weight={600}>{name}</Text>
+                              {tier.id === 'fine' && <Tag size={'small'}>{t('sw.tagRec')}</Tag>}
+                            </Flexbox>
+                            <Text fontSize={12} style={{ fontWeight: 500 }}>
+                              {countBadge}
+                            </Text>
+                            {priceLine && (
+                              <Text fontSize={11} style={{ fontVariantNumeric: 'tabular-nums' }} type={'secondary'}>
+                                {priceLine}
+                              </Text>
+                            )}
+                            <Text fontSize={11} style={{ lineHeight: 1.45 }} type={'secondary'}>
+                              {desc}
+                            </Text>
+                          </Flexbox>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </Flexbox>
+
+                <Flexbox
+                  style={{
+                    background: 'var(--lobe-color-fill-quaternary)',
+                    borderRadius: 8,
+                    padding: '8px 12px',
+                  }}
+                >
+                  <Text fontSize={12} style={{ lineHeight: 1.5 }} type={'secondary'}>
+                    {t('wiz.analyzeHint')}
+                  </Text>
+                </Flexbox>
+              </div>
+
+              <Flexbox align={'center'} className={wizardStyles.stageFooter} gap={8} horizontal justify={'space-between'} wrap={'wrap'}>
+                <Text fontSize={12} style={{ flex: '1 1 180px', lineHeight: 1.45 }} type={'secondary'}>
                   {t('wiz.editorLaterHint')}
                 </Text>
-                <Flexbox gap={8} horizontal>
+                <Flexbox gap={8} horizontal style={{ flex: 'none', marginInlineStart: 'auto' }}>
                   <Button data-testid="wiz-cancel" onClick={reconfiguring ? () => setReconfiguring(false) : onCancel}>
                     {t('art.cancel')}
                   </Button>
@@ -963,20 +1069,22 @@ function WizardBody({
                   </Button>
                 </Flexbox>
               </Flexbox>
-            </>
+            </div>
           )}
 
           {/* STEP 2: Pre-Split Artwork Analysis & Custom Skip Checklist */}
           {stage === 'analyze' && (
-            <Flexbox data-testid="wiz-analyze" gap={12}>
+            <div className={wizardStyles.stageShell} data-testid="wiz-analyze">
               {snap.analyzing ? (
-                <Flexbox gap={12}>
-                  <SplitDissectionStage
-                    elapsedSec={analyzeElapsedSec}
-                    mode="analyze"
-                    sourceUrl={snap.sourceUrl}
-                  />
-                  <Flexbox align={'center'} gap={8} horizontal justify={'space-between'}>
+                <>
+                  <div className={wizardStyles.stageScroll}>
+                    <SplitDissectionStage
+                      elapsedSec={analyzeElapsedSec}
+                      mode="analyze"
+                      sourceUrl={snap.sourceUrl}
+                    />
+                  </div>
+                  <Flexbox align={'center'} className={wizardStyles.stageFooter} gap={8} horizontal justify={'space-between'}>
                     <Text fontSize={12} type={'secondary'}>{t('wiz.analyzing')}</Text>
                     <Button
                       data-testid="wiz-back-config"
@@ -987,152 +1095,20 @@ function WizardBody({
                       {t('wiz.backToConfig')}
                     </Button>
                   </Flexbox>
-                </Flexbox>
+                </>
               ) : (
                 <>
-                  {/* Top summary bar (tier is chosen in Step 1; user can go Back to change tier) */}
-                  <Flexbox align={'center'} gap={8} horizontal justify={'space-between'} wrap={'wrap'}>
-                    <Text fontSize={12} type={'secondary'}>
-                      {t('wiz.analyzeSummary')
-                        .replace('{present}', String(presentGroups.length + (snap.analysis?.extras.length ?? 0)))
-                        .replace('{absent}', String(absentGroups.length))}
-                    </Text>
-                  </Flexbox>
-
-                  {/* Section A: Detected Artwork Parts */}
-                  <Flexbox
-                    gap={8}
-                    style={{
-                      border: '1px solid var(--lobe-color-border-secondary)',
-                      borderRadius: 10,
-                      padding: 12,
-                    }}
-                  >
-                    <Text fontSize={12} weight={600}>{t('wiz.group.artwork')}</Text>
-                    <Flexbox gap={6} horizontal wrap={'wrap'}>
-                      <span
-                        style={{
-                          alignItems: 'center',
-                          background: 'var(--lobe-color-fill-tertiary)',
-                          border: '1px solid var(--lobe-color-border-secondary)',
-                          borderRadius: 7,
-                          display: 'inline-flex',
-                          fontSize: 12,
-                          gap: 5,
-                          opacity: 0.85,
-                          padding: '4px 8px',
-                        }}
-                      >
-                        <Lock size={11} />
-                        {t('wiz.coreLocked')}
-                      </span>
-
-                      {presentGroups.map((g) => {
-                        const checked = enabledGroups.has(g.key);
-                        const label = lang === 'zh' ? g.nameZh : g.name;
-                        return (
-                          <button
-                            aria-pressed={checked}
-                            data-plan-group={g.key}
-                            key={g.key}
-                            onClick={() => toggleGroup(g.key)}
-                            onMouseEnter={() => setHoveredKey(g.key)}
-                            onMouseLeave={() => setHoveredKey((cur) => (cur === g.key ? null : cur))}
-                            style={chipStyle(checked, hoveredKey === g.key)}
-                            type="button"
-                          >
-                            {checked ? <Check size={12} /> : null}
-                            <span>{label}</span>
-                          </button>
-                        );
-                      })}
-
-                      {selectedMode === 'layers' &&
-                        selectedTier === 'ultra' &&
-                        (snap.analysis?.extras ?? []).map((e) => {
-                          const checked = enabledExtras.has(e.id);
-                          const label = lang === 'zh' ? (e.nameZh || e.name) : (e.name || e.nameZh);
-                          return (
-                            <button
-                              aria-pressed={checked}
-                              data-plan-extra={e.id}
-                              key={e.id}
-                              onClick={() => toggleExtraId(e.id)}
-                              onMouseEnter={() => setHoveredKey(e.id)}
-                              onMouseLeave={() => setHoveredKey((cur) => (cur === e.id ? null : cur))}
-                              style={chipStyle(checked, hoveredKey === e.id)}
-                              type="button"
-                            >
-                              {checked ? <Check size={12} /> : null}
-                              <span>{label}</span>
-                            </button>
-                          );
-                        })}
-
-                      {absentGroups.map((g) => {
-                        const label = lang === 'zh' ? g.nameZh : g.name;
-                        return (
-                          <span
-                            data-plan-absent={g.key}
-                            key={g.key}
-                            style={{
-                              alignItems: 'center',
-                              border: '1px dashed var(--lobe-color-border-secondary)',
-                              borderRadius: 7,
-                              color: 'var(--lobe-color-text-quaternary)',
-                              display: 'inline-flex',
-                              fontSize: 11,
-                              gap: 4,
-                              padding: '4px 8px',
-                            }}
-                          >
-                            {label} · {t('wiz.absentTag')}
-                          </span>
-                        );
-                      })}
+                  <div className={wizardStyles.stageScroll}>
+                    {/* Top summary bar (tier is chosen in Step 1; user can go Back to change tier) */}
+                    <Flexbox align={'center'} gap={8} horizontal justify={'space-between'} wrap={'wrap'}>
+                      <Text fontSize={12} type={'secondary'}>
+                        {t('wiz.analyzeSummary')
+                          .replace('{present}', String(presentGroups.length + (snap.analysis?.extras.length ?? 0)))
+                          .replace('{absent}', String(absentGroups.length))}
+                      </Text>
                     </Flexbox>
-                  </Flexbox>
 
-                  {/* Section B: Zero-Cost Structural Subdivisions */}
-                  <Flexbox
-                    gap={8}
-                    style={{
-                      border: '1px solid var(--lobe-color-border-secondary)',
-                      borderRadius: 10,
-                      padding: 12,
-                    }}
-                  >
-                    <Text fontSize={12} weight={600}>{t('wiz.group.subdivision')}</Text>
-                    <Flexbox gap={6} horizontal wrap={'wrap'}>
-                      {(
-                        [
-                          'eyes',
-                          'mouth',
-                          'fineHair',
-                          'arms',
-                          ...(selectedMode === 'backbone' ? (['residual'] as const) : []),
-                        ] as (keyof SplitSubdivisionOptions)[]
-                      ).map((key) => {
-                        const checked = subdivisions[key];
-                        return (
-                          <button
-                            aria-pressed={checked}
-                            data-plan-sub={key}
-                            key={key}
-                            onClick={() => setSubdivisions((prev) => ({ ...prev, [key]: !prev[key] }))}
-                            style={chipStyle(checked)}
-                            type="button"
-                          >
-                            {checked ? <Check size={12} /> : null}
-                            <span>{t(`wiz.sub.${key}`)}</span>
-                          </button>
-                        );
-                      })}
-                    </Flexbox>
-                  </Flexbox>
-
-                  {/* Section C: Optional Non-Artwork Expression Closeups */}
-                  {exprChoices.length > 0 && (
+                    {/* Section A: Detected Artwork Parts */}
                     <Flexbox
                       gap={8}
                       style={{
@@ -1141,57 +1117,191 @@ function WizardBody({
                         padding: 12,
                       }}
                     >
-                      <Flexbox align={'center'} horizontal justify={'space-between'}>
-                        <Text fontSize={12} weight={600}>{t('wiz.group.expressions')}</Text>
-                        <Text fontSize={11} type={'secondary'}>
-                          {enabledExprs.size} / {exprChoices.length}
-                        </Text>
-                      </Flexbox>
+                      <Text fontSize={12} weight={600}>{t('wiz.group.artwork')}</Text>
                       <Flexbox gap={6} horizontal wrap={'wrap'}>
-                        {exprChoices.map((id) => {
-                          const checked = enabledExprs.has(id);
+                        <span
+                          style={{
+                            alignItems: 'center',
+                            background: 'var(--lobe-color-fill-tertiary)',
+                            border: '1px solid var(--lobe-color-border-secondary)',
+                            borderRadius: 7,
+                            display: 'inline-flex',
+                            fontSize: 12,
+                            gap: 5,
+                            opacity: 0.85,
+                            padding: '4px 8px',
+                          }}
+                        >
+                          <Lock size={11} />
+                          {t('wiz.coreLocked')}
+                        </span>
+
+                        {presentGroups.map((g) => {
+                          const checked = enabledGroups.has(g.key);
+                          const label = lang === 'zh' ? g.nameZh : g.name;
                           return (
                             <button
                               aria-pressed={checked}
-                              data-plan-expr={id}
-                              key={id}
-                              onClick={() => toggleExprId(id)}
+                              data-plan-group={g.key}
+                              key={g.key}
+                              onClick={() => toggleGroup(g.key)}
+                              onMouseEnter={() => setHoveredKey(g.key)}
+                              onMouseLeave={() => setHoveredKey((cur) => (cur === g.key ? null : cur))}
+                              style={chipStyle(checked, hoveredKey === g.key)}
+                              type="button"
+                            >
+                              {checked ? <Check size={12} /> : null}
+                              <span>{label}</span>
+                            </button>
+                          );
+                        })}
+
+                        {selectedMode === 'layers' &&
+                          selectedTier === 'ultra' &&
+                          (snap.analysis?.extras ?? []).map((e) => {
+                            const checked = enabledExtras.has(e.id);
+                            const label = lang === 'zh' ? (e.nameZh || e.name) : (e.name || e.nameZh);
+                            return (
+                              <button
+                                aria-pressed={checked}
+                                data-plan-extra={e.id}
+                                key={e.id}
+                                onClick={() => toggleExtraId(e.id)}
+                                onMouseEnter={() => setHoveredKey(e.id)}
+                                onMouseLeave={() => setHoveredKey((cur) => (cur === e.id ? null : cur))}
+                                style={chipStyle(checked, hoveredKey === e.id)}
+                                type="button"
+                              >
+                                {checked ? <Check size={12} /> : null}
+                                <span>{label}</span>
+                              </button>
+                            );
+                          })}
+
+                        {absentGroups.map((g) => {
+                          const label = lang === 'zh' ? g.nameZh : g.name;
+                          return (
+                            <span
+                              data-plan-absent={g.key}
+                              key={g.key}
+                              style={{
+                                alignItems: 'center',
+                                border: '1px dashed var(--lobe-color-border-secondary)',
+                                borderRadius: 7,
+                                color: 'var(--lobe-color-text-quaternary)',
+                                display: 'inline-flex',
+                                fontSize: 11,
+                                gap: 4,
+                                padding: '4px 8px',
+                              }}
+                            >
+                              {label} · {t('wiz.absentTag')}
+                            </span>
+                          );
+                        })}
+                      </Flexbox>
+                    </Flexbox>
+
+                    {/* Section B: Zero-Cost Structural Subdivisions */}
+                    <Flexbox
+                      gap={8}
+                      style={{
+                        border: '1px solid var(--lobe-color-border-secondary)',
+                        borderRadius: 10,
+                        padding: 12,
+                      }}
+                    >
+                      <Text fontSize={12} weight={600}>{t('wiz.group.subdivision')}</Text>
+                      <Flexbox gap={6} horizontal wrap={'wrap'}>
+                        {(
+                          [
+                            'eyes',
+                            'mouth',
+                            'fineHair',
+                            'arms',
+                            ...(selectedMode === 'backbone' ? (['residual'] as const) : []),
+                          ] as (keyof SplitSubdivisionOptions)[]
+                        ).map((key) => {
+                          const checked = subdivisions[key];
+                          return (
+                            <button
+                              aria-pressed={checked}
+                              data-plan-sub={key}
+                              key={key}
+                              onClick={() => setSubdivisions((prev) => ({ ...prev, [key]: !prev[key] }))}
                               style={chipStyle(checked)}
                               type="button"
                             >
                               {checked ? <Check size={12} /> : null}
-                              <span>{t(`layer.${id}`)}</span>
+                              <span>{t(`wiz.sub.${key}`)}</span>
                             </button>
                           );
                         })}
                       </Flexbox>
                     </Flexbox>
-                  )}
 
-                  {/* Clear reassurance: non-artwork FX overlays are never auto-split */}
-                  <Text fontSize={11} style={{ lineHeight: 1.5 }} type={'secondary'}>
-                    {t('wiz.fxEditorNote')}
-                  </Text>
-
-                  {/* Low balance hint */}
-                  {showLowBalanceHint && account.lobehubUrl && (
-                    <Flexbox align={'center'} gap={6} horizontal wrap={'wrap'}>
-                      <Text fontSize={12} type={'warning'}>
-                        {t('billing.lowBalanceWarn').replace('{balance}', formatBalanceUsd(availableUsd!))}
-                      </Text>
-                      <a
-                        href={billing.plan.toLowerCase() === 'free' ? plansUrl(account.lobehubUrl) : creditsUrl(account.lobehubUrl)}
-                        rel="noreferrer"
-                        style={{ fontSize: 12 }}
-                        target="_blank"
+                    {/* Section C: Optional Non-Artwork Expression Closeups */}
+                    {exprChoices.length > 0 && (
+                      <Flexbox
+                        gap={8}
+                        style={{
+                          border: '1px solid var(--lobe-color-border-secondary)',
+                          borderRadius: 10,
+                          padding: 12,
+                        }}
                       >
-                        {billing.plan.toLowerCase() === 'free' ? t('billing.goPlansShort') : t('wb.topUp')}
-                      </a>
-                    </Flexbox>
-                  )}
+                        <Flexbox align={'center'} horizontal justify={'space-between'}>
+                          <Text fontSize={12} weight={600}>{t('wiz.group.expressions')}</Text>
+                          <Text fontSize={11} type={'secondary'}>
+                            {enabledExprs.size} / {exprChoices.length}
+                          </Text>
+                        </Flexbox>
+                        <Flexbox gap={6} horizontal wrap={'wrap'}>
+                          {exprChoices.map((id) => {
+                            const checked = enabledExprs.has(id);
+                            return (
+                              <button
+                                aria-pressed={checked}
+                                data-plan-expr={id}
+                                key={id}
+                                onClick={() => toggleExprId(id)}
+                                style={chipStyle(checked)}
+                                type="button"
+                              >
+                                {checked ? <Check size={12} /> : null}
+                                <span>{t(`layer.${id}`)}</span>
+                              </button>
+                            );
+                          })}
+                        </Flexbox>
+                      </Flexbox>
+                    )}
+
+                    {/* Clear reassurance: non-artwork FX overlays are never auto-split */}
+                    <Text fontSize={11} style={{ lineHeight: 1.5 }} type={'secondary'}>
+                      {t('wiz.fxEditorNote')}
+                    </Text>
+
+                    {/* Low balance hint */}
+                    {showLowBalanceHint && account.lobehubUrl && (
+                      <Flexbox align={'center'} gap={6} horizontal wrap={'wrap'}>
+                        <Text fontSize={12} type={'warning'}>
+                          {t('billing.lowBalanceWarn').replace('{balance}', formatBalanceUsd(availableUsd!))}
+                        </Text>
+                        <a
+                          href={billing.plan.toLowerCase() === 'free' ? plansUrl(account.lobehubUrl) : creditsUrl(account.lobehubUrl)}
+                          rel="noreferrer"
+                          style={{ fontSize: 12 }}
+                          target="_blank"
+                        >
+                          {billing.plan.toLowerCase() === 'free' ? t('billing.goPlansShort') : t('wb.topUp')}
+                        </a>
+                      </Flexbox>
+                    )}
+                  </div>
 
                   {/* Footer */}
-                  <Flexbox align={'center'} gap={8} horizontal justify={'space-between'} style={{ marginTop: 2 }} wrap={'wrap'}>
+                  <Flexbox align={'center'} className={wizardStyles.stageFooter} gap={8} horizontal justify={'space-between'} wrap={'wrap'}>
                     <Text fontSize={12} type={'secondary'}>
                       {selectedCredits !== undefined && selectedCredits > 0
                         ? t('wiz.costSummary')
@@ -1201,7 +1311,7 @@ function WizardBody({
                           ? t('wiz.bbTier.standardPrice')
                           : t('wiz.nbTier.count').replace('{n}', String(plannedNbLayerIds.length))}
                     </Text>
-                    <Flexbox gap={8} horizontal>
+                    <Flexbox gap={8} horizontal style={{ flex: 'none', marginInlineStart: 'auto' }}>
                       <Button
                         data-testid="wiz-back-config"
                         icon={ArrowLeft}
@@ -1222,18 +1332,18 @@ function WizardBody({
                   </Flexbox>
                 </>
               )}
-            </Flexbox>
+            </div>
           )}
 
           {/* STEP 3: Running Split */}
           {stage === 'running' && (
-            <Flexbox data-testid="wiz-running" gap={12}>
+            <div className={wizardStyles.stageShell} data-testid="wiz-running">
               {!!billingError && (
                 <CreditNotice error={billingError} onRetry={handleRetryFailed} requiredUsd={requiredUsd} wb={wb} />
               )}
 
               {snap.mode === 'backbone' ? (
-                <Flexbox gap={10}>
+                <div className={wizardStyles.stageScroll}>
                   <Flexbox
                     gap={8}
                     style={{
@@ -1304,17 +1414,17 @@ function WizardBody({
                           {exprDoneCount} / {targetExprLayers.length}
                         </Text>
                       </Flexbox>
-                      <div style={{ display: 'grid', gap: 6, gridTemplateColumns: 'repeat(auto-fill, minmax(84px, 1fr))' }}>
+                      <div style={{ display: 'grid', gap: 8, gridTemplateColumns: 'repeat(auto-fill, minmax(84px, 1fr))' }}>
                         {targetExprLayers.map((l) => (
                           <LayerChip key={l.id} lang={lang} layer={l} onPreview={setPreviewId} />
                         ))}
                       </div>
                     </Flexbox>
                   )}
-                </Flexbox>
+                </div>
               ) : (
-                <Flexbox gap={10}>
-                  <Flexbox align={'center'} gap={8} horizontal justify={'space-between'}>
+                <>
+                  <Flexbox align={'center'} gap={8} horizontal justify={'space-between'} style={{ flex: 'none' }}>
                     <Flexbox align={'center'} gap={6} horizontal>
                       <Loader2 className="spin" size={15} />
                       <Text fontSize={13} weight={600}>
@@ -1325,28 +1435,21 @@ function WizardBody({
                     </Flexbox>
                     <Text fontSize={12} type={'secondary'}>{t('sp.stopNote')}</Text>
                   </Flexbox>
-                  <ShimmerProgressBar
-                    done={false}
-                    percent={snap.layers.length ? Math.max(4, Math.round((nbDoneCount / snap.layers.length) * 100)) : 8}
-                  />
-                  <div
-                    style={{
-                      display: 'grid',
-                      gap: 6,
-                      gridTemplateColumns: 'repeat(auto-fill, minmax(84px, 1fr))',
-                      maxHeight: '34vh',
-                      overflowY: 'auto',
-                      paddingRight: 2,
-                    }}
-                  >
+                  <div style={{ flex: 'none' }}>
+                    <ShimmerProgressBar
+                      done={false}
+                      percent={snap.layers.length ? Math.max(4, Math.round((nbDoneCount / snap.layers.length) * 100)) : 8}
+                    />
+                  </div>
+                  <div className={wizardStyles.layerGrid}>
                     {snap.layers.map((l) => (
                       <LayerChip key={l.id} lang={lang} layer={l} onPreview={setPreviewId} />
                     ))}
                   </div>
-                </Flexbox>
+                </>
               )}
 
-              <Flexbox align={'center'} gap={8} horizontal justify={'space-between'} style={{ marginTop: 4 }}>
+              <Flexbox align={'center'} className={wizardStyles.stageFooter} gap={8} horizontal justify={'space-between'}>
                 <Button data-testid="wiz-stop" icon={Square} onClick={() => session.stop()}>
                   {t('wiz.stop')}
                 </Button>
@@ -1354,12 +1457,12 @@ function WizardBody({
                   {t('wiz.continueInEditor')}
                 </Button>
               </Flexbox>
-            </Flexbox>
+            </div>
           )}
 
           {/* STEP 4: Done */}
           {stage === 'done' && (
-            <Flexbox data-testid="wiz-done" gap={12}>
+            <div className={wizardStyles.stageShell} data-testid="wiz-done">
               {!!billingError && (
                 <CreditNotice error={billingError} onRetry={handleRetryFailed} requiredUsd={requiredUsd} wb={wb} />
               )}
@@ -1370,6 +1473,7 @@ function WizardBody({
                   background: hasFailures ? 'var(--lobe-color-warning-bg)' : 'var(--lobe-color-success-bg)',
                   border: `1px solid ${hasFailures ? 'var(--lobe-color-warning-border)' : 'var(--lobe-color-success-border)'}`,
                   borderRadius: 10,
+                  flex: 'none',
                   padding: 12,
                 }}
               >
@@ -1409,20 +1513,11 @@ function WizardBody({
               </Flexbox>
 
               {previewItems.length > 1 && (
-                <Flexbox gap={6}>
-                  <Text fontSize={12} type={'secondary'} weight={600}>
+                <div style={{ display: 'flex', flex: 1, flexDirection: 'column', gap: 6, minHeight: 0 }}>
+                  <Text fontSize={12} style={{ flex: 'none' }} type={'secondary'} weight={600}>
                     {t('wiz.resultLayers')} · {previewItems.length - 1}
                   </Text>
-                  <div
-                    style={{
-                      display: 'grid',
-                      gap: 6,
-                      gridTemplateColumns: 'repeat(auto-fill, minmax(72px, 1fr))',
-                      maxHeight: '28vh',
-                      overflowY: 'auto',
-                      paddingRight: 2,
-                    }}
-                  >
+                  <div className={wizardStyles.layerGrid}>
                     {previewItems.slice(1).map((item) => (
                       <Flexbox align={'center'} gap={3} key={item.id}>
                         <PreviewThumbButton
@@ -1440,12 +1535,12 @@ function WizardBody({
                       </Flexbox>
                     ))}
                   </div>
-                </Flexbox>
+                </div>
               )}
 
-              <Text fontSize={12} type={'secondary'}>{t('wiz.doneHint')}</Text>
+              <Text fontSize={12} style={{ flex: 'none' }} type={'secondary'}>{t('wiz.doneHint')}</Text>
 
-              <Flexbox align={'center'} gap={8} horizontal justify={'space-between'} wrap={'wrap'}>
+              <Flexbox align={'center'} className={wizardStyles.stageFooter} gap={8} horizontal justify={'space-between'} wrap={'wrap'}>
                 <Button
                   data-testid="wiz-reconfigure"
                   icon={RefreshCw}
@@ -1458,7 +1553,7 @@ function WizardBody({
                 >
                   {t('wiz.changeMode')}
                 </Button>
-                <Flexbox gap={8} horizontal>
+                <Flexbox gap={8} horizontal style={{ flex: 'none', marginInlineStart: 'auto' }}>
                   <Button
                     data-testid="wiz-enter-refine"
                     disabled={!hasAnyResult}
@@ -1479,13 +1574,13 @@ function WizardBody({
                   </Button>
                 </Flexbox>
               </Flexbox>
-            </Flexbox>
+            </div>
           )}
-        </Flexbox>
-      </Flexbox>
+        </div>
+      </div>
 
       <LayerPreviewModal activeId={previewId} items={previewItems} onSelect={setPreviewId} />
-    </Flexbox>
+    </div>
   );
 }
 
@@ -1508,7 +1603,7 @@ function LayerChip({ lang, layer, onPreview }: { lang: string; layer: SplitLayer
           iconSize={13}
           label={label}
           onClick={() => onPreview(layer.id)}
-          style={{ borderRadius: 5, height: 48, width: '100%' }}
+          style={{ borderRadius: 5, height: 52, width: '100%' }}
         >
           <img alt={label} src={layer.thumb} style={{ display: 'block', height: '100%', objectFit: 'contain', width: '100%' }} />
         </PreviewThumbButton>
@@ -1519,7 +1614,7 @@ function LayerChip({ lang, layer, onPreview }: { lang: string; layer: SplitLayer
           justify={'center'}
           style={{
             borderRadius: 5,
-            height: 48,
+            height: 52,
             width: '100%',
           }}
         >
