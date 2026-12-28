@@ -133,21 +133,33 @@ export function buildMesh(part: Part): MeshData {
   const { width: w, height: h, data } = part.image;
   const cols = Math.max(3, Math.min(32, Math.round(w / 20)));
   const rows = Math.max(3, Math.min(32, Math.round(h / 20)));
-  const opaque = (x: number, y: number) => x >= 0 && y >= 0 && x < w && y < h && data[(y * w + x) * 4 + 3] > 8;
   const exE = new Float32Array(w);
   const exS = new Float32Array(w);
   const eyE = new Float32Array(h);
   const eyS = new Float32Array(h);
+  const rowStride = w * 4;
   for (let y = 0; y < h; y++) {
+    const rowOff = y * rowStride + 3;
+    const topEdge = y === 0;
+    const botEdge = y === h - 1;
+    let rowSolid = 0;
+    let rowEdge = 0;
     for (let x = 0; x < w; x++) {
-      if (!opaque(x, y)) continue;
+      const a = rowOff + x * 4;
+      if (data[a] <= 8) continue;
       exS[x]++;
-      eyS[y]++;
-      if (!opaque(x - 1, y) || !opaque(x + 1, y) || !opaque(x, y - 1) || !opaque(x, y + 1)) {
+      rowSolid++;
+      if (
+        x === 0 || x === w - 1 || topEdge || botEdge ||
+        data[a - 4] <= 8 || data[a + 4] <= 8 ||
+        data[a - rowStride] <= 8 || data[a + rowStride] <= 8
+      ) {
         exE[x]++;
-        eyE[y]++;
+        rowEdge++;
       }
     }
+    eyS[y] = rowSolid;
+    eyE[y] = rowEdge;
   }
   const xs = adaptiveLines(exE, exS, w, cols);
   const ys = adaptiveLines(eyE, eyS, h, rows);
@@ -162,15 +174,17 @@ export function buildMesh(part: Part): MeshData {
   const triangles: number[] = [];
   const stride = cols + 1;
   for (let r = 0; r < rows; r++) {
+    const y0 = Math.floor(ys[r]);
+    const y1 = Math.min(h, Math.ceil(ys[r + 1]));
     for (let c = 0; c < cols; c++) {
       const x0 = Math.floor(xs[c]);
       const x1 = Math.min(w, Math.ceil(xs[c + 1]));
-      const y0 = Math.floor(ys[r]);
-      const y1 = Math.min(h, Math.ceil(ys[r + 1]));
       let visible = false;
       for (let y = y0; y < y1 && !visible; y++) {
-        for (let x = x0; x < x1; x++) {
-          if (data[(y * w + x) * 4 + 3] > 8) {
+        let a = (y * w + x0) * 4 + 3;
+        const end = a + (x1 - x0) * 4;
+        for (; a < end; a += 4) {
+          if (data[a] > 8) {
             visible = true;
             break;
           }

@@ -26,7 +26,7 @@ import { EXPRESSION_FX_KINDS } from '../../core/commercialSplit.ts';
 import { EXPRESSIONS, MOTION_DURATION, type ExpressionId, type MotionId } from '../../core/controller.ts';
 import type { FxKind } from '../../core/variants.ts';
 import { type Lang, t } from '../i18n.ts';
-import { useSnapshot, useStudio } from '../store.tsx';
+import { usePerfStats, useSnapshot, useStudio } from '../store.tsx';
 import { styles } from '../styles.ts';
 
 const REPO_URL = 'https://github.com/lobehub/lobehub-live2d-studio';
@@ -49,6 +49,16 @@ function Section({ children, title }: { children: React.ReactNode; title: string
   );
 }
 
+
+/** Isolated leaf component for live FPS / triangle telemetry so 500ms ticks never re-render LeftPanel. */
+function StageMeta({ height, name, width }: { height: number; name: string; width: number }) {
+  const perf = usePerfStats();
+  return (
+    <Text className={styles.mono} fontSize={12} id="meta" style={{ paddingInline: 4 }} type={'secondary'}>
+      {name} · {width}×{height} · {perf.triangles} {t('tris')} · {perf.fps ? perf.fps : '--'} FPS
+    </Text>
+  );
+}
 
 export function LeftPanel() {
   const studio = useStudio();
@@ -403,11 +413,7 @@ export function LeftPanel() {
         <CreationsPane onAiSplit={(blob, name) => { setGalleryOpen(false); void openAi(blob, name); }} wb={wb} />
       </Modal>
 
-      {s.model && (
-        <Text className={styles.mono} fontSize={12} id="meta" style={{ paddingInline: 4 }} type={'secondary'}>
-          {s.model.name} · {s.model.canvas.width}×{s.model.canvas.height} · {s.triangles} {t('tris')} · {s.fps ? s.fps : '--'} FPS
-        </Text>
-      )}
+      {s.model && <StageMeta height={s.model.canvas.height} name={s.model.name} width={s.model.canvas.width} />}
       {s.unsaved && (
         <Flexbox align={'center'} data-testid="unsaved-note" gap={6} horizontal style={{ paddingInline: 4 }}>
           <Tag color={'warning'}>{t('unsaved.tag')}</Tag>

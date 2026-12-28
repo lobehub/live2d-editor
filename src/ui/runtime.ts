@@ -145,7 +145,12 @@ export class Studio {
   private undoStack: { layout: Layout; parts: Part[] }[] = [];
   private redoStack: { layout: Layout; parts: Part[] }[] = [];
   private listeners = new Set<() => void>();
+  private perfListeners = new Set<() => void>();
   private valueListeners = new Set<() => void>();
+  private perf: { fps: number; triangles: number } = { fps: 0, triangles: 0 };
+  private lastNotifiedValues: Record<string, number> = {};
+  /** Bounded LRU cache of decoded project/draft parts keyed by SHA-256 content hash for instant version switches & rollbacks. */
+  private partCache = new Map<string, { canvas?: HTMLCanvasElement; raw: RawImage }>();
   private raf = 0;
   private snap: Snapshot;
   private msgId = 0;
@@ -188,11 +193,64 @@ export class Studio {
     return () => this.listeners.delete(cb);
   };
   getSnapshot = (): Snapshot => this.snap;
+  /** high-frequency render telemetry (fps / triangles), isolated from global Snapshot so the 500ms tick never re-renders the whole UI */
+  subscribePerf = (cb: () => void): (() => void) => {
+    this.perfListeners.add(cb);
+    return () => this.perfListeners.delete(cb);
+  };
+  getPerf = (): { fps: number; triangles: number } => this.perf;
   /** continuously changing parameter values (sliders), ticked a few times a second */
   subscribeValues = (cb: () => void): (() => void) => {
     this.valueListeners.add(cb);
     return () => this.valueListeners.delete(cb);
   };
+
+  private static readonly PART_CACHE_MAX = 180;
+  private getCachedPart(hash: string | undefined): { canvas?: HTMLCanvasElement; raw: RawImage } | undefined {
+    if (!hash || hash.length < 32) return undefined;
+    const hit = this.partCache.get(hash);
+    if (!hit) return undefined;
+    // Refresh LRU recency
+    this.partCache.delete(hash);
+    this.partCache.set(hash, hit);
+    return hit;
+  }
+  private setCachedPart(hash: string | undefined, entry: { canvas?: HTMLCanvasElement; raw: RawImage }): void {
+    if (!hash || hash.length < 32) return;
+    this.partCache.delete(hash);
+    this.partCache.set(hash, entry);
+    if (this.partCache.size > Studio.PART_CACHE_MAX) {
+      const oldest = this.partCache.keys().next().value;
+      if (oldest !== undefined) this.partCache.delete(oldest);
+    }
+  }
+  private rememberModelTextures(parts: { hash?: string; id: string }[], textures: Map<string, HTMLCanvasElement>): void {
+    for (const p of parts) {
+      if (!p.hash || p.hash.length < 32) continue;
+      const entry = this.partCache.get(p.hash);
+      const canvas = textures.get(p.id);
+      if (entry && canvas && !entry.canvas) entry.canvas = canvas;
+    }
+  }
+  private async fetchDecodedParts(
+    id: string,
+    parts: { file: string; hash?: string; id: string }[],
+    version: number | undefined,
+    draft: boolean,
+  ): Promise<{ entries: { image: RawImage; name: string }[]; textures: Map<string, HTMLCanvasElement> }> {
+    const textures = new Map<string, HTMLCanvasElement>();
+    const entries = await mapConcurrent(parts, FILE_FETCH_CONCURRENCY, async (p) => {
+      const hit = this.getCachedPart(p.hash);
+      if (hit) {
+        if (hit.canvas) textures.set(p.id, hit.canvas);
+        return { image: hit.raw, name: p.file };
+      }
+      const raw = await blobToRaw(await fetchProjectFile(id, p.file, version, draft), 4096);
+      this.setCachedPart(p.hash, { raw });
+      return { image: raw, name: p.file };
+    });
+    return { entries, textures };
+  }
 
   private set(patch: Partial<Snapshot>): void {
     if (patch.unsaved) this.editRev++;
@@ -230,13 +288,23 @@ export class Studio {
     };
     window.addEventListener('resize', onResize);
     window.addEventListener('keydown', onKeyDown);
+    this.resize();
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(() => this.resize());
+      ro.observe(canvas);
+    }
     let last = performance.now();
     this.fpsAt = last;
+    let paused = typeof document !== 'undefined' && document.visibilityState === 'hidden';
     const loop = (now: number) => {
-      if (this.disposed) return;
-      const dt = (now - last) / 1000;
+      if (this.disposed || paused) {
+        this.raf = 0;
+        return;
+      }
+      const dt = Math.min(0.1, Math.max(0, (now - last) / 1000));
       last = now;
-      this.resize();
+      if (!ro) this.resize();
       const v = this.controller.update(dt);
       const m = this.snap.model;
       if (m && this.renderer) {
@@ -249,30 +317,65 @@ export class Studio {
       }
       this.frames++;
       if (now - this.fpsAt >= 500) {
-        this.set({ fps: Math.round((this.frames * 1000) / (now - this.fpsAt)), triangles: this.renderer?.triangleCount ?? 0 });
+        const nextFps = Math.round((this.frames * 1000) / (now - this.fpsAt));
+        const nextTris = this.renderer?.triangleCount ?? 0;
+        if (nextFps !== this.perf.fps || nextTris !== this.perf.triangles) {
+          this.perf = { fps: nextFps, triangles: nextTris };
+          for (const l of this.perfListeners) l();
+        }
         this.frames = 0;
         this.fpsAt = now;
       }
-      if (++this.tick % 3 === 0) {
-        for (const l of this.valueListeners) l();
+      if (++this.tick % 6 === 0) {
+        if (this.valueListeners.size > 0) {
+          const vals = this.controller.values;
+          let changed = false;
+          for (const k in vals) {
+            if (Math.abs((vals[k] ?? 0) - (this.lastNotifiedValues[k] ?? NaN)) >= 0.002) {
+              changed = true;
+              break;
+            }
+          }
+          if (changed) {
+            this.lastNotifiedValues = { ...vals };
+            for (const l of this.valueListeners) l();
+          }
+        }
         const act = this.controller.activeMotions();
         const cur = this.snap.playing;
         if (act.length !== cur.length || act.some((a, i) => a !== cur[i])) this.set({ playing: act });
       }
       this.raf = requestAnimationFrame(loop);
     };
-    this.raf = requestAnimationFrame(loop);
+    const onVisibility = () => {
+      paused = document.visibilityState === 'hidden';
+      if (paused) {
+        if (this.raf) {
+          cancelAnimationFrame(this.raf);
+          this.raf = 0;
+        }
+      } else if (!this.disposed && !this.raf) {
+        last = performance.now();
+        this.frames = 0;
+        this.fpsAt = last;
+        this.raf = requestAnimationFrame(loop);
+      }
+    };
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisibility);
+    if (!paused) this.raf = requestAnimationFrame(loop);
     const self = this;
     (window as unknown as Record<string, unknown>).__live2d = {
       controller: self.controller,
       studio: self,
       get model() { return self.snap.model; },
       get values() { return self.controller.values; },
-      get fps() { return self.snap.fps; },
+      get fps() { return self.perf.fps; },
     };
     return () => {
       this.disposed = true;
       cancelAnimationFrame(this.raf);
+      ro?.disconnect();
+      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('resize', onResize);
       window.removeEventListener('keydown', onKeyDown);
     };
@@ -532,11 +635,11 @@ export class Studio {
     // Load secondary looks one look at a time with bounded part concurrency so we never flood the network
     for (const l of list) {
       try {
-        const entries = await mapConcurrent(l.parts, FILE_FETCH_CONCURRENCY, async (p) => ({
-          image: await blobToRaw(await fetchProjectFile(id, p.file, version, draft), 4096),
-          name: p.file,
-        }));
-        out.push({ id: l.id, model: layeredModel(l.name, entries, l as unknown as PartManifest), name: l.name });
+        const lookParts = l.parts as { file: string; hash?: string; id: string }[];
+        const { entries, textures } = await this.fetchDecodedParts(id, lookParts, version, draft);
+        const model = layeredModel(l.name, entries, l as unknown as PartManifest, { refine: false, textures });
+        this.rememberModelTextures(lookParts, model.textures);
+        out.push({ id: l.id, model, name: l.name });
       } catch (e) {
         console.warn('[live2d-studio] a look could not be read', e);
         out.push(null);
@@ -1052,11 +1155,11 @@ export class Studio {
         this.pendingCharacter = (detail.manifest as { character?: unknown }).character;
         this.pendingLookName = (detail.manifest as { lookName?: string }).lookName ?? '';
         this.hasSplitMeta = !!detail.manifest.split;
-        const entries = await mapConcurrent(detail.manifest.parts, FILE_FETCH_CONCURRENCY, async (p) => ({
-          image: await blobToRaw(await fetchProjectFile(id, p.file, undefined, true), 4096),
-          name: p.file,
-        }));
-        return layeredModel(detail.name, entries, detail.manifest as unknown as PartManifest);
+        const draftParts = detail.manifest.parts as { file: string; hash?: string; id: string }[];
+        const { entries, textures } = await this.fetchDecodedParts(id, draftParts, undefined, true);
+        const model = layeredModel(detail.name, entries, detail.manifest as unknown as PartManifest, { refine: false, textures });
+        this.rememberModelTextures(draftParts, model.textures);
+        return model;
       }, false, false, (m) => {
         const seq = this.loadSeq;
         this.loadedSampleId = null;
@@ -1143,11 +1246,10 @@ export class Studio {
         this.pendingCharacter = (detail.manifest as { character?: unknown }).character;
         this.pendingLookName = (detail.manifest as { lookName?: string }).lookName ?? '';
         this.hasSplitMeta = !!detail.manifest.split;
-        const entries = await mapConcurrent(detail.manifest.parts, FILE_FETCH_CONCURRENCY, async (p) => ({
-          image: await blobToRaw(await fetchProjectFile(id, p.file, version), 4096),
-          name: p.file,
-        }));
-        const model = layeredModel(detail.name, entries, detail.manifest as unknown as PartManifest);
+        const projParts = detail.manifest.parts as { file: string; hash?: string; id: string }[];
+        const { entries, textures } = await this.fetchDecodedParts(id, projParts, version, false);
+        const model = layeredModel(detail.name, entries, detail.manifest as unknown as PartManifest, { refine: false, textures });
+        this.rememberModelTextures(projParts, model.textures);
         return model;
       }, false, true, (m) => {
         const seq = this.loadSeq;

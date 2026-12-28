@@ -4,9 +4,10 @@ import { useSnapshot } from '../store.tsx';
 import { styles } from '../styles.ts';
 import { PanelBlock } from './PanelBlock.tsx';
 
-/** true while a character is being loaded onto the stage (initial load or switching characters) */
+/** true only on initial cold boot before any model is on stage; switching characters or historical versions keeps panels mounted */
 export function useBooting(): boolean {
-  return useSnapshot().loading;
+  const s = useSnapshot();
+  return s.loading && !s.model;
 }
 
 function Grid({ cells }: { cells: number }) {
