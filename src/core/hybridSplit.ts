@@ -13,6 +13,7 @@ import {
   extendNeckUnderFace,
   isDynamicVariantId,
   padAlphaEdges,
+  promoteOccludingArmSegments,
   type RestoreLayerInput,
   restoreVisibleSourcePixels,
   sanitizeEyeHighlightsInSclera,
@@ -1976,6 +1977,9 @@ export function assembleHybridBackbone(
     subdividedHairParts.push(...stage2.stats.hairParts);
     proceduralParts.push(...stage2.stats.fxParts);
   }
+
+  // 7.5. Ensure articulated forearms/hands that visibly occlude body/skirt in source sit above them
+  parts = promoteOccludingArmSegments(parts, source).parts;
 
   // 8. Static composite Auto-QA (evaluated on the final rest-pose layer stack)
   const qaInputs: RestoreLayerInput[] = parts.map((p) => ({
