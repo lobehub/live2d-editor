@@ -85,6 +85,22 @@ export {
   type SourceForegroundMask,
 } from './core/splitRefine.ts';
 export {
+  decontaminateAlphaEdges,
+  decontaminatePartsEdges,
+  evaluateProductionQA,
+  isSoftTranslucentPart,
+  measureEdgeHalo,
+  type EdgeDecontaminateOptions,
+  type EdgeDecontaminateResult,
+  type EdgeHaloStats,
+  type ProductionGrade,
+  type ProductionIssue,
+  type ProductionIssueCode,
+  type ProductionIssueSeverity,
+  type ProductionQAReport,
+  type ProductionQAScores,
+} from './core/productionQA.ts';
+export {
   alignMouthVariantsToLips,
   applyCommercialStage2,
   deriveExpressionFxLayers,

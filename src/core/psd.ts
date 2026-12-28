@@ -60,14 +60,18 @@ export interface BuildPartsPsdOptions {
   hidden?: ReadonlySet<string>;
   /** Per-layer opacity overrides in [0, 1] (defaults to 1). */
   opacity?: ReadonlyMap<string, number>;
-  /** Naming scheme for PSD layers: 'id' (default, lossless Studio/Cubism ids), 'seethrough' (See-through V3 tags), or 'label' (display names). */
-  naming?: 'id' | 'seethrough' | 'label';
+  /** Naming scheme for PSD layers: 'id' (default, lossless Studio ids), 'cubism' (Live2D Cubism 5 ASCII standard), 'seethrough' (See-through V3 tags), or 'label' (display names). */
+  naming?: 'id' | 'cubism' | 'seethrough' | 'label';
   /** Pad every layer to full canvas dimensions instead of tight trimmed xyxy bounds (matches See-through's `pad_to_canvas`). */
   padToCanvas?: boolean;
   /** Hide dynamic expression variants (e.g. eye_l_closed, mouth_open) by default so the PSD opens as the clean resting character. Defaults to true. */
   hideDynamicVariants?: boolean;
   /** Wrap contiguous layers sharing a `group` / `parentId` into Photoshop / Live2D Cubism folder groups (`lsct`). Defaults to false for flat compatibility. */
   groupFolders?: boolean;
+  /** Explicit folder organization scheme: 'cubism' (anatomical Live2D Cubism 5 folders), 'group' (contiguous parentId/group), or 'none' (flat). Overrides `groupFolders` when set. */
+  folderScheme?: 'none' | 'group' | 'cubism';
+  /** Optional original reference artwork embedded at the bottom of the PSD as a hidden alignment guide layer (`Reference_Guide`). */
+  referenceGuide?: RawImage | null;
   /** Channel compression: 0 = Raw, 1 = PackBits RLE (default), 2 = ZIP. */
   compression?: 0 | 1 | 2;
 }
@@ -1102,9 +1106,141 @@ export function writePsd(doc: PsdWriteDocument): Uint8Array {
   ]);
 }
 
-function resolveExportLayerName(part: Part, naming: 'id' | 'seethrough' | 'label', used: Set<string>): string {
+const CUBISM_EXPORT_NAMES: Record<string, string> = {
+  ahoge: 'Hair_Ahoge',
+  arm_l: 'Arm_L',
+  arm_l_forearm: 'Arm_L_Forearm',
+  arm_l_hand: 'Arm_L_Hand',
+  arm_l_upper: 'Arm_L_Upper',
+  arm_r: 'Arm_R',
+  arm_r_forearm: 'Arm_R_Forearm',
+  arm_r_hand: 'Arm_R_Hand',
+  arm_r_upper: 'Arm_R_Upper',
+  back_hair: 'Hair_Back',
+  back_hair_low: 'Hair_Back_Low',
+  blush: 'Face_Blush',
+  body: 'Body_Torso',
+  brow_l: 'Brow_L',
+  brow_r: 'Brow_R',
+  cat_ear_l: 'Ear_Animal_L',
+  cat_ear_r: 'Ear_Animal_R',
+  chest_bow: 'Acc_Chest_Bow',
+  chin_shadow_on_neck: 'Shadow_Chin_Neck',
+  collar: 'Body_Collar',
+  ear_l: 'Ear_L',
+  ear_r: 'Ear_R',
+  ears: 'Face_Ears',
+  eye_l: 'Eye_L',
+  eye_l_closed: 'Eye_L_Closed',
+  eye_l_highlight: 'Eye_L_Highlight',
+  eye_l_highlight_sub: 'Eye_L_Highlight_Sub',
+  eye_l_iris: 'Eye_L_Iris',
+  eye_l_lashes: 'Eye_L_Lashes',
+  eye_l_lashes_lower: 'Eye_L_Lashes_Lower',
+  eye_l_lashes_upper: 'Eye_L_Lashes_Upper',
+  eye_l_sclera: 'Eye_L_Sclera',
+  eye_l_smile: 'Eye_L_Smile',
+  eye_l_starry: 'Eye_L_Starry',
+  eye_r: 'Eye_R',
+  eye_r_closed: 'Eye_R_Closed',
+  eye_r_highlight: 'Eye_R_Highlight',
+  eye_r_highlight_sub: 'Eye_R_Highlight_Sub',
+  eye_r_iris: 'Eye_R_Iris',
+  eye_r_lashes: 'Eye_R_Lashes',
+  eye_r_lashes_lower: 'Eye_R_Lashes_Lower',
+  eye_r_lashes_upper: 'Eye_R_Lashes_Upper',
+  eye_r_sclera: 'Eye_R_Sclera',
+  eye_r_smile: 'Eye_R_Smile',
+  eye_r_starry: 'Eye_R_Starry',
+  face: 'Face_Base',
+  front_hair: 'Hair_Front',
+  front_hair_c: 'Hair_Front_Center',
+  front_hair_l: 'Hair_Front_L',
+  front_hair_r: 'Hair_Front_R',
+  fx_anger: 'FX_Anger',
+  fx_gloom: 'FX_Gloom',
+  fx_heart: 'FX_Heart',
+  fx_sparkle: 'FX_Sparkle',
+  fx_sweat: 'FX_Sweat',
+  fx_tear: 'FX_Tear',
+  hair_ornament: 'Acc_Hair_Ornament',
+  hair_shadow_on_face: 'Shadow_Hair_Face',
+  hair_side_l: 'Hair_Side_L',
+  hair_side_r: 'Hair_Side_R',
+  hair_tip_l: 'Hair_Tip_L',
+  hair_tip_r: 'Hair_Tip_R',
+  headwear: 'Acc_Headwear',
+  jacket_torso: 'Body_Jacket',
+  leg_l: 'Leg_L',
+  leg_l_calf: 'Leg_L_Calf',
+  leg_l_foot: 'Leg_L_Foot',
+  leg_l_thigh: 'Leg_L_Thigh',
+  leg_r: 'Leg_R',
+  leg_r_calf: 'Leg_R_Calf',
+  leg_r_foot: 'Leg_R_Foot',
+  leg_r_thigh: 'Leg_R_Thigh',
+  mouth: 'Mouth_Closed',
+  mouth_a: 'Mouth_A',
+  mouth_cavity: 'Mouth_Cavity',
+  mouth_i: 'Mouth_I',
+  mouth_lip: 'Mouth_Lip',
+  mouth_lip_lower: 'Mouth_Lip_Lower',
+  mouth_lip_upper: 'Mouth_Lip_Upper',
+  mouth_o: 'Mouth_O',
+  mouth_open: 'Mouth_Open',
+  mouth_smile: 'Mouth_Smile',
+  mouth_teeth: 'Mouth_Teeth',
+  mouth_tongue: 'Mouth_Tongue',
+  neck: 'Body_Neck',
+  nose: 'Face_Nose',
+  nose_shadow: 'Face_Nose_Shadow',
+  skirt: 'Skirt',
+  skirt_c: 'Skirt_Center',
+  skirt_l: 'Skirt_L',
+  skirt_r: 'Skirt_R',
+  skirt_waist: 'Skirt_Waist',
+  tail: 'Acc_Tail',
+  waist_ornament: 'Acc_Waist_Ornament',
+};
+
+function toCubismLayerName(id: string): string {
+  const direct = CUBISM_EXPORT_NAMES[id];
+  if (direct) return direct;
+  return id
+    .replace(/^acc_(?:soft|hard)_(?:head|body)_/i, 'Acc_')
+    .split(/[_-]+/)
+    .filter(Boolean)
+    .map((tok) => (tok.length <= 1 ? tok.toUpperCase() : tok[0].toUpperCase() + tok.slice(1)))
+    .join('_');
+}
+
+function cubismFolderOf(part: Part): string {
+  const id = part.id;
+  if (/^fx_/i.test(id) || part.group === 'fx') return 'FX';
+  if (/^eye_l/i.test(id)) return 'Eye_L';
+  if (/^eye_r/i.test(id)) return 'Eye_R';
+  if (/^brow_/i.test(id)) return 'Eyebrow';
+  if (/^mouth/i.test(id)) return 'Mouth';
+  if (/^(?:face|ear|nose|blush|hair_shadow_on_face)/i.test(id)) return 'Face';
+  if (/^(?:front_hair|hair_side_|ahoge|cat_ear_|headwear|hair_ornament)/i.test(id)) return 'Hair_Front';
+  if (/^(?:back_hair|hair_tip_|twintail|tail)/i.test(id)) return 'Hair_Back';
+  if (/^arm_l/i.test(id)) return 'Arm_L';
+  if (/^arm_r/i.test(id)) return 'Arm_R';
+  if (/^leg_l/i.test(id)) return 'Leg_L';
+  if (/^leg_r/i.test(id)) return 'Leg_R';
+  if (/^skirt/i.test(id)) return 'Skirt';
+  if (/^(?:body|neck|collar|jacket_torso|chin_shadow_on_neck|chest_bow|waist_ornament)/i.test(id)) return 'Body';
+  if (part.group === 'hair') return 'Hair_Front';
+  if (part.group === 'head') return 'Face';
+  if (part.group === 'body') return 'Body';
+  return 'Accessories';
+}
+
+function resolveExportLayerName(part: Part, naming: 'id' | 'cubism' | 'seethrough' | 'label', used: Set<string>): string {
   let base: string;
-  if (naming === 'seethrough') {
+  if (naming === 'cubism') {
+    base = toCubismLayerName(part.id);
+  } else if (naming === 'seethrough') {
     base = SEETHROUGH_EXPORT_NAMES[part.id] ?? part.id;
   } else if (naming === 'label') {
     base = part.nameZh || part.name || part.id;
@@ -1180,7 +1316,9 @@ export function buildPartsPsd(
   for (const p of sortedBase) emitWithClipped(p, false);
 
   const usedNames = new Set<string>();
+  const folderScheme = options.folderScheme ?? (options.groupFolders ? 'group' : 'none');
   const pixelEntries: { folder?: string; layer: PsdWriteLayer }[] = [];
+  const baseFolderById = new Map<string, string | undefined>();
 
   for (const { part, isClipped } of ordered) {
     const trimmed = trimTransparent(part.image);
@@ -1194,7 +1332,15 @@ export function buildPartsPsd(
     const hiddenAsVariant = hideDynamicVariants && isDynamicVariantId(part.id);
     const visible = !hiddenByUser && !hiddenAsVariant;
     const blendMode = part.blendMode && part.blendMode !== 'normal' ? part.blendMode : undefined;
-    const folder = options.groupFolders ? (part.parentId || part.group || undefined) : undefined;
+    // Clipped layers MUST remain in the same folder as their clipping target so Photoshop/Cubism masks stay bound
+    const rawFolder =
+      folderScheme === 'cubism'
+        ? cubismFolderOf(part)
+        : folderScheme === 'group'
+          ? (part.parentId || part.group || undefined)
+          : undefined;
+    const folder = isClipped && part.clippingId && baseFolderById.has(part.clippingId) ? baseFolderById.get(part.clippingId) : rawFolder;
+    baseFolderById.set(part.id, folder);
 
     pixelEntries.push({
       folder,
@@ -1223,7 +1369,7 @@ export function buildPartsPsd(
   }
 
   let layers: PsdWriteLayer[];
-  if (!options.groupFolders) {
+  if (folderScheme === 'none') {
     layers = pixelEntries.map((e) => e.layer);
   } else {
     layers = [];
@@ -1243,6 +1389,32 @@ export function buildPartsPsd(
       for (let k = i; k < j; k++) layers.push(pixelEntries[k].layer);
       layers.push({ name: folder, left: 0, top: 0, image: emptyImg, dividerType: 1 });
       i = j;
+    }
+  }
+
+  // Optional hidden bottom reference artwork layer for visual alignment verification inside Cubism / Photoshop
+  if (options.referenceGuide && options.referenceGuide.width > 0 && options.referenceGuide.height > 0) {
+    const refTrimmed = trimTransparent(options.referenceGuide);
+    if (refTrimmed) {
+      const refName = naming === 'label' ? '参考原图' : 'Reference_Guide';
+      const refLayer: PsdWriteLayer = options.padToCanvas
+        ? {
+            name: refName,
+            left: 0,
+            top: 0,
+            image: padImageToCanvas(refTrimmed.image, refTrimmed.dx, refTrimmed.dy, canvas),
+            opacity: 255,
+            visible: false,
+          }
+        : {
+            name: refName,
+            left: refTrimmed.dx,
+            top: refTrimmed.dy,
+            image: refTrimmed.image,
+            opacity: 255,
+            visible: false,
+          };
+      layers = [refLayer, ...layers];
     }
   }
 
