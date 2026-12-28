@@ -97,25 +97,36 @@ function ParamsTab() {
   );
 }
 
-function Thumb({ label, onClick, part }: { label: string; onClick: () => void; part: { id: string } }) {
-  const s = useSnapshot();
+const Thumb = memo(function Thumb({
+  height,
+  id,
+  label,
+  onClick,
+  tex,
+  width,
+}: {
+  height: number;
+  id: string;
+  label: string;
+  onClick: () => void;
+  tex: HTMLCanvasElement | undefined;
+  width: number;
+}) {
   const ref = useRef<HTMLCanvasElement>(null);
-  const src = s.model?.parts.find((p) => p.id === part.id);
-  const tex = s.model?.textures.get(part.id);
   useEffect(() => {
     const c = ref.current;
-    if (!c || !src || !tex) return;
+    if (!c || !tex || width <= 0 || height <= 0) return;
     const ctx = c.getContext('2d')!;
     ctx.clearRect(0, 0, 36, 36);
-    const k = Math.min(36 / src.image.width, 36 / src.image.height);
-    ctx.drawImage(tex, (36 - src.image.width * k) / 2, (36 - src.image.height * k) / 2, src.image.width * k, src.image.height * k);
-  }, [src, tex]);
+    const k = Math.min(36 / width, 36 / height);
+    ctx.drawImage(tex, (36 - width * k) / 2, (36 - height * k) / 2, width * k, height * k);
+  }, [tex, width, height]);
   return (
-    <PreviewThumbButton iconSize={14} label={label} onClick={onClick} style={{ borderRadius: 4, height: 36, width: 36 }} testId={`layer-thumb-${part.id}`}>
+    <PreviewThumbButton iconSize={14} label={label} onClick={onClick} style={{ borderRadius: 4, height: 36, width: 36 }} testId={`layer-thumb-${id}`}>
       <canvas className={styles.checker} height={36} ref={ref} style={{ display: 'block' }} width={36} />
     </PreviewThumbButton>
   );
-}
+});
 
 function layerName(rp: RigPart): string {
   if (partLabel(rp.id) !== rp.id) return partLabel(rp.id);
@@ -192,7 +203,7 @@ function LayersTab() {
           return (
             <PanelBlock data-part={rp.id} gap={8} key={rp.id} padding={'8px 12px'} variant={s.solo === rp.id ? 'filled' : 'outlined'}>
               <Flexbox align={'center'} gap={6} horizontal>
-                <Thumb label={name} onClick={() => setPreviewId(rp.id)} part={rp} />
+                <Thumb height={rp.bounds.h} id={rp.id} label={name} onClick={() => setPreviewId(rp.id)} tex={s.model?.textures.get(rp.id)} width={rp.bounds.w} />
                 <Flexbox flex={1} style={{ minWidth: 0 }}>
                   <Text ellipsis weight={600}>{name}</Text>
                   <Flexbox align={'center'} gap={4} horizontal wrap={'wrap'}>

@@ -56,10 +56,38 @@ interface PartGL {
   nIdx: number;
   nEdges: number;
   tex: WebGLTexture;
+  texSrc: HTMLCanvasElement;
   vao: WebGLVertexArrayObject;
   lineVao: WebGLVertexArrayObject;
   data: Float32Array;
 }
+
+interface MainUniforms {
+  uRes: WebGLUniformLocation | null;
+  uView: WebGLUniformLocation | null;
+  uOff: WebGLUniformLocation | null;
+  uCenter: WebGLUniformLocation | null;
+  uRot: WebGLUniformLocation | null;
+  uZ: WebGLUniformLocation | null;
+  uTex: WebGLUniformLocation | null;
+  uAlpha: WebGLUniformLocation | null;
+  uLed: WebGLUniformLocation | null;
+  uSpark: WebGLUniformLocation | null;
+  uCut: WebGLUniformLocation | null;
+  uShadow: WebGLUniformLocation | null;
+}
+
+interface LineUniforms {
+  uRes: WebGLUniformLocation | null;
+  uView: WebGLUniformLocation | null;
+  uOff: WebGLUniformLocation | null;
+  uCenter: WebGLUniformLocation | null;
+  uRot: WebGLUniformLocation | null;
+  uZ: WebGLUniformLocation | null;
+  uColor: WebGLUniformLocation | null;
+}
+
+const IDENTITY_ROT = new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 1]);
 
 /** column-major 3×3 for GLSL: pitch about X applied after yaw about Y */
 function rotation({ yaw, pitch }: Explode): Float32Array {
@@ -74,9 +102,16 @@ export class GLRenderer implements MeshRenderer {
   private gl: WebGL2RenderingContext;
   private prog: WebGLProgram;
   private lineProg: WebGLProgram;
+  private uMain: MainUniforms;
+  private uLine: LineUniforms;
   private rig: Rig | null = null;
   private plan: PassPlan | null = null;
   private gpu = new Map<string, PartGL>();
+  private byId = new Map<string, Rig['parts'][number]>();
+  private partIds = new Set<string>();
+  private hasBlushPart = false;
+  private zOf = new Map<string, number>();
+  private maskWrittenAt = new Map<string, number>();
   private blushTex: WebGLTexture;
   private quadBuf: WebGLBuffer;
   private quadUv: WebGLBuffer;
@@ -88,6 +123,29 @@ export class GLRenderer implements MeshRenderer {
     this.gl = gl;
     this.prog = this.program(VS, FS);
     this.lineProg = this.program(VS, FS_LINE);
+    this.uMain = {
+      uRes: gl.getUniformLocation(this.prog, 'uRes'),
+      uView: gl.getUniformLocation(this.prog, 'uView'),
+      uOff: gl.getUniformLocation(this.prog, 'uOff'),
+      uCenter: gl.getUniformLocation(this.prog, 'uCenter'),
+      uRot: gl.getUniformLocation(this.prog, 'uRot'),
+      uZ: gl.getUniformLocation(this.prog, 'uZ'),
+      uTex: gl.getUniformLocation(this.prog, 'uTex'),
+      uAlpha: gl.getUniformLocation(this.prog, 'uAlpha'),
+      uLed: gl.getUniformLocation(this.prog, 'uLed'),
+      uSpark: gl.getUniformLocation(this.prog, 'uSpark'),
+      uCut: gl.getUniformLocation(this.prog, 'uCut'),
+      uShadow: gl.getUniformLocation(this.prog, 'uShadow'),
+    };
+    this.uLine = {
+      uRes: gl.getUniformLocation(this.lineProg, 'uRes'),
+      uView: gl.getUniformLocation(this.lineProg, 'uView'),
+      uOff: gl.getUniformLocation(this.lineProg, 'uOff'),
+      uCenter: gl.getUniformLocation(this.lineProg, 'uCenter'),
+      uRot: gl.getUniformLocation(this.lineProg, 'uRot'),
+      uZ: gl.getUniformLocation(this.lineProg, 'uZ'),
+      uColor: gl.getUniformLocation(this.lineProg, 'uColor'),
+    };
     this.blushTex = this.texture(makeBlushSprite());
     this.quadBuf = gl.createBuffer()!;
     this.quadUv = gl.createBuffer()!;
@@ -142,17 +200,28 @@ export class GLRenderer implements MeshRenderer {
 
   setRig(rig: Rig | null, textures: Map<string, HTMLCanvasElement>): void {
     const gl = this.gl;
+    // Retain existing WebGLTextures for unchanged HTMLCanvasElement references across version switches / edits.
+    const reusable = new Map<HTMLCanvasElement, WebGLTexture>();
     for (const g of this.gpu.values()) {
       gl.deleteBuffer(g.pos);
       gl.deleteBuffer(g.uv);
       gl.deleteBuffer(g.idx);
       gl.deleteBuffer(g.edges);
-      gl.deleteTexture(g.tex);
+      gl.deleteVertexArray(g.vao);
+      gl.deleteVertexArray(g.lineVao);
+      if (!reusable.has(g.texSrc)) reusable.set(g.texSrc, g.tex);
+      else gl.deleteTexture(g.tex);
     }
     this.gpu.clear();
     this.rig = rig;
     this.plan = planPasses(rig?.parts ?? []);
+    this.byId.clear();
+    this.partIds.clear();
+    this.hasBlushPart = false;
     for (const part of rig?.parts ?? []) {
+      this.byId.set(part.id, part);
+      this.partIds.add(part.id);
+      if (part.id === 'blush') this.hasBlushPart = true;
       const tex = textures.get(part.id);
       if (!tex) continue;
       const m = part.mesh;
@@ -188,8 +257,11 @@ export class GLRenderer implements MeshRenderer {
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, edges);
       gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(e), gl.STATIC_DRAW);
       gl.bindVertexArray(null);
-      this.gpu.set(part.id, { pos, uv, idx, edges, nIdx: m.triangles.length, nEdges: e.length, tex: this.texture(tex), vao, lineVao, data });
+      const glTex = reusable.get(tex);
+      if (glTex) reusable.delete(tex);
+      this.gpu.set(part.id, { pos, uv, idx, edges, nIdx: m.triangles.length, nEdges: e.length, tex: glTex ?? this.texture(tex), texSrc: tex, vao, lineVao, data });
     }
+    for (const staleTex of reusable.values()) gl.deleteTexture(staleTex);
   }
 
   fitView(w: number, h: number): View {
@@ -210,17 +282,18 @@ export class GLRenderer implements MeshRenderer {
     const fctx = makeCtx(rig, values, phys, { stencil: true });
     this.triangleCount = 0;
 
-    const setView = (p: WebGLProgram) => {
+    const setView = (p: WebGLProgram, loc: Pick<MainUniforms, 'uRes' | 'uView' | 'uCenter' | 'uRot' | 'uZ'>) => {
       gl.useProgram(p);
-      gl.uniform2f(gl.getUniformLocation(p, 'uRes'), this.canvas.width, this.canvas.height);
-      gl.uniform3f(gl.getUniformLocation(p, 'uView'), k, opt.view.tx * dpr, opt.view.ty * dpr);
-      gl.uniform3f(gl.getUniformLocation(p, 'uCenter'), cam.cx, cam.cy, cam.d);
-      gl.uniformMatrix3fv(gl.getUniformLocation(p, 'uRot'), false, cam.rot);
-      gl.uniform1f(gl.getUniformLocation(p, 'uZ'), 0);
+      gl.uniform2f(loc.uRes, this.canvas.width, this.canvas.height);
+      gl.uniform3f(loc.uView, k, opt.view.tx * dpr, opt.view.ty * dpr);
+      gl.uniform3f(loc.uCenter, cam.cx, cam.cy, cam.d);
+      gl.uniformMatrix3fv(loc.uRot, false, cam.rot);
+      gl.uniform1f(loc.uZ, 0);
     };
     const ex = opt.explode ?? null;
-    const zOf = new Map<string, number>();
-    const cam = { cx: 0, cy: 0, d: 0, rot: new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 1]) };
+    const zOf = this.zOf;
+    zOf.clear();
+    const cam = { cx: 0, cy: 0, d: 0, rot: IDENTITY_ROT };
     if (ex) {
       const b = rig.layout.bounds;
       cam.cx = b.x + b.w / 2;
@@ -235,14 +308,12 @@ export class GLRenderer implements MeshRenderer {
       rig.parts.forEach((p, i) => zOf.set(p.id, ((i - pivot) / Math.max(1, n - 1)) * spread));
     }
 
-    setView(this.prog);
-    gl.uniform1i(gl.getUniformLocation(this.prog, 'uTex'), 0);
-    const u = (n: string) => gl.getUniformLocation(this.prog, n);
-    const uZLoc = u('uZ');
-    const uAlpha = u('uAlpha'), uLed = u('uLed'), uSpark = u('uSpark'), uCut = u('uCut'), uShadow = u('uShadow'), uOff = u('uOff');
-    const vis = visibility(values, new Set(rig.parts.map((p) => p.id)));
+    setView(this.prog, this.uMain);
+    gl.uniform1i(this.uMain.uTex, 0);
+    const { uZ: uZLoc, uAlpha, uLed, uSpark, uCut, uShadow, uOff } = this.uMain;
+    const vis = visibility(values, this.partIds);
     const plan = this.plan!;
-    const byId = new Map(rig.parts.map((p) => [p.id, p]));
+    const byId = this.byId;
     gl.clearStencil(0);
     gl.clear(gl.STENCIL_BUFFER_BIT);
     gl.uniform2f(uOff, 0, 0);
@@ -258,7 +329,8 @@ export class GLRenderer implements MeshRenderer {
       }
     };
     setBlendMode('normal');
-    const maskWrittenAt = new Map<string, number>();
+    const maskWrittenAt = this.maskWrittenAt;
+    maskWrittenAt.clear();
     let writeSeq = 0;
     let scratchTarget: string | null = null;
 
@@ -391,7 +463,7 @@ export class GLRenderer implements MeshRenderer {
         }
       }
       if (part.id === 'face' || part.id === 'face_base') {
-        const hasDedicatedBlush = rig.parts.some((p) => p.id === 'blush' && !opt.hidden.has('blush') && this.gpu.has('blush'));
+        const hasDedicatedBlush = this.hasBlushPart && !opt.hidden.has('blush') && this.gpu.has('blush');
         if (!hasDedicatedBlush) {
           gl.uniform1f(uLed, 0);
           gl.uniform1f(uSpark, 0);
@@ -408,14 +480,14 @@ export class GLRenderer implements MeshRenderer {
     }
 
     if (opt.mesh) {
-      setView(this.lineProg);
-      const color = gl.getUniformLocation(this.lineProg, 'uColor');
+      setView(this.lineProg, this.uLine);
+      const color = this.uLine.uColor;
       for (const part of rig.parts) {
         const g = this.gpu.get(part.id);
         if (!g || opt.hidden.has(part.id) || partAlpha(part.id, values) < 0.003 || (opt.solo && opt.solo !== part.id)) continue;
         if (part.id.startsWith('eye') || part.id === 'mouth') gl.uniform4f(color, 0.2, 0.9, 0.65, 0.8);
         else gl.uniform4f(color, 1, 0.35, 0.65, 0.6);
-        gl.uniform1f(gl.getUniformLocation(this.lineProg, 'uZ'), zOf.get(part.id) ?? 0);
+        gl.uniform1f(this.uLine.uZ, zOf.get(part.id) ?? 0);
         gl.bindVertexArray(g.lineVao);
         gl.drawElements(gl.LINES, g.nEdges, gl.UNSIGNED_SHORT, 0);
       }

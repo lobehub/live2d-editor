@@ -19,6 +19,12 @@ export const useSnapshot = (): Snapshot => {
   return useSyncExternalStore(s.subscribe, s.getSnapshot);
 };
 
+/** high-frequency stage telemetry (FPS & triangle count), isolated so ticking never re-renders the whole UI */
+export const usePerfStats = (): { fps: number; triangles: number } => {
+  const s = useStudio();
+  return useSyncExternalStore(s.subscribePerf, s.getPerf);
+};
+
 /** the live parameter values, refreshed a few times a second while mounted (for sliders and badges) */
 export const useLiveValues = (enabled = true): Values => {
   const s = useStudio();

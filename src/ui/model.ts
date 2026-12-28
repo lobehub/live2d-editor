@@ -24,39 +24,63 @@ export interface Model {
   notes: string[];
 }
 
-export function makeModel(name: string, source: RawImage, parts: Part[], layout: Layout, owner: Uint8Array | null, mode: SplitMode, notes: string[] = []): Model {
+export function makeModel(
+  name: string,
+  source: RawImage,
+  parts: Part[],
+  layout: Layout,
+  owner: Uint8Array | null,
+  mode: SplitMode,
+  notes: string[] = [],
+  existingTextures?: Map<string, HTMLCanvasElement>,
+): Model {
   const canvas = { width: source.width, height: source.height };
   const rig = buildRig(parts, layout, canvas);
   const textures = new Map<string, HTMLCanvasElement>();
-  for (const p of parts) textures.set(p.id, rawToCanvas(p.image));
+  for (const p of parts) textures.set(p.id, existingTextures?.get(p.id) ?? rawToCanvas(p.image));
   return { name, source, canvas, parts, layout, owner, rig, textures, mode, notes };
 }
 
+/** Build part canvases once so both composite() and makeModel() share them without duplicating putImageData. */
+function buildPartTextures(parts: Part[], existing?: Map<string, HTMLCanvasElement>): Map<string, HTMLCanvasElement> {
+  const textures = new Map<string, HTMLCanvasElement>();
+  for (const p of parts) textures.set(p.id, existing?.get(p.id) ?? rawToCanvas(p.image));
+  return textures;
+}
+
 /** composite parts back into a flat image (used as the "source" of layered imports) */
-function composite(parts: Part[], canvas: { width: number; height: number }): RawImage {
+function composite(parts: Part[], canvas: { width: number; height: number }, textures?: Map<string, HTMLCanvasElement>): RawImage {
   const c = document.createElement('canvas');
   c.width = canvas.width;
   c.height = canvas.height;
   const ctx = c.getContext('2d', { willReadFrequently: true })!;
   const sorted = [...parts].sort((a, b) => a.z - b.z);
   const byId = new Map(sorted.map((p) => [p.id, p]));
+  const texOf = (p: Part) => textures?.get(p.id) ?? rawToCanvas(p.image);
+  let clipTmp: HTMLCanvasElement | null = null;
+  let clipCtx: CanvasRenderingContext2D | null = null;
   for (const p of sorted) {
     const op = p.blendMode === 'multiply' ? 'multiply' : p.blendMode === 'add' ? 'lighter' : 'source-over';
     const target = p.clippingId ? byId.get(p.clippingId) : undefined;
     if (target) {
-      const tmp = document.createElement('canvas');
-      tmp.width = canvas.width;
-      tmp.height = canvas.height;
-      const tg = tmp.getContext('2d')!;
-      tg.drawImage(rawToCanvas(p.image), p.x, p.y);
-      tg.globalCompositeOperation = 'destination-in';
-      tg.drawImage(rawToCanvas(target.image), target.x, target.y);
+      if (!clipTmp) {
+        clipTmp = document.createElement('canvas');
+        clipTmp.width = canvas.width;
+        clipTmp.height = canvas.height;
+        clipCtx = clipTmp.getContext('2d')!;
+      } else {
+        clipCtx!.globalCompositeOperation = 'source-over';
+        clipCtx!.clearRect(0, 0, canvas.width, canvas.height);
+      }
+      clipCtx!.drawImage(texOf(p), p.x, p.y);
+      clipCtx!.globalCompositeOperation = 'destination-in';
+      clipCtx!.drawImage(texOf(target), target.x, target.y);
       ctx.globalCompositeOperation = op;
-      ctx.drawImage(tmp, 0, 0);
+      ctx.drawImage(clipTmp, 0, 0);
       ctx.globalCompositeOperation = 'source-over';
     } else {
       ctx.globalCompositeOperation = op;
-      ctx.drawImage(rawToCanvas(p.image), p.x, p.y);
+      ctx.drawImage(texOf(p), p.x, p.y);
       ctx.globalCompositeOperation = 'source-over';
     }
   }
@@ -121,28 +145,52 @@ export async function importLayered(files: File[]): Promise<Model> {
   return layeredModel(manifest?.name ?? files[0]?.name.replace(/\.[^.]+$/, '') ?? 'layered', entries, manifest);
 }
 
+export interface LayeredModelOptions {
+  /**
+   * Run post-split pixel refinement passes (limb carving, hair root healing, face cleanup).
+   * Enabled by default for fresh splits and imports; pass `false` when reopening already-saved
+   * project/draft parts so loading skips ~800ms of redundant pixel carving per look.
+   */
+  refine?: boolean;
+  /** Optional pre-built canvases keyed by part id (reused from a hash-keyed decode cache). */
+  textures?: Map<string, HTMLCanvasElement>;
+}
+
 /** Builds a model from layer pixels already in memory (for example straight from the Nano Banana 3 split). */
-export function layeredModel(name: string, entries: { name: string; image: RawImage }[], manifest: PartManifest | null): Model {
+export function layeredModel(
+  name: string,
+  entries: { name: string; image: RawImage }[],
+  manifest: PartManifest | null,
+  opts?: LayeredModelOptions,
+): Model {
   const res = assembleLayered(entries, manifest);
-  const prunedAcc = pruneBogusResidualLimbAccessories(res.parts).parts;
-  const sanitized = sanitizeEyeHighlightsInSclera(prunedAcc).parts;
-  const layout = res.layout ?? layoutFromParts(sanitized, res.canvas);
-  const mouthAligned = alignMouthVariantsToLips(sanitized, layout).parts;
-  const limbsCarved = carveDuplicateLimbsFromBody(mouthAligned, layout).parts;
-  const legsHealed = healSkirtHemCreaseOnLegs(limbsCarved).parts;
-  const neckHealed = extendNeckUnderFace(legsHealed, layout).parts;
-  const armHealed = extendArmUnderBody(neckHealed, layout).parts;
-  const handsRestored = restoreTuckedFrontHands(armHealed).parts;
-  const hairHealed = extendHairRootsUnderParent(handsRestored, layout).parts;
-  const facePart = hairHealed.find((p) => p.id === 'face' || p.id === 'face_base');
-  if (facePart) {
-    const boxes = facialFeatureBoxesOf(hairHealed);
-    if (boxes.length > 0) cleanFaceFeatureResidue(facePart.image, facePart.x, facePart.y, boxes);
+  let parts: Part[];
+  let layout: Layout;
+  if (opts?.refine === false) {
+    parts = res.parts;
+    layout = res.layout ?? layoutFromParts(parts, res.canvas);
+  } else {
+    const prunedAcc = pruneBogusResidualLimbAccessories(res.parts).parts;
+    const sanitized = sanitizeEyeHighlightsInSclera(prunedAcc).parts;
+    layout = res.layout ?? layoutFromParts(sanitized, res.canvas);
+    const mouthAligned = alignMouthVariantsToLips(sanitized, layout).parts;
+    const limbsCarved = carveDuplicateLimbsFromBody(mouthAligned, layout).parts;
+    const legsHealed = healSkirtHemCreaseOnLegs(limbsCarved).parts;
+    const neckHealed = extendNeckUnderFace(legsHealed, layout).parts;
+    const armHealed = extendArmUnderBody(neckHealed, layout).parts;
+    const handsRestored = restoreTuckedFrontHands(armHealed).parts;
+    const hairHealed = extendHairRootsUnderParent(handsRestored, layout).parts;
+    const facePart = hairHealed.find((p) => p.id === 'face' || p.id === 'face_base');
+    if (facePart) {
+      const boxes = facialFeatureBoxesOf(hairHealed);
+      if (boxes.length > 0) cleanFaceFeatureResidue(facePart.image, facePart.x, facePart.y, boxes);
+    }
+    parts = harmonizeFaceVariantsToFace(hairHealed).parts;
   }
-  const parts = harmonizeFaceVariantsToFace(hairHealed).parts;
-  const source = composite(parts, res.canvas);
+  const textures = buildPartTextures(parts, opts?.refine === false ? opts.textures : undefined);
+  const source = composite(parts, res.canvas, textures);
   void PART_IDS;
-  return makeModel(name, source, parts, layout, null, 'layered', res.warnings);
+  return makeModel(name, source, parts, layout, null, 'layered', res.warnings, textures);
 }
 
 /** load a pre-layered model (parts PNGs + manifest.json) hosted at baseUrl */
@@ -165,9 +213,10 @@ export async function loadLayeredFromUrl(name: string, baseUrl: string): Promise
   const res = assembleLayered(entries, manifest);
   const layout = res.layout ?? layoutFromParts(res.parts, res.canvas);
   mark('assemble');
-  const src = composite(res.parts, res.canvas);
+  const textures = buildPartTextures(res.parts);
+  const src = composite(res.parts, res.canvas, textures);
   mark('composite');
-  const model = makeModel(name, src, res.parts, layout, null, 'layered', res.warnings);
+  const model = makeModel(name, src, res.parts, layout, null, 'layered', res.warnings, textures);
   mark('makeModel');
   return model;
 }
