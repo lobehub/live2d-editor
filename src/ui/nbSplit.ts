@@ -5,6 +5,7 @@ import { cleanReferenceBackground, isFaceLayoutCorrupted, resolveFaceLayoutFromL
 import {
   cleanFaceBrowResidue,
   type CompositeQAReport,
+  ensureEyeIrisesInSclera,
   evaluateCompositeQA,
   isLayerMisplaced,
   type OcclusionConflict,
@@ -12,6 +13,7 @@ import {
   restoreVisibleSourcePixels,
   solveOcclusionDag,
   splitLeftRightCC,
+  stripOpaqueFlatBackdrop,
   type SourceForegroundMask,
 } from '../core/splitRefine.ts';
 import type { PartManifest } from '../core/zip.ts';
@@ -493,7 +495,8 @@ async function placeDrawnLayer(id: SplitLayerId, entry: DoneLayer, pctx: PlaceCo
     }
   } else {
     const spec: CloseupSpec = CLOSEUPS[id as CloseupId];
-    const placed = placeCloseup(bmp, cropGeom!, k);
+    const stripBackdrop = id === 'eye_iris' || id === 'eye_lashes' || id === 'brow';
+    const placed = placeCloseup(bmp, cropGeom!, k, stripBackdrop);
     if (placed && spec.split) {
       const [left, right] = splitLeftRightCC(canvasToRaw(placed.canvas), placed.x, placed.y, axisX);
       const name = (side: 'l' | 'r') => (spec.split!.part === 'brow' ? `brow_${side}` : `eye_${side}_${spec.split!.role}`);
@@ -819,6 +822,15 @@ export async function assembleSplit(
   if (drawnIds.size > 0) {
     const scaledSrc = getScaledSource();
 
+    // 0. Guarantee open-eye eyeballs always have visible, aligned irises inside them (recovers empty/drifted eye_iris)
+    if (eyeSplitComplete) {
+      const irisCheck = ensureEyeIrisesInSclera(assembledParts, scaledSrc);
+      assembledParts = irisCheck.parts;
+      if (irisCheck.recoveredSides.length > 0 && !warnings.eye_iris) {
+        warnings.eye_iris = 'misplaced';
+      }
+    }
+
     // 1. Hair subdivision on tiers without dedicated AI side-hair / hair-tip layers (zero extra API calls)
     const allowHairSub = subdivisions ? subdivisions.fineHair : true;
     const splitSideHair = allowHairSub && drawnIds.has('front_hair') && !plannedIds.has('hair_side_l') && !plannedIds.has('hair_side_r');
@@ -995,8 +1007,8 @@ function placeFull(bmp: ImageBitmap, aiW: number, aiH: number): Omit<PlacedLayer
 }
 
 /** A close-up layer the model returned, cropped to what is drawn and scaled to where it belongs on the model canvas. */
-function placeCloseup(bmp: ImageBitmap, geom: CloseupGeom, k: number): Omit<PlacedLayer, 'id'> | null {
-  const trimmed = trimLayer(bmp);
+function placeCloseup(bmp: ImageBitmap, geom: CloseupGeom, k: number, stripFlatBackdrop = false): Omit<PlacedLayer, 'id'> | null {
+  const trimmed = trimLayer(bmp, stripFlatBackdrop);
   if (!trimmed) return null;
   const q = bmp.width / geom.canvasW;
   const box = closeupToModel(geom, k, { h: trimmed.h, w: trimmed.w, x: trimmed.x, y: trimmed.y }, q);
@@ -1115,11 +1127,18 @@ const shoulder = (p: PlacedLayer): [number, number] => {
 };
 
 /** Drops the model's faint stray pixels, then crops the layer to what is really drawn. Null when nothing is left. */
-function trimLayer(bmp: ImageBitmap): Omit<PlacedLayer, 'id'> | null {
+function trimLayer(bmp: ImageBitmap, stripFlatBackdrop = false): Omit<PlacedLayer, 'id'> | null {
   const c = document.createElement('canvas');
   c.width = bmp.width;
   c.height = bmp.height;
-  c.getContext('2d', { willReadFrequently: true })!.drawImage(bmp, 0, 0);
+  const g = c.getContext('2d', { willReadFrequently: true })!;
+  g.drawImage(bmp, 0, 0);
+  if (stripFlatBackdrop) {
+    const img = g.getImageData(0, 0, c.width, c.height);
+    if (stripOpaqueFlatBackdrop({ data: img.data, height: c.height, width: c.width })) {
+      g.putImageData(img, 0, 0);
+    }
+  }
   return trimCanvas(c);
 }
 
