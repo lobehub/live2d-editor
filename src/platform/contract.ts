@@ -143,45 +143,49 @@ export interface StandardizePromptOptions {
 }
 
 /**
- * Builds a targeted character-reference prompt that converts a dynamic/tilted/occluded illustration into a clean
- * Live2D-ready front-facing standing illustration while strictly preserving the original painting style,
- * rendering quality, facial identity, and aesthetic vibe (avoiding generic flat cel-shaded or stiff doll drift).
+ * Builds a minimal surgical-edit prompt that adjusts ONLY camera angle, pose, occlusion, and backdrop
+ * for clean Live2D splitting while locking the original artist's painting style, brushwork, facial beauty,
+ * lighting richness, and costume details (explicitly avoiding "redraw / cel-shading / A-pose" drift).
  */
 export const buildStandardizePrompt = (opts: StandardizePromptOptions = {}): string => {
   const issueSet = new Set(opts.issues ?? []);
-  const framing = opts.framing ?? 'full_body';
+  const framing = opts.framing ?? 'keep';
   const summary = opts.characterSummary?.trim();
   const note = opts.userNote?.trim();
 
-  const parts: string[] = [
-    'Redraw the EXACT SAME character from the attached reference illustration as a high-craft standing character portrait. Strictly replicate the EXACT rendering medium and painting technique of the reference: if the reference is lineless or semi-realistic painterly thick-paint with soft tonal edges, keep it lineless semi-realistic painterly without adding dark ink outlines; if it is cel-shaded with crisp line art, keep that exact line weight and cel-shading. Preserve the exact brush texture, skin translucency, rich fabric folds, colour palette, and refined aesthetic — NEVER flatten into simple generic cel-shading, NEVER add thick black cartoon outlines that are absent in the reference, and NEVER downgrade detail quality.',
-    'Keep the EXACT same facial bone structure, age and mature/youthful vibe, eye shape, iris colour, nose, lips, and rich wispy layered hair texture of the reference — do NOT make the face rounder, younger, cuter, or more generic.',
-    framing === 'full_body'
-      ? 'Full-body standing figure upright from head to toe with both legs standing naturally side-by-side (feet level and facing forward, not mid-stride), centred cleanly inside the canvas with comfortable white margin around the head, hands and feet. Stay 100% faithful to the reference leg appearance (keep bare legs if bare, or matching tights/stockings only if worn in the reference) and complete the lower legs and refined matching footwear in the exact same rendering medium and outfit materials.'
-      : 'Keep the same framing scale as the reference (upper-body / three-quarter portrait), centred cleanly inside the canvas with comfortable white margin above the head and around both shoulders and arms so nothing is clipped by the edges.',
+  const deltas: string[] = [
     issueSet.has('pose_perspective')
-      ? 'Correct the camera angle and posture completely to a natural eye-level straight-on front view facing the viewer directly: head level and upright, shoulders and torso squared with zero head tilt, zero body twist, and zero low-angle or high-angle perspective distortion, while keeping natural organic flow in hair strands and fabric folds.'
-      : 'Natural eye-level straight-on front view facing the viewer directly, head level and torso upright with zero perspective distortion, keeping natural organic flow in hair strands and fabric folds.',
+      ? 'Camera and posture: gently level the camera to straight-on eye level and straighten the head and torso upright facing directly forward, removing the angle tilt and perspective distortion while keeping the exact same face, eye shape, expression, proportions, and organic hair/fabric flow identical.'
+      : 'Camera and posture: keep a clean straight-on eye-level upright front view facing forward with level head and squared shoulders, preserving natural organic flow in hair and fabric.',
     issueSet.has('limb_occlusion')
-      ? 'Uncross and reposition both arms cleanly off the waist, hips, chest and skirt so both arms hang naturally and gracefully down at her sides with a clear relaxed gap between sleeves/hands and the torso/outfit, fingers softly relaxed — graceful and natural, never stiff or robotic.'
-      : 'Both arms hanging naturally and gracefully down at her sides with a clear relaxed gap between sleeves/hands and the torso/skirt so arms never touch or overlap the body, fingers softly relaxed.',
+      ? 'Arms: gently lower and move the arms off the waist, hips, chest or skirt so both arms hang naturally and relaxed down at her sides with a clean gap between sleeves/hands and the torso/skirt, keeping the exact same sleeves, cuffs, folds, hands, and painting quality.'
+      : 'Arms: keep both arms hanging naturally and relaxed down at her sides with a small clean gap between sleeves/hands and the torso/skirt.',
     issueSet.has('face_occlusion')
-      ? 'Keep her exact bangs and hairstyle silhouette while lightly parting any stray hair strands, hands or shadows covering the eyes and eyebrows so both eyes are fully open, looking straight ahead, and both eyebrows are clearly visible; calm refined expression with softly closed lips.'
-      : 'Calm refined expression matching the reference mood, both eyes open looking straight ahead, eyebrows clearly visible, lips softly closed.',
-    'Use clean, soft, refined studio lighting that preserves rich subtle shading and fabric sheen without harsh cast shadows or heavy backlighting, placed on a clean pure solid white background (#FFFFFF); completely remove any dark backdrops, borders, frames, scenery, background shadows, text, signatures or watermarks.',
+      ? 'Eyes and bangs: shift only the stray hair strands, hands or shadows crossing the eyes and eyebrows slightly aside so both eyes and eyebrows are cleanly uncovered, preserving the exact same eye painting, eyelashes, skin shading, and hairstyle silhouette.'
+      : 'Eyes and face: keep both eyes open looking straight ahead and both eyebrows cleanly visible, preserving the exact original expression and facial rendering.',
+    framing === 'full_body'
+      ? 'Framing: gently extend the bottom just enough to complete the lower legs standing side-by-side naturally (feet level, facing forward) and matching footwear painted in the exact same brushwork, lighting, and original leg appearance (keep bare legs if bare, or matching tights only if already worn).'
+      : 'Framing: keep the exact same framing, zoom level, and crop scale as the original illustration so facial and costume details stay at maximum resolution, with comfortable margin around head and shoulders so nothing is clipped.',
+    'Background only: cleanly replace only the background behind the character with a pure solid white background (#FFFFFF) and remove any borders, frames, scenery, floor shadows, text, signatures or watermarks, keeping all subtle lighting, depth and shading on the character herself intact.',
   ];
 
   if (issueSet.has('subject_readiness')) {
-    parts.push('Draw ONLY the single main character alone on the canvas with finished illustration colouring matching the reference style.');
-  }
-  if (summary) {
-    parts.push(`Preserve these exact character and art-style details from the reference: ${summary}.`);
-  }
-  if (note) {
-    parts.push(`Additional user instructions to honour: ${note}.`);
+    deltas.push('Subject: keep ONLY the single main character cleanly isolated on the canvas in the same finished painting style.');
   }
 
-  return parts.join(' ');
+  const lines: string[] = [
+    'Edit this exact illustration with ONLY the minimal camera-angle and pose adjustments below — do NOT redraw, re-stylize, simplify, or re-render the artwork in another style. Preserve the EXACT original artist painting style, brushwork, skin rendering, rich fabric folds and highlights, fine wispy hair strands, colour palette, facial beauty, eye rendering, and every costume detail identically.',
+    ...deltas.map((d, i) => `${i + 1}. ${d}`),
+  ];
+
+  if (summary) {
+    lines.push(`Identity and rendering details to keep unchanged: ${summary}.`);
+  }
+  if (note) {
+    lines.push(`Additional user instructions: ${note}.`);
+  }
+
+  return lines.join(' ');
 };
 
 /** The user's own description back out of a prototype prompt (what to show on a card), or null if it is not one of ours. */

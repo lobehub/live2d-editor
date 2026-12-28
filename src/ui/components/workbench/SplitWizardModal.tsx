@@ -2454,12 +2454,18 @@ function WizardBody({
                         options={[
                           {
                             label:
+                              suitability?.recommendedFraming === 'keep'
+                                ? t('wiz.std.framingKeepRec')
+                                : t('wiz.std.framingKeep'),
+                            value: 'keep',
+                          },
+                          {
+                            label:
                               suitability?.recommendedFraming === 'full_body'
                                 ? t('wiz.std.framingFullRec')
                                 : t('wiz.std.framingFull'),
                             value: 'full_body',
                           },
-                          { label: t('wiz.std.framingKeep'), value: 'keep' },
                         ]}
                         size={'small'}
                         value={stdFraming}

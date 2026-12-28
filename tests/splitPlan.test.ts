@@ -342,9 +342,9 @@ describe('pre-split suitability diagnosis & standardize prompt', () => {
     expect(classifySuitabilityVerdict([{ code: 'subject_readiness', severity: 'high' }])).toBe('recommend');
   });
 
-  it('recommends full-body completion for three-quarter/full figures and preserves tight half/bust portraits', () => {
+  it('recommends keeping original crop by default for cropped portraits to preserve max detail, and full_body when already full-body', () => {
     expect(recommendedStandardizeFraming('full_body')).toBe('full_body');
-    expect(recommendedStandardizeFraming('three_quarter')).toBe('full_body');
+    expect(recommendedStandardizeFraming('three_quarter')).toBe('keep');
     expect(recommendedStandardizeFraming('half_body')).toBe('keep');
     expect(recommendedStandardizeFraming('bust_up')).toBe('keep');
   });
@@ -376,7 +376,7 @@ describe('pre-split suitability diagnosis & standardize prompt', () => {
     expect(rich?.suitability).toBeDefined();
     expect(rich!.suitability!.verdict).toBe('recommend');
     expect(rich!.suitability!.framing).toBe('three_quarter');
-    expect(rich!.suitability!.recommendedFraming).toBe('full_body');
+    expect(rich!.suitability!.recommendedFraming).toBe('keep');
     expect(rich!.suitability!.issues.map((i) => `${i.code}:${i.severity}`)).toEqual([
       'pose_perspective:high',
       'limb_occlusion:high',
@@ -405,29 +405,28 @@ describe('pre-split suitability diagnosis & standardize prompt', () => {
     expect(clean.suitability?.issues).toEqual([]);
   });
 
-  it('builds targeted style-preserving standardization prompts honoring framing, detected issues, character summary, and user notes', () => {
+  it('builds minimal surgical-edit standardization prompts without redraw/cel-shading drift', () => {
     const prompt = buildStandardizePrompt({
       characterSummary: 'semi-painterly red-haired girl in Santa hat and red dress, bare legs',
       framing: 'full_body',
       issues: ['pose_perspective', 'limb_occlusion', 'face_occlusion'],
       userNote: 'add red velvet fur-trimmed ankle boots',
     });
-    expect(prompt).toMatch(/EXACT SAME character/i);
-    expect(prompt).toMatch(/lineless or semi-realistic painterly/i);
-    expect(prompt).toMatch(/NEVER flatten into simple generic cel-shading/i);
-    expect(prompt).toMatch(/do NOT make the face rounder/i);
+    expect(prompt).toMatch(/Edit this exact illustration with ONLY the minimal/i);
+    expect(prompt).toMatch(/do NOT redraw, re-stylize/i);
     expect(prompt).not.toMatch(/\bA-pose\b/i);
+    expect(prompt).not.toMatch(/cel-shading/i);
+    expect(prompt).not.toMatch(/cartoon/i);
     expect(prompt).not.toMatch(/Flat even studio lighting/i);
-    expect(prompt).toMatch(/Full-body standing figure upright from head to toe/i);
-    expect(prompt).toMatch(/side-by-side/i);
-    expect(prompt).toMatch(/zero head tilt/i);
-    expect(prompt).toMatch(/Uncross and reposition both arms/i);
-    expect(prompt).toMatch(/lightly parting any stray hair strands/i);
+    expect(prompt).toMatch(/gently level the camera to straight-on eye level/i);
+    expect(prompt).toMatch(/gently lower and move the arms off the waist/i);
+    expect(prompt).toMatch(/shift only the stray hair strands/i);
+    expect(prompt).toMatch(/standing side-by-side naturally/i);
     expect(prompt).toMatch(/Santa hat and red dress/);
     expect(prompt).toMatch(/red velvet fur-trimmed ankle boots/);
 
-    const halfPrompt = buildStandardizePrompt({ framing: 'keep' });
-    expect(halfPrompt).toMatch(/Keep the same framing scale/i);
-    expect(halfPrompt).not.toMatch(/head to toe/i);
+    const keepPrompt = buildStandardizePrompt({ framing: 'keep' });
+    expect(keepPrompt).toMatch(/keep the exact same framing, zoom level, and crop scale/i);
+    expect(keepPrompt).not.toMatch(/extend the bottom/i);
   });
 });

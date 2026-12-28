@@ -844,9 +844,13 @@ export function classifySuitabilityVerdict(issues: readonly SuitabilityIssue[]):
   return 'good';
 }
 
-/** Suggests completing a full standing figure for knee/thigh-cropped or already full-body art, while preserving tight half/bust portraits by default. */
+/**
+ * Recommends keeping the original framing by default for cropped illustrations so surgical editing preserves
+ * full face/costume resolution and original art style without shrinking the face or inventing lower outfits;
+ * already full-body illustrations keep `full_body`. Users can always opt into `full_body` in one click.
+ */
 export function recommendedStandardizeFraming(framing: ArtworkFraming): StandardizeFraming {
-  return framing === 'full_body' || framing === 'three_quarter' ? 'full_body' : 'keep';
+  return framing === 'full_body' ? 'full_body' : 'keep';
 }
 
 /** Result of one pre-split artwork analysis pass (cached per artwork across tier switches). */
