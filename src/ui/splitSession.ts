@@ -35,12 +35,12 @@ import {
   ULTRA_DEFAULT,
 } from '../lib/splitPlan.ts';
 import { shrinkForUpload } from './refImage.ts';
+import { buildForegroundCutout } from './cutout.ts';
 import {
   analyzeArtwork,
   type Assembled,
   assembleSplit,
   type BackboneAssembled,
-  buildForegroundCutout,
   cropGeomOf,
   type DoneLayer,
   detectExtras,
@@ -181,6 +181,7 @@ export interface SplitSnapshot {
 }
 
 async function sourceSize(blob: Blob): Promise<{ height: number; width: number }> {
+  if (typeof createImageBitmap === 'undefined') throw new Error('createImageBitmap unavailable');
   const bmp = await createImageBitmap(blob);
   const size = { height: bmp.height, width: bmp.width };
   bmp.close();
