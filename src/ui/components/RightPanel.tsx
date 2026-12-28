@@ -551,15 +551,20 @@ function AssistantTab() {
 }
 
 export function RightPanel() {
+  const studio = useStudio();
+  const s = useSnapshot();
   const [tab, setTab] = useState('params');
   const booting = useBooting();
   useEffect(() => {
-    const on = (e: Event) => setTab((e as CustomEvent<string>).detail);
+    const on = (e: Event) => {
+      studio.setWorkspaceMode('edit');
+      setTab((e as CustomEvent<string>).detail);
+    };
     window.addEventListener('studio:right-tab', on);
     return () => window.removeEventListener('studio:right-tab', on);
-  }, []);
+  }, [studio]);
   return (
-    <Flexbox className={styles.right} data-panel="right" gap={8}>
+    <Flexbox aria-hidden={s.workspaceMode === 'preview'} className={styles.right} data-panel="right" gap={8}>
       {!booting && (
         <PanelBlock className={styles.sticky} padding={4}>
           <Tabs
