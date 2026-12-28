@@ -5,11 +5,14 @@ import { cleanReferenceBackground, isFaceLayoutCorrupted, resolveFaceLayoutFromL
 import {
   alignEyeScleraToPeers,
   cleanFaceBrowResidue,
+  cleanFaceFeatureResidue,
   type CompositeQAReport,
   ensureEyeIrisesInSclera,
   evaluateCompositeQA,
   extendArmUnderBody,
+  extendHairRootsUnderParent,
   extendNeckUnderFace,
+  facialFeatureBoxesOf,
   isLayerMisplaced,
   type OcclusionConflict,
   refinePlacedLayer,
@@ -890,18 +893,22 @@ export async function assembleSplit(
     // 4. Restore crisp original source pixels for every visibly exposed pixel while tone-matching occluded AI fill
     restoreVisibleSourcePixels(layerInputs, scaledSrc);
 
-    // 4.5. Extend upper neck behind face and heal pinched rear upper arms behind body so motion never opens hollow gaps
+    // 4.5. Extend upper neck behind face, heal pinched rear arms behind body, and hide-extend hair roots/rear tips
     assembledParts = extendNeckUnderFace(assembledParts, scaledLayout).parts;
     assembledParts = extendArmUnderBody(assembledParts, scaledLayout).parts;
+    assembledParts = extendHairRootsUnderParent(assembledParts, scaledLayout).parts;
 
-    // 5. Clean any residual eyebrow strokes on `face` after source restoration so brow rims stay clean skin
+    // 5. Clean any residual eyebrow, eye, or mouth ghosts on `face` after source restoration so skin stays clean under motion
     if (drawnIds.has('face')) {
       const facePart = assembledParts.find((p) => p.id === 'face' && !localIds.has(p.id));
       if (facePart) {
         const browMasks = assembledParts
           .filter((p) => !localIds.has(p.id) && /^brow(_[lr])?$/i.test(p.id))
           .map((p) => ({ image: p.image, x: p.x, y: p.y }));
-        if (browMasks.length && cleanFaceBrowResidue(facePart.image, facePart.x, facePart.y, browMasks)) {
+        const cleanedBrow = browMasks.length > 0 && cleanFaceBrowResidue(facePart.image, facePart.x, facePart.y, browMasks);
+        const featureBoxes = facialFeatureBoxesOf(assembledParts.filter((p) => !localIds.has(p.id)));
+        const cleanedFeatures = featureBoxes.length > 0 && cleanFaceFeatureResidue(facePart.image, facePart.x, facePart.y, featureBoxes);
+        if (cleanedBrow || cleanedFeatures) {
           cleanedFace = facePart.image;
         }
       }

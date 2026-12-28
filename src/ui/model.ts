@@ -3,7 +3,7 @@ import { alignMouthVariantsToLips } from '../core/commercialSplit.ts';
 import { assemblePsdLayers, buildPartsPsd, readPsd, type BuildPartsPsdOptions, type SeeThroughSidecar } from '../core/psd.ts';
 import { buildRig } from '../core/rig.ts';
 import { buildParts, detectLayout, extractForeground, PART_IDS } from '../core/segmentation.ts';
-import { extendArmUnderBody, extendNeckUnderFace, sanitizeEyeHighlightsInSclera } from '../core/splitRefine.ts';
+import { cleanFaceFeatureResidue, extendArmUnderBody, extendHairRootsUnderParent, extendNeckUnderFace, facialFeatureBoxesOf, sanitizeEyeHighlightsInSclera } from '../core/splitRefine.ts';
 import type { Box, Layout, Part, RawImage, Rig } from '../core/types.ts';
 import { assembleLayered, buildPartsZip, layoutFromParts, makeManifest, type PartManifest, readZip, rigToJson } from '../core/zip.ts';
 import { createImage } from '../core/image.ts';
@@ -128,7 +128,13 @@ export function layeredModel(name: string, entries: { name: string; image: RawIm
   const layout = res.layout ?? layoutFromParts(sanitized, res.canvas);
   const mouthAligned = alignMouthVariantsToLips(sanitized, layout).parts;
   const neckHealed = extendNeckUnderFace(mouthAligned, layout).parts;
-  const parts = extendArmUnderBody(neckHealed, layout).parts;
+  const armHealed = extendArmUnderBody(neckHealed, layout).parts;
+  const parts = extendHairRootsUnderParent(armHealed, layout).parts;
+  const facePart = parts.find((p) => p.id === 'face' || p.id === 'face_base');
+  if (facePart) {
+    const boxes = facialFeatureBoxesOf(parts);
+    if (boxes.length > 0) cleanFaceFeatureResidue(facePart.image, facePart.x, facePart.y, boxes);
+  }
   const source = composite(parts, res.canvas);
   void PART_IDS;
   return makeModel(name, source, parts, layout, null, 'layered', res.warnings);

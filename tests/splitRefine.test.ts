@@ -7,12 +7,15 @@ import {
   applyScaleToLayer,
   carveFrontHairFaceHole,
   cleanFaceBrowResidue,
+  cleanFaceFeatureResidue,
   dropStrayNoise,
   ensureEyeIrisesInSclera,
   evaluateCompositeQA,
   evaluateSourceAlignment,
   extendArmUnderBody,
+  extendHairRootsUnderParent,
   extendNeckUnderFace,
+  facialFeatureBoxesOf,
   inferOcclusionZOrder,
   isDynamicVariantId,
   isLayerMisplaced,
@@ -1087,5 +1090,100 @@ describe('splitRefine (See-through post-processing)', () => {
     expect(nextHandR.z).toBeLessThan(3);
     expect(nextUpperR.z).toBeLessThan(nextForearmR.z);
     expect(nextForearmR.z).toBeLessThan(nextHandR.z);
+  });
+
+  it('restoreVisibleSourcePixels never stamps blue eye ghosts or dark bang rim outlines onto face', () => {
+    const W = 120;
+    const H = 120;
+    const source = createImage(W, H);
+    fillRect(source, 0, 0, W, H, [242, 224, 222, 255]);
+    // Dark red bang fringe extending 2px below front_hair layer at y=36..38
+    fillRect(source, 20, 12, 80, 26, [132, 34, 32, 255]);
+    // Blue iris in source at (34..50, 56..68), with eye_l_iris layer slightly inset so lower 2px of iris is exposed
+    fillRect(source, 34, 56, 16, 12, [92, 162, 224, 255]);
+
+    const face = createImage(90, 90);
+    fillRect(face, 0, 0, 90, 90, [240, 222, 220, 255]); // clean porcelain skin
+    const frontHair = createImage(80, 24);
+    fillRect(frontHair, 0, 0, 80, 24, [132, 34, 32, 255]); // stops at y=36 (2px shy of source bang edge at y=38)
+    const eyeIris = createImage(16, 10);
+    fillRect(eyeIris, 0, 0, 16, 10, [92, 162, 224, 255]); // stops at y=66 (2px shy of source iris bottom at y=68)
+
+    restoreVisibleSourcePixels(
+      [
+        { id: 'face', image: face, x: 15, y: 15, z: 7 },
+        { id: 'eye_l_iris', image: eyeIris, x: 34, y: 56, z: 9.1 },
+        { id: 'front_hair', image: frontHair, x: 20, y: 12, z: 11 },
+      ],
+      source,
+    );
+
+    // Bangs rim pixel at global (50, 37) -> local (35, 22) must stay clean skin, NOT dark red fringe!
+    const rimO = (22 * face.width + 35) * 4;
+    expect(face.data[rimO]).toBeGreaterThan(220);
+    expect(face.data[rimO + 1]).toBeGreaterThan(200);
+
+    // Lower eye iris pixel at global (42, 67) -> local (27, 52) must stay clean skin, NOT blue iris ghost!
+    const eyeO = (52 * face.width + 27) * 4;
+    expect(face.data[eyeO]).toBeGreaterThan(220);
+    expect(face.data[eyeO] - face.data[eyeO + 2]).toBeGreaterThanOrEqual(0);
+  });
+
+  it('cleanFaceFeatureResidue harmonically erases residual blue iris ghosts on face while preserving clean skin', () => {
+    const face = createImage(100, 100);
+    fillRect(face, 0, 0, 100, 100, [242, 224, 222, 255]);
+    // Residual blue eye crescent baked into face at local (26..42, 42..52)
+    fillRect(face, 26, 42, 16, 10, [104, 174, 228, 255]);
+
+    const parts = [
+      { id: 'face', name: 'Face', image: face, x: 20, y: 20, z: 7 },
+      { id: 'eye_l_iris', name: 'L Iris', image: createImage(18, 12), x: 45, y: 61, z: 9.1 },
+    ];
+    const boxes = facialFeatureBoxesOf(parts);
+    expect(cleanFaceFeatureResidue(face, 20, 20, boxes)).toBe(true);
+
+    // Center of former blue iris ghost at local (34, 47) is now smooth warm skin
+    const o = (47 * face.width + 34) * 4;
+    expect(face.data[o]).toBeGreaterThan(225);
+    expect(face.data[o + 1]).toBeGreaterThan(205);
+    expect(face.data[o]).toBeGreaterThan(face.data[o + 2]);
+  });
+
+  it('extendHairRootsUnderParent extends flat-cut hair_tip_r root upward under hair_side_r and fills bust-cut inner edge behind body', () => {
+    const frontHair = createImage(120, 60);
+    fillRect(frontHair, 0, 0, 120, 60, [152, 44, 38, 255]); // global (40..160, 20..80)
+    const sideR = createImage(40, 80);
+    fillRect(sideR, 0, 0, 40, 80, [156, 46, 40, 255]); // global (130..170, 60..140)
+    const bodyImg = createImage(100, 160);
+    fillRect(bodyImg, 0, 0, 100, 160, [180, 28, 36, 255]); // global (50..150, 110..270)
+    // Flat-cut hair_tip_r starting at y=140 right below sideR, with inner left edge cut straight along body x=150!
+    const tipR = createImage(32, 90);
+    fillRect(tipR, 0, 0, 28, 90, [148, 42, 36, 255]); // global (150..178, 140..230)
+
+    const layout = {
+      axisX: 100,
+      bounds: { x: 40, y: 20, w: 140, h: 250 },
+      eyeL: { x: 76, y: 54, w: 14, h: 10 },
+      eyeR: { x: 110, y: 54, w: 14, h: 10 },
+      face: { x: 64, y: 30, w: 72, h: 72 },
+      mouth: { x: 92, y: 84, w: 16, h: 6 },
+      neckY: 104,
+    };
+    const parts = [
+      { id: 'back_hair', name: 'Back Hair', image: createImage(10, 10), x: 60, y: 20, z: 1 },
+      { id: 'body', name: 'Body', image: bodyImg, x: 50, y: 110, z: 3 },
+      { id: 'hair_tip_r', name: 'Right Hair Tips', image: tipR, x: 150, y: 140, z: 5 },
+      { id: 'hair_side_r', name: 'Right Side Hair', image: sideR, x: 130, y: 60, z: 10.5 },
+      { id: 'front_hair', name: 'Front Hair', image: frontHair, x: 40, y: 20, z: 11 },
+    ];
+
+    const res = extendHairRootsUnderParent(parts, layout);
+    expect(res.extendedIds).toContain('hair_tip_r');
+    const nextTip = res.parts.find((p) => p.id === 'hair_tip_r')!;
+    // Root extended upward behind hair_side_r (y < 130)
+    expect(nextTip.y).toBeLessThanOrEqual(128);
+    // Inner edge extended leftward behind body (x < 142) and tucked cleanly behind body (z < 3)
+    expect(nextTip.x).toBeLessThanOrEqual(142);
+    expect(nextTip.z).toBeLessThan(3);
   });
 });
