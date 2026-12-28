@@ -590,7 +590,7 @@ export function RightPanel() {
   return (
     <Flexbox className={styles.right} data-panel="right" gap={8}>
       {!booting && (
-        <PanelBlock className={styles.sticky} padding={4}>
+        <PanelBlock padding={4} style={{ flex: 'none' }}>
           <Tabs
             activeKey={tab}
             items={[
@@ -606,9 +606,11 @@ export function RightPanel() {
           />
         </PanelBlock>
       )}
-      {/* the chat stays mounted so a conversation (and a redraw in flight) survives a visit to another tab */}
-      <div hidden={booting || tab !== 'assistant'}><AssistantTab /></div>
-      {booting ? <RightSkeleton /> : tab === 'params' ? <ParamsTab /> : tab === 'layers' ? <LayersTab /> : tab === 'settings' ? <SettingsTab /> : tab === 'physics' ? <PhysicsTab /> : null}
+      <Flexbox gap={8} style={{ flex: 1, minHeight: 0, overflowY: 'auto', scrollbarWidth: 'thin' }}>
+        {/* the chat stays mounted so a conversation (and a redraw in flight) survives a visit to another tab */}
+        <div hidden={booting || tab !== 'assistant'}><AssistantTab /></div>
+        {booting ? <RightSkeleton /> : tab === 'params' ? <ParamsTab /> : tab === 'layers' ? <LayersTab /> : tab === 'settings' ? <SettingsTab /> : tab === 'physics' ? <PhysicsTab /> : null}
+      </Flexbox>
     </Flexbox>
   );
 }

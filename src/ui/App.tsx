@@ -34,7 +34,7 @@ function Shell({ studio }: { studio: Studio }) {
         studio.setStageBottomInset(0);
         return;
       }
-      studio.setStageBottomInset(Math.min(window.innerHeight * 0.54, 460));
+      studio.setStageBottomInset(64 + Math.min(window.innerHeight * 0.48, 420));
     };
     syncInset();
     window.addEventListener('resize', syncInset);
