@@ -112,6 +112,8 @@ export interface Snapshot {
   /** the looks of the character when she has more than the one she is made of, and the one on the stage */
   looks: { id: string; name: string }[];
   lookId: string;
+  /** bumps when parameters are explicitly reset so slider UIs clear any transient drag state immediately */
+  paramResetRev: number;
 }
 
 
@@ -183,7 +185,7 @@ export class Studio {
     this.snap = {
       lang: getLang(), theme: resolveTheme(mode), themeMode: mode, model: null, modelId: 0, toggles: { ...this.controller.toggles }, mesh: false, browOverlay: true, explode: false, explodeAmount: 0.6, framing: 'full', touch: true, touchVoice: false, touchTier: 'mid', bubble: null, stageBg: 'grid',
       expression: 'normal', playing: [], fps: 0, triangles: 0, loading: false, message: null, inspector: false, unsaved: false, loadRev: 0, splitCancelRev: 0, splitReadyRev: 0, projectId: null, projectName: '', draftId: null, draftAt: null, saving: null, projectsRev: 0, confirmLoad: false,
-      hidden: this.hidden, opacity: this.opacity, solo: null, canUndo: false, canRedo: false, rev: 0, looks: [], lookId: 'main',
+      hidden: this.hidden, opacity: this.opacity, solo: null, canUndo: false, canRedo: false, rev: 0, looks: [], lookId: 'main', paramResetRev: 0,
     };
   }
 
@@ -393,8 +395,20 @@ export class Studio {
     }
   }
 
+  private stageBottomInset = 0;
+
+  /** Reserves bottom viewport space (e.g. an open mobile drawer) so `fitView` frames the character in the visible upper area. */
+  setStageBottomInset = (px: number): void => {
+    const next = Math.max(0, Math.round(px));
+    if (next === this.stageBottomInset) return;
+    this.stageBottomInset = next;
+    if (this.snap.model) this.fitView();
+  };
+
   fitView = (): void => {
-    if (this.canvas && this.renderer) this.view = framedView(this.snap.model?.rig ?? null, this.canvas.clientWidth, this.canvas.clientHeight, this.snap.framing);
+    if (!this.canvas || !this.renderer) return;
+    const availH = Math.max(160, this.canvas.clientHeight - this.stageBottomInset);
+    this.view = framedView(this.snap.model?.rig ?? null, this.canvas.clientWidth, availH, this.snap.framing);
   };
 
   /** Saves what the stage shows right now (the current pose, transparent background) as a PNG. */
@@ -1670,13 +1684,27 @@ export class Studio {
     this.controller.toggles[key] = on;
     this.set({ toggles: { ...this.controller.toggles } });
   };
+  private notifyValues(): void {
+    this.lastNotifiedValues = { ...this.controller.values };
+    for (const l of this.valueListeners) l();
+  }
+
+  /** Sets a manual parameter slider value and notifies subscribers synchronously so UI readouts stay locked in sync. */
+  setParamBase = (id: string, value: number): void => {
+    this.controller.setBase(id, value);
+    this.controller.values[id] = this.controller.base[id];
+    if (id === 'ParamBreath') this.syncToggles();
+    this.notifyValues();
+  };
+
   /** the breath slider takes over from the automatic breathing */
   syncToggles = (): void => this.set({ toggles: { ...this.controller.toggles } });
   resetParams = (): void => {
     this.controller.reset();
     this.controller.toggles.breath = true;
-    this.syncToggles();
-    this.set({ expression: 'normal' });
+    this.controller.update(0);
+    this.notifyValues();
+    this.set({ expression: 'normal', paramResetRev: this.snap.paramResetRev + 1, toggles: { ...this.controller.toggles } });
   };
   setMesh = (on: boolean): void => this.set({ mesh: on });
   setBrowOverlay = (on: boolean): void => this.set({ browOverlay: on });

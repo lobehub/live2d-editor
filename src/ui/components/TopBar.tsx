@@ -1,5 +1,4 @@
 import { Button, Flexbox, Modal, Popover, Slider, Text } from '@lobehub/ui';
-import { PanelBlock } from './PanelBlock';
 import { ToggleButton } from './ToggleButton.tsx';
 import { Box, Camera, Check, Crop, Grid3x3, Hand, Volume2, Images, LogIn, Scan, Layers, RotateCcw, Save } from 'lucide-react';
 import { useState } from 'react';
@@ -72,21 +71,24 @@ export function TopBar() {
       <ToggleButton data-toggle="mesh" icon={Grid3x3} onClick={() => studio.setMesh(!s.mesh)} pressed={s.mesh} shape={'round'} size={'small'}>
         {t('meshBtn')}
       </ToggleButton>
-      <div style={{ position: 'relative', flexShrink: 0 }}>
-        <ToggleButton data-toggle="explode" disabled={!s.model} onClick={() => studio.setExplode(!s.explode)} pressed={s.explode} shape={'round'} size={'small'} title={t('explode.hint')}>
-          <Box size={14} /> {t('explode.btn')}
-        </ToggleButton>
-        {s.explode && (
-          <PanelBlock data-explode-panel gap={6} padding={'8px 12px'} style={{ position: 'absolute', top: 'calc(100% + 8px)', left: 0, pointerEvents: 'auto', width: 310, maxWidth: 'calc(100vw - 32px)', zIndex: 20 }} variant={'outlined'}>
+      <Popover
+        content={
+          <Flexbox data-explode-panel gap={6} style={{ maxWidth: 'calc(100vw - 48px)', width: 286 }}>
             <Flexbox align={'center'} horizontal justify={'space-between'}>
               <Text weight={600}>{t('explode.amount')}</Text>
               <Button onClick={studio.resetOrbit} size={'small'} variant={'outline'}>{t('explode.reset')}</Button>
             </Flexbox>
             <Slider data-explode-amount max={100} min={0} onChange={(v) => studio.setExplodeAmount(v / 100)} step={1} unit={'%'} value={Math.round(s.explodeAmount * 100)} />
             <Text fontSize={12} type={'secondary'}>{t('explode.tip')}</Text>
-          </PanelBlock>
-        )}
-      </div>
+          </Flexbox>
+        }
+        open={s.explode}
+        placement={'bottomLeft'}
+      >
+        <ToggleButton data-toggle="explode" disabled={!s.model} onClick={() => studio.setExplode(!s.explode)} pressed={s.explode} shape={'round'} size={'small'} title={t('explode.hint')}>
+          <Box size={14} /> {t('explode.btn')}
+        </ToggleButton>
+      </Popover>
       <Button data-testid="stage-bg" icon={Layers} onClick={studio.cycleStageBg} shape={'round'} size={'small'} title={t('stageBg')} variant={'outline'}>
         {t(`stageBg.${s.stageBg}`)}
       </Button>
@@ -115,6 +117,7 @@ export function TopBar() {
       ) : (
         !!s.model && account.session !== 'loading' && (
           <Button
+            data-primary={s.unsaved ? '' : undefined}
             data-testid="signin-to-save"
             icon={LogIn}
             onClick={() => { saveSignInIntent({}); location.href = signInUrl(location.pathname + location.search); }}

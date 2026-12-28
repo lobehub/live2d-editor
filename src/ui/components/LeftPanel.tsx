@@ -54,9 +54,12 @@ function Section({ children, title }: { children: React.ReactNode; title: string
 function StageMeta({ height, name, width }: { height: number; name: string; width: number }) {
   const perf = usePerfStats();
   return (
-    <Text className={styles.mono} fontSize={12} id="meta" style={{ paddingInline: 4 }} type={'secondary'}>
-      {name} · {width}×{height} · {perf.triangles} {t('tris')} · {perf.fps ? perf.fps : '--'} FPS
-    </Text>
+    <Flexbox className={styles.mono} gap={'2px 8px'} horizontal id="meta" wrap={'wrap'}>
+      <Text ellipsis fontSize={12} style={{ maxWidth: '100%' }} type={'secondary'}>{name}</Text>
+      <Text fontSize={12} style={{ whiteSpace: 'nowrap' }} type={'secondary'}>{width}×{height}</Text>
+      <Text fontSize={12} style={{ whiteSpace: 'nowrap' }} type={'secondary'}>{perf.triangles} {t('tris')}</Text>
+      <Text fontSize={12} style={{ whiteSpace: 'nowrap' }} type={'secondary'}>{perf.fps ? perf.fps : '--'} FPS</Text>
+    </Flexbox>
   );
 }
 
@@ -151,7 +154,7 @@ export function LeftPanel() {
       onStart: () => studio.startSplit(token),
     });
     setSession(next);
-    void next.init({ assemble: false, layout: pending.layout }).then(() => next.restore(pending.layers, { assemble: false, geoms: pending.geoms, tierId: pending.tierId }));
+    void next.init({ assemble: false, layout: pending.layout, probeBackbone: !!account.user }).then(() => next.restore(pending.layers, { assemble: false, geoms: pending.geoms, tierId: pending.tierId }));
     return true;
   };
   // a project, draft, sample or file opened on the stage replaces what the split was showing: drop the old session instead of listing its layers
@@ -219,7 +222,7 @@ export function LeftPanel() {
       return { name: workName, session: next, started: false, target: nextTarget, tokenRef };
     });
     // Prepare image and probe See-through availability without replacing the current stage until the user starts splitting
-    void next.init({ assemble: false });
+    void next.init({ assemble: false, probeBackbone: !!account.user });
   };
 
   const handleWizardCancel = () => {
@@ -385,10 +388,10 @@ export function LeftPanel() {
       )}
       {tab === 'split' && <SplitPane onClose={() => setSession(null)} onOpenWizard={resplit} onPick={() => aiRef.current?.click()} session={session} wb={wb} />}
       {tab === 'split' && (
-        <Flexbox gap={8} horizontal>
+        <PanelBlock gap={8} horizontal padding={8}>
           <Button block data-testid="open-inspector" disabled={!s.model} icon={ScanFace} onClick={studio.openInspector} size={'small'}>{t('inspector')}</Button>
           <Button data-testid="split-export-psd" disabled={!s.model} icon={Layers} onClick={studio.exportPsd} size={'small'}>{t('exportPsdShort')}</Button>
-        </Flexbox>
+        </PanelBlock>
       )}
         </>
       )}
@@ -413,12 +416,16 @@ export function LeftPanel() {
         <CreationsPane onAiSplit={(blob, name) => { setGalleryOpen(false); void openAi(blob, name); }} wb={wb} />
       </Modal>
 
-      {s.model && <StageMeta height={s.model.canvas.height} name={s.model.name} width={s.model.canvas.width} />}
-      {s.unsaved && (
-        <Flexbox align={'center'} data-testid="unsaved-note" gap={6} horizontal style={{ paddingInline: 4 }}>
-          <Tag color={'warning'}>{t('unsaved.tag')}</Tag>
-          <Text data-testid="draft-status" fontSize={12} type={s.draftAt ? 'success' : 'secondary'}>{s.draftAt ? t('draft.saved') : account.user ? t(s.projectId ? 'draft.pendingWork' : 'draft.pending') : t('unsaved.note')}</Text>
-        </Flexbox>
+      {(s.model || s.unsaved) && (
+        <PanelBlock gap={6} padding={'6px 10px'}>
+          {s.model && <StageMeta height={s.model.canvas.height} name={s.model.name} width={s.model.canvas.width} />}
+          {s.unsaved && (
+            <Flexbox align={'center'} data-testid="unsaved-note" gap={6} horizontal>
+              <Tag color={'warning'}>{t('unsaved.tag')}</Tag>
+              <Text data-testid="draft-status" fontSize={12} type={s.draftAt ? 'success' : 'secondary'}>{s.draftAt ? t('draft.saved') : account.user ? t(s.projectId ? 'draft.pendingWork' : 'draft.pending') : t('unsaved.note')}</Text>
+            </Flexbox>
+          )}
+        </PanelBlock>
       )}
       </Flexbox>
       <>
