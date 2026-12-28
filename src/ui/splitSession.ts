@@ -12,6 +12,7 @@ import {
 } from '../platform/index.ts';
 import { scaleLayoutHint, type SplitLayoutHint } from '../lib/samples.ts';
 import {
+  ALL_EXPRESSION_IDS,
   BACKBONE_EXPRESSION_IDS,
   backboneRedrawIdOf,
   backboneTierExpressions,
@@ -20,6 +21,7 @@ import {
   defaultSubdivisionForTier,
   type DetectedPart,
   isCustomLayer,
+  isUltraTier,
   type LayerId,
   LAYERS,
   nearestRatio,
@@ -33,6 +35,7 @@ import {
   type Tier,
   tierForLayers,
   ULTRA_DEFAULT,
+  ULTRA_PLUS_LAYERS,
 } from '../lib/splitPlan.ts';
 import { shrinkForUpload } from './refImage.ts';
 import { buildForegroundCutout } from './cutout.ts';
@@ -234,7 +237,7 @@ function normalizeBackboneStage(raw: string): BackboneStage {
   return 'running';
 }
 
-const BACKBONE_EXPRESSION_SET = new Set<string>(BACKBONE_EXPRESSION_IDS);
+const BACKBONE_EXPRESSION_SET = new Set<string>(ALL_EXPRESSION_IDS);
 
 export class SplitSession {
   private abort = new AbortController();
@@ -397,7 +400,7 @@ export class SplitSession {
     this.muted = opts.assemble === false;
     this.setTier((opts.tierId as Tier['id'] | undefined) ?? tierForLayers([...layers.keys()]));
     // accessories that came with the layers (a sample pack's ahoge, ears, tail, or detected custom accessories) are listed and kept
-    if (this.tier.id === 'ultra') {
+    if (isUltraTier(this.tier.id)) {
       for (const id of layers.keys()) {
         const part = PACK_EXTRAS[id] ?? customExtraOf(id);
         if (part && !this.extras.some((e) => e.id === id)) { this.extras.push(part); this.chosen.add(id); }
@@ -488,12 +491,12 @@ export class SplitSession {
     if (!next || !next.available || next.id === this.tier.id) return;
     // drawn layers are not thrown away by going down a tier: the lower tiers are no use once the higher one has been drawn
     if (TIERS.indexOf(next) < TIERS.findIndex((t) => t.id === this.floorTier())) return;
-    const crossesUltra = (next.id === 'ultra') !== (this.tier.id === 'ultra');
+    const crossesUltra = isUltraTier(next.id) !== isUltraTier(this.tier.id);
     this.tier = next;
     if (crossesUltra) this.swapReadings();
     this.syncPrompts();
     this.refresh();
-    if (next.id === 'ultra' && !this.detected) void this.detect();
+    if (isUltraTier(next.id) && !this.detected) void this.detect();
     // Never overwrite a cached GPU backbone stage or untouched pre-start stage when merely browsing tier options.
     if (this.assembledOnce && this.mode === 'layers' && (this.layersModeTouched || !this.backboneBase)) {
       void this.assemble();
@@ -520,15 +523,16 @@ export class SplitSession {
     }
   }
 
-  /** Active (non-skipped) ultra optional layers so `body` and `front_hair` prompts keep skipped parts cleanly intact. */
+  /** Active (non-skipped) ultra optional layers so `body`, `front_hair`, and `back_hair` prompts keep skipped parts cleanly intact. */
   private activeUltraLayers(): LayerId[] {
-    return ULTRA_DEFAULT.filter((id) => !this.skippedLayerIds.has(id));
+    const pool = this.tier.id === 'ultra_plus' ? [...ULTRA_DEFAULT, ...ULTRA_PLUS_LAYERS] : ULTRA_DEFAULT;
+    return pool.filter((id) => !this.skippedLayerIds.has(id));
   }
 
-  /** body, front hair and detected accessories read differently in the ultra tier: an unedited prompt follows the tier and the choice */
+  /** body, front hair, back hair, face and detected accessories read differently across ultra tiers: an unedited prompt follows the tier and the choice */
   private syncPrompts(): void {
     const activeUltra = this.activeUltraLayers();
-    for (const id of ['body', 'front_hair', ...this.extras.map((e) => e.id)]) {
+    for (const id of ['body', 'front_hair', 'back_hair', 'face', ...this.extras.map((e) => e.id)]) {
       const st = this.states.get(id);
       if (st && !st.edited) this.states.set(id, { ...st, prompt: layerDefaultPrompt(id, this.tier.id, this.chosenExtras(), activeUltra) });
     }
@@ -931,7 +935,7 @@ export class SplitSession {
       await this.assemble();
       if (this.disposed) return false;
     }
-    if (tierId === 'ultra' && !this.detected) await this.detect();
+    if (isUltraTier(tierId) && !this.detected) await this.detect();
     if (this.disposed) return false;
     this.run();
     if (!this.assembledOnce) void this.assemble();
@@ -966,7 +970,8 @@ export class SplitSession {
 
   /** Generates any missing dynamic expression add-ons (or the specified subset) via Nano Banana 3 and merges them onto the backbone rig. */
   runExpressions(ids?: SplitLayerId[]): void {
-    const targets = (ids ?? [...BACKBONE_EXPRESSION_IDS]).filter((id) => BACKBONE_EXPRESSION_SET.has(id));
+    const defaultIds = this.backboneTier === 'ultra_plus' ? ALL_EXPRESSION_IDS : BACKBONE_EXPRESSION_IDS;
+    const targets = (ids ?? [...defaultIds]).filter((id) => BACKBONE_EXPRESSION_SET.has(id));
     const missing = ids ? targets : targets.filter((id) => {
       const st = this.state(id).status;
       return st === 'idle' || st === 'error';
@@ -1041,7 +1046,7 @@ export class SplitSession {
 
   /** Returns the Nano Banana overlays (expressions + per-layer redraws) applicable to the cached backbone rig. */
   private backboneOverlays(): Map<SplitLayerId, DoneLayer> {
-    const allowed = new Set<string>(BACKBONE_EXPRESSION_IDS);
+    const allowed = new Set<string>(ALL_EXPRESSION_IDS);
     for (const part of this.backboneBase?.manifest?.parts ?? []) {
       const rid = backboneRedrawIdOf(part.id);
       if (rid) allowed.add(rid);
@@ -1199,7 +1204,7 @@ export class SplitSession {
 
   /** Draws every layer in a group again (or generates them if not drawn yet), leaving other groups untouched. */
   regenerateGroup(ids: SplitLayerId[]): void {
-    const valid = new Set([...this.ids(), ...BACKBONE_EXPRESSION_IDS]);
+    const valid = new Set([...this.ids(), ...ALL_EXPRESSION_IDS]);
     const targets = ids.filter((id) => valid.has(id));
     if (targets.length > 0) this.run(targets);
   }
@@ -1223,7 +1228,7 @@ export class SplitSession {
 
   private ids(): SplitLayerId[] {
     const layers = this.tier.layers.filter((id) => !this.skippedLayerIds.has(id));
-    const extras = this.tier.id === 'ultra' ? this.chosenExtras().map((e) => e.id) : [];
+    const extras = isUltraTier(this.tier.id) ? this.chosenExtras().map((e) => e.id) : [];
     const closeups = this.tier.closeups.filter((id) => {
       if (this.skippedLayerIds.has(id)) return false;
       if (this.enabledExpressions && BACKBONE_EXPRESSION_SET.has(id)) {
@@ -1468,8 +1473,8 @@ export class SplitSession {
       analysis: this.analysis,
       backbone: { ...this.snap.backbone, layers: this.backboneLayerItems(), tierId: this.backboneTier },
       customPlan: this.customPlan,
-      expressionLayers: BACKBONE_EXPRESSION_IDS.map((id) => ({ id, ...this.state(id) })),
-      extras: this.tier.id === 'ultra' ? this.extras.map((e) => ({ checked: this.chosen.has(e.id), id: e.id, name: e.name, nameZh: e.nameZh })) : [],
+      expressionLayers: ALL_EXPRESSION_IDS.map((id) => ({ id, ...this.state(id) })),
+      extras: isUltraTier(this.tier.id) ? this.extras.map((e) => ({ checked: this.chosen.has(e.id), id: e.id, name: e.name, nameZh: e.nameZh })) : [],
       ids,
       layers: ids.map((id) => {
         const extra = extrasById.get(id);

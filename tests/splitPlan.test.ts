@@ -164,6 +164,75 @@ describe('ultra tier', () => {
     expect(tierForLayers(['skirt'])).toBe('ultra');
     expect(TIERS.some((t) => (t.id as string) === 'hair')).toBe(false);
   });
+
+  it('ultra_plus adds 9 high-value occluded layers (7 at 1K, 2 at 2K), coordinates parent prompts, and maps redraw/tier lookups', async () => {
+    const {
+      ALL_EXPRESSION_IDS,
+      backboneRedrawIdOf,
+      backboneTierExpressions,
+      isUltraTier,
+      layerResolution,
+      tierForLayers,
+      tierPrompt,
+      ULTRA_DEFAULT,
+      ULTRA_PLUS_CLOSEUPS,
+      ULTRA_PLUS_FACE_PROMPT,
+      ULTRA_PLUS_LAYERS,
+    } = await import('../src/lib/splitPlan.ts');
+    const ultraPlus = TIERS.find((t) => t.id === 'ultra_plus')!;
+    expect(ultraPlus.available).toBe(true);
+    expect(ultraPlus.layers).toHaveLength(22);
+    expect(ultraPlus.closeups).toHaveLength(21);
+    expect(tierImages(ultraPlus)).toBe(43);
+    expect(isUltraTier('ultra')).toBe(true);
+    expect(isUltraTier('ultra_plus')).toBe(true);
+    expect(isUltraTier('fine')).toBe(false);
+
+    // 7 of 9 new layers bill at cheap 1K; only jacket_torso and back_hair_low are 2K
+    expect(layerResolution('jacket_torso')).toBe('2K');
+    expect(layerResolution('back_hair_low')).toBe('2K');
+    for (const cheap of ['collar', 'neck', 'front_hair_l', 'front_hair_r', 'ears', 'eye_crease', 'mouth_pout']) {
+      expect(layerResolution(cheap)).toBe('1K');
+    }
+
+    // Parent prompts strip active Ultra+ parts cleanly, and keep them when skipped
+    const bodyPlus = tierPrompt('body', 'ultra_plus')!;
+    expect(bodyPlus).toContain('outer jacket');
+    expect(bodyPlus).toContain('neckline collar');
+    expect(bodyPlus).toContain('bare neck');
+    expect(bodyPlus).not.toContain('and the neck');
+
+    const bodyWithoutJacket = tierPrompt('body', 'ultra_plus', [], [...ULTRA_DEFAULT, 'neck'])!;
+    expect(bodyWithoutJacket).not.toContain('outer jacket');
+    expect(bodyWithoutJacket).toContain('bare neck');
+
+    expect(tierPrompt('front_hair', 'ultra_plus')!).toContain('left-side bangs');
+    expect(tierPrompt('front_hair', 'ultra_plus')!).toContain('right-side bangs');
+    expect(tierPrompt('back_hair', 'ultra_plus')!).toContain('lower back hair');
+    expect(tierPrompt('back_hair', 'ultra_plus', [], ULTRA_DEFAULT)!).not.toContain('it is drawn as its own layer');
+    expect(tierPrompt('face', 'ultra_plus')).toBe(ULTRA_PLUS_FACE_PROMPT);
+    expect(tierPrompt('face', 'ultra_plus')!).toContain('WITHOUT the human ears');
+
+    // History prompt recognition & tier inference
+    expect(layerIdOfPrompt(LAYER_PREFIX + ULTRA_PLUS_FACE_PROMPT)).toBe('face');
+    for (const id of ULTRA_PLUS_LAYERS) {
+      expect(layerIdOfPrompt(LAYER_PREFIX + LAYERS[id])).toBe(id);
+      expect(tierForLayers([id])).toBe('ultra_plus');
+    }
+    for (const id of ULTRA_PLUS_CLOSEUPS) {
+      expect(layerIdOfPrompt(LAYER_PREFIX + CLOSEUPS[id].prompt)).toBe(id);
+      expect(tierForLayers([id])).toBe('ultra_plus');
+    }
+
+    // Backbone expression tiering and part redraw mapping
+    expect(backboneTierExpressions('ultra_plus')).toEqual(ALL_EXPRESSION_IDS);
+    expect(backboneTierExpressions('ultra_plus')).toContain('mouth_pout');
+    expect(backboneRedrawIdOf('ear_l')).toBe('ears');
+    expect(backboneRedrawIdOf('ear_r')).toBe('ears');
+    expect(backboneRedrawIdOf('eye_l_eyelid_crease')).toBe('eye_crease');
+    expect(backboneRedrawIdOf('jacket_torso')).toBe('jacket_torso');
+    expect(backboneRedrawIdOf('mouth_pout')).toBe('mouth_pout');
+  });
 });
 
 describe('detected accessories', () => {
