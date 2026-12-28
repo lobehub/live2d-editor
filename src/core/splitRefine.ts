@@ -3908,6 +3908,29 @@ export function extendArmUnderBody(parts: Part[], layout: Layout): ArmExtendResu
     );
   };
 
+  // Also track all skirt layers so an arm whose hand rests on the hip/skirt is never mistaken for a rear-tucked arm
+  const torsoOrSkirtParts = parts.filter((p) => /^(?:body|body_inner|jacket_torso|skirt(?:_(?:waist|[lcr]))?)$/i.test(p.id));
+  const inTorsoOrSkirtInterior = (gx: number, gy: number, inset = 3): boolean => {
+    for (const tp of torsoOrSkirtParts) {
+      const tw = tp.image.width;
+      const th = tp.image.height;
+      const tx = gx - Math.round(tp.x);
+      const ty = gy - Math.round(tp.y);
+      if (tx < inset || tx >= tw - inset || ty < inset || ty >= th - inset) continue;
+      const td = tp.image.data;
+      if (td[(ty * tw + tx) * 4 + 3] < 200) continue;
+      if (
+        td[(ty * tw + (tx - inset)) * 4 + 3] >= 160 &&
+        td[(ty * tw + (tx + inset)) * 4 + 3] >= 160 &&
+        td[((ty - inset) * tw + tx) * 4 + 3] >= 160 &&
+        td[((ty + inset) * tw + tx) * 4 + 3] >= 160
+      ) {
+        return true;
+      }
+    }
+    return false;
+  };
+
   const backHairZ = parts.reduce((m, p) => (/^back_hair/i.test(p.id) ? Math.max(m, p.z) : m), 1);
   let nextParts = parts;
   const extendedSides: ('l' | 'r')[] = [];
@@ -3942,28 +3965,62 @@ export function extendArmUnderBody(parts: Part[], layout: Layout): ArmExtendResu
     const armH = armBotY - armTopY;
     if (armH < 36) continue;
 
-    // Guard against front-crossing / hand-on-hip arms: check whether the lower 55% of the arm overlaps body's front interior
+    // Guard against front-crossing / hand-on-hip (akimbo) arms:
+    // 1. Check whether the lower arm OR distal hand/wrist overlaps `body` OR any `skirt*` interior
+    // 2. Check whether the distal bottom bends inward toward the torso compared to the mid-arm (hand-on-hip pose)
     const lowerCutY = armTopY + Math.round(armH * 0.45);
+    const distalCutY = armTopY + Math.round(armH * 0.72);
+    const midY0 = armTopY + Math.round(armH * 0.35);
+    const midY1 = armTopY + Math.round(armH * 0.65);
     let lowerOpaque = 0;
-    let lowerInBody = 0;
+    let lowerInTorso = 0;
+    let distalOpaque = 0;
+    let distalInTorso = 0;
+    let midSumX = 0;
+    let midCnt = 0;
+    let distalSumX = 0;
+    let distalCnt = 0;
     for (const { part } of segEntries) {
       const pw = part.image.width;
       const ph = part.image.height;
       const pd = part.image.data;
       const pox = Math.round(part.x);
       const poy = Math.round(part.y);
-      const y0 = Math.max(0, lowerCutY - poy);
-      for (let y = y0; y < ph; y++) {
+      for (let y = 0; y < ph; y++) {
         const gy = poy + y;
         const row = y * pw;
+        const inMid = gy >= midY0 && gy <= midY1;
+        const inLower = gy >= lowerCutY;
+        const inDistal = gy >= distalCutY;
+        if (!inMid && !inLower && !inDistal) continue;
         for (let x = 0; x < pw; x++) {
           if (pd[(row + x) * 4 + 3] < 140) continue;
-          lowerOpaque++;
-          if (inBodyInterior(pox + x, gy, 4)) lowerInBody++;
+          const gx = pox + x;
+          if (inMid) {
+            midSumX += gx;
+            midCnt++;
+          }
+          if (inLower) {
+            lowerOpaque++;
+            if (inTorsoOrSkirtInterior(gx, gy, 3)) lowerInTorso++;
+          }
+          if (inDistal) {
+            distalOpaque++;
+            distalSumX += gx;
+            distalCnt++;
+            if (inTorsoOrSkirtInterior(gx, gy, 3)) distalInTorso++;
+          }
         }
       }
     }
-    if (lowerOpaque >= 20 && lowerInBody / lowerOpaque > 0.08) continue;
+    if (lowerOpaque >= 20 && lowerInTorso >= 36 && lowerInTorso / lowerOpaque > 0.04) continue;
+    if (distalOpaque >= 20 && distalInTorso >= 20 && distalInTorso / distalOpaque > 0.05) continue;
+    if (midCnt >= 20 && distalCnt >= 20) {
+      const midCx = midSumX / midCnt;
+      const distalCx = distalSumX / distalCnt;
+      const inwardShift = side === 'l' ? distalCx - midCx : midCx - distalCx;
+      if (inwardShift > armH * 0.1) continue;
+    }
 
     // Measure per-row horizontal spans across sleeve segments (exclude hand segment when subdivided)
     const sleeveSegs = segEntries.filter((e) => e.part.id.toLowerCase() !== handId);
@@ -5713,4 +5770,202 @@ export function pruneBogusResidualLimbAccessories(parts: Part[]): { parts: Part[
     parts: parts.filter((p) => !removeSet.has(p.id)),
     removedIds: [...removeSet],
   };
+}
+
+const TORSO_SKIRT_OCCLUDABLE_RE =
+  /^(?:body|body_inner|jacket_torso|skirt(?:_(?:waist|[lcr]))?|leg_[lr](?:_(?:thigh|calf|foot))?|chest_bow|waist_ornament|face|face_base)$/i;
+const FRONT_OVERLAY_BOUND_RE = /^(?:waist_ornament|front_hair(?:_[lcr])?|hair_side_[lr](?:_low)?|hair_tip_[lr](?:_low)?|headwear)$/i;
+
+/**
+ * Post-subdivision Z-order verification for articulated arm segments (`arm_{l,r}_hand`, `arm_{l,r}_forearm`):
+ * even when an arm's upper shoulder sits behind the torso/collar (`arm_*_upper.z < body.z`), if the forearm or
+ * hand visibly occludes `body` / `skirt*` / `face` in the original `source` illustration (e.g. hand on hip or
+ * raised hand), promote that distal segment cleanly above the occluded layers while staying below any layer
+ * (such as `waist_ornament` or draping hair) that still occludes the hand.
+ */
+export function promoteOccludingArmSegments(parts: Part[], source: RawImage): { parts: Part[]; promotedIds: string[] } {
+  let nextParts = parts;
+  const promotedIds: string[] = [];
+
+  for (const side of ['l', 'r'] as const) {
+    for (const segName of ['forearm', 'hand'] as const) {
+      const segId = `arm_${side}_${segName}`;
+      const idx = nextParts.findIndex((p) => p.id.toLowerCase() === segId);
+      if (idx < 0) continue;
+      const seg = nextParts[idx];
+
+      let maxOccludedZ = seg.z;
+      let minOccludingZ = Infinity;
+
+      for (const other of nextParts) {
+        if (other === seg || other.z <= seg.z || isDynamicVariantId(other.id)) continue;
+        if (other.blendMode && other.blendMode !== 'normal') continue;
+        if (other.clippingId) continue;
+        const canOccludeOther = TORSO_SKIRT_OCCLUDABLE_RE.test(other.id);
+        const canBoundSeg = FRONT_OVERLAY_BOUND_RE.test(other.id);
+        if (!canOccludeOther && !canBoundSeg) continue;
+
+        const { informative, aWins, aWinErrSum } = compareLayerOverlap(seg, other, source, 180, 18, 10);
+        if (informative === 0) continue;
+        const winRate = aWins / informative;
+        const avgWinErr = aWinErrSum / Math.max(1, aWins);
+
+        if (canOccludeOther && informative >= 24 && winRate >= 0.62 && avgWinErr < 40) {
+          if (other.z > maxOccludedZ) maxOccludedZ = other.z;
+        } else if (canBoundSeg && informative >= 16 && winRate <= 0.38) {
+          if (other.z < minOccludingZ) minOccludingZ = other.z;
+        }
+      }
+
+      if (maxOccludedZ > seg.z) {
+        const targetZ =
+          minOccludingZ > maxOccludedZ + 0.04
+            ? Number(Math.min(maxOccludedZ + 0.25, (maxOccludedZ + minOccludingZ) / 2).toFixed(2))
+            : Number((maxOccludedZ + 0.25).toFixed(2));
+        if (targetZ > seg.z) {
+          if (nextParts === parts) nextParts = [...parts];
+          nextParts[idx] = { ...seg, z: targetZ };
+          promotedIds.push(seg.id);
+        }
+      }
+    }
+
+    // Keep hand slightly above its own forearm if both were promoted
+    const faIdx = nextParts.findIndex((p) => p.id.toLowerCase() === `arm_${side}_forearm`);
+    const hdIdx = nextParts.findIndex((p) => p.id.toLowerCase() === `arm_${side}_hand`);
+    if (faIdx >= 0 && hdIdx >= 0 && nextParts[hdIdx].z <= nextParts[faIdx].z) {
+      if (nextParts === parts) nextParts = [...parts];
+      nextParts[hdIdx] = { ...nextParts[hdIdx], z: Number((nextParts[faIdx].z + 0.04).toFixed(2)) };
+      if (!promotedIds.includes(nextParts[hdIdx].id)) promotedIds.push(nextParts[hdIdx].id);
+    }
+  }
+
+  return { parts: nextParts, promotedIds };
+}
+
+/**
+ * Recovers front-resting (hand-on-hip / akimbo) hands that were mistakenly tucked behind `body` / `skirt*`
+ * in previously saved works: when `arm_{l,r}_hand` (or `arm_{l,r}`) sits behind a torso/skirt layer whose
+ * contrasting cloth interior it substantially overlaps while bending inward from the forearm, lifts the hand
+ * (and overlapping forearm) back cleanly above the torso/skirt layers.
+ */
+export function restoreTuckedFrontHands(parts: Part[]): { parts: Part[]; restoredIds: string[] } {
+  const torsoSkirt = parts.filter((p) => /^(?:body|body_inner|jacket_torso|skirt(?:_(?:waist|[lcr]))?)$/i.test(p.id));
+  if (torsoSkirt.length === 0) return { parts, restoredIds: [] };
+
+  const centroidX = (p: Part): number | null => {
+    const { width: w, height: h, data } = p.image;
+    let sum = 0;
+    let cnt = 0;
+    for (let y = 0; y < h; y += 2) {
+      const row = y * w;
+      for (let x = 0; x < w; x += 2) {
+        if (data[(row + x) * 4 + 3] >= 120) {
+          sum += p.x + x;
+          cnt++;
+        }
+      }
+    }
+    return cnt > 0 ? sum / cnt : null;
+  };
+
+  let nextParts = parts;
+  const restoredIds: string[] = [];
+
+  for (const side of ['l', 'r'] as const) {
+    const hdIdx = nextParts.findIndex((p) => p.id.toLowerCase() === `arm_${side}_hand`);
+    const faIdx = nextParts.findIndex((p) => p.id.toLowerCase() === `arm_${side}_forearm`);
+    const wholeIdx = hdIdx < 0 ? nextParts.findIndex((p) => p.id.toLowerCase() === `arm_${side}`) : -1;
+    const targetIdx = hdIdx >= 0 ? hdIdx : wholeIdx;
+    if (targetIdx < 0) continue;
+
+    const hand = nextParts[targetIdx];
+    const forearm = faIdx >= 0 ? nextParts[faIdx] : null;
+    const higherTorso = torsoSkirt.filter((t) => t.z > hand.z);
+    if (higherTorso.length === 0) continue;
+
+    const hw = hand.image.width;
+    const hh = hand.image.height;
+    const hd = hand.image.data;
+    const hox = Math.round(hand.x);
+    const hoy = Math.round(hand.y);
+
+    let handOpaque = 0;
+    let overlapPx = 0;
+    let skinOnClothPx = 0;
+    let maxOverlappedZ = hand.z;
+
+    for (let y = 0; y < hh; y++) {
+      const gy = hoy + y;
+      const row = y * hw;
+      for (let x = 0; x < hw; x++) {
+        const ho = (row + x) * 4;
+        if (hd[ho + 3] < 140) continue;
+        handOpaque++;
+        const gx = hox + x;
+        const hr = hd[ho];
+        const hg = hd[ho + 1];
+        const hb = hd[ho + 2];
+        const handIsSkin = isBareSkinRgb(hr, hg, hb);
+
+        for (const tp of higherTorso) {
+          const tx = gx - Math.round(tp.x);
+          const ty = gy - Math.round(tp.y);
+          const tw = tp.image.width;
+          const th = tp.image.height;
+          if (tx < 3 || tx >= tw - 3 || ty < 3 || ty >= th - 3) continue;
+          const to = (ty * tw + tx) * 4;
+          if (tp.image.data[to + 3] < 180) continue;
+          overlapPx++;
+          if (tp.z > maxOverlappedZ) maxOverlappedZ = tp.z;
+          if (handIsSkin) {
+            const diff =
+              (Math.abs(hr - tp.image.data[to]) +
+                Math.abs(hg - tp.image.data[to + 1]) +
+                Math.abs(hb - tp.image.data[to + 2])) /
+              3;
+            if (diff >= 45) skinOnClothPx++;
+          }
+          break;
+        }
+      }
+    }
+
+    if (handOpaque < 24 || overlapPx < 24 || overlapPx / handOpaque < 0.05) continue;
+
+    let isAkimboInward = false;
+    if (forearm) {
+      const hCx = centroidX(hand);
+      const fCx = centroidX(forearm);
+      if (hCx !== null && fCx !== null) {
+        isAkimboInward = side === 'l' ? hCx > fCx + 8 : hCx < fCx - 8;
+      }
+    }
+    const hasSkinCrossingCloth = skinOnClothPx >= 24 && skinOnClothPx / handOpaque >= 0.06;
+    if (!isAkimboInward && !hasSkinCrossingCloth) continue;
+
+    // Respect waist_ornament / front_hair sitting above maxOverlappedZ
+    let upperBoundZ = Infinity;
+    for (const p of nextParts) {
+      if (p.z > maxOverlappedZ + 0.04 && FRONT_OVERLAY_BOUND_RE.test(p.id)) {
+        if (p.z < upperBoundZ) upperBoundZ = p.z;
+      }
+    }
+    const targetZ =
+      upperBoundZ < Infinity
+        ? Number(Math.min(maxOverlappedZ + 0.25, (maxOverlappedZ + upperBoundZ) / 2).toFixed(2))
+        : Number((maxOverlappedZ + 0.25).toFixed(2));
+
+    if (targetZ > hand.z) {
+      if (nextParts === parts) nextParts = [...parts];
+      nextParts[targetIdx] = { ...hand, z: targetZ };
+      restoredIds.push(hand.id);
+      if (faIdx >= 0 && nextParts[faIdx].z < maxOverlappedZ) {
+        nextParts[faIdx] = { ...nextParts[faIdx], z: Number((targetZ - 0.04).toFixed(2)) };
+        restoredIds.push(nextParts[faIdx].id);
+      }
+    }
+  }
+
+  return { parts: nextParts, restoredIds };
 }

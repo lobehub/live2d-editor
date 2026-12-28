@@ -17,6 +17,7 @@ import {
   harmonizeFaceVariantsToFace,
   isLayerMisplaced,
   type OcclusionConflict,
+  promoteOccludingArmSegments,
   refinePlacedLayer,
   restoreVisibleSourcePixels,
   sanitizeEyeHighlightsInSclera,
@@ -958,6 +959,9 @@ export async function assembleSplit(
       assembledParts = stage2.parts;
       commercial = stage2.stats;
     }
+
+    // 7.25. Ensure articulated forearms/hands that visibly occlude body/skirt in source sit above them
+    assembledParts = promoteOccludingArmSegments(assembledParts, scaledSrc).parts;
 
     // 7.5. Harmonize closed/smile/starry eyes and open mouth rims against exact local face skin tone
     assembledParts = harmonizeFaceVariantsToFace(assembledParts).parts;

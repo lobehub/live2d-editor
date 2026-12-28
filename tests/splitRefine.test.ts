@@ -22,8 +22,10 @@ import {
   isDynamicVariantId,
   isLayerMisplaced,
   padAlphaEdges,
+  promoteOccludingArmSegments,
   pruneBogusResidualLimbAccessories,
   refinePlacedLayer,
+  restoreTuckedFrontHands,
   restoreVisibleSourcePixels,
   sanitizeEyeHighlightsInSclera,
   shrinkBackHairCrown,
@@ -1311,5 +1313,71 @@ describe('splitRefine (See-through post-processing)', () => {
     expect(res.removedIds).toEqual(expect.arrayContaining(['acc_soft_body_res2', 'acc_soft_body_res3']));
     expect(res.removedIds).not.toContain('acc_soft_body_res1');
     expect(res.parts.map((p) => p.id)).toEqual(['arm_r', 'acc_soft_body_res1']);
+  });
+
+  it('extendArmUnderBody never tucks an akimbo hand-on-hip arm behind body/skirt, and promoteOccludingArmSegments/restoreTuckedFrontHands keep front hands above skirt', () => {
+    // Character with red torso + skirt and left arm bent akimbo (wide puffy elbow on left, hand resting on red skirt hip)
+    const W = 260;
+    const H = 320;
+    const source = createImage(W, H);
+    fillRect(source, 0, 0, W, H, [255, 255, 255, 255]);
+    fillRect(source, 90, 60, 90, 100, [180, 26, 36, 255]); // body (90..180, 60..160)
+    fillRect(source, 84, 150, 102, 110, [180, 26, 36, 255]); // skirt (84..186, 150..260)
+    // Left arm akimbo: upper sleeve (64..92, 70..135), wide bent elbow/forearm (26..80, 125..185), pale hand on skirt (76..112, 162..196)
+    fillRect(source, 64, 70, 28, 65, [180, 26, 36, 255]);
+    fillRect(source, 26, 125, 54, 60, [180, 26, 36, 255]);
+    fillRect(source, 76, 162, 36, 34, [238, 212, 216, 255]); // pale hand clearly visible over red skirt in source!
+
+    const body = createImage(90, 100);
+    fillRect(body, 0, 0, 90, 100, [180, 26, 36, 255]);
+    const skirtWaist = createImage(102, 46);
+    fillRect(skirtWaist, 0, 0, 102, 46, [180, 26, 36, 255]);
+    const armL = createImage(86, 126);
+    fillRect(armL, 38, 0, 28, 65, [180, 26, 36, 255]); // upper (global x=64..92, y=70..135)
+    fillRect(armL, 0, 55, 54, 60, [180, 26, 36, 255]); // elbow/forearm (global x=26..80, y=125..185)
+    fillRect(armL, 50, 92, 36, 34, [238, 212, 216, 255]); // hand (global x=76..112, y=162..196)
+
+    const layout = {
+      axisX: 135,
+      bounds: { x: 26, y: 20, w: 180, h: 260 },
+      eyeL: { x: 112, y: 36, w: 14, h: 10 },
+      eyeR: { x: 144, y: 36, w: 14, h: 10 },
+      face: { x: 100, y: 20, w: 70, h: 42 },
+      mouth: { x: 128, y: 50, w: 14, h: 6 },
+      neckY: 62,
+    };
+
+    const wholeParts = [
+      { id: 'body', name: 'Body', image: body, x: 90, y: 60, z: 3 },
+      { id: 'skirt_waist', name: 'Skirt Waist', image: skirtWaist, x: 84, y: 150, z: 4.04 },
+      { id: 'arm_l', name: 'Left Arm', image: armL, x: 26, y: 70, z: 4.5 },
+    ];
+    // 1. extendArmUnderBody must NOT tuck the akimbo left arm behind body/skirt
+    const ext = extendArmUnderBody(wholeParts, layout);
+    expect(ext.extendedSides).not.toContain('l');
+    expect(ext.parts.find((p) => p.id === 'arm_l')!.z).toBeGreaterThan(4.04);
+
+    // 2. Even if arm_l_upper was tucked behind body (z=2.86), promoteOccludingArmSegments lifts arm_l_hand above skirt_waist using source
+    const forearmImg = createImage(54, 60);
+    fillRect(forearmImg, 0, 0, 54, 60, [180, 26, 36, 255]);
+    const handImg = createImage(36, 34);
+    fillRect(handImg, 0, 0, 36, 34, [238, 212, 216, 255]);
+    const tuckedParts = [
+      { id: 'body', name: 'Body', image: body, x: 90, y: 60, z: 3 },
+      { id: 'skirt_waist', name: 'Skirt Waist', image: skirtWaist, x: 84, y: 150, z: 4.04 },
+      { id: 'waist_ornament', name: 'Waist Ornament', image: createImage(10, 10), x: 130, y: 155, z: 4.8 },
+      { id: 'arm_l_forearm', name: 'Left Forearm', image: forearmImg, x: 26, y: 125, z: 2.89 },
+      { id: 'arm_l_hand', name: 'Left Hand', image: handImg, x: 76, y: 162, z: 2.92 },
+    ];
+    const promoted = promoteOccludingArmSegments(tuckedParts, source);
+    expect(promoted.promotedIds).toContain('arm_l_hand');
+    expect(promoted.parts.find((p) => p.id === 'arm_l_hand')!.z).toBeGreaterThan(4.04);
+
+    // 3. restoreTuckedFrontHands heals already-saved tucked front hands even without original source image
+    const restored = restoreTuckedFrontHands(tuckedParts);
+    expect(restored.restoredIds).toContain('arm_l_hand');
+    const restoredHandZ = restored.parts.find((p) => p.id === 'arm_l_hand')!.z;
+    expect(restoredHandZ).toBeGreaterThan(4.04);
+    expect(restoredHandZ).toBeLessThan(4.8);
   });
 });
