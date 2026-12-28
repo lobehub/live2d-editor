@@ -5,6 +5,7 @@ import {
   alignLayerScaleAndTranslate,
   alignLayerToSource,
   applyScaleToLayer,
+  carveDuplicateLimbsFromBody,
   carveFrontHairFaceHole,
   cleanFaceBrowResidue,
   cleanFaceFeatureResidue,
@@ -1185,5 +1186,55 @@ describe('splitRefine (See-through post-processing)', () => {
     // Inner edge extended leftward behind body (x < 142) and tucked cleanly behind body (z < 3)
     expect(nextTip.x).toBeLessThanOrEqual(142);
     expect(nextTip.z).toBeLessThan(3);
+  });
+
+  it('carveDuplicateLimbsFromBody erases duplicate thighs & protruding ghost right hand off body while preserving red dress and white fur hem', () => {
+    // Red Santa dress on body (x=60..180, y=60..220) PLUS accidental duplicate thighs (y=220..320) AND ghost right hand (x=180..202, y=180..220)!
+    const bodyImg = createImage(150, 260);
+    fillRect(bodyImg, 0, 0, 120, 150, [180, 24, 34, 255]); // torso + upper dress (global x=60..180, y=60..210)
+    fillRect(bodyImg, 0, 150, 120, 12, [248, 246, 250, 255]); // white fur trim hem (global y=210..222)
+    fillRect(bodyImg, 18, 162, 34, 98, [236, 214, 218, 255]); // duplicate left thigh on body!
+    fillRect(bodyImg, 68, 162, 34, 98, [236, 214, 218, 255]); // duplicate right thigh on body!
+    fillRect(bodyImg, 120, 120, 22, 40, [238, 214, 216, 255]); // protruding ghost right hand on body (global x=180..202, y=180..220)!
+
+    const skirtImg = createImage(124, 92);
+    fillRect(skirtImg, 0, 0, 124, 80, [182, 26, 36, 255]); // global x=58..182, y=130..210
+    fillRect(skirtImg, 0, 80, 124, 12, [248, 246, 250, 255]); // white fur trim hem (global y=210..222)
+
+    const legL = createImage(34, 120);
+    fillRect(legL, 0, 0, 34, 120, [236, 214, 218, 255]); // global x=78..112, y=200..320
+    const legR = createImage(34, 120);
+    fillRect(legR, 0, 0, 34, 120, [236, 214, 218, 255]); // global x=128..162, y=200..320
+    const handR = createImage(22, 42);
+    fillRect(handR, 0, 0, 22, 42, [236, 212, 214, 255]); // global x=182..204, y=178..220
+
+    const layout = {
+      axisX: 120,
+      bounds: { x: 40, y: 20, w: 180, h: 300 },
+      eyeL: { x: 96, y: 36, w: 14, h: 10 },
+      eyeR: { x: 130, y: 36, w: 14, h: 10 },
+      face: { x: 84, y: 20, w: 72, h: 40 },
+      mouth: { x: 112, y: 50, w: 16, h: 6 },
+      neckY: 60,
+    };
+    const parts = [
+      { id: 'leg_l', name: 'Left Leg', image: legL, x: 78, y: 200, z: 2.8 },
+      { id: 'leg_r', name: 'Right Leg', image: legR, x: 128, y: 200, z: 2.8 },
+      { id: 'body', name: 'Body', image: bodyImg, x: 60, y: 60, z: 3 },
+      { id: 'skirt', name: 'Skirt', image: skirtImg, x: 58, y: 130, z: 4 },
+      { id: 'arm_r_hand', name: 'Right Hand', image: handR, x: 182, y: 178, z: 4.58 },
+    ];
+
+    const res = carveDuplicateLimbsFromBody(parts, layout);
+    expect(res.carvedIds).toContain('body');
+    const nextBody = res.parts.find((p) => p.id === 'body')!;
+    const nextSkirt = res.parts.find((p) => p.id === 'skirt')!;
+    // Duplicate thighs below skirt hem (y=222..320) are completely carved off body
+    expect(nextBody.y + nextBody.image.height).toBeLessThanOrEqual(224);
+    // Protruding ghost right hand (x=180..202) is carved off body
+    expect(nextBody.x + nextBody.image.width).toBeLessThanOrEqual(182);
+    // Skirt and its white fur trim hem remain 100% untouched!
+    expect(nextSkirt.image.height).toBe(92);
+    expect(nextSkirt.image.data[(86 * nextSkirt.image.width + 60) * 4 + 3]).toBe(255);
   });
 });

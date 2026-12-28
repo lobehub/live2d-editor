@@ -4,6 +4,7 @@ import { assemblePsdLayers, readPsd, type SeeThroughSidecar } from './psd.ts';
 import { extractForeground } from './segmentation.ts';
 import {
   alignEyeScleraToPeers,
+  carveDuplicateLimbsFromBody,
   type CompositeQAReport,
   ensureEyeIrisesInSclera,
   evaluateCompositeQA,
@@ -1903,7 +1904,8 @@ export function assembleHybridBackbone(
     restoredPixels = restoreStats.restoredPixels;
   }
 
-  // 5.5. Extend upper neck behind face, heal pinched rear arms behind body, and hide-extend hair roots/rear tips
+  // 5.5. Carve duplicate limbs left on body/skirt, extend neck/arms/hair roots so motion never opens cracks or double limbs
+  parts = carveDuplicateLimbsFromBody(parts, layout).parts;
   parts = extendNeckUnderFace(parts, layout).parts;
   parts = extendArmUnderBody(parts, layout).parts;
   parts = extendHairRootsUnderParent(parts, layout).parts;
