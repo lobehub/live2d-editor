@@ -3,6 +3,7 @@ import {
   assembleHybridBackbone,
   deriveProceduralLayers,
   extractResidualAccessories,
+  healBackboneLayerSeams,
   rescaleBackbonePartsToSource,
   subdivideHairLayers,
 } from '../src/core/hybridSplit.ts';
@@ -320,5 +321,108 @@ describe('Phase 2 hybrid backbone pipeline', () => {
     expect(parsedOut.layers.some((l) => l.name === 'hair_ornament')).toBe(true);
     expect(parsedOut.layers.some((l) => l.name === 'hair_shadow_on_face' && l.clipping && l.blendMode === 'multiply')).toBe(true);
     expect(parsedOut.layers.some((l) => l.name === 'eye_l_highlight' && l.clipping && l.blendMode === 'add')).toBe(true);
+  });
+
+  it('heals 0-overlap horizontal thigh-cut hairline cracks and dark cut fringes without bloating outer silhouette', () => {
+    const sw = 140;
+    const sh = 140;
+    const skin: [number, number, number, number] = [232, 214, 214, 255];
+    const source = createImage(sw, sh);
+    fillRect(source, 40, 20, 50, 100, skin);
+
+    // Upper thigh on `body` (z=4): y=20..69, with a darkened semi-transparent cut fringe at y=69
+    const upperImg = createImage(50, 50);
+    fillRect(upperImg, 0, 0, 50, 49, skin);
+    fillRect(upperImg, 0, 49, 50, 1, [120, 110, 110, 110]);
+    const bodyPart: Part = { id: 'body', name: 'Body', image: upperImg, x: 40, y: 20, z: 4 };
+
+    // Lower thigh on `leg_l` (z=2): starts at y=71 leaving a 1px transparent crack at y=70
+    const lowerImg = solid(50, 49, skin);
+    const legPart: Part = { id: 'leg_l', name: 'Left Leg', image: lowerImg, x: 40, y: 71, z: 2 };
+
+    const fg = new Uint8Array(sw * sh);
+    for (let y = 20; y < 120; y++) {
+      for (let x = 40; x < 90; x++) fg[y * sw + x] = 1;
+    }
+
+    const { parts: healed, healedPixels } = healBackboneLayerSeams([legPart, bodyPart], source, {
+      crackRadius: 4,
+      foreground: { data: fg, height: sh, width: sw },
+      underlapPx: 3,
+    });
+
+    expect(healedPixels).toBeGreaterThan(50);
+    const healedLeg = healed.find((p) => p.id === 'leg_l')!;
+    const healedBody = healed.find((p) => p.id === 'body')!;
+
+    // Composite over pure black background to confirm zero dark crack or fringe at y=69..70
+    const comp = createImage(sw, sh);
+    for (const p of [healedLeg, healedBody].sort((a, b) => a.z - b.z)) {
+      for (let y = 0; y < p.image.height; y++) {
+        for (let x = 0; x < p.image.width; x++) {
+          const so = (y * p.image.width + x) * 4;
+          const sa = p.image.data[so + 3] / 255;
+          if (sa <= 0) continue;
+          const dx = Math.round(p.x) + x;
+          const dy = Math.round(p.y) + y;
+          const doff = (dy * sw + dx) * 4;
+          const da = comp.data[doff + 3] / 255;
+          const outA = sa + da * (1 - sa);
+          comp.data[doff] = Math.round((p.image.data[so] * sa + comp.data[doff] * da * (1 - sa)) / outA);
+          comp.data[doff + 1] = Math.round((p.image.data[so + 1] * sa + comp.data[doff + 1] * da * (1 - sa)) / outA);
+          comp.data[doff + 2] = Math.round((p.image.data[so + 2] * sa + comp.data[doff + 2] * da * (1 - sa)) / outA);
+          comp.data[doff + 3] = Math.round(outA * 255);
+        }
+      }
+    }
+
+    for (const checkY of [68, 69, 70, 71]) {
+      const o = (checkY * sw + 65) * 4;
+      expect(comp.data[o + 3]).toBe(255);
+      expect(Math.abs(comp.data[o] - skin[0])).toBeLessThanOrEqual(3);
+      expect(Math.abs(comp.data[o + 1] - skin[1])).toBeLessThanOrEqual(3);
+      expect(Math.abs(comp.data[o + 2] - skin[2])).toBeLessThanOrEqual(3);
+    }
+
+    // Lower-Z leg now extends upward behind body (underlap lip prevents motion cracks)
+    expect(healedLeg.y).toBeLessThanOrEqual(68);
+    // Outer silhouette outside [40..89] stays 100% transparent
+    expect(comp.data[(70 * sw + 39) * 4 + 3]).toBe(0);
+    expect(comp.data[(70 * sw + 90) * 4 + 3]).toBe(0);
+  });
+
+  it('extrapolates the lower-Z part own color behind a high-contrast higher-Z skirt without borrowing skirt pixels', () => {
+    const sw = 120;
+    const sh = 120;
+    const redSkirt: [number, number, number, number] = [190, 28, 36, 255];
+    const paleLeg: [number, number, number, number] = [235, 218, 218, 255];
+    const source = createImage(sw, sh);
+    fillRect(source, 30, 20, 60, 40, redSkirt);
+    fillRect(source, 30, 60, 60, 40, paleLeg);
+
+    // 0-overlap abutting boundary at y=60
+    const skirtPart: Part = { id: 'skirt', name: 'Skirt', image: solid(60, 40, redSkirt), x: 30, y: 20, z: 5 };
+    const legPart: Part = { id: 'leg_l', name: 'Left Leg', image: solid(60, 40, paleLeg), x: 30, y: 60, z: 2 };
+
+    const fg = new Uint8Array(sw * sh);
+    for (let y = 20; y < 100; y++) {
+      for (let x = 30; x < 90; x++) fg[y * sw + x] = 1;
+    }
+
+    const { parts: healed } = healBackboneLayerSeams([legPart, skirtPart], source, {
+      foreground: { data: fg, height: sh, width: sw },
+      underlapPx: 3,
+    });
+
+    const healedLeg = healed.find((p) => p.id === 'leg_l')!;
+    // Leg extended 3px behind skirt (y=57..59) using pale skin RGB, never red skirt RGB
+    expect(healedLeg.y).toBe(57);
+    const localY = 59 - healedLeg.y;
+    const localX = 60 - healedLeg.x;
+    const o = (localY * healedLeg.image.width + localX) * 4;
+    expect(healedLeg.image.data[o + 3]).toBe(255);
+    expect(healedLeg.image.data[o]).toBeGreaterThan(220);
+    expect(healedLeg.image.data[o + 1]).toBeGreaterThan(200);
+    expect(healedLeg.image.data[o + 2]).toBeGreaterThan(200);
   });
 });

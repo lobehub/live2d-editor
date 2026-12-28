@@ -99,6 +99,7 @@ export {
   deriveProceduralLayers,
   extractResidualAccessories,
   foldSkippedParts,
+  healBackboneLayerSeams,
   rescaleBackbonePartsToSource,
   subdivideHairLayers,
   type HairSubdivideOptions,
@@ -107,6 +108,7 @@ export {
   type HybridBackboneStats,
   type ProceduralEffectsOptions,
   type ResidualAccessoryOptions,
+  type SeamHealOptions,
 } from './core/hybridSplit.ts';
 export {
   applyBrushStroke,

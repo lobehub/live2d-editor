@@ -54,12 +54,23 @@ export interface HybridBackboneOptions {
   procedural?: ProceduralEffectsOptions | false;
   /** Run global occlusion DAG before lossless source restoration (default true). */
   solveDag?: boolean;
+  /** Seal 0-overlap internal seams and hairline cracks between abutting backbone layers (default true). */
+  healSeams?: SeamHealOptions | false;
   /** Restore crisp original `source` pixels on visible areas and tone-match occluded zones (default true). */
   restoreSource?: boolean;
   /** Stage 2 commercial recursive subdivision: clipped eyes, layered continuous mouth, articulated arms, fine hair strands & expression FX (default enabled; FX off by default). */
   commercial?: CommercialStage2Options | false;
   /** Optional part ids the user chose NOT to split out separately; merged back into their parent layer cleanly without holes. */
   skipParts?: ReadonlySet<string>;
+}
+
+export interface SeamHealOptions {
+  /** Optional foreground mask in `source` coordinates (computed via `extractForeground` when omitted). */
+  foreground?: SourceForegroundMask | null;
+  /** Maximum crack half-width (px) searched when bridging internal alpha dips between abutting layers (auto-scaled 3..5px when omitted). */
+  crackRadius?: number;
+  /** Feathered underlap margin (px) pushed onto lower-Z abutting layers behind higher-Z neighbors (auto-scaled 2..4px when omitted). */
+  underlapPx?: number;
 }
 
 export interface HybridBackboneStats {
@@ -70,6 +81,7 @@ export interface HybridBackboneStats {
   commercial?: CommercialStage2Stats;
   totalPartCount: number;
   restoredPixels: number;
+  seamsHealedPixels?: number;
   dagChanged: string[];
 }
 
@@ -1320,6 +1332,414 @@ export function foldSkippedParts(parts: Part[], skipParts?: ReadonlySet<string>)
   return out;
 }
 
+const SKIP_SEAM_HEAL_RE = /^(eye_|brow_|mouth|nose)/i;
+
+/**
+ * Seals 0-overlap internal seams and 1–4px hairline cracks between abutting structural backbone layers
+ * (for example when See-through V3 cuts across bare thighs/stockings along a skirt shadow edge into
+ * `body` + `leg_l`/`leg_r` or `leg_l` + `footwear` with zero overlap).
+ *
+ * - Never expands the character's outer silhouette against the background (strictly requires foreground
+ *   coverage on opposite sides of any bridged crack, or an abutting higher-Z foreground layer).
+ * - Bridges rest-pose alpha dips (`compAlpha < 0.96`) on the lower-Z part to full opacity using `source` RGB.
+ * - Adds a feathered 2–4px underlap lip on the lower-Z layer strictly behind the higher-Z neighbor using
+ *   the lower-Z layer's own boundary RGB (never borrowing the higher-Z layer's color), preventing 1–3px
+ *   cracks during Live2D breathing and sway.
+ * - Neutralizes dark anti-aliased fringes on the higher-Z layer's internal cut edge.
+ */
+export function healBackboneLayerSeams(
+  parts: Part[],
+  source: RawImage,
+  opts: SeamHealOptions = {},
+): { parts: Part[]; healedPixels: number } {
+  const { width: sw, height: sh, data: sd } = source;
+  const total = sw * sh;
+  if (total === 0 || parts.length < 2) return { parts, healedPixels: 0 };
+
+  const eligible = parts
+    .map((part, partIdx) => ({ part, partIdx }))
+    .filter(
+      ({ part }) =>
+        !isDynamicVariantId(part.id) &&
+        !part.clippingId &&
+        (!part.blendMode || part.blendMode === 'normal') &&
+        !SKIP_SEAM_HEAL_RE.test(part.id),
+    )
+    .sort((a, b) => a.part.z - b.part.z || a.partIdx - b.partIdx);
+
+  if (eligible.length < 2) return { parts, healedPixels: 0 };
+
+  const fgData = opts.foreground ? opts.foreground.data : extractForeground(source);
+  const fgW = opts.foreground ? opts.foreground.width : sw;
+  const fgH = opts.foreground ? opts.foreground.height : sh;
+  const fgScaleX = fgW / Math.max(1, sw);
+  const fgScaleY = fgH / Math.max(1, sh);
+  const isFg = (x: number, y: number): boolean => {
+    const fx = Math.min(fgW - 1, Math.max(0, Math.floor(x * fgScaleX)));
+    const fy = Math.min(fgH - 1, Math.max(0, Math.floor(y * fgScaleY)));
+    return fgData[fy * fgW + fx] > 0;
+  };
+
+  // Rasterize bottom-to-top structural coverage and top-2 layer ownership
+  const compAlpha = new Float32Array(total);
+  const topRank = new Int16Array(total).fill(-1);
+  const secondRank = new Int16Array(total).fill(-1);
+  const anyRank = new Int16Array(total).fill(-1);
+
+  for (let rank = 0; rank < eligible.length; rank++) {
+    const p = eligible[rank].part;
+    const ox = Math.round(p.x);
+    const oy = Math.round(p.y);
+    const { width: lw, height: lh, data: ld } = p.image;
+    const y0 = Math.max(0, -oy);
+    const y1 = Math.min(lh, sh - oy);
+    const x0 = Math.max(0, -ox);
+    const x1 = Math.min(lw, sw - ox);
+    for (let y = y0; y < y1; y++) {
+      const sRow = (oy + y) * sw;
+      const lRow = y * lw;
+      for (let x = x0; x < x1; x++) {
+        const a = ld[(lRow + x) * 4 + 3];
+        if (a < 12) continue;
+        const idx = sRow + ox + x;
+        const af = a / 255;
+        compAlpha[idx] = af + compAlpha[idx] * (1 - af);
+        anyRank[idx] = rank;
+        if (a >= 64) {
+          if (topRank[idx] >= 0) secondRank[idx] = topRank[idx];
+          topRank[idx] = rank;
+        }
+      }
+    }
+  }
+
+  const minDim = Math.min(sw, sh);
+  const crackR = opts.crackRadius ?? Math.max(3, Math.min(5, Math.round(minDim * 0.0025)));
+  const underlap = opts.underlapPx ?? Math.max(2, Math.min(4, Math.round(minDim * 0.002)));
+
+  // Per-pixel seal target buffers (one lower-Z recipient per pixel)
+  const sealRank = new Int16Array(total).fill(-1);
+  const sealAlpha = new Uint8Array(total);
+  const sealRGB = new Uint8Array(total * 3);
+  const defringeRank = new Int16Array(total).fill(-1);
+
+  const samplePartRgb = (rank: number, gx: number, gy: number): [number, number, number] => {
+    const p = eligible[rank].part;
+    const lx = gx - Math.round(p.x);
+    const ly = gy - Math.round(p.y);
+    if (lx >= 0 && lx < p.image.width && ly >= 0 && ly < p.image.height) {
+      const o = (ly * p.image.width + lx) * 4;
+      if (p.image.data[o + 3] >= 64) {
+        return [p.image.data[o], p.image.data[o + 1], p.image.data[o + 2]];
+      }
+    }
+    const so = (gy * sw + gx) * 4;
+    return [sd[so], sd[so + 1], sd[so + 2]];
+  };
+
+  const recordSeal = (idx: number, rank: number, alpha: number, r: number, g: number, b: number) => {
+    if (alpha <= sealAlpha[idx]) return;
+    sealRank[idx] = rank;
+    sealAlpha[idx] = alpha;
+    const o3 = idx * 3;
+    sealRGB[o3] = r;
+    sealRGB[o3 + 1] = g;
+    sealRGB[o3 + 2] = b;
+  };
+
+  const AXES: readonly [number, number][] = [
+    [1, 0],
+    [0, 1],
+    [1, 1],
+    [1, -1],
+  ];
+
+  // Pass 1A: Detect and seal visible internal hairline cracks (compAlpha < 0.96 surrounded on opposite sides by foreground parts)
+  for (let y = 1; y < sh - 1; y++) {
+    const row = y * sw;
+    for (let x = 1; x < sw - 1; x++) {
+      const idx = row + x;
+      if (compAlpha[idx] >= 0.96) continue;
+      const so = idx * 4;
+      if (sd[so + 3] < 200 || !isFg(x, y)) continue;
+
+      let bestLo = -1;
+      let bestHi = -1;
+      let bestInterLayer = false;
+      let bestSpan = 999;
+      let bestDx = 0;
+      let bestDy = 0;
+      let bestLoX = x;
+      let bestLoY = y;
+
+      for (const [dx, dy] of AXES) {
+        let negRank = -1;
+        let negDist = 0;
+        let negX = x;
+        let negY = y;
+        for (let d = 1; d <= crackR; d++) {
+          const nx = x - dx * d;
+          const ny = y - dy * d;
+          if (nx < 0 || nx >= sw || ny < 0 || ny >= sh) break;
+          const nIdx = ny * sw + nx;
+          if (sd[nIdx * 4 + 3] < 180 || !isFg(nx, ny)) break;
+          if (compAlpha[nIdx] >= 0.88 && topRank[nIdx] >= 0) {
+            negRank = topRank[nIdx];
+            negDist = d;
+            negX = nx;
+            negY = ny;
+            break;
+          }
+        }
+        if (negRank < 0) continue;
+
+        let posRank = -1;
+        let posDist = 0;
+        let posX = x;
+        let posY = y;
+        for (let d = 1; d <= crackR; d++) {
+          const px = x + dx * d;
+          const py = y + dy * d;
+          if (px < 0 || px >= sw || py < 0 || py >= sh) break;
+          const pIdx = py * sw + px;
+          if (sd[pIdx * 4 + 3] < 180 || !isFg(px, py)) break;
+          if (compAlpha[pIdx] >= 0.88 && topRank[pIdx] >= 0) {
+            posRank = topRank[pIdx];
+            posDist = d;
+            posX = px;
+            posY = py;
+            break;
+          }
+        }
+        if (posRank < 0) continue;
+
+        const interLayer = negRank !== posRank;
+        const span = negDist + posDist;
+        if ((interLayer && !bestInterLayer) || (interLayer === bestInterLayer && span < bestSpan)) {
+          bestInterLayer = interLayer;
+          bestSpan = span;
+          if (negRank <= posRank) {
+            bestLo = negRank;
+            bestHi = posRank;
+            bestDx = dx;
+            bestDy = dy;
+            bestLoX = negX;
+            bestLoY = negY;
+          } else {
+            bestLo = posRank;
+            bestHi = negRank;
+            bestDx = -dx;
+            bestDy = -dy;
+            bestLoX = posX;
+            bestLoY = posY;
+          }
+        }
+      }
+
+      if (bestLo < 0) continue;
+      recordSeal(idx, bestLo, 255, sd[so], sd[so + 1], sd[so + 2]);
+      if (bestHi !== bestLo && anyRank[idx] === bestHi) {
+        defringeRank[idx] = bestHi;
+      }
+
+      // Also push a feathered underlap lip on `bestLo` strictly under `bestHi` so motion never re-opens the crack
+      if (bestHi !== bestLo && underlap > 0) {
+        const [lr, lg, lb] = samplePartRgb(bestLo, bestLoX, bestLoY);
+        for (let s = 1; s <= underlap; s++) {
+          const ux = x + bestDx * s;
+          const uy = y + bestDy * s;
+          if (ux < 0 || ux >= sw || uy < 0 || uy >= sh) break;
+          const uIdx = uy * sw + ux;
+          if (sd[uIdx * 4 + 3] < 180 || !isFg(ux, uy)) break;
+          if (topRank[uIdx] !== bestHi) break;
+          const targetA = Math.round(255 * (1 - (s - 1) / (underlap + 0.5)));
+          recordSeal(uIdx, bestLo, targetA, lr, lg, lb);
+        }
+      }
+    }
+  }
+
+  // Pass 1B: Proactive feathered underlap on 0-overlap abutting structural boundaries (prevents motion cracks)
+  const NEIGHBORS: readonly [number, number][] = [
+    [1, 0],
+    [0, 1],
+  ];
+  if (underlap > 0) {
+    for (let y = 0; y < sh - 1; y++) {
+      const row = y * sw;
+      for (let x = 0; x < sw - 1; x++) {
+        const idx = row + x;
+        const rA = topRank[idx];
+        if (rA < 0 || secondRank[idx] >= 0) continue;
+        for (const [dx, dy] of NEIGHBORS) {
+          const nx = x + dx;
+          const ny = y + dy;
+          const nIdx = ny * sw + nx;
+          const rB = topRank[nIdx];
+          if (rB < 0 || rB === rA || secondRank[nIdx] >= 0) continue;
+
+          const lo = rA < rB ? rA : rB;
+          const hi = rA < rB ? rB : rA;
+          const loX = rA < rB ? x : nx;
+          const loY = rA < rB ? y : ny;
+          const hiX = rA < rB ? nx : x;
+          const hiY = rA < rB ? ny : y;
+          const stepX = hiX - loX;
+          const stepY = hiY - loY;
+
+          if (!isFg(loX, loY) || !isFg(hiX, hiY)) continue;
+          const [lr, lg, lb] = samplePartRgb(lo, loX, loY);
+
+          for (let s = 0; s < underlap; s++) {
+            const ux = hiX + stepX * s;
+            const uy = hiY + stepY * s;
+            if (ux < 0 || ux >= sw || uy < 0 || uy >= sh) break;
+            const uIdx = uy * sw + ux;
+            if (sd[uIdx * 4 + 3] < 180 || !isFg(ux, uy)) break;
+            if (topRank[uIdx] !== hi) break;
+            const targetA = s === 0 ? 255 : Math.round(255 * (1 - s / (underlap + 0.5)));
+            recordSeal(uIdx, lo, targetA, lr, lg, lb);
+          }
+
+          // Neutralize any dark fringe on `hi`'s boundary pixel sitting on the seam
+          if (defringeRank[hiY * sw + hiX] < 0) {
+            defringeRank[hiY * sw + hiX] = hi;
+          }
+        }
+      }
+    }
+  }
+
+  // Group writes by eligible rank
+  const sealBounds = new Map<number, { count: number; maxX: number; maxY: number; minX: number; minY: number }>();
+  const defringeCounts = new Map<number, number>();
+  for (let i = 0; i < total; i++) {
+    const r = sealRank[i];
+    if (r >= 0) {
+      const x = i % sw;
+      const y = (i / sw) | 0;
+      const b = sealBounds.get(r);
+      if (b) {
+        b.count++;
+        if (x < b.minX) b.minX = x;
+        if (x > b.maxX) b.maxX = x;
+        if (y < b.minY) b.minY = y;
+        if (y > b.maxY) b.maxY = y;
+      } else {
+        sealBounds.set(r, { count: 1, maxX: x, maxY: y, minX: x, minY: y });
+      }
+    }
+    const dr = defringeRank[i];
+    if (dr >= 0) defringeCounts.set(dr, (defringeCounts.get(dr) ?? 0) + 1);
+  }
+
+  if (sealBounds.size === 0 && defringeCounts.size === 0) {
+    return { parts, healedPixels: 0 };
+  }
+
+  const nextParts = [...parts];
+  let healedPixels = 0;
+
+  // Apply lower-Z seam seals & underlaps
+  for (const [rank, b] of sealBounds.entries()) {
+    const { part, partIdx } = eligible[rank];
+    const ox = Math.round(part.x);
+    const oy = Math.round(part.y);
+    const x0 = Math.min(ox, b.minX);
+    const y0 = Math.min(oy, b.minY);
+    const x1 = Math.max(ox + part.image.width, b.maxX + 1);
+    const y1 = Math.max(oy + part.image.height, b.maxY + 1);
+    const nw = x1 - x0;
+    const nh = y1 - y0;
+
+    const canvas = createImage(nw, nh);
+    const dxCopy = ox - x0;
+    const dyCopy = oy - y0;
+    for (let y = 0; y < part.image.height; y++) {
+      const srcOff = y * part.image.width * 4;
+      const dstOff = ((y + dyCopy) * nw + dxCopy) * 4;
+      canvas.data.set(part.image.data.subarray(srcOff, srcOff + part.image.width * 4), dstOff);
+    }
+
+    for (let y = b.minY; y <= b.maxY; y++) {
+      const sRow = y * sw;
+      const dRow = (y - y0) * nw;
+      for (let x = b.minX; x <= b.maxX; x++) {
+        const sIdx = sRow + x;
+        if (sealRank[sIdx] !== rank) continue;
+        const targetA = sealAlpha[sIdx];
+        const doff = (dRow + (x - x0)) * 4;
+        const curA = canvas.data[doff + 3];
+        if (targetA <= curA) continue;
+        const o3 = sIdx * 3;
+        if (curA < 16) {
+          canvas.data[doff] = sealRGB[o3];
+          canvas.data[doff + 1] = sealRGB[o3 + 1];
+          canvas.data[doff + 2] = sealRGB[o3 + 2];
+          canvas.data[doff + 3] = targetA;
+        } else {
+          // Smoothly blend existing semi-transparent border pixels toward the sealed RGB
+          const wNew = (targetA - curA) / Math.max(1, targetA);
+          canvas.data[doff] = Math.round(canvas.data[doff] * (1 - wNew) + sealRGB[o3] * wNew);
+          canvas.data[doff + 1] = Math.round(canvas.data[doff + 1] * (1 - wNew) + sealRGB[o3 + 1] * wNew);
+          canvas.data[doff + 2] = Math.round(canvas.data[doff + 2] * (1 - wNew) + sealRGB[o3 + 2] * wNew);
+          canvas.data[doff + 3] = targetA;
+        }
+        healedPixels++;
+      }
+    }
+
+    const trimmed = trimTransparent(canvas);
+    if (trimmed) {
+      padAlphaEdges(trimmed.image, 4, 16);
+      nextParts[partIdx] = {
+        ...part,
+        image: trimmed.image,
+        x: x0 + trimmed.dx,
+        y: y0 + trimmed.dy,
+      };
+    }
+  }
+
+  // Apply subtle RGB defringe on higher-Z internal cut edges that were darkened against transparency
+  for (const rank of defringeCounts.keys()) {
+    const { partIdx } = eligible[rank];
+    const part = nextParts[partIdx];
+    const ox = Math.round(part.x);
+    const oy = Math.round(part.y);
+    const { width: lw, height: lh, data: ld } = part.image;
+    let touched = false;
+    for (let y = 0; y < lh; y++) {
+      const gy = oy + y;
+      if (gy < 0 || gy >= sh) continue;
+      const sRow = gy * sw;
+      const lRow = y * lw;
+      for (let x = 0; x < lw; x++) {
+        const gx = ox + x;
+        if (gx < 0 || gx >= sw) continue;
+        const sIdx = sRow + gx;
+        if (defringeRank[sIdx] !== rank) continue;
+        const lo = (lRow + x) * 4;
+        const la = ld[lo + 3];
+        if (la < 16 || la >= 230) continue;
+        const so = sIdx * 4;
+        // Only lift edges that are noticeably darker than the original foreground pixel
+        const darken = (sd[so] - ld[lo]) + (sd[so + 1] - ld[lo + 1]) + (sd[so + 2] - ld[lo + 2]);
+        if (darken > 36) {
+          ld[lo] = sd[so];
+          ld[lo + 1] = sd[so + 1];
+          ld[lo + 2] = sd[so + 2];
+          touched = true;
+          healedPixels++;
+        }
+      }
+    }
+    if (touched) padAlphaEdges(part.image, 4, 16);
+  }
+
+  return { parts: nextParts, healedPixels };
+}
+
 export function assembleHybridBackbone(
   source: RawImage,
   psdBytes: Uint8Array,
@@ -1385,9 +1805,30 @@ export function assembleHybridBackbone(
     for (let i = 0; i < parts.length; i++) parts[i] = { ...parts[i], z: layerInputs[i].z };
   }
 
+  // 4.5. Seal 0-overlap internal seams & hairline cracks (e.g. thigh cut between body/legwear) before source restoration
+  let seamsHealedPixels = 0;
+  if (opts.healSeams !== false) {
+    const healed = healBackboneLayerSeams(parts, source, {
+      ...(opts.healSeams ?? {}),
+      foreground,
+    });
+    parts = healed.parts;
+    seamsHealedPixels = healed.healedPixels;
+  }
+
   let restoredPixels = 0;
   if (opts.restoreSource !== false) {
-    const restoreStats = restoreVisibleSourcePixels(layerInputs, source);
+    const restoreInputs: RestoreLayerInput[] = parts.map((p) => ({
+      id: p.id,
+      image: p.image,
+      x: p.x,
+      y: p.y,
+      z: p.z,
+      restore: !residualIds.has(p.id),
+      ...(p.clippingId ? { clippingId: p.clippingId } : {}),
+      ...(p.blendMode ? { blendMode: p.blendMode } : {}),
+    }));
+    const restoreStats = restoreVisibleSourcePixels(restoreInputs, source);
     restoredPixels = restoreStats.restoredPixels;
   }
 
@@ -1434,6 +1875,7 @@ export function assembleHybridBackbone(
       ...(commercial ? { commercial } : {}),
       totalPartCount: parts.length,
       restoredPixels,
+      seamsHealedPixels,
       dagChanged,
     },
     warnings: base.warnings,
