@@ -106,10 +106,10 @@ describe('SplitSession pre-split standardization & lossless revert', () => {
     expect(session.getSnapshot().analysis?.suitability?.verdict).toBe('recommend');
     const origUrl = session.getSnapshot().sourceUrl;
 
-    // 1. Standardize -> generates candidate preview & saves to gallery
+    // 1. Standardize -> generates candidate preview & saves to gallery (supports up to 4K)
     const ok = await session.standardize({
       framing: 'full_body',
-      quality: '2K',
+      quality: '4K',
       userNote: 'add red boots',
     });
     expect(ok).toBe(true);
@@ -117,7 +117,7 @@ describe('SplitSession pre-split standardization & lossless revert', () => {
     expect(generateImageMock).toHaveBeenCalledTimes(1);
     const genReq = generateImageMock.mock.calls[0][0];
     expect(genReq.aspectRatio).toBe('3:4');
-    expect(genReq.resolution).toBe('2K');
+    expect(genReq.resolution).toBe('4K');
     expect(genReq.imageUrls).toEqual(['https://cdn.example/ref-orig.png']);
     expect(genReq.prompt).toContain('red-haired girl in Santa hat');
     expect(genReq.prompt).toContain('add red boots');

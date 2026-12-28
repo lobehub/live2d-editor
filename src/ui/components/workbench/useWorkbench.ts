@@ -29,7 +29,7 @@ export function useWorkbench(active: boolean) {
   const { session, user } = account;
   const [description, setDescription] = useState(t('wb.promptDefault'));
   const [ratio, setRatio] = useState('3:4');
-  const [quality, setQuality] = useState<'1K' | '2K'>('2K');
+  const [quality, setQuality] = useState<'1K' | '2K' | '4K'>('2K');
   const [phase, setPhase] = useState<Phase>('idle');
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
