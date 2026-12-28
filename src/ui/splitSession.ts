@@ -14,6 +14,7 @@ import {
   type LayerId,
   LAYERS,
   PACK_EXTRAS,
+  resolveBackbonePriceUsd,
   type SplitArtworkAnalysis,
   type SplitCustomPlan,
   type SplitSubdivisionOptions,
@@ -86,6 +87,8 @@ export interface BackboneRunState {
   available: boolean;
   error: string;
   layers: BackboneLayerItem[];
+  /** Optional per-resolution USD pricing map returned by the host (e.g. `{ '1024': 0.15, '1280': 0.25 }`). */
+  pricing: Record<string, number> | null;
   provider: string | null;
   stage: BackboneStage;
   startedAt: number | null;
@@ -93,6 +96,8 @@ export interface BackboneRunState {
   status: 'idle' | 'running' | 'done' | 'error' | 'unavailable';
   /** Selected quality tier for See-through mode (`standard` backbone only, `fine` +4 core expressions, `ultra` +9 expressions). */
   tierId: Tier['id'];
+  /** Resolved per-call USD price for the editor's default 1024px backbone pass, or null when unavailable. */
+  unitPriceUsd: number | null;
 }
 
 export interface SplitSnapshot {
@@ -239,7 +244,19 @@ export class SplitSession {
       analysis: null,
       analyzing: false,
       assembling: false,
-      backbone: { available: false, error: '', layers: [], provider: null, stage: 'idle', startedAt: null, stats: null, status: 'idle', tierId: this.backboneTier },
+      backbone: {
+        available: false,
+        error: '',
+        layers: [],
+        pricing: null,
+        provider: null,
+        stage: 'idle',
+        startedAt: null,
+        stats: null,
+        status: 'idle',
+        tierId: this.backboneTier,
+        unitPriceUsd: null,
+      },
       billingError: null,
       customPlan: null,
       detecting: false,
@@ -272,19 +289,22 @@ export class SplitSession {
     try {
       const [ctx, bbStatus] = await Promise.all([
         prepareSplit(this.source, opts.layout ? scaleLayoutHint(opts.layout, (await sourceSize(this.source)).width) : undefined),
-        checkBackboneStatus().catch(() => ({ available: false, provider: null })),
+        checkBackboneStatus().catch(() => ({ available: false, pricing: null, provider: null })),
       ]);
       if (this.disposed) return;
       this.ctx = ctx;
       if (bbStatus.available && !this.layersModeTouched) this.mode = 'backbone';
+      const bbPricing = bbStatus.pricing ?? null;
       this.snap = {
         ...this.snap,
         backbone: {
           ...this.snap.backbone,
           available: bbStatus.available,
+          pricing: bbPricing,
           provider: bbStatus.provider,
           stage: 'idle',
           status: bbStatus.available ? 'idle' : 'unavailable',
+          unitPriceUsd: resolveBackbonePriceUsd(bbPricing),
         },
         mode: this.mode,
         phase: 'ready',
