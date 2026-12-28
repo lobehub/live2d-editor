@@ -20,12 +20,14 @@ import {
   type CloseupId,
   defaultSubdivisionForTier,
   type DetectedPart,
+  isContentPolicyError,
   isCustomLayer,
   isUltraTier,
   type LayerId,
   LAYERS,
   PACK_EXTRAS,
   resolveBackbonePriceUsd,
+  safeFallbackPrompt,
   type SplitArtworkAnalysis,
   type SplitCustomPlan,
   type SplitSubdivisionOptions,
@@ -1324,12 +1326,23 @@ export class SplitSession {
         if (next !== cur) this.patch(id, { status: next });
       };
       let file: File;
+      let prompt = this.state(id).prompt;
+      let usedSafeFallback = false;
       for (let attempt = 0; ; attempt++) {
         try {
-          file = await drawLayer(this.ctx!, id, this.state(id).prompt, signal, onStatus);
+          file = await drawLayer(this.ctx!, id, prompt, signal, onStatus);
           break;
         } catch (e) {
-          if (attempt >= RETRIES || signal.aborted || (e as Error).name === 'AbortError' || e instanceof NotSignedInError || isInsufficientCredits(e)) throw e;
+          if (signal.aborted || (e as Error).name === 'AbortError' || e instanceof NotSignedInError || isInsufficientCredits(e)) throw e;
+          if (!usedSafeFallback && isContentPolicyError(e)) {
+            const fallback = safeFallbackPrompt(id, this.tier.id, this.chosenExtras(), this.activeUltraLayers());
+            if (fallback && fallback !== prompt) {
+              usedSafeFallback = true;
+              prompt = fallback;
+              continue;
+            }
+          }
+          if (attempt >= RETRIES) throw e;
         }
       }
       if (signal.aborted) return;

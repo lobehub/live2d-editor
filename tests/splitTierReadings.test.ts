@@ -221,4 +221,56 @@ describe('reassemble without redrawing', () => {
     expect(session.getSnapshot().billingError).toBeNull();
     expect(session.getSnapshot().layers.every((l) => l.status === 'done')).toBe(true);
   });
+
+  it('automatically retries with a safe neutral prompt on Content policy errors and stops after one safe attempt if still blocked', async () => {
+    const seenPrompts: string[] = [];
+    drawLayerMock.mockImplementation(async (_ctx: unknown, id: string, prompt: string) => {
+      seenPrompts.push(prompt);
+      if (seenPrompts.length === 1) throw new Error('Content policy check failed. Please revise your prompt.');
+      return file(id);
+    });
+
+    const session = new SplitSession(new Blob(['x']), 'work', { onAssemble: () => {}, onAuthError: () => {} });
+    await session.init({ assemble: false });
+    session.setTier('ultra');
+    session.run(['leg_l']);
+    await flush();
+    await flush();
+
+    expect(seenPrompts).toHaveLength(2);
+    expect(seenPrompts[1]).not.toBe(seenPrompts[0]);
+    expect(seenPrompts[1]).toContain('isolate only the visible LEFT leg');
+    expect(session.getSnapshot().layers.find((l) => l.id === 'leg_l')?.status).toBe('done');
+
+    // If the safe fallback prompt ALSO fails with Content policy, stop immediately without retrying the same fallback again
+    const blockedPrompts: string[] = [];
+    drawLayerMock.mockImplementation(async (_ctx: unknown, _id: string, prompt: string) => {
+      blockedPrompts.push(prompt);
+      throw new Error('Content policy check failed. Please revise your prompt.');
+    });
+    session.run(['leg_r']);
+    await flush();
+    await flush();
+
+    expect(blockedPrompts).toHaveLength(2);
+    expect(blockedPrompts[1]).not.toBe(blockedPrompts[0]);
+    const legR = session.getSnapshot().layers.find((l) => l.id === 'leg_r');
+    expect(legR?.status).toBe('error');
+    expect(legR?.error).toContain('Content policy check failed');
+
+    // Normal transient errors still retry once with the original prompt (not switched to safe fallback)
+    const transientPrompts: string[] = [];
+    drawLayerMock.mockImplementation(async (_ctx: unknown, id: string, prompt: string) => {
+      transientPrompts.push(prompt);
+      if (transientPrompts.length === 1) throw new Error('502 Bad Gateway');
+      return file(id);
+    });
+    session.run(['body']);
+    await flush();
+    await flush();
+
+    expect(transientPrompts).toHaveLength(2);
+    expect(transientPrompts[1]).toBe(transientPrompts[0]);
+    expect(session.getSnapshot().layers.find((l) => l.id === 'body')?.status).toBe('done');
+  });
 });
