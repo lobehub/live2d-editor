@@ -39,7 +39,7 @@ export const LAYERS = {
     'only the arm on the RIGHT side of the image, keeping its exact position, scale and pose from the input, complete as one piece: the whole sleeve from the shoulder to the cuff and the hand. Complete the hidden inner edge of the upper arm and shoulder behind the torso, bust or hair as a solid rounded sleeve/arm volume (never leave the upper arm pinched, hollowed or cut thin along the chest). Do NOT move, shift or resize the arm. Nothing else.',
   back_hair:
     'the back hair only: all of the hair mass behind the head and body, including any twin tails or long strands falling behind, WITHOUT the front bangs; where the face and neck were, draw the hair mass as a solid shape. No face, no skin, no clothes.',
-  body: 'the body and clothes below the head only, WITHOUT the arms and sleeves: collar, upper body, any bow or tie, belt, skirt or trousers, neck, legs, stockings and shoes. No head, no hair, no hat, no arms or sleeves; paint naturally and completely what the sleeves and hair covered.',
+  body: 'the body and clothes below the head only, WITHOUT the arms, outer shoulder caps, off-shoulder cuffs or sleeves: collar, upper torso, any bow or tie, belt, skirt or trousers, neck, legs, stockings and shoes. Stop cleanly at the inner shoulder/armpit edge where the arms attach — do NOT paint the outer arm shoulders or off-shoulder sleeve cuffs. No head, no hair, no hat, no arms or sleeves; paint naturally and completely what the sleeves and hair covered.',
   tail: 'only the animal tail (for example a fox or cat tail) hanging behind the body, complete from its root to its tip, with its fur and colours. Complete the root and the part the body, skirt or hair covered. No body, no hair, no clothes, no legs.',
   skirt:
     'only the skirt or the lower part of the dress that hangs from the waist, keeping its exact position, scale, tilt and silhouette from the input, with all its layers, pleats, frills, hem and any cloth trails. Do NOT move, shift, rotate or shrink the skirt, and do NOT paint a hollow 3D inner waistband opening or back interior above the visible waist edge (stop cleanly at the waistline where the torso or belt meets the skirt). Complete only the lower cloth behind crossing hands or long hair tips. No legs, no socks, no shoes, no upper body, no bow or hanging charm at the waist.',
@@ -142,7 +142,7 @@ export const CLOSEUPS = {
   mouth_i: { crop: 'face', prompt: same("only the mouth, wide and stretched sideways as if saying 'eee': lips pulled wide showing clenched upper and lower teeth.") },
   mouth_o: { crop: 'face', prompt: same("only the mouth, a small round 'o' shape, as if saying 'oh'.") },
   mouth_open: { crop: 'face', prompt: same("only the mouth, open as if saying 'eh': a small open mouth with a pink tongue and a hint of upper teeth.") },
-  mouth_smile: { crop: 'face', prompt: same('only the mouth, a gentle closed-lip smile, corners turned up.') },
+  mouth_smile: { crop: 'face', prompt: same('ONLY the gentle closed-lip smiling mouth line and subtle lip colour, corners turned up, on a completely transparent background — NO surrounding cheek or chin skin patch.') },
   nose_shadow: { crop: 'face', prompt: same('only the small nose: the nose shadow, nostril marks or highlight of the nose. No skin outside the nose marks, no eyes, no mouth, no blush.') },
 } as const satisfies Record<string, CloseupSpec>;
 export type CloseupId = keyof typeof CLOSEUPS;
@@ -310,7 +310,7 @@ const EXCLUDES: Partial<Record<LayerId, string>> = {
 const unique = (a: string[]) => [...new Set(a)];
 /** The body without whatever the chosen layers take over; paints plainly what they covered. */
 export const ultraBodyPrompt = (chosen: LayerId[], extras: DetectedPart[] = []): string =>
-  `the upper body and clothes only, WITHOUT the arms, sleeves, hands, skirt or legs: collar, chest, blouse or jacket body, belt, and the neck. No head, no hair, no hat, no arms, sleeves or hands, ${unique([...chosen.filter((c) => c !== 'front_hair').map((c) => EXCLUDES[c] ?? ''), ...extras.map((e) => e.description)].filter(Boolean)).join(', ')}, and nothing below the hips — STOP cleanly at the waist/hips and leave the entire lower leg/thigh area and hanging hands completely EMPTY and TRANSPARENT. Paint naturally and completely what the sleeves and the removed parts covered.`;
+  `the upper torso and clothes only, WITHOUT the arms, outer shoulder caps, off-shoulder sleeve cuffs, sleeves, hands, skirt or legs: collar, chest, blouse or jacket torso, belt, and the neck. Stop cleanly at the inner shoulder/armpit edge where the arms attach (do NOT paint the outer arm shoulders or off-shoulder sleeve cuffs), no head, no hair, no hat, no arms, sleeves or hands, ${unique([...chosen.filter((c) => c !== 'front_hair').map((c) => EXCLUDES[c] ?? ''), ...extras.map((e) => e.description)].filter(Boolean)).join(', ')}, and nothing below the hips — STOP cleanly at the waist/hips and leave the entire lower leg/thigh area and hanging hands completely EMPTY and TRANSPARENT. Paint naturally and completely what the sleeves and the removed parts covered.`;
 /** The front hair without the ornaments, headwear, ears and ahoge that have their own layers. */
 export const ultraFrontHairPrompt = (chosen: LayerId[], extras: DetectedPart[] = []): string =>
   `${HAIR_BLOCK_FRONT} Do NOT draw ${unique([...chosen.map((c) => (['headwear', 'hair_ornament', 'ahoge', 'cat_ear_l', 'cat_ear_r'].includes(c) ? (EXCLUDES[c] ?? '') : '')), ...extras.filter((e) => e.onHead).map((e) => e.description)].filter(Boolean)).join(', ')}; paint the hair plainly where they were.`;
@@ -534,6 +534,8 @@ export const FACE_COVER_LIMIT = 0.45;
 
 /** Previous prompt strings kept so existing splits in generation history still map back to their layer id. */
 const LEGACY_PROMPTS: [string, string][] = [
+  ['body', 'the body and clothes below the head only, WITHOUT the arms and sleeves: collar, upper body, any bow or tie, belt, skirt or trousers, neck, legs, stockings and shoes. No head, no hair, no hat, no arms or sleeves; paint naturally and completely what the sleeves and hair covered.'],
+  ['mouth_smile', same('only the mouth, a gentle closed-lip smile, corners turned up.')],
   ['eyes_closed', same('both eyes gently CLOSED: relaxed closed eyelids showing a curved dark lash line, no iris visible, one closed eye in the place of each open eye.')],
   ['eyes_smile', same('both eyes closed in a happy smiling arc (like ^ ^), joyful, curved upward lash lines, one in the place of each open eye.')],
   ['eyes_starry', same('both eyes wide open and sparkling, with big bright star-shaped highlights and extra small sparkles inside the irises, shiny excited eyes, each complete with eyeball, iris and lashes.')],
