@@ -71,7 +71,7 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
             </Flexbox>
             <Flexbox gap={4} style={{ flex: 1 }}>
               <Text fontSize={12} type={'secondary'}>{t('wb.quality')}</Text>
-              <Segmented block onChange={(v) => wb.setQuality(v as '1K' | '2K')} options={['1K', '2K']} size={'small'} value={quality} />
+              <Segmented block onChange={(v) => wb.setQuality(v as '1K' | '2K' | '4K')} options={['1K', '2K', '4K']} size={'small'} value={quality} />
             </Flexbox>
           </Flexbox>
           <Flexbox align={'center'} gap={8} horizontal justify={'space-between'}>

@@ -1,7 +1,7 @@
 export interface SignInIntent {
   modal?: 'create' | 'gallery' | 'generate';
   prompt?: string;
-  quality?: '1K' | '2K';
+  quality?: '1K' | '2K' | '4K';
   ratio?: string;
   savedAt: number;
   tab?: string;

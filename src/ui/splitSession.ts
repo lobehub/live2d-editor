@@ -117,7 +117,7 @@ export interface StandardizeState {
   /** True once a standardized standing illustration has been adopted as the active split source. */
   applied: boolean;
   /** Resolution of the current generated candidate awaiting user confirmation. */
-  candidateQuality: '1K' | '2K';
+  candidateQuality: '1K' | '2K' | '4K';
   /** Transparent foreground cutout object URL of the candidate preview when available. */
   candidateCutoutUrl: string | null;
   /** Preview object URL of the newly generated standard illustration awaiting confirmation. */
@@ -575,7 +575,7 @@ export class SplitSession {
    * Converts the original uploaded artwork into a clean Live2D-ready front-facing A-pose standing illustration
    * using Nano Banana 3, keeping the candidate ready for side-by-side comparison before the user adopts it.
    */
-  async standardize(opts: { framing: StandardizeFraming; quality: '1K' | '2K'; userNote?: string }): Promise<boolean> {
+  async standardize(opts: { framing: StandardizeFraming; quality: '1K' | '2K' | '4K'; userNote?: string }): Promise<boolean> {
     if (!this.ctx || this.disposed || this.started) return false;
     this.standardizeAbort?.abort();
     const ctl = new AbortController();

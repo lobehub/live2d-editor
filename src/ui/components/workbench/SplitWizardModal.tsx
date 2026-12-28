@@ -675,7 +675,7 @@ function WizardBody({
 
   // In-modal standardization controls (Step 2 sub-view)
   const [stdFraming, setStdFraming] = useState<StandardizeFraming>('full_body');
-  const [stdQuality, setStdQuality] = useState<'1K' | '2K'>('2K');
+  const [stdQuality, setStdQuality] = useState<'1K' | '2K' | '4K'>('2K');
   const [stdUserNote, setStdUserNote] = useState('');
 
   // Sync unavailable backbone gracefully once init completes
@@ -2481,13 +2481,13 @@ function WizardBody({
                         value={stdFraming}
                       />
                     </Flexbox>
-                    <Flexbox gap={4} style={{ flex: '0 0 116px' }}>
+                    <Flexbox gap={4} style={{ flex: '0 0 144px' }}>
                       <Text fontSize={11} type={'secondary'}>{t('wiz.std.qualityLabel')}</Text>
                       <Segmented
                         block
                         disabled={snap.standardize.running}
-                        onChange={(v) => setStdQuality(v as '1K' | '2K')}
-                        options={['1K', '2K']}
+                        onChange={(v) => setStdQuality(v as '1K' | '2K' | '4K')}
+                        options={['1K', '2K', '4K']}
                         size={'small'}
                         value={stdQuality}
                       />
