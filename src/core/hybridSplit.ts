@@ -1,6 +1,7 @@
 import { applyCommercialStage2, type CommercialStage2Options, type CommercialStage2Stats } from './commercialSplit.ts';
 import { createImage } from './image.ts';
 import { decontaminatePartsEdges } from './productionQA.ts';
+import { autoHealProductionQA } from './qaAutoHeal.ts';
 import { assemblePsdLayers, readPsd, type SeeThroughSidecar } from './psd.ts';
 import { extractForeground } from './segmentation.ts';
 import {
@@ -11,7 +12,9 @@ import {
   evaluateCompositeQA,
   extendArmUnderBody,
   extendHairRootsUnderParent,
+  extendLegUnderSkirt,
   extendNeckUnderFace,
+  extendShoulderCapUnderTorso,
   isDynamicVariantId,
   padAlphaEdges,
   promoteOccludingArmSegments,
@@ -1955,10 +1958,12 @@ export function assembleHybridBackbone(
     restoredPixels = restoreStats.restoredPixels;
   }
 
-  // 5.5. Carve duplicate limbs left on body/skirt, extend neck/arms/hair roots so motion never opens cracks or double limbs
+  // 5.5. Carve duplicate limbs left on body/skirt, extend neck/arms/shoulders/legs/hair roots so motion never opens cracks or double limbs
   parts = carveDuplicateLimbsFromBody(parts, layout).parts;
   parts = extendNeckUnderFace(parts, layout).parts;
   parts = extendArmUnderBody(parts, layout).parts;
+  parts = extendShoulderCapUnderTorso(parts, layout).parts;
+  parts = extendLegUnderSkirt(parts, layout).parts;
   parts = extendHairRootsUnderParent(parts, layout).parts;
 
   // 6. Procedural commercial lighting & clipping layers (derived AFTER lossless restoration so eye highlights are crisp)
@@ -1982,8 +1987,8 @@ export function assembleHybridBackbone(
   // 7.5. Ensure articulated forearms/hands that visibly occlude body/skirt in source sit above them
   parts = promoteOccludingArmSegments(parts, source).parts;
 
-  // 7.6. Decontaminate semi-transparent rim halos across non-soft layers for clean Cubism / WebGL compositing
-  parts = decontaminatePartsEdges(parts).parts;
+  // 7.6. Closed-loop Production QA auto-heal (decontaminates rim halos, seals remaining joint seams & verifies iris containment)
+  parts = autoHealProductionQA(decontaminatePartsEdges(parts).parts, layout, sourceCanvas, { maxPasses: 1, source }).parts;
 
   // 8. Static composite Auto-QA (evaluated on the final rest-pose layer stack)
   const qaInputs: RestoreLayerInput[] = parts.map((p) => ({

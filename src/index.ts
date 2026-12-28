@@ -90,6 +90,7 @@ export {
   evaluateProductionQA,
   isSoftTranslucentPart,
   measureEdgeHalo,
+  measurePixelOverlap,
   type EdgeDecontaminateOptions,
   type EdgeDecontaminateResult,
   type EdgeHaloStats,
@@ -100,6 +101,17 @@ export {
   type ProductionQAReport,
   type ProductionQAScores,
 } from './core/productionQA.ts';
+export {
+  appendRepairAddendum,
+  autoHealProductionQA,
+  modelPartToRedrawLayerId,
+  planTargetedRedraws,
+  type AutoHealAction,
+  type AutoHealOptions,
+  type AutoHealResult,
+  type AutoHealStepKind,
+  type TargetedRedrawPlan,
+} from './core/qaAutoHeal.ts';
 export {
   alignMouthVariantsToLips,
   applyCommercialStage2,

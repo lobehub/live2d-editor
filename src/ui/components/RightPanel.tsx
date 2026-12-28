@@ -196,7 +196,7 @@ function LayersTab() {
           <Flexbox align={'center'} gap={4} horizontal>
             <ActionIcon data-testid="layers-undo" disabled={!s.canUndo} icon={Undo2} onClick={() => studio.undo()} size={'small'} title={t('layerEdit.undo')} />
             <ActionIcon data-testid="layers-redo" disabled={!s.canRedo} icon={Redo2} onClick={() => studio.redo()} size={'small'} title={t('layerEdit.redo')} />
-            <ActionIcon data-testid="layers-decontaminate" disabled={!s.model} icon={Sparkles} onClick={() => { studio.decontaminateEdges(); }} size={'small'} title={t('prodQa.decontamBtn')} />
+            <ActionIcon data-testid="layers-decontaminate" disabled={!s.model} icon={Sparkles} onClick={() => { studio.autoHealModel(); }} size={'small'} title={t('prodQa.autoHealBtn')} />
             <Button data-testid="layers-prod-qa" disabled={!s.model} icon={ShieldCheck} onClick={() => setQaOpen(true)} size={'small'} variant={'outline'}>
               {t('exportPsdShort')}
             </Button>

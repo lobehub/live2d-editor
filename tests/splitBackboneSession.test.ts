@@ -454,4 +454,54 @@ describe('SplitSession hybrid backbone integration', () => {
     expect(drawLayerMock).toHaveBeenCalledTimes(9);
     expect(assembleSplitMock).toHaveBeenCalled();
   });
+
+  it('executes QA-driven targeted AI redraws with idempotent diagnostic prompt addenda', async () => {
+    checkBackboneStatusMock.mockResolvedValue({ available: false, provider: null });
+    drawLayerMock.mockImplementation(async (_ctx, id: string) => ({ name: `${id}.png` }) as unknown as File);
+
+    const session = new SplitSession(new Blob(['x']), 'hero', { onAssemble: () => {}, onAuthError: () => {} });
+    await session.init({ assemble: false });
+
+    const addendum = 'QA SEAM FIX: Extend the upper neck smoothly 15–20% higher behind the chin.';
+    const queued = session.repairTargeted([
+      {
+        issueCodes: ['neck_seam_gap'],
+        layerId: 'body',
+        partIds: ['body'],
+        promptAddendum: addendum,
+        severity: 'warn',
+      },
+      {
+        issueCodes: ['missing_facial_parts'],
+        layerId: 'brow',
+        partIds: ['brow_l', 'brow_r'],
+        promptAddendum: 'QA FACIAL FIX: Extract brows cleanly.',
+        severity: 'warn',
+      },
+    ]);
+
+    expect(queued).toEqual(['body', 'brow']);
+    await new Promise((r) => setTimeout(r, 40));
+
+    expect(drawLayerMock).toHaveBeenCalledTimes(2);
+    const bodyCall = drawLayerMock.mock.calls.find((c) => c[1] === 'body');
+    const browCall = drawLayerMock.mock.calls.find((c) => c[1] === 'brow');
+    expect(bodyCall?.[2]).toContain(addendum);
+    expect(browCall?.[2]).toContain('QA FACIAL FIX');
+
+    // Calling repairTargeted again with the same plan must not duplicate the prompt addendum
+    drawLayerMock.mockClear();
+    session.repairTargeted([
+      {
+        issueCodes: ['neck_seam_gap'],
+        layerId: 'body',
+        partIds: ['body'],
+        promptAddendum: addendum,
+        severity: 'warn',
+      },
+    ]);
+    await new Promise((r) => setTimeout(r, 40));
+    const secondPrompt = drawLayerMock.mock.calls[0]?.[2] as string;
+    expect(secondPrompt.split(addendum).length - 1).toBe(1);
+  });
 });

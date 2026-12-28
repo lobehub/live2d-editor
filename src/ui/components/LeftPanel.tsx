@@ -19,6 +19,7 @@ import { CharacterCard } from './pack/CharacterCard.tsx';
 import { CharacterPanel } from './pack/CharacterPanel.tsx';
 import { useAccount } from '../account.tsx';
 import { type SplitMode, type SplitSession as SplitSessionType, SplitSession } from '../splitSession.ts';
+import type { TargetedRedrawPlan } from '../../core/qaAutoHeal.ts';
 import type { SplitCustomPlan, Tier } from '../../lib/splitPlan.ts';
 import { useWorkbench } from './workbench/useWorkbench.ts';
 
@@ -69,6 +70,7 @@ export function LeftPanel() {
   const fileRef = useRef<HTMLInputElement>(null);
   const layerRef = useRef<HTMLInputElement>(null);
   const resplitRef = useRef<() => void>(() => {});
+  const repairRef = useRef<(plans: TargetedRedrawPlan[]) => void>(() => {});
   const [tab, setTab] = useState(s.model ? 'control' : 'looks');
   // what creating is for: a new character, or a new look of the one on the stage; set by every way in, so a later entry never inherits it
   const target = useRef<CreateTarget | 'replace'>('character');
@@ -93,6 +95,10 @@ export function LeftPanel() {
     const layered = (e: Event) => { mark(e); layerRef.current?.click(); };
     const local = () => fileRef.current?.click();
     const resplit = () => resplitRef.current();
+    const repair = (e: Event) => {
+      const plans = (e as CustomEvent<{ plans?: TargetedRedrawPlan[] }>).detail?.plans ?? [];
+      repairRef.current(plans);
+    };
     const create = (e: Event) => setCreateOpen(((e as CustomEvent<string>).detail as CreateTarget) === 'look' ? 'look' : 'character');
     window.addEventListener('studio:create', create);
     window.addEventListener('studio:newwork', mark);
@@ -102,7 +108,8 @@ export function LeftPanel() {
     window.addEventListener('studio:layered', layered);
     window.addEventListener('studio:local', local);
     window.addEventListener('studio:resplit', resplit);
-    return () => { window.removeEventListener('studio:newwork', mark); window.removeEventListener('studio:create', create); window.removeEventListener('studio:local', local); window.removeEventListener('studio:resplit', resplit); window.removeEventListener('studio:tab', on); window.removeEventListener('studio:upload', upload); window.removeEventListener('studio:gallery', gallery); window.removeEventListener('studio:layered', layered); };
+    window.addEventListener('studio:repair-layers', repair);
+    return () => { window.removeEventListener('studio:newwork', mark); window.removeEventListener('studio:create', create); window.removeEventListener('studio:local', local); window.removeEventListener('studio:resplit', resplit); window.removeEventListener('studio:repair-layers', repair); window.removeEventListener('studio:tab', on); window.removeEventListener('studio:upload', upload); window.removeEventListener('studio:gallery', gallery); window.removeEventListener('studio:layered', layered); };
   }, []);
   const booting = useBooting();
   const account = useAccount();
@@ -198,6 +205,17 @@ export function LeftPanel() {
     rawToCanvas(m.source).toBlob((b) => { if (b) void openAi(b, m.name); }, 'image/png');
   };
   resplitRef.current = resplit;
+  repairRef.current = (plans: TargetedRedrawPlan[]) => {
+    if (studio.isSplitForCurrentLook() && session) {
+      setTab('split');
+      const queued = session.repairTargeted(plans);
+      if (queued.length > 0) {
+        studio.say(t('prodQa.redrawQueued').replace('{n}', String(queued.length)));
+        return;
+      }
+    }
+    resplit();
+  };
   const openAi = async (src: Blob | string, name = 'generated') => {
     const nextTarget: WizardTarget = target.current;
     target.current = 'character';

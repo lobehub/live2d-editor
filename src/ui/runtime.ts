@@ -9,6 +9,7 @@ import type { FxKind } from '../core/variants.ts';
 import { deletePart, findMergeDownTarget, mergeParts, reorderPartZ, updatePartProps, type PartPropsPatch } from '../core/layerEdit.ts';
 import { splitPartAtPoint, splitPartByLine, type LineSplitOptions, type LocalSplitResult, type PointSplitOptions } from '../core/layerSplit.ts';
 import { decontaminatePartsEdges } from '../core/productionQA.ts';
+import { autoHealProductionQA, type AutoHealResult } from '../core/qaAutoHeal.ts';
 import type { BuildPartsPsdOptions } from '../core/psd.ts';
 import type { Layout, Part, RawImage } from '../core/types.ts';
 import type { PartManifest } from '../core/zip.ts';
@@ -1495,6 +1496,30 @@ export class Studio {
       this.say(`${t('failed')}: ${(e as Error).message}`);
     }
   };
+  /**
+   * Closed-loop Production QA Auto-Heal (undoable): diagnoses edge halos, neck/hair/shoulder/skirt
+   * seam gaps, eye iris containment, and empty layers, runs targeted zero-cost healers, and re-verifies QA.
+   */
+  autoHealModel = (): AutoHealResult | null => {
+    const m = this.snap.model;
+    if (!m) return null;
+    const res = autoHealProductionQA(m.parts, m.layout, m.canvas, { source: m.source });
+    if (res.changedPartIds.length > 0) {
+      this.commitPartsEdit(res.parts);
+      this.say(
+        t('prodQa.autoHealDone')
+          .replace('{beforeGrade}', res.before.grade)
+          .replace('{beforeScore}', String(res.before.overall))
+          .replace('{afterGrade}', res.after.grade)
+          .replace('{afterScore}', String(res.after.overall))
+          .replace('{count}', String(res.actions.length)),
+      );
+    } else {
+      this.say(t('prodQa.autoHealClean'));
+    }
+    return res;
+  };
+
   /** Runs edge color decontamination across all non-soft layers (undoable), removing white/backdrop halos. */
   decontaminateEdges = (): { cleanedLayers: number; cleanedPixels: number; haloBefore: number; haloAfter: number } | null => {
     const m = this.snap.model;

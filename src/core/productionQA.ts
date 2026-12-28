@@ -54,7 +54,9 @@ export interface ProductionIssue {
   severity: ProductionIssueSeverity;
   partIds: string[];
   metric?: number;
-  fixAction?: 'decontaminate' | 'paint' | 'resplit';
+  fixAction?: 'auto_heal' | 'decontaminate' | 'paint' | 'redraw' | 'resplit';
+  /** True when deterministic pixel/seam auto-healing can address this issue with zero AI cost. */
+  autoHealable?: boolean;
 }
 
 export interface ProductionQAScores {
@@ -256,7 +258,7 @@ export function decontaminateAlphaEdges(
 ): EdgeDecontaminateResult {
   const opaqueAlpha = opts.opaqueAlpha ?? 235;
   const minRimAlpha = opts.minRimAlpha ?? 8;
-  const rings = opts.rings ?? 4;
+  const rings = opts.rings ?? 5;
   const minDiff = opts.minDiff ?? 14;
 
   const before = measureEdgeHalo(img, { minDiff: Math.max(18, minDiff), minRimAlpha: Math.max(12, minRimAlpha), opaqueAlpha, rings });
@@ -279,8 +281,9 @@ export function decontaminateAlphaEdges(
     const fgB = field.b[i];
     if (!isBackdropHaloPixel(obsR, obsG, obsB, a, fgR, fgG, fgB, minDiff)) continue;
 
-    // Pull contaminated rim RGB smoothly toward interior foreground RGB while preserving anti-aliased alpha
-    const strength = Math.min(1, Math.max(0.45, (1 - a / 255) * 1.35));
+    // Pull confirmed backdrop-contaminated rim RGB decisively toward interior foreground RGB
+    // while keeping the original anti-aliased alpha matte bit-exact.
+    const strength = Math.min(1, Math.max(0.84, 1.06 - (a / 255) * 0.24));
     data[o] = Math.round(obsR + (fgR - obsR) * strength);
     data[o + 1] = Math.round(obsG + (fgG - obsG) * strength);
     data[o + 2] = Math.round(obsB + (fgB - obsB) * strength);
@@ -333,16 +336,31 @@ export function decontaminatePartsEdges(
 
 // ---- Production QA Evaluation -------------------------------------------------------------------------------------
 
-function opaqueBoxOf(part: Part, alphaThreshold = 96): Box | null {
+interface OpaqueMetrics {
+  box: Box;
+  opaquePixels: number;
+}
+
+function hasAnyVisiblePixel(part: Part, minAlpha = 8): boolean {
+  const { data } = part.image;
+  for (let i = 3; i < data.length; i += 4) {
+    if (data[i] >= minAlpha) return true;
+  }
+  return false;
+}
+
+function opaqueMetricsOf(part: Part, alphaThreshold = 96): OpaqueMetrics | null {
   const { width: w, height: h, data } = part.image;
   let x0 = w;
   let y0 = h;
   let x1 = -1;
   let y1 = -1;
+  let opaquePixels = 0;
   for (let y = 0; y < h; y++) {
     const row = y * w;
     for (let x = 0; x < w; x++) {
       if (data[(row + x) * 4 + 3] >= alphaThreshold) {
+        opaquePixels++;
         if (x < x0) x0 = x;
         if (x > x1) x1 = x;
         if (y < y0) y0 = y;
@@ -350,14 +368,83 @@ function opaqueBoxOf(part: Part, alphaThreshold = 96): Box | null {
       }
     }
   }
-  if (x1 < x0 || y1 < y0) return null;
-  return { h: y1 - y0 + 1, w: x1 - x0 + 1, x: part.x + x0, y: part.y + y0 };
+  if (opaquePixels === 0 || x1 < x0 || y1 < y0) return null;
+  return {
+    box: { h: y1 - y0 + 1, w: x1 - x0 + 1, x: Math.round(part.x) + x0, y: Math.round(part.y) + y0 },
+    opaquePixels,
+  };
 }
 
-function overlapArea(a: Box, b: Box): number {
-  const ox = Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x));
-  const oy = Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
-  return ox * oy;
+/**
+ * Computes actual pixel-level opaque overlap between `child` and one or more `parents` in canvas coordinates.
+ * Unlike bounding-box intersection, this accurately detects diagonal, curved, or flush-cut seams (e.g. tilted
+ * chins, angled shoulders, flared skirts) without false positives from empty bbox corners.
+ */
+export function measurePixelOverlap(
+  child: Part,
+  parents: readonly Part[],
+  alphaThreshold = 96,
+): { overlapPixels: number; overlapRows: number; overlapCols: number } {
+  if (parents.length === 0) return { overlapCols: 0, overlapPixels: 0, overlapRows: 0 };
+  const cx0 = Math.round(child.x);
+  const cy0 = Math.round(child.y);
+  const cw = child.image.width;
+  const ch = child.image.height;
+  const cd = child.image.data;
+
+  // Clip scan window to the union of intersecting parent bounding boxes
+  let minX = cx0 + cw;
+  let minY = cy0 + ch;
+  let maxX = cx0;
+  let maxY = cy0;
+  const active: { ox: number; oy: number; w: number; h: number; data: Uint8ClampedArray }[] = [];
+  for (const p of parents) {
+    if (p.id === child.id) continue;
+    const px0 = Math.round(p.x);
+    const py0 = Math.round(p.y);
+    const pw = p.image.width;
+    const ph = p.image.height;
+    const ix0 = Math.max(cx0, px0);
+    const iy0 = Math.max(cy0, py0);
+    const ix1 = Math.min(cx0 + cw, px0 + pw);
+    const iy1 = Math.min(cy0 + ch, py0 + ph);
+    if (ix1 <= ix0 || iy1 <= iy0) continue;
+    if (ix0 < minX) minX = ix0;
+    if (iy0 < minY) minY = iy0;
+    if (ix1 > maxX) maxX = ix1;
+    if (iy1 > maxY) maxY = iy1;
+    active.push({ data: p.image.data, h: ph, ox: px0, oy: py0, w: pw });
+  }
+  if (active.length === 0 || maxX <= minX || maxY <= minY) {
+    return { overlapCols: 0, overlapPixels: 0, overlapRows: 0 };
+  }
+
+  let overlapPixels = 0;
+  let overlapRows = 0;
+  const colHit = new Uint8Array(maxX - minX);
+  for (let gy = minY; gy < maxY; gy++) {
+    const cRow = (gy - cy0) * cw;
+    let rowHit = false;
+    for (let gx = minX; gx < maxX; gx++) {
+      if (cd[(cRow + (gx - cx0)) * 4 + 3] < alphaThreshold) continue;
+      for (let k = 0; k < active.length; k++) {
+        const p = active[k];
+        const lx = gx - p.ox;
+        const ly = gy - p.oy;
+        if (lx < 0 || lx >= p.w || ly < 0 || ly >= p.h) continue;
+        if (p.data[(ly * p.w + lx) * 4 + 3] >= alphaThreshold) {
+          overlapPixels++;
+          rowHit = true;
+          colHit[gx - minX] = 1;
+          break;
+        }
+      }
+    }
+    if (rowHit) overlapRows++;
+  }
+  let overlapCols = 0;
+  for (let i = 0; i < colHit.length; i++) overlapCols += colHit[i];
+  return { overlapCols, overlapPixels, overlapRows };
 }
 
 function unionBox(boxes: Box[]): Box | null {
@@ -386,15 +473,19 @@ export function evaluateProductionQA(
   opts: { compositeQA?: CompositeQAReport | null } = {},
 ): ProductionQAReport {
   const issues: ProductionIssue[] = [];
+  const metrics = new Map<string, OpaqueMetrics | null>();
   const boxes = new Map<string, Box | null>();
   const restParts: Part[] = [];
   const dynamicVariants: Part[] = [];
   const emptyIds: string[] = [];
 
   for (const p of parts) {
-    const box = opaqueBoxOf(p);
-    boxes.set(p.id, box);
-    if (!box) emptyIds.push(p.id);
+    const m = opaqueMetricsOf(p);
+    metrics.set(p.id, m);
+    boxes.set(p.id, m?.box ?? null);
+    // Soft translucent layers (shadows, blush, glow, highlights) intentionally have alpha < 96;
+    // only flag a layer as empty when it has zero visible pixels (alpha >= 8).
+    if (!m && !hasAnyVisiblePixel(p, 8)) emptyIds.push(p.id);
     if (isDynamicVariantId(p.id)) dynamicVariants.push(p);
     else restParts.push(p);
   }
@@ -417,6 +508,7 @@ export function evaluateProductionQA(
   const edgePurity = Math.max(0, Math.min(100, Math.round(100 - edgeHaloRatio * 350)));
   if (haloFlaggedLayers.length > 0 || edgeHaloRatio >= 0.03) {
     issues.push({
+      autoHealable: true,
       code: 'edge_halo',
       fixAction: 'decontaminate',
       metric: Math.round(edgeHaloRatio * 1000) / 10,
@@ -425,127 +517,132 @@ export function evaluateProductionQA(
     });
   }
 
-  // 2. Joint & Occlusion Seam Safety (check real overlap margins that prevent cracks during Live2D motion)
+  // 2. Joint & Occlusion Seam Safety (real pixel-level overlap checks that catch cracks under Live2D motion)
   let seamChecks = 0;
   let seamPasses = 0;
 
-  // 2a. Chin / neck overlap: body or neck should overlap behind lower face by at least 2% of face height
-  const faceBox = boxes.get('face') ?? null;
-  const neckBoxes = restParts
-    .filter((p) => /^(?:body|neck|collar|jacket_torso)$/i.test(p.id))
-    .map((p) => boxes.get(p.id))
-    .filter((b): b is Box => !!b);
-  const neckUnion = unionBox(neckBoxes);
-  if (faceBox && neckUnion) {
+  // 2a. Chin / neck pixel overlap: body or neck should overlap behind lower face by at least 2.5% of face height
+  const facePart = restParts.find((p) => /^(?:face|face_base)$/i.test(p.id));
+  const faceBox = facePart ? boxes.get(facePart.id) ?? null : null;
+  const neckParts = restParts.filter((p) => /^(?:body|neck|collar|jacket_torso)$/i.test(p.id) && !!boxes.get(p.id));
+  if (facePart && faceBox && neckParts.length > 0) {
     seamChecks++;
-    const overlapY = Math.min(faceBox.y + faceBox.h, neckUnion.y + neckUnion.h) - Math.max(faceBox.y, neckUnion.y);
-    const minOverlap = Math.max(4, faceBox.h * 0.025);
-    if (overlapY >= minOverlap) {
+    const ov = measurePixelOverlap(facePart, neckParts);
+    const minOverlapRows = Math.max(4, Math.round(faceBox.h * 0.025));
+    const minOverlapPx = Math.max(16, Math.round(Math.min(faceBox.w * 0.12, 80)));
+    if (ov.overlapRows >= minOverlapRows && ov.overlapPixels >= minOverlapPx) {
       seamPasses++;
     } else {
       issues.push({
+        autoHealable: true,
         code: 'neck_seam_gap',
-        fixAction: 'paint',
-        metric: Math.round(overlapY),
-        partIds: ['face', ...restParts.filter((p) => /^(?:body|neck)$/i.test(p.id)).map((p) => p.id)],
+        fixAction: 'auto_heal',
+        metric: ov.overlapRows,
+        partIds: [facePart.id, ...restParts.filter((p) => /^(?:body|neck)$/i.test(p.id)).map((p) => p.id)],
         severity: 'warn',
       });
     }
   }
 
-  // 2b. Hair root overlap: side/tip hair blocks should overlap their parent crown/side/back hair
+  // 2b. Hair root pixel overlap: side/tip/split-bangs hair blocks should overlap their overlying parent hair/headwear
   const hairRoots = restParts.filter((p) => /^(?:hair_side_[lr]|hair_tip_[lr]|front_hair_[lr])$/i.test(p.id));
-  const hairParents = restParts
-    .filter((p) => /^(?:front_hair(?:_c)?|back_hair|headwear|hair_side_[lr])$/i.test(p.id))
-    .map((p) => ({ box: boxes.get(p.id), id: p.id }))
-    .filter((x): x is { box: Box; id: string } => !!x.box);
-  if (hairRoots.length > 0 && hairParents.length > 0) {
+  const frontHairParents = restParts.filter(
+    (p) => /^(?:front_hair(?:_c)?|hair_bangs|headwear)$/i.test(p.id) && !!boxes.get(p.id),
+  );
+  const allHairParents = restParts.filter(
+    (p) => /^(?:front_hair(?:_c)?|hair_bangs|back_hair|headwear|hair_side_[lr])$/i.test(p.id) && !!boxes.get(p.id),
+  );
+  if (hairRoots.length > 0 && allHairParents.length > 0) {
     const gappedHair: string[] = [];
     for (const h of hairRoots) {
-      const hb = boxes.get(h.id);
-      if (!hb) continue;
+      const hm = metrics.get(h.id);
+      if (!hm) continue;
+      const isSideOrFront = /^(?:hair_side_[lr]|front_hair_[lr])$/i.test(h.id);
+      const parents = isSideOrFront && frontHairParents.length > 0 ? frontHairParents : allHairParents;
       seamChecks++;
-      const hasParentOverlap = hairParents.some((p) => p.id !== h.id && overlapArea(hb, p.box) >= Math.min(hb.w * hb.h * 0.01, 40));
-      if (hasParentOverlap) seamPasses++;
+      const ov = measurePixelOverlap(h, parents);
+      const minPx = Math.max(8, Math.min(Math.round(hm.opaquePixels * 0.01), 40));
+      if (ov.overlapPixels >= minPx) seamPasses++;
       else gappedHair.push(h.id);
     }
     if (gappedHair.length > 0) {
       issues.push({
+        autoHealable: true,
         code: 'hair_root_gap',
-        fixAction: 'paint',
+        fixAction: 'auto_heal',
         partIds: gappedHair,
         severity: 'warn',
       });
     }
   }
 
-  // 2c. Shoulder / arm overlap against torso
-  const torsoBox = unionBox(
-    restParts
-      .filter((p) => /^(?:body|jacket_torso|collar)$/i.test(p.id))
-      .map((p) => boxes.get(p.id))
-      .filter((b): b is Box => !!b),
-  );
+  // 2c. Shoulder / arm pixel overlap against torso
+  const torsoParts = restParts.filter((p) => /^(?:body|jacket_torso|collar)$/i.test(p.id) && !!boxes.get(p.id));
   const armParts = restParts.filter((p) => /^arm_[lr](?:_upper)?$/i.test(p.id));
-  if (torsoBox && armParts.length > 0) {
+  if (torsoParts.length > 0 && armParts.length > 0) {
     const gappedArms: string[] = [];
     for (const arm of armParts) {
-      const ab = boxes.get(arm.id);
-      if (!ab) continue;
+      const am = metrics.get(arm.id);
+      if (!am) continue;
       seamChecks++;
-      if (overlapArea(ab, torsoBox) >= Math.min(ab.w * ab.h * 0.01, 36)) seamPasses++;
+      const ov = measurePixelOverlap(arm, torsoParts);
+      const minPx = Math.max(8, Math.min(Math.round(am.opaquePixels * 0.008), 36));
+      if (ov.overlapPixels >= minPx) seamPasses++;
       else gappedArms.push(arm.id);
     }
     if (gappedArms.length > 0) {
       issues.push({
+        autoHealable: true,
         code: 'arm_shoulder_gap',
-        fixAction: 'paint',
+        fixAction: 'auto_heal',
         partIds: gappedArms,
         severity: 'warn',
       });
     }
   }
 
-  // 2d. Skirt / leg overlap (if both skirt and legs exist)
-  const skirtBox = unionBox(
-    restParts
-      .filter((p) => /^skirt(?:_|$)/i.test(p.id))
-      .map((p) => boxes.get(p.id))
-      .filter((b): b is Box => !!b),
-  );
+  // 2d. Skirt / leg pixel overlap (if both skirt and legs exist)
+  const skirtParts = restParts.filter((p) => /^skirt(?:_|$)/i.test(p.id) && !!boxes.get(p.id));
   const legParts = restParts.filter((p) => /^leg_[lr](?:_thigh)?$/i.test(p.id));
-  if (skirtBox && legParts.length > 0) {
+  if (skirtParts.length > 0 && legParts.length > 0) {
     const gappedLegs: string[] = [];
     for (const leg of legParts) {
-      const lb = boxes.get(leg.id);
-      if (!lb) continue;
+      const lm = metrics.get(leg.id);
+      if (!lm) continue;
       seamChecks++;
-      if (overlapArea(lb, skirtBox) >= Math.min(lb.w * lb.h * 0.01, 30)) seamPasses++;
+      const ov = measurePixelOverlap(leg, skirtParts);
+      const minPx = Math.max(8, Math.min(Math.round(lm.opaquePixels * 0.008), 30));
+      if (ov.overlapPixels >= minPx) seamPasses++;
       else gappedLegs.push(leg.id);
     }
     if (gappedLegs.length > 0) {
       issues.push({
+        autoHealable: true,
         code: 'leg_skirt_gap',
-        fixAction: 'paint',
+        fixAction: 'auto_heal',
         partIds: gappedLegs,
         severity: 'warn',
       });
     }
   }
 
-  // 2e. Eye iris containment inside eye sclera
+  // 2e. Eye iris pixel containment inside eye sclera
   for (const side of ['l', 'r'] as const) {
-    const irisBox = boxes.get(`eye_${side}_iris`);
-    const scleraBox = boxes.get(`eye_${side}_sclera`);
-    if (irisBox && scleraBox) {
+    const irisPart = restParts.find((p) => p.id === `eye_${side}_iris`);
+    const scleraPart = restParts.find((p) => p.id === `eye_${side}_sclera`);
+    const irisM = irisPart ? metrics.get(irisPart.id) : null;
+    const scleraM = scleraPart ? metrics.get(scleraPart.id) : null;
+    if (irisPart && scleraPart && irisM && scleraM) {
       seamChecks++;
-      const ratio = overlapArea(irisBox, scleraBox) / Math.max(1, irisBox.w * irisBox.h);
+      const ov = measurePixelOverlap(irisPart, [scleraPart]);
+      const ratio = ov.overlapPixels / Math.max(1, irisM.opaquePixels);
       if (ratio >= 0.45) {
         seamPasses++;
       } else {
         issues.push({
+          autoHealable: true,
           code: 'eye_iris_uncontained',
-          fixAction: 'paint',
+          fixAction: 'auto_heal',
           metric: Math.round(ratio * 100),
           partIds: [`eye_${side}_iris`, `eye_${side}_sclera`],
           severity: 'error',
@@ -558,7 +655,7 @@ export function evaluateProductionQA(
 
   // 3. Facial Rig Readiness
   const ids = new Set(parts.map((p) => p.id));
-  const hasFace = ids.has('face');
+  const hasFace = ids.has('face') || ids.has('face_base');
   const hasEyeSplit = (ids.has('eye_l_sclera') && ids.has('eye_l_iris')) || (ids.has('eye_r_sclera') && ids.has('eye_r_iris'));
   const hasBasicEyes = hasEyeSplit || (ids.has('eye_l') && ids.has('eye_r'));
   const hasBrows = ids.has('brow_l') || ids.has('brow_r');
@@ -586,7 +683,7 @@ export function evaluateProductionQA(
   if (missingFacial.length > 0) {
     issues.push({
       code: 'missing_facial_parts',
-      fixAction: 'resplit',
+      fixAction: 'redraw',
       partIds: missingFacial,
       severity: !hasFace || !hasBasicEyes ? 'error' : 'warn',
     });
@@ -594,7 +691,7 @@ export function evaluateProductionQA(
   if (!hasEyeVariants || !hasMouthVariants) {
     issues.push({
       code: 'missing_expression_variants',
-      fixAction: 'resplit',
+      fixAction: 'redraw',
       partIds: [],
       severity: 'info',
     });
@@ -612,7 +709,9 @@ export function evaluateProductionQA(
   if (emptyIds.length > 0) {
     structPts = Math.max(0, structPts - emptyIds.length * 5);
     issues.push({
+      autoHealable: true,
       code: 'empty_layer',
+      fixAction: 'auto_heal',
       partIds: emptyIds.slice(0, 6),
       severity: 'warn',
     });
@@ -639,7 +738,7 @@ export function evaluateProductionQA(
     if (!qa.passed) {
       issues.push({
         code: 'low_static_fidelity',
-        fixAction: 'resplit',
+        fixAction: 'redraw',
         metric: Math.round(qa.psnr * 10) / 10,
         partIds: qa.flaggedLayers.slice(0, 6),
         severity: 'warn',

@@ -6435,3 +6435,565 @@ export function healSkirtHemCreaseOnLegs(parts: Part[]): { parts: Part[]; healed
 
   return { parts: nextParts, healedIds };
 }
+
+export interface LegExtendResult {
+  parts: Part[];
+  extendedIds: string[];
+}
+
+/**
+ * Extends the upper thigh / stocking edge of `leg_l` / `leg_r` (or `leg_{l,r}_thigh`) smoothly upward
+ * behind any overlying `skirt*` layer when the AI splitter cut the leg flush along the skirt hem.
+ *
+ * Strictly confined inside `skirt*`'s opaque interior (2px horizontal inset so zero pixels leak past
+ * the skirt silhouette at rest), preserving 100% lossless rest-pose appearance while preventing leg/skirt
+ * cracks during Live2D body sway, leg swing, and skirt physics.
+ */
+export function extendLegUnderSkirt(parts: Part[], layout: Layout): LegExtendResult {
+  const skirts = parts.filter((p) => /^skirt(?:_(?:waist|[lcr]))?$/i.test(p.id));
+  if (skirts.length === 0) return { extendedIds: [], parts };
+
+  const inSkirtInterior = (gx: number, gy: number, minZ: number): boolean => {
+    for (const sk of skirts) {
+      if (sk.z <= minZ) continue;
+      const sw = sk.image.width;
+      const sh = sk.image.height;
+      const sd = sk.image.data;
+      const sx = gx - Math.round(sk.x);
+      const sy = gy - Math.round(sk.y);
+      if (sx < 2 || sx >= sw - 2 || sy < 1 || sy >= sh) continue;
+      if (sd[(sy * sw + sx) * 4 + 3] < 200) continue;
+      if (
+        sd[(sy * sw + (sx - 2)) * 4 + 3] >= 170 &&
+        sd[(sy * sw + (sx + 2)) * 4 + 3] >= 170 &&
+        sd[((sy - 1) * sw + sx) * 4 + 3] >= 170
+      ) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  let nextParts = parts;
+  const extendedIds: string[] = [];
+
+  for (let idx = 0; idx < parts.length; idx++) {
+    const leg = parts[idx];
+    if (!/^leg_[lr](?:_thigh)?$/i.test(leg.id)) continue;
+    const lw = leg.image.width;
+    const lh = leg.image.height;
+    const ld = leg.image.data;
+    const lox = Math.round(leg.x);
+    const loy = Math.round(leg.y);
+    if (lw < 8 || lh < 16) continue;
+
+    // Require at least one skirt sitting above this leg
+    if (!skirts.some((sk) => sk.z > leg.z)) continue;
+
+    const extHeight = Math.max(14, Math.min(44, Math.round(Math.max(layout.face.h * 0.22, lh * 0.14))));
+    const scanMaxY = Math.min(lh - 1, Math.max(12, Math.round(lh * 0.35)));
+    const colTopY = new Int32Array(lw).fill(-1);
+    const colEntryDy = new Int32Array(lw).fill(-1);
+    const colR = new Uint8Array(lw);
+    const colG = new Uint8Array(lw);
+    const colB = new Uint8Array(lw);
+    let minWriteY = loy;
+    let activeCols = 0;
+
+    for (let lx = 0; lx < lw; lx++) {
+      let topLocal = -1;
+      for (let ly = 0; ly <= scanMaxY; ly++) {
+        if (ld[(ly * lw + lx) * 4 + 3] >= 180) {
+          topLocal = ly;
+          break;
+        }
+      }
+      if (topLocal < 0) continue;
+      const gx = lox + lx;
+      const topGlobalY = loy + topLocal;
+      let entryDy = -1;
+      for (let probe = 0; probe <= 14; probe++) {
+        if (inSkirtInterior(gx, topGlobalY - probe, leg.z)) {
+          entryDy = probe;
+          break;
+        }
+      }
+      if (entryDy < 0) continue;
+
+      // Sample clean upper leg / stocking RGB 1..5px below top edge
+      let sr = 0;
+      let sg = 0;
+      let sb = 0;
+      let cnt = 0;
+      for (let dy = 1; dy <= 5; dy++) {
+        const sy = topLocal + dy;
+        if (sy >= lh) break;
+        const o = (sy * lw + lx) * 4;
+        if (ld[o + 3] >= 200) {
+          sr += ld[o];
+          sg += ld[o + 1];
+          sb += ld[o + 2];
+          cnt++;
+        }
+      }
+      if (cnt === 0) {
+        const o = (topLocal * lw + lx) * 4;
+        sr = ld[o];
+        sg = ld[o + 1];
+        sb = ld[o + 2];
+        cnt = 1;
+      }
+      colTopY[lx] = topGlobalY;
+      colEntryDy[lx] = entryDy;
+      colR[lx] = Math.round(sr / cnt);
+      colG[lx] = Math.round(sg / cnt);
+      colB[lx] = Math.round(sb / cnt);
+      activeCols++;
+
+      const startDy = entryDy <= 4 ? 1 : entryDy;
+      for (let dy = startDy; dy <= entryDy + extHeight; dy++) {
+        const gy = topGlobalY - dy;
+        if (dy > entryDy && !inSkirtInterior(gx, gy, leg.z)) break;
+        if (gy < minWriteY) minWriteY = gy;
+      }
+    }
+
+    if (activeCols < 4) continue;
+
+    const padTop = Math.max(0, loy - minWriteY);
+    const newH = lh + padTop;
+    const newY = loy - padTop;
+    const outImg = createImage(lw, newH);
+    for (let y = 0; y < lh; y++) {
+      outImg.data.set(ld.subarray(y * lw * 4, (y + 1) * lw * 4), (y + padTop) * lw * 4);
+    }
+
+    const od = outImg.data;
+    let written = 0;
+    for (let lx = 0; lx < lw; lx++) {
+      const topGlobalY = colTopY[lx];
+      const entryDy = colEntryDy[lx];
+      if (topGlobalY < 0 || entryDy < 0) continue;
+      const gx = lox + lx;
+      let sr = 0;
+      let sg = 0;
+      let sb = 0;
+      let cnt = 0;
+      for (let j = Math.max(0, lx - 2); j <= Math.min(lw - 1, lx + 2); j++) {
+        if (colTopY[j] < 0) continue;
+        sr += colR[j];
+        sg += colG[j];
+        sb += colB[j];
+        cnt++;
+      }
+      const baseR = sr / Math.max(1, cnt);
+      const baseG = sg / Math.max(1, cnt);
+      const baseB = sb / Math.max(1, cnt);
+
+      const startDy = entryDy <= 4 ? 1 : entryDy;
+      for (let dy = startDy; dy <= entryDy + extHeight; dy++) {
+        const gy = topGlobalY - dy;
+        if (dy > entryDy && !inSkirtInterior(gx, gy, leg.z)) break;
+        const ny = gy - newY;
+        if (ny < 0 || ny >= newH) break;
+        const o = (ny * lw + lx) * 4;
+        if (od[o + 3] >= 240) continue;
+        const insideDy = Math.max(0, dy - entryDy);
+        const t = insideDy / extHeight;
+        const fade = insideDy > extHeight - 4 ? Math.max(0, (extHeight - insideDy + 1) / 5) : 1;
+        const shade = 1 - 0.08 * t;
+        const alpha = Math.round(255 * fade);
+        if (alpha <= od[o + 3]) continue;
+        od[o] = Math.round(baseR * shade);
+        od[o + 1] = Math.round(baseG * shade);
+        od[o + 2] = Math.round(baseB * shade);
+        od[o + 3] = alpha;
+        written++;
+      }
+    }
+
+    if (written >= 16) {
+      padAlphaEdges(outImg, 4, 16);
+      if (nextParts === parts) nextParts = [...parts];
+      nextParts[idx] = {
+        ...leg,
+        image: outImg,
+        y: newY,
+      };
+      extendedIds.push(leg.id);
+    }
+  }
+
+  return { extendedIds, parts: nextParts };
+}
+
+export interface ShoulderCapExtendResult {
+  parts: Part[];
+  extendedIds: string[];
+}
+
+/**
+ * Complements `extendArmUnderBody` for clean, non-pinched flush-cut shoulder joints (`arm_l` / `arm_r` /
+ * `arm_{l,r}_upper`) whose upper inner edge meets `body`/`jacket_torso`/`collar` with zero or minimal
+ * overlap. Extends a rounded 12–28px shoulder cap strictly inside the torso's opaque interior (2px inset)
+ * while strictly skipping front-crossing / hand-on-hip arms so akimbo poses are never buried behind the body.
+ */
+export function extendShoulderCapUnderTorso(parts: Part[], layout: Layout): ShoulderCapExtendResult {
+  const torsos = parts.filter((p) => /^(?:body|body_inner|jacket_torso|collar)$/i.test(p.id));
+  if (torsos.length === 0) return { extendedIds: [], parts };
+  const primaryBody = parts.find((p) => /^(?:body|body_inner|jacket_torso)$/i.test(p.id)) ?? torsos[0];
+  const backHairZ = parts.reduce((m, p) => (/^back_hair/i.test(p.id) ? Math.max(m, p.z) : m), 1);
+
+  const inTorsoInterior = (gx: number, gy: number, inset = 2): boolean => {
+    for (const tp of torsos) {
+      const tw = tp.image.width;
+      const th = tp.image.height;
+      const td = tp.image.data;
+      const tx = gx - Math.round(tp.x);
+      const ty = gy - Math.round(tp.y);
+      if (tx < inset || tx >= tw - inset || ty < inset || ty >= th - inset) continue;
+      if (td[(ty * tw + tx) * 4 + 3] < 200) continue;
+      if (
+        td[(ty * tw + (tx - inset)) * 4 + 3] >= 170 &&
+        td[(ty * tw + (tx + inset)) * 4 + 3] >= 170 &&
+        td[((ty - inset) * tw + tx) * 4 + 3] >= 170 &&
+        td[((ty + inset) * tw + tx) * 4 + 3] >= 170
+      ) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  let nextParts = parts;
+  const extendedIds: string[] = [];
+
+  for (const side of ['l', 'r'] as const) {
+    const idx = nextParts.findIndex((p) => p.id.toLowerCase() === `arm_${side}_upper` || p.id.toLowerCase() === `arm_${side}`);
+    if (idx < 0) continue;
+    const arm = nextParts[idx];
+    const aw = arm.image.width;
+    const ah = arm.image.height;
+    const ad = arm.image.data;
+    const aox = Math.round(arm.x);
+    const aoy = Math.round(arm.y);
+    if (aw < 8 || ah < 16) continue;
+
+    // Never touch an occlusion-promoted foreground arm
+    if (arm.z > Math.max(primaryBody.z + 2.5, 6)) continue;
+
+    // Measure current opaque overlap against torsos; skip if shoulder already has healthy overlap
+    let armOpaque = 0;
+    let torsoOverlap = 0;
+    let lowerOpaque = 0;
+    let lowerInTorso = 0;
+    const lowerCutLocal = Math.round(ah * 0.5);
+    for (let y = 0; y < ah; y++) {
+      const gy = aoy + y;
+      const row = y * aw;
+      for (let x = 0; x < aw; x++) {
+        if (ad[(row + x) * 4 + 3] < 120) continue;
+        armOpaque++;
+        const inT = inTorsoInterior(aox + x, gy, 2);
+        if (inT) torsoOverlap++;
+        if (y >= lowerCutLocal) {
+          lowerOpaque++;
+          if (inT) lowerInTorso++;
+        }
+      }
+    }
+    const minNeededOverlap = Math.max(24, Math.min(Math.round(armOpaque * 0.015), 80));
+    if (torsoOverlap >= minNeededOverlap) continue;
+
+    // If arm currently sits in front of body, guard against front-crossing / hand-on-hip poses
+    const needsTuck = arm.z >= primaryBody.z;
+    if (needsTuck && lowerOpaque >= 20 && lowerInTorso / lowerOpaque > 0.04) continue;
+
+    const inwardDir = side === 'l' ? 1 : -1;
+    const extWidth = Math.max(12, Math.min(28, Math.round(Math.max(layout.face.w * 0.14, aw * 0.25))));
+    const upperEnd = Math.min(ah - 1, Math.round(ah * 0.58));
+
+    const rowInnerX = new Int32Array(ah).fill(-1);
+    const rowEntryDx = new Int32Array(ah).fill(-1);
+    const rowR = new Int32Array(ah).fill(-1);
+    const rowG = new Int32Array(ah).fill(-1);
+    const rowB = new Int32Array(ah).fill(-1);
+    let activeRows = 0;
+    let minWriteX = aox;
+    let maxWriteX = aox + aw - 1;
+
+    for (let ly = 0; ly <= upperEnd; ly++) {
+      const row = ly * aw;
+      let minX = aw;
+      let maxX = -1;
+      for (let lx = 0; lx < aw; lx++) {
+        if (ad[(row + lx) * 4 + 3] >= 160) {
+          if (lx < minX) minX = lx;
+          if (lx > maxX) maxX = lx;
+        }
+      }
+      if (maxX < minX) continue;
+      const innerLocal = side === 'l' ? maxX : minX;
+      const gxEdge = aox + innerLocal;
+      const gy = aoy + ly;
+      let entryDx = -1;
+      for (let probe = 0; probe <= 12; probe++) {
+        if (inTorsoInterior(gxEdge + inwardDir * probe, gy, 2)) {
+          entryDx = probe;
+          break;
+        }
+      }
+      if (entryDx < 0) continue;
+
+      let sr = 0;
+      let sg = 0;
+      let sb = 0;
+      let cnt = 0;
+      for (let s = 0; s < 5; s++) {
+        const sx = innerLocal - inwardDir * s;
+        if (sx < 0 || sx >= aw) break;
+        const o = (row + sx) * 4;
+        if (ad[o + 3] >= 180) {
+          sr += ad[o];
+          sg += ad[o + 1];
+          sb += ad[o + 2];
+          cnt++;
+        }
+      }
+      if (cnt === 0) continue;
+      rowInnerX[ly] = gxEdge;
+      rowEntryDx[ly] = entryDx;
+      rowR[ly] = Math.round(sr / cnt);
+      rowG[ly] = Math.round(sg / cnt);
+      rowB[ly] = Math.round(sb / cnt);
+      activeRows++;
+
+      const startStep = entryDx <= 4 ? 1 : entryDx;
+      for (let step = startStep; step <= entryDx + extWidth; step++) {
+        const gx = gxEdge + inwardDir * step;
+        if (step > entryDx && !inTorsoInterior(gx, gy, 2)) break;
+        if (gx < minWriteX) minWriteX = gx;
+        if (gx > maxWriteX) maxWriteX = gx;
+      }
+    }
+
+    if (activeRows < 4) continue;
+
+    const padLeft = Math.max(0, aox - minWriteX);
+    const padRight = Math.max(0, maxWriteX - (aox + aw - 1));
+    const newW = aw + padLeft + padRight;
+    const newX = aox - padLeft;
+    const outImg = createImage(newW, ah);
+    for (let y = 0; y < ah; y++) {
+      outImg.data.set(ad.subarray(y * aw * 4, (y + 1) * aw * 4), (y * newW + padLeft) * 4);
+    }
+    const od = outImg.data;
+    let written = 0;
+
+    for (let ly = 0; ly <= upperEnd; ly++) {
+      const gxEdge = rowInnerX[ly];
+      const entryDx = rowEntryDx[ly];
+      if (gxEdge < 0 || entryDx < 0 || rowR[ly] < 0) continue;
+      const gy = aoy + ly;
+      let sr = 0;
+      let sg = 0;
+      let sb = 0;
+      let cnt = 0;
+      for (let rj = Math.max(0, ly - 2); rj <= Math.min(upperEnd, ly + 2); rj++) {
+        if (rowR[rj] < 0) continue;
+        sr += rowR[rj];
+        sg += rowG[rj];
+        sb += rowB[rj];
+        cnt++;
+      }
+      const baseR = sr / Math.max(1, cnt);
+      const baseG = sg / Math.max(1, cnt);
+      const baseB = sb / Math.max(1, cnt);
+
+      const startStep = entryDx <= 4 ? 1 : entryDx;
+      for (let step = startStep; step <= entryDx + extWidth; step++) {
+        const gx = gxEdge + inwardDir * step;
+        if (step > entryDx && !inTorsoInterior(gx, gy, 2)) break;
+        const nx = gx - newX;
+        if (nx < 0 || nx >= newW) break;
+        const o = (ly * newW + nx) * 4;
+        if (od[o + 3] >= 240) continue;
+        const insideStep = Math.max(0, step - entryDx);
+        const t = insideStep / Math.max(1, extWidth);
+        const fade = insideStep > extWidth - 4 ? Math.max(0, (extWidth - insideStep + 1) / 5) : 1;
+        const shade = 1 - 0.1 * t;
+        const alpha = Math.round(255 * fade);
+        if (alpha <= od[o + 3]) continue;
+        od[o] = Math.round(baseR * shade);
+        od[o + 1] = Math.round(baseG * shade);
+        od[o + 2] = Math.round(baseB * shade);
+        od[o + 3] = alpha;
+        written++;
+      }
+    }
+
+    if (written >= 16) {
+      padAlphaEdges(outImg, 4, 16);
+      if (nextParts === parts) nextParts = [...parts];
+      const preservedPivot = arm.pivot ?? {
+        x: side === 'l' ? aox + aw * 0.92 : aox + aw * 0.08,
+        y: aoy + ah * 0.08,
+      };
+      const nextZ = needsTuck ? Number(Math.max(backHairZ + 0.1, primaryBody.z - 0.12).toFixed(2)) : arm.z;
+      nextParts[idx] = {
+        ...arm,
+        image: outImg,
+        pivot: preservedPivot,
+        x: newX,
+        z: nextZ,
+      };
+      extendedIds.push(arm.id);
+    }
+  }
+
+  return { extendedIds, parts: nextParts };
+}
+
+export interface IrisContainmentFallbackResult {
+  parts: Part[];
+  healedSides: ('l' | 'r')[];
+}
+
+/**
+ * Source-independent fallback healer for `eye_iris_uncontained`: when an iris sits outside or only partially
+ * overlaps its companion sclera, snaps/expands the sclera backing gently behind the iris (using the sclera's
+ * sampled eyeball tone) so gaze animation never exposes missing sclera or disconnects the pupil.
+ */
+export function ensureEyeIrisContainedFallback(parts: Part[]): IrisContainmentFallbackResult {
+  let nextParts = parts;
+  const healedSides: ('l' | 'r')[] = [];
+
+  for (const side of ['l', 'r'] as const) {
+    const irisIdx = nextParts.findIndex((p) => p.id === `eye_${side}_iris`);
+    const scleraIdx = nextParts.findIndex((p) => p.id === `eye_${side}_sclera`);
+    if (irisIdx < 0 || scleraIdx < 0) continue;
+
+    const iris = nextParts[irisIdx];
+    const sclera = nextParts[scleraIdx];
+    const iw = iris.image.width;
+    const ih = iris.image.height;
+    const idata = iris.image.data;
+    const iox = Math.round(iris.x);
+    const ioy = Math.round(iris.y);
+
+    const sw = sclera.image.width;
+    const sh = sclera.image.height;
+    const sdata = sclera.image.data;
+    const sox = Math.round(sclera.x);
+    const soy = Math.round(sclera.y);
+
+    // Measure current iris containment inside sclera
+    let irisPx = 0;
+    let insidePx = 0;
+    let irisSumX = 0;
+    let irisSumY = 0;
+    for (let y = 0; y < ih; y++) {
+      const row = y * iw;
+      const gy = ioy + y;
+      for (let x = 0; x < iw; x++) {
+        if (idata[(row + x) * 4 + 3] < 96) continue;
+        irisPx++;
+        const gx = iox + x;
+        irisSumX += gx;
+        irisSumY += gy;
+        const sx = gx - sox;
+        const sy = gy - soy;
+        if (sx >= 0 && sx < sw && sy >= 0 && sy < sh && sdata[(sy * sw + sx) * 4 + 3] >= 96) {
+          insidePx++;
+        }
+      }
+    }
+    if (irisPx === 0 || insidePx / irisPx >= 0.55) continue;
+
+    // Sample average sclera eyeball color
+    let sr = 0;
+    let sg = 0;
+    let sb = 0;
+    let scnt = 0;
+    let scleraSumX = 0;
+    let scleraSumY = 0;
+    for (let y = 0; y < sh; y++) {
+      const row = y * sw;
+      for (let x = 0; x < sw; x++) {
+        const o = (row + x) * 4;
+        if (sdata[o + 3] < 160) continue;
+        sr += sdata[o];
+        sg += sdata[o + 1];
+        sb += sdata[o + 2];
+        scleraSumX += sox + x;
+        scleraSumY += soy + y;
+        scnt++;
+      }
+    }
+    if (scnt === 0) continue;
+    const fillR = Math.round(sr / scnt);
+    const fillG = Math.round(sg / scnt);
+    const fillB = Math.round(sb / scnt);
+
+    // If sclera drifted completely off the iris (centroid far away and near-zero overlap), translate sclera onto iris
+    const irisCx = irisSumX / irisPx;
+    const irisCy = irisSumY / irisPx;
+    const scleraCx = scleraSumX / scnt;
+    const scleraCy = scleraSumY / scnt;
+    if (insidePx / irisPx < 0.15 && Math.hypot(irisCx - scleraCx, irisCy - scleraCy) > Math.max(iw, ih) * 0.45) {
+      if (nextParts === parts) nextParts = [...parts];
+      nextParts[scleraIdx] = {
+        ...sclera,
+        x: Math.round(sclera.x + (irisCx - scleraCx)),
+        y: Math.round(sclera.y + (irisCy - scleraCy)),
+      };
+      healedSides.push(side);
+      continue;
+    }
+
+    // Otherwise expand sclera canvas behind the iris opaque footprint (inset slightly so zero white leaks outside)
+    const x0 = Math.min(sox, iox);
+    const y0 = Math.min(soy, ioy);
+    const x1 = Math.max(sox + sw, iox + iw);
+    const y1 = Math.max(soy + sh, ioy + ih);
+    const nw = x1 - x0;
+    const nh = y1 - y0;
+    const outImg = createImage(nw, nh);
+    const dxS = sox - x0;
+    const dyS = soy - y0;
+    for (let y = 0; y < sh; y++) {
+      outImg.data.set(sdata.subarray(y * sw * 4, (y + 1) * sw * 4), ((y + dyS) * nw + dxS) * 4);
+    }
+    const od = outImg.data;
+    let added = 0;
+    for (let y = 0; y < ih; y++) {
+      const row = y * iw;
+      const dy = ioy + y - y0;
+      for (let x = 0; x < iw; x++) {
+        const ia = idata[(row + x) * 4 + 3];
+        if (ia < 120) continue;
+        const dx = iox + x - x0;
+        const o = (dy * nw + dx) * 4;
+        if (od[o + 3] >= 220) continue;
+        od[o] = fillR;
+        od[o + 1] = fillG;
+        od[o + 2] = fillB;
+        od[o + 3] = Math.max(od[o + 3], ia);
+        added++;
+      }
+    }
+    if (added > 0) {
+      padAlphaEdges(outImg, 4, 16);
+      if (nextParts === parts) nextParts = [...parts];
+      nextParts[scleraIdx] = {
+        ...sclera,
+        image: outImg,
+        x: x0,
+        y: y0,
+      };
+      healedSides.push(side);
+    }
+  }
+
+  return { healedSides, parts: nextParts };
+}

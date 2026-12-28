@@ -1,4 +1,5 @@
 import type { HybridBackboneStats } from '../core/hybridSplit.ts';
+import { appendRepairAddendum, type TargetedRedrawPlan } from '../core/qaAutoHeal.ts';
 import type { CompositeQAReport } from '../core/splitRefine.ts';
 import { isInsufficientCredits } from '../lib/billing.ts';
 import {
@@ -16,6 +17,7 @@ import {
   BACKBONE_EXPRESSION_IDS,
   backboneRedrawIdOf,
   backboneTierExpressions,
+  CLOSEUPS,
   type CloseupGeom,
   type CloseupId,
   defaultSubdivisionForTier,
@@ -1207,6 +1209,40 @@ export class SplitSession {
     const valid = new Set([...this.ids(), ...ALL_EXPRESSION_IDS]);
     const targets = ids.filter((id) => valid.has(id));
     if (targets.length > 0) this.run(targets);
+  }
+
+  /**
+   * Executes QA-driven targeted AI redraws: appends each plan's surgical diagnostic repair addendum
+   * to the target layer's prompt (without duplicating) and queues ONLY the flagged layers for regeneration.
+   * Returns the list of layer IDs actually queued.
+   */
+  repairTargeted(plans: readonly TargetedRedrawPlan[]): SplitLayerId[] {
+    if (!this.ctx || plans.length === 0) return [];
+    const drawable = new Set<string>([
+      ...this.ids(),
+      ...ALL_EXPRESSION_IDS,
+      ...Object.keys(LAYERS),
+      ...Object.keys(CLOSEUPS),
+    ]);
+    const targets: SplitLayerId[] = [];
+    const seen = new Set<string>();
+    for (const plan of plans) {
+      const lid = plan.layerId;
+      if (!lid || seen.has(lid) || !drawable.has(lid)) continue;
+      seen.add(lid);
+      // Un-skip if the user previously skipped this layer in custom plan
+      if (this.skippedLayerIds.has(lid)) this.skippedLayerIds.delete(lid);
+      const curPrompt = this.state(lid).prompt;
+      const nextPrompt = appendRepairAddendum(curPrompt, plan.promptAddendum);
+      if (nextPrompt !== curPrompt) {
+        this.setPrompt(lid, nextPrompt);
+      }
+      targets.push(lid);
+    }
+    if (targets.length > 0) {
+      this.run(targets);
+    }
+    return targets;
   }
 
   /** Re-runs placement, scaling, refinement and z-order on already-drawn layers without redrawing or spending credits. */
