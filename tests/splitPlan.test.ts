@@ -474,28 +474,37 @@ describe('pre-split suitability diagnosis & standardize prompt', () => {
     expect(clean.suitability?.issues).toEqual([]);
   });
 
-  it('builds minimal surgical-edit standardization prompts without redraw/cel-shading drift', () => {
+  it('builds concise delta-only surgical-edit prompts without style-poisoning or characterSummary injection', () => {
     const prompt = buildStandardizePrompt({
-      characterSummary: 'semi-painterly red-haired girl in Santa hat and red dress, bare legs',
+      characterSummary: 'modern anime style with clean lineart and Santa hat',
       framing: 'full_body',
       issues: ['pose_perspective', 'limb_occlusion', 'face_occlusion'],
       userNote: 'add red velvet fur-trimmed ankle boots',
     });
-    expect(prompt).toMatch(/Edit this exact illustration with ONLY the minimal/i);
-    expect(prompt).toMatch(/do NOT redraw, re-stylize/i);
+    expect(prompt).toMatch(/Edit this exact illustration with minimal changes/i);
+    expect(prompt).toMatch(/do not add, resize, or alter hats, ribbons, collars, or outfit pieces/i);
+    // Must NEVER inject VLM characterSummary text (which causes clean-lineart style drift)
+    expect(prompt).not.toMatch(/modern anime/i);
+    expect(prompt).not.toMatch(/clean lineart/i);
     expect(prompt).not.toMatch(/\bA-pose\b/i);
     expect(prompt).not.toMatch(/cel-shading/i);
     expect(prompt).not.toMatch(/cartoon/i);
     expect(prompt).not.toMatch(/Flat even studio lighting/i);
-    expect(prompt).toMatch(/gently level the camera to straight-on eye level/i);
-    expect(prompt).toMatch(/gently lower and move the arms off the waist/i);
-    expect(prompt).toMatch(/shift only the stray hair strands/i);
-    expect(prompt).toMatch(/standing side-by-side naturally/i);
-    expect(prompt).toMatch(/Santa hat and red dress/);
+    expect(prompt).not.toMatch(/\bredraw\b/i);
+    expect(prompt).toMatch(/Gently level the camera to straight-on eye level/i);
+    expect(prompt).toMatch(/Gently relax and lower any arm resting on the waist/i);
+    expect(prompt).toMatch(/Shift only stray hair strands/i);
+    expect(prompt).toMatch(/complete the lower legs standing side-by-side naturally/i);
     expect(prompt).toMatch(/red velvet fur-trimmed ankle boots/);
+    expect(prompt.length).toBeLessThan(1100);
 
-    const keepPrompt = buildStandardizePrompt({ framing: 'keep' });
-    expect(keepPrompt).toMatch(/keep the exact same framing, zoom level, and crop scale/i);
-    expect(keepPrompt).not.toMatch(/extend the bottom/i);
+    // Delta-only: when only pose_perspective is flagged, limb/face instructions are omitted
+    const poseOnly = buildStandardizePrompt({ framing: 'keep', issues: ['pose_perspective'] });
+    expect(poseOnly).toMatch(/Gently level the camera/i);
+    expect(poseOnly).not.toMatch(/resting on the waist/i);
+    expect(poseOnly).not.toMatch(/stray hair strands/i);
+    expect(poseOnly).toMatch(/Keep the exact same framing, zoom level, camera crop, and proportions/i);
+    expect(poseOnly).not.toMatch(/extend the bottom/i);
+    expect(poseOnly.length).toBeLessThan(700);
   });
 });

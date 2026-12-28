@@ -71,13 +71,13 @@ describe('SplitSession pre-split standardization & lossless revert', () => {
       groups: {} as never,
       source: 'vision' as const,
       suitability: {
-        characterSummary: 'red-haired girl in Santa hat',
+        characterSummary: 'red-haired girl rendered in modern anime style with clean lineart',
         framing: 'three_quarter' as const,
         issues: [
           { code: 'pose_perspective' as const, detailZh: '仰拍歪头', severity: 'high' as const },
           { code: 'limb_occlusion' as const, detailZh: '叉腰压裙', severity: 'high' as const },
         ],
-        recommendedFraming: 'full_body' as const,
+        recommendedFraming: 'keep' as const,
         verdict: 'recommend' as const,
       },
     };
@@ -106,7 +106,22 @@ describe('SplitSession pre-split standardization & lossless revert', () => {
     expect(session.getSnapshot().analysis?.suitability?.verdict).toBe('recommend');
     const origUrl = session.getSnapshot().sourceUrl;
 
-    // 1. Standardize -> generates candidate preview & saves to gallery (supports up to 4K)
+    // 1a. Keep framing -> omits aspectRatio (preserves native ratio via Nano Banana `auto`) & never injects characterSummary
+    const okKeep = await session.standardize({
+      framing: 'keep',
+      quality: '2K',
+    });
+    expect(okKeep).toBe(true);
+    expect(uploadReferenceMock).toHaveBeenCalledTimes(1);
+    expect(generateImageMock).toHaveBeenCalledTimes(1);
+    const keepReq = generateImageMock.mock.calls[0][0];
+    expect(keepReq.aspectRatio).toBeUndefined();
+    expect(keepReq.resolution).toBe('2K');
+    expect(keepReq.imageUrls).toEqual(['https://cdn.example/ref-orig.png']);
+    expect(keepReq.prompt).not.toMatch(/modern anime|clean lineart/i);
+    expect(keepReq.prompt).toMatch(/Keep the exact same framing/i);
+
+    // 1b. Full-body framing -> uses tall standing `2:3` aspect ratio, reuses uploaded ref, supports up to 4K
     const ok = await session.standardize({
       framing: 'full_body',
       quality: '4K',
@@ -114,14 +129,14 @@ describe('SplitSession pre-split standardization & lossless revert', () => {
     });
     expect(ok).toBe(true);
     expect(uploadReferenceMock).toHaveBeenCalledTimes(1);
-    expect(generateImageMock).toHaveBeenCalledTimes(1);
-    const genReq = generateImageMock.mock.calls[0][0];
-    expect(genReq.aspectRatio).toBe('3:4');
+    expect(generateImageMock).toHaveBeenCalledTimes(2);
+    const genReq = generateImageMock.mock.calls[1][0];
+    expect(genReq.aspectRatio).toBe('2:3');
     expect(genReq.resolution).toBe('4K');
     expect(genReq.imageUrls).toEqual(['https://cdn.example/ref-orig.png']);
-    expect(genReq.prompt).toContain('red-haired girl in Santa hat');
+    expect(genReq.prompt).not.toMatch(/modern anime|clean lineart/i);
     expect(genReq.prompt).toContain('add red boots');
-    expect(addToGalleryMock).toHaveBeenCalledTimes(1);
+    expect(addToGalleryMock).toHaveBeenCalledTimes(2);
 
     const afterGen = session.getSnapshot();
     expect(afterGen.standardize.candidateUrl).toBeTruthy();

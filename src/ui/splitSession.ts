@@ -24,7 +24,6 @@ import {
   isUltraTier,
   type LayerId,
   LAYERS,
-  nearestRatio,
   PACK_EXTRAS,
   resolveBackbonePriceUsd,
   type SplitArtworkAnalysis,
@@ -37,8 +36,7 @@ import {
   ULTRA_DEFAULT,
   ULTRA_PLUS_LAYERS,
 } from '../lib/splitPlan.ts';
-import { shrinkForUpload } from './refImage.ts';
-import { buildForegroundCutout } from './cutout.ts';
+import { buildForegroundCutout, prepareStandardizeReference } from './cutout.ts';
 import {
   analyzeArtwork,
   type Assembled,
@@ -597,8 +595,9 @@ export class SplitSession {
       const baseAnalysis = this.originalAnalysis ?? this.analysis;
       if (!this.originalRefUpload) {
         this.originalRefUpload = (async () => {
-          const prepared = await shrinkForUpload(baseBlob);
-          const ext = prepared.type === 'image/png' ? 'png' : 'jpg';
+          const prepared =
+            typeof prepareStandardizeReference === 'function' ? await prepareStandardizeReference(baseBlob) : baseBlob;
+          const ext = prepared.type === 'image/png' ? 'png' : prepared.type === 'image/webp' ? 'webp' : 'jpg';
           return uploadReference(prepared, `standardize-source.${ext}`);
         })();
         this.originalRefUpload.catch(() => {
@@ -608,15 +607,12 @@ export class SplitSession {
       const refUrl = await this.originalRefUpload;
       if (ctl.signal.aborted || this.disposed) return false;
 
-      let aspectRatio: string = '3:4';
-      if (opts.framing === 'keep') {
-        const dim = await sourceSize(baseBlob).catch(() => ({ height: 4, width: 3 }));
-        aspectRatio = nearestRatio(dim.width, dim.height);
-      }
+      // Keep native aspect ratio (`auto`, i.e. omit `aspectRatio`) when preserving framing so 9:16 portraits
+      // are never widened to 2:3; use tall standing `2:3` when extending to full body.
+      const aspectRatio = opts.framing === 'full_body' ? '2:3' : undefined;
 
       const suit = baseAnalysis?.suitability;
       const prompt = buildStandardizePrompt({
-        characterSummary: suit?.characterSummary,
         framing: opts.framing,
         issues: suit?.issues.map((i) => i.code),
         userNote: opts.userNote,
@@ -624,7 +620,7 @@ export class SplitSession {
 
       const img = await generateImage(
         {
-          aspectRatio,
+          ...(aspectRatio ? { aspectRatio } : {}),
           imageUrls: [refUrl],
           prompt,
           resolution: opts.quality,
