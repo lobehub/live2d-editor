@@ -288,3 +288,37 @@ describe('controller (auto animation + sliders)', () => {
     expect(c.activeMotions()).toHaveLength(0);
   });
 });
+
+describe('hair tip segments', () => {
+  // a long back hair split into a root and a *_low tip that overlap by a band, as l2d.py / the AI split ship it
+  const solid = (w: number, h: number) => ({ width: w, height: h, data: new Uint8ClampedArray(w * h * 4).fill(255) });
+  const parts = [
+    { id: 'back_hair', name: 'Back hair', image: solid(400, 600), x: 300, y: 200, z: 0, head: true },
+    { id: 'back_hair_low', name: 'Back hair (tips)', image: solid(400, 600), x: 300, y: 700, z: 0, head: true },
+    { id: 'face', name: 'Face', image: solid(300, 300), x: 350, y: 250, z: 1 },
+  ];
+  const layout = { bounds: { x: 300, y: 200, w: 400, h: 1100 }, axisX: 500, face: { x: 350, y: 250, w: 300, h: 300 }, eyeL: { x: 380, y: 350, w: 80, h: 40 }, eyeR: { x: 540, y: 350, w: 80, h: 40 }, mouth: { x: 470, y: 470, w: 60, h: 20 }, neckY: 550 };
+  const hairRig = buildRig(parts as never, layout as never, { width: 1000, height: 1400 });
+  const root = hairRig.parts.find((p) => p.id === 'back_hair')!;
+  const tip = hairRig.parts.find((p) => p.id === 'back_hair_low')!;
+
+  it('the tip follows the root where they overlap, however far the root swings', () => {
+    for (const ang of [5, 15, 30]) {
+      const ctx = makeCtx(hairRig, defaultValues(), { hair_back: ang, hair_back_low: ang * 1.3 });
+      for (const y of [710, 740, 790]) {
+        for (const x of [320, 500, 680]) {
+          const a = transformPoint(ctx, root, x, y, [0, 0]);
+          const b = transformPoint(ctx, tip, x, y, [0, 0]);
+          expect(Math.hypot(a[0] - b[0], a[1] - b[1])).toBeLessThan(0.04 * root.bounds.h);
+        }
+      }
+    }
+  });
+  it('the tip still swings further than the root below the seam', () => {
+    const ctx = makeCtx(hairRig, defaultValues(), { hair_back: 10, hair_back_low: 13 });
+    const still = makeCtx(hairRig, defaultValues(), { hair_back: 10, hair_back_low: 0 });
+    const a = transformPoint(ctx, tip, 500, 1250, [0, 0]);
+    const b = transformPoint(still, tip, 500, 1250, [0, 0]);
+    expect(Math.abs(a[0] - b[0])).toBeGreaterThan(20);
+  });
+});
