@@ -72,6 +72,8 @@ export interface Snapshot {
   /** the saved project this model is (set after saving or opening one), so saving again replaces it */
   /** counts the models opened from outside a split (a project, a draft, a sample, a file): what the split pane shows is then out of date */
   loadRev: number;
+  /** bumps when the look owning the active split session is deleted or the stage is cleared, so the split pane disposes it */
+  splitCancelRev: number;
   projectId: string | null;
   projectName: string;
   /** the id the model's autosaved draft is stored under (the project id once it is saved), and when it was last stored */
@@ -150,7 +152,7 @@ export class Studio {
     const mode = readThemeMode();
     this.snap = {
       lang: getLang(), theme: resolveTheme(mode), themeMode: mode, model: null, modelId: 0, toggles: { ...this.controller.toggles }, mesh: false, browOverlay: true, explode: false, explodeAmount: 0.6, framing: 'full', touch: true, touchVoice: false, touchTier: 'mid', bubble: null, stageBg: 'grid',
-      expression: 'normal', playing: [], fps: 0, triangles: 0, loading: false, message: null, inspector: false, unsaved: false, loadRev: 0, projectId: null, projectName: '', draftId: null, draftAt: null, saving: null, projectsRev: 0, confirmLoad: false,
+      expression: 'normal', playing: [], fps: 0, triangles: 0, loading: false, message: null, inspector: false, unsaved: false, loadRev: 0, splitCancelRev: 0, projectId: null, projectName: '', draftId: null, draftAt: null, saving: null, projectsRev: 0, confirmLoad: false,
       hidden: this.hidden, opacity: this.opacity, solo: null, canUndo: false, canRedo: false, rev: 0, looks: [], lookId: 'main',
     };
   }
@@ -424,6 +426,11 @@ export class Studio {
     await new Promise((r) => setTimeout(r, 30));
     try {
       const m = await fn();
+      this.splitToken++;
+      this.lookPending = null;
+      this.lookReplace = false;
+      this.activeSplitLookId = null;
+      this.splitInvalidated = false;
       this.setModel(m, true, !pristine);
       this.set({ loadRev: this.snap.loadRev + 1 });
       this.pack.reset();
@@ -530,9 +537,9 @@ export class Studio {
     this.rememberCurrentWork();
   };
   /** Adds a model as another look of the character and shows it. */
-  addLook = (m: Model, name?: string): void => {
+  addLook = (m: Model, name?: string): string | null => {
     const cur = this.snap.model;
-    if (!cur || this.lookSet.length >= 12) return;
+    if (!cur || this.lookSet.length >= 12) return null;
     this.ensureLooks(cur);
     const from = this.lookSet.find((l) => l.id === this.snap.lookId)!;
     from.model = cur;
@@ -543,6 +550,7 @@ export class Studio {
     this.showLook(m);
     this.rememberCurrentWork();
     this.scheduleDraft();
+    return id;
   };
   addLookFromImage = (f: File): Promise<void> => this.addLookFrom(f.name, async () => splitLocal(f.name.replace(/\.[^.]+$/, ''), await blobToRaw(f)));
   addLookFromLayers = (files: File[]): Promise<void> => this.addLookFrom(files[0].name, () => importLayered(files));
@@ -573,8 +581,10 @@ export class Studio {
     if (i < 0) return;
     if (id === this.snap.lookId) this.switchLook(this.lookSet[i === 0 ? 1 : 0].id);
     this.lookSet = this.lookSet.filter((l) => l.id !== id);
+    if (this.activeSplitLookId === id) this.invalidateActiveSplit(true);
     this.publishLooks();
     this.set({ unsaved: true });
+    this.rememberCurrentWork();
     this.scheduleDraft();
   };
   /** the name she goes by when she has none of her own: that of the model her project is made of, whichever look is on the stage */
@@ -696,7 +706,9 @@ export class Studio {
   private heldSplit: { crops?: Record<string, CloseupGeom>; layers: { file: File; id: string }[]; source: Blob; tierId: string } | null = null;
 
   private splitFiles(): { crops?: Record<string, CloseupGeom>; files: { blob: Blob; name: string }[]; meta: SplitMeta | null } {
-    const live = this.splitProvider?.();
+    const primaryLookId = this.lookSet[0]?.id ?? 'main';
+    const liveBelongsToPrimary = !this.splitInvalidated && (!this.activeSplitLookId || this.activeSplitLookId === primaryLookId);
+    const live = liveBelongsToPrimary ? this.splitProvider?.() : null;
     // a split with nothing drawn yet is kept too, unless a reopened work's stored split has not finished restoring into the panel yet
     const st = live && (live.layers.length > 0 || !this.heldSplit?.layers.length) ? live : this.heldSplit;
     if (!st) return { files: [], meta: null };
@@ -824,13 +836,15 @@ export class Studio {
   };
 
   /** Called the moment AI layer generation starts so a brand-new work enters the character list immediately at 0/N (with the original artwork as cover). */
-  startSplit = (): void => {
+  startSplit = (token?: number): void => {
+    if (!this.isSplitTokenActive(token)) return;
     if (!this.draftsOn || !this.snap.model || this.snap.projectId || this.snap.saving || this.snap.model.parts.length === 0) return;
     void this.saveProject(this.snap.projectName || this.snap.model.name);
   };
 
   /** Called right after a split batch or reassembly finishes so the result is saved immediately instead of waiting 30s. */
-  settleSplit = (): void => {
+  settleSplit = (token?: number): void => {
+    if (!this.isSplitTokenActive(token)) return;
     if (!this.draftsOn || !this.snap.model || !this.snap.unsaved || this.snap.model.parts.length === 0) return;
     if (this.snap.saving || this.drafting) {
       this.flushAfterSave = true;
@@ -1005,13 +1019,14 @@ export class Studio {
     this.renderer?.setRig(null, new Map());
     this.pendingSplit = null;
     this.heldSplit = null;
+    this.invalidateActiveSplit(false);
     this.resetLooks();
     this.hidden = new Set();
     this.opacity = new Map();
     this.solo = null;
     this.undoStack = [];
     this.redoStack = [];
-    this.set({ canRedo: false, canUndo: false, draftAt: null, draftId: null, hidden: this.hidden, model: null, modelId: ++this.modelId, opacity: this.opacity, projectId: null, projectName: '', solo: null, unsaved: false });
+    this.set({ canRedo: false, canUndo: false, draftAt: null, draftId: null, hidden: this.hidden, model: null, modelId: ++this.modelId, opacity: this.opacity, projectId: null, projectName: '', solo: null, splitCancelRev: this.snap.splitCancelRev + 1, unsaved: false });
   }
 
   /** Opens a saved project: its pictures come back from the account and the model is rebuilt from them. */
@@ -1093,26 +1108,99 @@ export class Studio {
   private lookPending: string | null = null;
   /** or it re-splits the look on the stage: the first assembly takes its place and the character stays */
   private lookReplace = false;
-  expectLook = (name: string | null, replace = false): void => { this.lookPending = name; this.lookReplace = replace; };
+  /** monotonic token for the active split session; invalidated when another split starts, stage clears, or the target look is deleted */
+  private splitToken = 0;
+  /** the look id that the active split session belongs to (`null` while waiting for `addLook` to create it) */
+  private activeSplitLookId: string | null = null;
+  /** true after the active split's target look was deleted or stage cleared, rejecting late un-tokened assemblies too */
+  private splitInvalidated = false;
 
-  applySplit = (split: { entries: { image: RawImage; name: string }[]; manifest: PartManifest }, first: boolean, hasDrawn = true): void => {
+  private isSplitTokenActive(token?: number): boolean {
+    return token !== undefined ? token === this.splitToken : !this.splitInvalidated;
+  }
+
+  private invalidateActiveSplit(notifyUi = true): void {
+    this.splitToken++;
+    this.lookPending = null;
+    this.lookReplace = false;
+    this.activeSplitLookId = null;
+    this.splitInvalidated = true;
+    if (notifyUi) this.set({ splitCancelRev: this.snap.splitCancelRev + 1 });
+  }
+
+  /** True when the active split session belongs to the look currently shown on the stage. */
+  isSplitForCurrentLook = (): boolean =>
+    !this.splitInvalidated && (!this.activeSplitLookId || this.activeSplitLookId === this.snap.lookId);
+
+  /** Binds a restored split session (loaded with a saved project/sample) to its look and returns its session token. */
+  bindSplitToLook = (lookId = 'main'): number => {
+    this.splitToken++;
+    this.lookPending = null;
+    this.lookReplace = false;
+    this.activeSplitLookId = lookId;
+    this.splitInvalidated = false;
+    return this.splitToken;
+  };
+
+  expectLook = (name: string | null, replace = false): number => {
+    this.splitToken++;
+    this.lookPending = name;
+    this.lookReplace = replace;
+    this.activeSplitLookId = replace ? this.snap.lookId : (name === null ? 'main' : null);
+    this.splitInvalidated = false;
+    return this.splitToken;
+  };
+
+  applySplit = (split: { entries: { image: RawImage; name: string }[]; manifest: PartManifest }, first: boolean, hasDrawn = true, token?: number): void => {
+    if (!this.isSplitTokenActive(token)) return;
     try {
       if (first && this.lookReplace && this.snap.model) {
         this.lookReplace = false;
-        this.showLook(layeredModel(split.manifest.name ?? 'split', split.entries, split.manifest));
-        if (hasDrawn) this.set({ unsaved: true });
+        const targetId = this.activeSplitLookId ?? this.snap.lookId;
+        if (this.lookSet.length > 0 && !this.lookSet.some((l) => l.id === targetId)) return;
+        const next = layeredModel(split.manifest.name ?? 'split', split.entries, split.manifest);
+        if (targetId !== this.snap.lookId) {
+          const entry = this.lookSet.find((l) => l.id === targetId);
+          if (!entry) return;
+          entry.model = next;
+          if (hasDrawn) {
+            this.set({ unsaved: true });
+            this.scheduleDraft();
+          }
+          return;
+        }
+        this.showLook(next);
+        if (hasDrawn) {
+          this.set({ unsaved: true });
+          this.scheduleDraft();
+        }
         return;
       }
       if (first && this.lookPending !== null && this.snap.model) {
         const name = this.lookPending;
         this.lookPending = null;
-        this.addLook(layeredModel(split.manifest.name ?? 'split', split.entries, split.manifest), name);
+        const addedId = this.addLook(layeredModel(split.manifest.name ?? 'split', split.entries, split.manifest), name);
+        if (addedId) this.activeSplitLookId = addedId;
         return;
       }
       if (first) {
         this.loadedSampleId = null;
         this.pack.reset();
         this.resetLooks();
+        this.activeSplitLookId = 'main';
+      } else if (this.activeSplitLookId !== null && this.lookSet.length > 0) {
+        const owner = this.lookSet.find((l) => l.id === this.activeSplitLookId);
+        // The look this split belonged to was deleted: never overwrite a surviving look.
+        if (!owner) return;
+        // User switched to another look while this split was running: update its stored look in the background without touching the stage.
+        if (owner.id !== this.snap.lookId) {
+          owner.model = layeredModel(split.manifest.name ?? 'split', split.entries, split.manifest);
+          if (hasDrawn) {
+            this.set({ unsaved: true });
+            this.scheduleDraft();
+          }
+          return;
+        }
       }
       // The view is fitted once, on the first assembly. Later assemblies may change the canvas size (the image model answers at its own
       // size) and the extent of the drawing; fitting again would make the character jump in size and position every time a layer lands.
