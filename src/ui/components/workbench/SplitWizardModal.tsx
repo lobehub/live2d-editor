@@ -24,6 +24,7 @@ import {
   ANALYZABLE_PART_GROUPS,
   type AnalyzablePartKey,
   BACKBONE_EXPRESSION_IDS,
+  backboneBaseCredits,
   backboneTierCredits,
   backboneTierExpressions,
   type CloseupId,
@@ -45,6 +46,12 @@ import { useSnapshot } from '../../store.tsx';
 import { styles } from '../../styles.ts';
 import { LayerPreviewModal, type PreviewLayerItem, PreviewThumbButton } from '../LayerPreviewModal.tsx';
 import { CreditNotice } from './CreditNotice.tsx';
+import {
+  ArtworkScanOverlay,
+  BackbonePipelineStrip,
+  ShimmerProgressBar,
+  SplitDissectionStage,
+} from './SplitMotionStage.tsx';
 import type { Workbench } from './useWorkbench.ts';
 
 export type WizardTarget = 'character' | 'look' | 'replace';
@@ -235,6 +242,7 @@ function WizardBody({
   const [configSubstep, setConfigSubstep] = useState<'config' | 'analyze'>('config');
   const [reconfiguring, setReconfiguring] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
+  const [analyzeElapsedSec, setAnalyzeElapsedSec] = useState(0);
   const [previewId, setPreviewId] = useState<string | null>(null);
 
   // Interactive checklist state in Step 2 (Analyse & Customize)
@@ -286,6 +294,19 @@ function WizardBody({
     const timer = window.setInterval(tick, 1000);
     return () => window.clearInterval(timer);
   }, [snap.backbone.startedAt, snap.backbone.status]);
+
+  // Live timer during Step 2 artwork analysis
+  useEffect(() => {
+    if (!snap.analyzing) {
+      setAnalyzeElapsedSec(0);
+      return;
+    }
+    const startedAt = Date.now();
+    const tick = () => setAnalyzeElapsedSec(Math.max(0, Math.floor((Date.now() - startedAt) / 1000)));
+    tick();
+    const timer = window.setInterval(tick, 1000);
+    return () => window.clearInterval(timer);
+  }, [snap.analyzing]);
 
   const activeMode: SplitMode = started && !reconfiguring ? snap.mode : selectedMode;
   const activeTier: Tier['id'] =
@@ -360,16 +381,23 @@ function WizardBody({
     ];
   }, [customPlan, selectedTier]);
 
-  // Live cost estimate reflecting the user's exact checked/skipped selections
+  // Live cost estimate reflecting the user's exact checked/skipped selections (including backbone GPU pass)
   const selectedCredits = useMemo(() => {
-    if (!wb.pricing) return undefined;
+    const bbUsd = snap.backbone.unitPriceUsd;
     if (stage === 'configure') {
-      if (selectedMode === 'backbone') return backboneTierCredits(selectedTier, wb.pricing);
+      if (selectedMode === 'backbone') return backboneTierCredits(selectedTier, wb.pricing, bbUsd);
+      if (!wb.pricing) return undefined;
       const tierObj = TIERS.find((x) => x.id === selectedTier)!;
       return tierCredits(tierObj, wb.pricing);
     }
     if (selectedMode === 'backbone') {
-      let total = 0;
+      const base = backboneBaseCredits(bbUsd);
+      if (customPlan.enabledExpressions.length === 0) {
+        if (base !== undefined) return base;
+        return wb.pricing ? 0 : undefined;
+      }
+      if (!wb.pricing) return undefined;
+      let total = base ?? 0;
       for (const id of customPlan.enabledExpressions) {
         const each = imageCredits(wb.pricing, { inputImages: 1, resolution: layerResolution(id) });
         if (each === undefined) return undefined;
@@ -377,6 +405,7 @@ function WizardBody({
       }
       return total;
     }
+    if (!wb.pricing) return undefined;
     let total = 0;
     for (const id of plannedNbLayerIds) {
       const each = imageCredits(wb.pricing, { inputImages: 1, resolution: layerResolution(id) });
@@ -384,7 +413,7 @@ function WizardBody({
       total += each;
     }
     return total;
-  }, [customPlan.enabledExpressions, plannedNbLayerIds, selectedMode, selectedTier, stage, wb.pricing]);
+  }, [customPlan.enabledExpressions, plannedNbLayerIds, selectedMode, selectedTier, snap.backbone.unitPriceUsd, stage, wb.pricing]);
 
   const requiredUsd = selectedCredits !== undefined && selectedCredits > 0 ? selectedCredits / CREDITS_PER_DOLLAR : undefined;
   const billing = account.billing;
@@ -549,9 +578,9 @@ function WizardBody({
     display: 'inline-flex',
     fontSize: 12,
     gap: 6,
-    padding: '4px 9px',
+    padding: '4px 8px',
     textDecoration: checked ? 'none' : 'line-through',
-    transition: 'all 120ms ease',
+    transition: 'border-color 120ms ease, background-color 120ms ease, color 120ms ease',
   });
 
   const backboneProgress = STAGE_PROGRESS[snap.backbone.stage] ?? 10;
@@ -581,6 +610,24 @@ function WizardBody({
   );
   const exprChoices = useMemo(() => availableExpressionsFor(selectedMode, selectedTier), [selectedMode, selectedTier]);
   const skippedCount = snap.customPlan ? snap.customPlan.skippedLayerIds.length : 0;
+
+  const runningPlanChips = useMemo(() => {
+    const plan = snap.customPlan;
+    const subs = plan?.subdivisions ?? defaultSubdivisionForTier(activeTier);
+    const chips: string[] = [];
+    if (subs.eyes) chips.push(t('wiz.sub.eyes'));
+    if (subs.mouth) chips.push(t('wiz.sub.mouth'));
+    if (subs.fineHair) chips.push(t('wiz.sub.fineHair'));
+    if (subs.arms) chips.push(t('wiz.sub.arms'));
+    if (subs.residual) chips.push(t('wiz.sub.residual'));
+    if (targetExprLayers.length > 0) {
+      chips.push(t('wiz.bbTier.exprCount').replace('{n}', String(targetExprLayers.length)));
+    }
+    if (skippedCount > 0) {
+      chips.push(t('wiz.skippedSummary').replace('{n}', String(skippedCount)));
+    }
+    return chips;
+  }, [activeTier, skippedCount, snap.customPlan, targetExprLayers.length]);
 
   return (
     <Flexbox data-testid="split-wizard" gap={16}>
@@ -635,6 +682,10 @@ function WizardBody({
             >
               <img alt={snap.name} src={snap.sourceUrl} style={{ display: 'block', height: '100%', objectFit: 'contain', width: '100%' }} />
             </PreviewThumbButton>
+            <ArtworkScanOverlay
+              active={(stage === 'analyze' && snap.analyzing) || stage === 'running'}
+              mode={stage === 'analyze' ? 'analyze' : 'running'}
+            />
             {overlayBoxes.length > 0 && (
               <div
                 data-testid="wizard-bbox-overlay"
@@ -656,16 +707,16 @@ function WizardBody({
                       onMouseLeave={() => setHoveredKey((cur) => (cur === item.id ? null : cur))}
                       style={{
                         background: isHovered
-                          ? 'rgba(59, 130, 246, 0.24)'
+                          ? 'color-mix(in srgb, var(--lobe-color-primary) 24%, transparent)'
                           : item.checked
-                            ? 'rgba(59, 130, 246, 0.08)'
-                            : 'rgba(128, 128, 128, 0.06)',
+                            ? 'color-mix(in srgb, var(--lobe-color-primary) 10%, transparent)'
+                            : 'color-mix(in srgb, var(--lobe-color-text-quaternary) 8%, transparent)',
                         border: `${isHovered ? 2 : 1.5}px ${item.checked ? 'solid' : 'dashed'} ${
                           isHovered
                             ? 'var(--lobe-color-primary)'
                             : item.checked
-                              ? 'rgba(59, 130, 246, 0.65)'
-                              : 'rgba(148, 163, 184, 0.55)'
+                              ? 'var(--lobe-color-primary-border)'
+                              : 'var(--lobe-color-border)'
                         }`,
                         borderRadius: 5,
                         cursor: 'pointer',
@@ -676,7 +727,7 @@ function WizardBody({
                         pointerEvents: 'auto',
                         position: 'absolute',
                         top: `${(item.box.y / 1000) * 100}%`,
-                        transition: 'all 120ms ease',
+                        transition: 'opacity 120ms ease, border-color 120ms ease, background-color 120ms ease',
                         width: `${(item.box.w / 1000) * 100}%`,
                       }}
                       title={item.label}
@@ -687,7 +738,7 @@ function WizardBody({
                           style={{
                             background: 'var(--lobe-color-primary)',
                             borderRadius: 4,
-                            color: '#fff',
+                            color: 'var(--lobe-color-text-light-solid)',
                             fontSize: 10,
                             fontWeight: 600,
                             left: 2,
@@ -817,9 +868,10 @@ function WizardBody({
                     const name = tierShortLabel(tier.id);
                     const exprCount = backboneTierExpressions(tier.id).length;
                     const nbCount = tierImages(tier);
+                    const bbUsd = snap.backbone.unitPriceUsd;
                     const credits =
                       selectedMode === 'backbone'
-                        ? backboneTierCredits(tier.id, wb.pricing)
+                        ? backboneTierCredits(tier.id, wb.pricing, bbUsd)
                         : tierCredits(tier, wb.pricing);
 
                     const countBadge =
@@ -831,11 +883,13 @@ function WizardBody({
 
                     const priceLine =
                       selectedMode === 'backbone'
-                        ? exprCount === 0
-                          ? t('wiz.bbTier.standardPrice')
-                          : credits !== undefined
-                            ? t('wiz.bbTier.exprPrice').replace('{usd}', formatUsd(credits))
-                            : t('wiz.bbTier.exprPriceNoUsd').replace('{n}', String(exprCount))
+                        ? bbUsd !== null && credits !== undefined
+                          ? t('wiz.bbTier.totalPrice').replace('{usd}', formatUsd(credits))
+                          : exprCount === 0
+                            ? t('wiz.bbTier.standardPrice')
+                            : credits !== undefined
+                              ? t('wiz.bbTier.exprPrice').replace('{usd}', formatUsd(credits))
+                              : t('wiz.bbTier.exprPriceNoUsd').replace('{n}', String(exprCount))
                         : credits !== undefined
                           ? t('wiz.nbTier.price').replace('{usd}', formatUsd(credits))
                           : '';
@@ -916,9 +970,23 @@ function WizardBody({
           {stage === 'analyze' && (
             <Flexbox data-testid="wiz-analyze" gap={12}>
               {snap.analyzing ? (
-                <Flexbox align={'center'} gap={10} justify={'center'} style={{ minHeight: 280 }}>
-                  <Loader2 className="spin" size={24} />
-                  <Text type={'secondary'}>{t('wiz.analyzing')}</Text>
+                <Flexbox gap={12}>
+                  <SplitDissectionStage
+                    elapsedSec={analyzeElapsedSec}
+                    mode="analyze"
+                    sourceUrl={snap.sourceUrl}
+                  />
+                  <Flexbox align={'center'} gap={8} horizontal justify={'space-between'}>
+                    <Text fontSize={12} type={'secondary'}>{t('wiz.analyzing')}</Text>
+                    <Button
+                      data-testid="wiz-back-config"
+                      icon={ArrowLeft}
+                      onClick={() => setConfigSubstep('config')}
+                      size={'small'}
+                    >
+                      {t('wiz.backToConfig')}
+                    </Button>
+                  </Flexbox>
                 </Flexbox>
               ) : (
                 <>
@@ -937,7 +1005,7 @@ function WizardBody({
                     style={{
                       border: '1px solid var(--lobe-color-border-secondary)',
                       borderRadius: 10,
-                      padding: '10px 12px',
+                      padding: 12,
                     }}
                   >
                     <Text fontSize={12} weight={600}>{t('wiz.group.artwork')}</Text>
@@ -952,7 +1020,7 @@ function WizardBody({
                           fontSize: 12,
                           gap: 5,
                           opacity: 0.85,
-                          padding: '4px 9px',
+                          padding: '4px 8px',
                         }}
                       >
                         <Lock size={11} />
@@ -1031,7 +1099,7 @@ function WizardBody({
                     style={{
                       border: '1px solid var(--lobe-color-border-secondary)',
                       borderRadius: 10,
-                      padding: '10px 12px',
+                      padding: 12,
                     }}
                   >
                     <Text fontSize={12} weight={600}>{t('wiz.group.subdivision')}</Text>
@@ -1070,7 +1138,7 @@ function WizardBody({
                       style={{
                         border: '1px solid var(--lobe-color-border-secondary)',
                         borderRadius: 10,
-                        padding: '10px 12px',
+                        padding: 12,
                       }}
                     >
                       <Flexbox align={'center'} horizontal justify={'space-between'}>
@@ -1200,31 +1268,23 @@ function WizardBody({
                         ? t('sp.backbone.stage.done')
                         : t(`sp.backbone.stage.${snap.backbone.stage}`)}
                     </Text>
-                    <div
-                      style={{
-                        background: 'var(--lobe-color-fill-tertiary)',
-                        borderRadius: 999,
-                        height: 6,
-                        overflow: 'hidden',
-                        width: '100%',
-                      }}
-                    >
-                      <div
-                        style={{
-                          background:
-                            snap.backbone.status === 'done'
-                              ? 'var(--lobe-color-success)'
-                              : 'var(--lobe-color-primary)',
-                          borderRadius: 999,
-                          height: '100%',
-                          transform: `scaleX(${(snap.backbone.status === 'done' ? 100 : backboneProgress) / 100})`,
-                          transformOrigin: 'left center',
-                          transition: 'transform 240ms ease',
-                          width: '100%',
-                        }}
-                      />
-                    </div>
+                    <ShimmerProgressBar
+                      done={snap.backbone.status === 'done'}
+                      percent={snap.backbone.status === 'done' ? 100 : backboneProgress}
+                    />
+                    <BackbonePipelineStrip stage={snap.backbone.status === 'done' ? 'done' : snap.backbone.stage} />
                   </Flexbox>
+
+                  {snap.backbone.status !== 'done' && (
+                    <SplitDissectionStage
+                      compact={targetExprLayers.length > 0}
+                      elapsedSec={elapsedSec}
+                      mode="backbone"
+                      plannedChips={runningPlanChips}
+                      sourceUrl={snap.sourceUrl}
+                      stage={snap.backbone.stage}
+                    />
+                  )}
 
                   {targetExprLayers.length > 0 && (
                     <Flexbox
@@ -1265,27 +1325,10 @@ function WizardBody({
                     </Flexbox>
                     <Text fontSize={12} type={'secondary'}>{t('sp.stopNote')}</Text>
                   </Flexbox>
-                  <div
-                    style={{
-                      background: 'var(--lobe-color-fill-tertiary)',
-                      borderRadius: 999,
-                      height: 6,
-                      overflow: 'hidden',
-                      width: '100%',
-                    }}
-                  >
-                    <div
-                      style={{
-                        background: 'var(--lobe-color-primary)',
-                        borderRadius: 999,
-                        height: '100%',
-                        transform: `scaleX(${(snap.layers.length ? Math.max(4, Math.round((nbDoneCount / snap.layers.length) * 100)) : 8) / 100})`,
-                        transformOrigin: 'left center',
-                        transition: 'transform 240ms ease',
-                        width: '100%',
-                      }}
-                    />
-                  </div>
+                  <ShimmerProgressBar
+                    done={false}
+                    percent={snap.layers.length ? Math.max(4, Math.round((nbDoneCount / snap.layers.length) * 100)) : 8}
+                  />
                   <div
                     style={{
                       display: 'grid',

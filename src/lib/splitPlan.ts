@@ -1,5 +1,5 @@
 import type { ModelPricing } from './imageCost.ts';
-import { imageCredits } from './imageCost.ts';
+import { CREDITS_PER_DOLLAR, imageCredits } from './imageCost.ts';
 
 /** Aspect ratios the image model takes, as width / height. */
 export const RATIOS = { '1:1': 1, '16:9': 16 / 9, '2:3': 2 / 3, '3:4': 3 / 4 } as const;
@@ -169,17 +169,50 @@ export const BACKBONE_TIER_EXPRESSIONS: Record<Tier['id'], readonly CloseupId[]>
 
 export const backboneTierExpressions = (tierId: Tier['id']): readonly CloseupId[] => BACKBONE_TIER_EXPRESSIONS[tierId];
 
-/** Estimated Nano Banana credits for the dynamic expression add-ons included in a See-through tier (0 for basic). */
-export const backboneTierCredits = (tierId: Tier['id'], pricing: ModelPricing | null | undefined): number | undefined => {
+/** Default See-through V3 decomposition resolution requested by the editor. */
+export const BACKBONE_DEFAULT_RESOLUTION = 1024;
+
+/** Resolves the authoritative per-call USD price for a backbone resolution from the host pricing map. */
+export const resolveBackbonePriceUsd = (
+  pricing: Record<string, number> | null | undefined,
+  resolution = BACKBONE_DEFAULT_RESOLUTION,
+): number | null => {
+  if (!pricing) return null;
+  const key = resolution > 1024 ? '1280' : '1024';
+  const direct = pricing[key] ?? pricing[String(resolution)];
+  if (typeof direct === 'number' && Number.isFinite(direct) && direct >= 0) return direct;
+  const values = Object.values(pricing).filter((v) => typeof v === 'number' && Number.isFinite(v) && v >= 0);
+  return values.length > 0 ? Math.min(...values) : null;
+};
+
+/** Converts a per-call backbone USD price into LobeHub credits. */
+export const backboneBaseCredits = (backboneUsd: number | null | undefined): number | undefined => {
+  if (typeof backboneUsd !== 'number' || !Number.isFinite(backboneUsd) || backboneUsd < 0) return undefined;
+  return Math.ceil(backboneUsd * CREDITS_PER_DOLLAR);
+};
+
+/**
+ * Estimated total credits for a See-through tier: includes the backbone pass cost when `backboneUsd`
+ * is provided by the host (e.g. `$0.15` for 1024px) plus any dynamic Nano Banana expression closeups.
+ */
+export const backboneTierCredits = (
+  tierId: Tier['id'],
+  pricing: ModelPricing | null | undefined,
+  backboneUsd?: number | null,
+): number | undefined => {
+  const base = backboneBaseCredits(backboneUsd);
   const ids = BACKBONE_TIER_EXPRESSIONS[tierId];
-  if (ids.length === 0) return pricing ? 0 : undefined;
-  let total = 0;
+  if (ids.length === 0) {
+    if (base !== undefined) return base;
+    return pricing ? 0 : undefined;
+  }
+  let exprTotal = 0;
   for (const id of ids) {
     const each = imageCredits(pricing, { inputImages: 1, resolution: layerResolution(id) });
     if (each === undefined) return undefined;
-    total += each;
+    exprTotal += each;
   }
-  return total;
+  return (base ?? 0) + exprTotal;
 };
 
 /** Maps a backbone manifest part id to its matching Nano Banana redrawable layer id, or `null` for procedural/residual parts. */

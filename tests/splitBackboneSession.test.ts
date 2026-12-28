@@ -33,7 +33,7 @@ vi.mock('../src/ui/nbSplit.ts', () => ({
   syncCtxLayout: (...args: unknown[]) => syncCtxLayoutMock(...args),
 }));
 
-import { BACKBONE_EXPRESSION_IDS, backboneRedrawIdOf, backboneTierCredits, backboneTierExpressions } from '../src/lib/splitPlan.ts';
+import { BACKBONE_EXPRESSION_IDS, backboneBaseCredits, backboneRedrawIdOf, backboneTierCredits, backboneTierExpressions, resolveBackbonePriceUsd } from '../src/lib/splitPlan.ts';
 import { NotSignedInError } from '../src/platform/index.ts';
 import { SplitSession } from '../src/ui/splitSession.ts';
 
@@ -48,8 +48,12 @@ beforeEach(() => {
 });
 
 describe('SplitSession hybrid backbone integration', () => {
-  it('probes backbone availability on init, defaults to backbone mode, and reflects provider metadata', async () => {
-    checkBackboneStatusMock.mockResolvedValue({ available: true, provider: 'seethrough-v3' });
+  it('probes backbone availability on init, defaults to backbone mode, and reflects provider and pricing metadata', async () => {
+    checkBackboneStatusMock.mockResolvedValue({
+      available: true,
+      pricing: { '1024': 0.15, '1280': 0.25 },
+      provider: 'seethrough-v3',
+    });
     const session = new SplitSession(new Blob(['x']), 'hero', { onAssemble: () => {}, onAuthError: () => {} });
     await session.init({ assemble: false });
 
@@ -58,8 +62,24 @@ describe('SplitSession hybrid backbone integration', () => {
     expect(snap.mode).toBe('backbone');
     expect(snap.backbone.available).toBe(true);
     expect(snap.backbone.provider).toBe('seethrough-v3');
+    expect(snap.backbone.pricing).toEqual({ '1024': 0.15, '1280': 0.25 });
+    expect(snap.backbone.unitPriceUsd).toBe(0.15);
     expect(snap.backbone.status).toBe('idle');
     expect(snap.backbone.stage).toBe('idle');
+  });
+
+  it('computes combined backbone + expression credits for all See-through tiers when host returns pricing', () => {
+    const imgPricing = { units: [{ name: 'imageGeneration', rate: 0.044, strategy: 'fixed', unit: 'image' }] };
+    const bbUsd = resolveBackbonePriceUsd({ '1024': 0.15, '1280': 0.25 });
+    expect(bbUsd).toBe(0.15);
+    expect(backboneBaseCredits(bbUsd)).toBe(150_000);
+    // Basic tier includes $0.15 backbone pass even if image pricing is absent
+    expect(backboneTierCredits('standard', null, bbUsd)).toBe(150_000);
+    expect(backboneTierCredits('standard', imgPricing, bbUsd)).toBe(150_000);
+    // Standard tier: $0.15 backbone + 4 x $0.044 expressions = $0.326
+    expect(backboneTierCredits('fine', imgPricing, bbUsd)).toBe(326_000);
+    // Fine tier: $0.15 backbone + 9 x $0.044 expressions = $0.546
+    expect(backboneTierCredits('ultra', imgPricing, bbUsd)).toBe(546_000);
   });
 
   it('marks backbone unavailable and keeps layers mode when host returns available=false', async () => {

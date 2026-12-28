@@ -103,6 +103,8 @@ export interface BackboneDecomposeResult {
 /** Availability probe returned by the host platform for the dedicated multi-layer backbone service. */
 export interface BackboneStatus {
   available: boolean;
+  /** Optional per-resolution USD pricing map returned by the host (e.g. `{ '1024': 0.15, '1280': 0.25 }`). */
+  pricing?: Record<string, number> | null;
   provider: string | null;
 }
 
