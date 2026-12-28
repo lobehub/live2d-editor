@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { iou } from '../src/core/image.ts';
-import { PART_IDS, autoSplit, buildParts, cleanReferenceBackground, detectLayout, extractForeground, fallbackFeatureBoxes, isSkin, localizeFaceFromLayers } from '../src/core/segmentation.ts';
+import { PART_IDS, autoSplit, buildParts, cleanReferenceBackground, detectLayout, extractForeground, extractForegroundCutout, fallbackFeatureBoxes, isSkin, localizeFaceFromLayers } from '../src/core/segmentation.ts';
 import { SYN, syntheticCharacter } from './fixtures.ts';
 
 describe('foreground extraction', () => {
@@ -358,5 +358,24 @@ describe('part building', () => {
   it('works for an opaque image with a flat background colour', () => {
     const r = autoSplit(syntheticCharacter({ background: [240, 240, 240] }))!;
     expect(r.parts.length).toBe(9);
+  });
+  it('extractForegroundCutout removes both dark and pure-white backgrounds into transparent RGBA while keeping dimensions', () => {
+    const onWhite = syntheticCharacter({ background: [255, 255, 255] });
+    const cutWhite = extractForegroundCutout(onWhite);
+    expect(cutWhite.changed).toBe(true);
+    expect(cutWhite.image.width).toBe(onWhite.width);
+    expect(cutWhite.image.height).toBe(onWhite.height);
+    expect(cutWhite.image.data[3]).toBe(0);
+    const mid = (Math.floor(onWhite.height * 0.45) * onWhite.width + Math.floor(onWhite.width * 0.5)) * 4;
+    expect(cutWhite.image.data[mid + 3]).toBe(255);
+
+    const onDark = syntheticCharacter({ background: [12, 12, 14] });
+    const cutDark = extractForegroundCutout(onDark);
+    expect(cutDark.changed).toBe(true);
+    expect(cutDark.image.data[3]).toBe(0);
+    expect(cutDark.image.data[mid + 3]).toBe(255);
+
+    const transparent = syntheticCharacter();
+    expect(extractForegroundCutout(transparent).changed).toBe(false);
   });
 });

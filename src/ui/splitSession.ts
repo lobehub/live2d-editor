@@ -40,6 +40,7 @@ import {
   type Assembled,
   assembleSplit,
   type BackboneAssembled,
+  buildForegroundCutout,
   cropGeomOf,
   type DoneLayer,
   detectExtras,
@@ -117,12 +118,16 @@ export interface StandardizeState {
   applied: boolean;
   /** Resolution of the current generated candidate awaiting user confirmation. */
   candidateQuality: '1K' | '2K';
+  /** Transparent foreground cutout object URL of the candidate preview when available. */
+  candidateCutoutUrl: string | null;
   /** Preview object URL of the newly generated standard illustration awaiting confirmation. */
   candidateUrl: string | null;
   /** Human-readable error message from the last conversion attempt. */
   error: string;
   /** Raw error object for billing/quota handling (`CreditNotice`). */
   errorObj: unknown;
+  /** Preserved transparent cutout URL of the original uploaded artwork when available. */
+  originalCutoutUrl: string | null;
   /** Preserved object URL of the original uploaded artwork so the user can compare or revert at any time. */
   originalSourceUrl: string | null;
   /** True while Nano Banana 3 is generating a standardized version. */
@@ -143,6 +148,8 @@ export interface SplitSnapshot {
   billingError: unknown;
   /** Latest custom plan confirmed by the user in the analysis step (null until confirmed). */
   customPlan: SplitCustomPlan | null;
+  /** Transparent RGBA foreground cutout object URL of the active artwork (null if original already has alpha or full-bleed backdrop). */
+  cutoutUrl: string | null;
   /** a vision model is looking for accessories */
   detecting: boolean;
   /** Zero-GPU Phase 2 automatic enhancements added during the latest Nano Banana assembly. */
@@ -161,6 +168,8 @@ export interface SplitSnapshot {
   phase: 'preparing' | 'ready' | 'error';
   /** Latest static composite Auto-QA report across assembled rest-pose layers. */
   qa: CompositeQAReport | null;
+  /** True original pixel dimensions of the active source image (preserved even when rendering a scaled preview cutout). */
+  sourceDim: { height: number; width: number } | null;
   sourceUrl: string;
   /** Pre-split illustration standardization state (convert tilted/occluded art to front-view A-pose white background). */
   standardize: StandardizeState;
@@ -273,6 +282,7 @@ export class SplitSession {
   private standardizeAbort: AbortController | null = null;
   private candidateBlob: Blob | null = null;
   private originalSource: Blob | null = null;
+  private originalCutoutUrl: string | null = null;
   private originalAnalysis: SplitArtworkAnalysis | null = null;
   private originalRefUpload: Promise<string> | null = null;
   /** while a split is being opened again, nothing may replace the model on the stage: its fine-tuning is kept until a layer is redrawn */
@@ -298,6 +308,7 @@ export class SplitSession {
       },
       billingError: null,
       customPlan: null,
+      cutoutUrl: null,
       detecting: false,
       enhancement: null,
       error: '',
@@ -309,13 +320,16 @@ export class SplitSession {
       name,
       phase: 'preparing',
       qa: null,
+      sourceDim: null,
       sourceUrl: URL.createObjectURL(source),
       standardize: {
         applied: false,
+        candidateCutoutUrl: null,
         candidateQuality: '2K',
         candidateUrl: null,
         error: '',
         errorObj: null,
+        originalCutoutUrl: null,
         originalSourceUrl: null,
         running: false,
         status: '',
@@ -336,14 +350,17 @@ export class SplitSession {
   /** Reads the picture and puts the local split on the stage, so there is something to see before anything is drawn. */
   async init(opts: { assemble?: boolean; layout?: SplitLayoutHint } = {}): Promise<void> {
     try {
-      const [ctx, bbStatus] = await Promise.all([
-        prepareSplit(this.source, opts.layout ? scaleLayoutHint(opts.layout, (await sourceSize(this.source)).width) : undefined),
+      const dim = await sourceSize(this.source).catch(() => null);
+      const [ctx, bbStatus, cutoutBlob] = await Promise.all([
+        prepareSplit(this.source, opts.layout && dim ? scaleLayoutHint(opts.layout, dim.width) : undefined),
         checkBackboneStatus().catch(() => ({ available: false, pricing: null, provider: null })),
+        typeof buildForegroundCutout === 'function' ? buildForegroundCutout(this.source).catch(() => null) : Promise.resolve(null),
       ]);
       if (this.disposed) return;
       this.ctx = ctx;
       if (bbStatus.available && !this.layersModeTouched) this.mode = 'backbone';
       const bbPricing = bbStatus.pricing ?? null;
+      const cutoutUrl = cutoutBlob ? URL.createObjectURL(cutoutBlob) : null;
       this.snap = {
         ...this.snap,
         backbone: {
@@ -355,8 +372,10 @@ export class SplitSession {
           status: bbStatus.available ? 'idle' : 'unavailable',
           unitPriceUsd: resolveBackbonePriceUsd(bbPricing),
         },
+        cutoutUrl,
         mode: this.mode,
         phase: 'ready',
+        sourceDim: dim,
       };
       this.refresh();
       if (opts.assemble !== false) void this.assemble();
@@ -427,9 +446,14 @@ export class SplitSession {
     for (const url of this.backboneThumbs.values()) URL.revokeObjectURL(url);
     this.backboneThumbs.clear();
     if (this.snap.standardize.candidateUrl) URL.revokeObjectURL(this.snap.standardize.candidateUrl);
+    if (this.snap.standardize.candidateCutoutUrl) URL.revokeObjectURL(this.snap.standardize.candidateCutoutUrl);
     if (this.snap.standardize.originalSourceUrl && this.snap.standardize.originalSourceUrl !== this.snap.sourceUrl) {
       URL.revokeObjectURL(this.snap.standardize.originalSourceUrl);
     }
+    if (this.snap.cutoutUrl && this.snap.cutoutUrl !== this.originalCutoutUrl) {
+      URL.revokeObjectURL(this.snap.cutoutUrl);
+    }
+    if (this.originalCutoutUrl) URL.revokeObjectURL(this.originalCutoutUrl);
     URL.revokeObjectURL(this.snap.sourceUrl);
     this.listeners.clear();
   }
@@ -614,9 +638,22 @@ export class SplitSession {
       if (ctl.signal.aborted || this.disposed) return false;
 
       if (this.snap.standardize.candidateUrl) URL.revokeObjectURL(this.snap.standardize.candidateUrl);
+      if (this.snap.standardize.candidateCutoutUrl) URL.revokeObjectURL(this.snap.standardize.candidateCutoutUrl);
       this.candidateBlob = blob;
       const candidateUrl = URL.createObjectURL(blob);
-      patchStd({ candidateQuality: opts.quality, candidateUrl, error: '', errorObj: null, running: false, status: '' });
+      const candCutout =
+        typeof buildForegroundCutout === 'function' ? await buildForegroundCutout(blob).catch(() => null) : null;
+      const candidateCutoutUrl = candCutout ? URL.createObjectURL(candCutout) : null;
+      patchStd({
+        candidateCutoutUrl,
+        candidateQuality: opts.quality,
+        candidateUrl,
+        error: '',
+        errorObj: null,
+        originalCutoutUrl: this.originalCutoutUrl ?? this.snap.cutoutUrl,
+        running: false,
+        status: '',
+      });
 
       // Save the generated standard illustration to the user's gallery in the background so it is never lost.
       void addToGallery(blob, {
@@ -643,11 +680,13 @@ export class SplitSession {
     this.standardizeAbort?.abort();
     this.standardizeAbort = null;
     if (this.snap.standardize.candidateUrl) URL.revokeObjectURL(this.snap.standardize.candidateUrl);
+    if (this.snap.standardize.candidateCutoutUrl) URL.revokeObjectURL(this.snap.standardize.candidateCutoutUrl);
     this.candidateBlob = null;
     this.snap = {
       ...this.snap,
       standardize: {
         ...this.snap.standardize,
+        candidateCutoutUrl: null,
         candidateUrl: null,
         error: '',
         errorObj: null,
@@ -669,8 +708,12 @@ export class SplitSession {
     const originalUrl = this.snap.standardize.originalSourceUrl ?? prevSourceUrl;
     if (!this.originalSource) {
       this.originalSource = this.source;
+      this.originalCutoutUrl = this.snap.cutoutUrl;
       this.originalAnalysis = this.analysis;
+    } else if (this.snap.cutoutUrl && this.snap.cutoutUrl !== this.originalCutoutUrl) {
+      URL.revokeObjectURL(this.snap.cutoutUrl);
     }
+    const reusedCutoutUrl = this.snap.standardize.candidateCutoutUrl;
     if (this.snap.standardize.candidateUrl) URL.revokeObjectURL(this.snap.standardize.candidateUrl);
     this.candidateBlob = null;
 
@@ -679,6 +722,7 @@ export class SplitSession {
 
     this.source = nextBlob;
     const nextSourceUrl = URL.createObjectURL(nextBlob);
+    const nextDim = await sourceSize(nextBlob).catch(() => null);
     this.analysis = null;
     this.analysisPromise = null;
     this.detected = false;
@@ -690,13 +734,17 @@ export class SplitSession {
       ...this.snap,
       analysis: null,
       analyzing: true,
+      cutoutUrl: reusedCutoutUrl,
+      sourceDim: nextDim,
       sourceUrl: nextSourceUrl,
       standardize: {
         ...this.snap.standardize,
         applied: true,
+        candidateCutoutUrl: null,
         candidateUrl: null,
         error: '',
         errorObj: null,
+        originalCutoutUrl: this.originalCutoutUrl,
         originalSourceUrl: originalUrl,
         running: false,
         status: '',
@@ -705,9 +753,20 @@ export class SplitSession {
     this.refresh();
 
     try {
-      const ctx = await prepareSplit(this.source);
+      const [ctx, cutoutBlob] = await Promise.all([
+        prepareSplit(this.source),
+        reusedCutoutUrl
+          ? Promise.resolve(null)
+          : typeof buildForegroundCutout === 'function'
+            ? buildForegroundCutout(this.source).catch(() => null)
+            : Promise.resolve(null),
+      ]);
       if (this.disposed) return false;
       this.ctx = ctx;
+      if (cutoutBlob) {
+        this.snap = { ...this.snap, cutoutUrl: URL.createObjectURL(cutoutBlob) };
+        this.refresh();
+      }
       await this.analyze();
       return true;
     } catch (e) {
@@ -725,13 +784,18 @@ export class SplitSession {
     this.standardizeAbort?.abort();
     this.standardizeAbort = null;
     if (this.snap.standardize.candidateUrl) URL.revokeObjectURL(this.snap.standardize.candidateUrl);
+    if (this.snap.standardize.candidateCutoutUrl) URL.revokeObjectURL(this.snap.standardize.candidateCutoutUrl);
     this.candidateBlob = null;
 
     const currentUrl = this.snap.sourceUrl;
     const originalUrl = this.snap.standardize.originalSourceUrl;
     if (currentUrl !== originalUrl) URL.revokeObjectURL(currentUrl);
+    if (this.snap.cutoutUrl && this.snap.cutoutUrl !== this.originalCutoutUrl) {
+      URL.revokeObjectURL(this.snap.cutoutUrl);
+    }
 
     this.source = this.originalSource;
+    const origDim = await sourceSize(this.source).catch(() => null);
     this.analysis = this.originalAnalysis;
     this.analysisPromise = null;
     this.extras = this.analysis?.extras ?? [];
@@ -744,10 +808,13 @@ export class SplitSession {
       ...this.snap,
       analysis: this.analysis,
       analyzing: false,
+      cutoutUrl: this.originalCutoutUrl,
+      sourceDim: origDim,
       sourceUrl: originalUrl,
       standardize: {
         ...this.snap.standardize,
         applied: false,
+        candidateCutoutUrl: null,
         candidateUrl: null,
         error: '',
         errorObj: null,

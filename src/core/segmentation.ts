@@ -423,6 +423,99 @@ export function cleanReferenceBackground(img: RawImage): { changed: boolean; ima
   return { changed: true, image: out };
 }
 
+/**
+ * Produces a transparent RGBA foreground cutout of an opaque character illustration (removing solid white,
+ * dark, colored, bimodal/framed backdrops, enclosed backdrop pockets, and corner signatures) while keeping
+ * exact canvas dimensions so normalised `[0..1000]` analysis boxes remain aligned.
+ * Boundary pixels are softly feathered and colour-decontaminated from interior neighbours to avoid dark/white fringes.
+ */
+export function extractForegroundCutout(img: RawImage): { changed: boolean; image: RawImage } {
+  const { width: w, height: h, data } = img;
+  let transparent = 0;
+  for (let i = 0; i < w * h; i++) if (data[i * 4 + 3] < 250) transparent++;
+  if (transparent > w * h * 0.02) return { changed: false, image: img };
+
+  const fg = extractForeground(img);
+  let fgCount = 0;
+  for (let i = 0; i < w * h; i++) if (fg[i]) fgCount++;
+  const fgRatio = fgCount / Math.max(1, w * h);
+  if (fgRatio < 0.08 || fgRatio > 0.92) {
+    return { changed: false, image: img };
+  }
+
+  // Mark interior foreground pixels (all 4-neighbours are foreground) for halo-free boundary colour decontamination.
+  const interior = new Uint8Array(w * h);
+  for (let y = 1; y < h - 1; y++) {
+    const row = y * w;
+    for (let x = 1; x < w - 1; x++) {
+      const i = row + x;
+      if (fg[i] && fg[i - 1] && fg[i + 1] && fg[i - w] && fg[i + w]) interior[i] = 1;
+    }
+  }
+
+  const out = createImage(w, h);
+  const od = out.data;
+  for (let y = 0; y < h; y++) {
+    const row = y * w;
+    for (let x = 0; x < w; x++) {
+      const i = row + x;
+      const o = i * 4;
+      if (!fg[i]) {
+        od[o] = 0;
+        od[o + 1] = 0;
+        od[o + 2] = 0;
+        od[o + 3] = 0;
+        continue;
+      }
+      let bgN = 0;
+      if (x > 0 && !fg[i - 1]) bgN++;
+      if (x + 1 < w && !fg[i + 1]) bgN++;
+      if (y > 0 && !fg[i - w]) bgN++;
+      if (y + 1 < h && !fg[i + w]) bgN++;
+      if (bgN > 0) {
+        // Sample clean interior foreground neighbours so dark/white backdrop bleed does not form a rim halo.
+        let sr = 0;
+        let sg = 0;
+        let sb = 0;
+        let sn = 0;
+        for (let dy = -1; dy <= 1; dy++) {
+          const ny = y + dy;
+          if (ny < 0 || ny >= h) continue;
+          const nRow = ny * w;
+          for (let dx = -1; dx <= 1; dx++) {
+            const nx = x + dx;
+            if (nx < 0 || nx >= w) continue;
+            const ni = nRow + nx;
+            if (interior[ni]) {
+              const no = ni * 4;
+              sr += data[no];
+              sg += data[no + 1];
+              sb += data[no + 2];
+              sn++;
+            }
+          }
+        }
+        if (sn > 0) {
+          od[o] = Math.round(sr / sn);
+          od[o + 1] = Math.round(sg / sn);
+          od[o + 2] = Math.round(sb / sn);
+        } else {
+          od[o] = data[o];
+          od[o + 1] = data[o + 1];
+          od[o + 2] = data[o + 2];
+        }
+        od[o + 3] = Math.max(0, Math.round(255 * (1 - bgN * 0.2)));
+      } else {
+        od[o] = data[o];
+        od[o + 1] = data[o + 1];
+        od[o + 2] = data[o + 2];
+        od[o + 3] = 255;
+      }
+    }
+  }
+  return { changed: true, image: out };
+}
+
 // ---------------------------------------------------------------------------
 // layout detection
 // ---------------------------------------------------------------------------

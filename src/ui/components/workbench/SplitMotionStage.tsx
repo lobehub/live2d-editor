@@ -214,8 +214,9 @@ const motionStyles = createStaticStyles(({ css, cssVar }) => ({
     height: 118px;
     overflow: hidden;
     border-radius: 9px;
-    border: 1px solid color-mix(in srgb, ${cssVar.colorBorder} 85%, transparent);
-    background: ${cssVar.colorBgElevated};
+    border: 1px solid color-mix(in srgb, ${cssVar.colorBorder} 70%, transparent);
+    background: color-mix(in srgb, ${cssVar.colorBgElevated} 52%, transparent);
+    backdrop-filter: blur(2px);
     box-shadow: ${cssVar.boxShadowSecondary};
     transform-origin: center center;
     will-change: transform, opacity;
