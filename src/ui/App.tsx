@@ -134,7 +134,7 @@ function Shell({ studio }: { studio: Studio }) {
       </div>
       <SplitInspector />
       <UnsavedPrompt />
-      <ToastHost position={'bottom'} />
+      <ToastHost position={s.workspaceMode === 'preview' ? 'bottom-right' : 'bottom'} />
       {dragging && <div className={styles.drop}>{t('dropHint')}</div>}
     </div>
   );
