@@ -146,7 +146,14 @@ function applyDeformer(ctx: FrameCtx, d: Deformer, part: RigPart, x: number, y: 
     case 'legSwing': {
       // about the hip: the leg slider, a little weight shift with the body lean, and a kick out when the body hops
       const rad = d.sign * ((v[d.param] ?? 0) * 0.2 + (v._jump ?? 0) * 0.07) + 0.12 * (v.ParamBodyAngleZ ?? 0) * DEG;
-      rot(x, y, part.anchor.x, part.anchor.y, rad / DEG, out);
+      const piv = d.pivot ?? part.anchor;
+      rot(x, y, piv.x, piv.y, rad / DEG, out);
+      return;
+    }
+    case 'legJoint': {
+      // secondary hierarchical knee / ankle bend riding on the hip swing
+      const rad = d.sign * ((v[d.param] ?? 0) * 0.16 * d.gain + (v._jump ?? 0) * 0.05 * d.gain);
+      rot(x, y, d.pivot.x, d.pivot.y, rad / DEG, out);
       return;
     }
     case 'armSwing': {

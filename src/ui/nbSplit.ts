@@ -345,7 +345,9 @@ export async function runBackboneSplit(
         eyes: sub.eyes ? {} : (false as const),
         fineHair: sub.fineHair ? {} : (false as const),
         fx: false as const,
+        legs: sub.legs ? {} : (false as const),
         mouth: sub.mouth ? {} : (false as const),
+        skirt: sub.skirt ? {} : (false as const),
       }
     : { fx: false as const };
   const hybrid = assembleHybridBackbone(ctx.raw, res.psdBytes, {
@@ -935,19 +937,23 @@ export async function assembleSplit(
       proceduralParts.push(...proc.addedIds);
     }
 
-    // 7. Stage 2 commercial recursive subdivision (eyes, continuous mouth, articulated arms, multi-strand hair; non-artwork FX off by default)
+    // 7. Stage 2 commercial recursive subdivision (eyes, continuous mouth, articulated arms/legs, layered skirt, multi-strand hair; non-artwork FX off by default)
     const sub = subdivisions;
     const wantCommercialEyes = eyeSplitComplete && (sub ? sub.eyes : true);
     const wantCommercialMouth = (drawnIds.has('mouth') || drawnIds.has('mouth_lip')) && (sub ? sub.mouth : true);
     const wantArticulatedArms = (drawnIds.has('arm_l') || drawnIds.has('arm_r')) && (sub ? sub.arms : true);
-    const wantFineHair = coreFullReady && !plannedIds.has('hair_side_l') && !plannedIds.has('hair_tip_l') && (sub ? sub.fineHair : true);
-    if (wantCommercialEyes || wantCommercialMouth || wantArticulatedArms || wantFineHair) {
+    const wantArticulatedLegs = coreFullReady && (drawnIds.has('leg_l') || drawnIds.has('leg_r')) && (sub ? (sub.legs ?? true) : true);
+    const wantLayeredSkirt = coreFullReady && drawnIds.has('skirt') && (sub ? (sub.skirt ?? true) : true);
+    const wantFineHair = coreFullReady && (sub ? sub.fineHair : true);
+    if (wantCommercialEyes || wantCommercialMouth || wantArticulatedArms || wantArticulatedLegs || wantLayeredSkirt || wantFineHair) {
       const stage2 = applyCommercialStage2(assembledParts, scaledLayout, scaledSrc, {
         arms: wantArticulatedArms ? {} : false,
         eyes: wantCommercialEyes ? {} : false,
         fineHair: wantFineHair ? {} : false,
         fx: false,
+        legs: wantArticulatedLegs ? {} : false,
         mouth: wantCommercialMouth ? {} : false,
+        skirt: wantLayeredSkirt ? {} : false,
       });
       assembledParts = stage2.parts;
       commercial = stage2.stats;
@@ -1008,6 +1014,8 @@ export async function assembleSplit(
     (commercial.eyeParts.length > 0 ||
       commercial.mouthParts.length > 0 ||
       commercial.armParts.length > 0 ||
+      commercial.legParts.length > 0 ||
+      commercial.skirtParts.length > 0 ||
       commercial.hairParts.length > 0 ||
       commercial.fxParts.length > 0);
   const hasEnhancement = subdividedHairParts.length > 0 || residualAccessoryParts.length > 0 || proceduralParts.length > 0 || hasCommercial;

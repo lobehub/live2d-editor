@@ -634,7 +634,7 @@ export function extractResidualAccessories(
   const rawLimbMask = new Uint8Array(total);
   let hasLimbParts = false;
   for (const p of backboneParts) {
-    if (!/^(?:arm|leg)_[lr](?:_(?:upper|forearm|hand))?$/i.test(p.id)) continue;
+    if (!/^(?:arm_[lr](?:_(?:upper|forearm|hand))?|leg_[lr](?:_(?:thigh|calf|foot))?)$/i.test(p.id)) continue;
     hasLimbParts = true;
     const ox = Math.round(p.x);
     const oy = Math.round(p.y);

@@ -5,9 +5,11 @@ import {
   deriveExpressionFxLayers,
   hasExpressionFx,
   subdivideArticulatedArms,
+  subdivideArticulatedLegs,
   subdivideCommercialEyes,
   subdivideCommercialMouth,
   subdivideFineHairStrands,
+  subdivideLayeredSkirt,
   toggleExpressionFx,
 } from '../src/core/commercialSplit.ts';
 import { foldSkippedParts } from '../src/core/hybridSplit.ts';
@@ -475,5 +477,80 @@ describe('Stage 2 Commercial Recursive Subdivision', () => {
     const nextA = aligned.parts.find((x) => x.id === 'mouth_a')!;
     expect(nextA.image.width).toBeLessThanOrEqual(40);
     expect(nextA.image.height).toBeLessThanOrEqual(32);
+  });
+
+  it('subdivideArticulatedLegs splits full-body legs into thigh/calf/foot and half-body legs into thigh/calf with hierarchical rig joints', () => {
+    // Full-body left leg (220px tall vs face.h=110 -> 3 segments) and shorter cropped right leg (96px -> 2 segments)
+    const fullLeg = solid(36, 220, [238, 212, 216, 255]);
+    const shortLeg = solid(36, 96, [238, 212, 216, 255]);
+    const parts: Part[] = [
+      { id: 'leg_l', name: 'Left Leg', group: 'body', head: false, image: fullLeg, x: 112, y: 240, z: 2.8 },
+      { id: 'leg_r', name: 'Right Leg', group: 'body', head: false, image: shortLeg, x: 172, y: 240, z: 2.8 },
+    ];
+    const res = subdivideArticulatedLegs(parts, LAYOUT);
+    expect(res.addedIds).toEqual(
+      expect.arrayContaining(['leg_l_thigh', 'leg_l_calf', 'leg_l_foot', 'leg_r_thigh', 'leg_r_calf']),
+    );
+    expect(res.addedIds).not.toContain('leg_r_foot');
+
+    const footL = res.parts.find((p) => p.id === 'leg_l_foot')!;
+    const calfL = res.parts.find((p) => p.id === 'leg_l_calf')!;
+    expect(calfL.parentId).toBe('leg_l_thigh');
+    expect(footL.parentId).toBe('leg_l_calf');
+
+    const rig = buildRig(res.parts, LAYOUT, { width: 320, height: 500 });
+    const rigFoot = rig.parts.find((p) => p.id === 'leg_l_foot')!;
+    expect(rigFoot.deformers.some((id) => id.startsWith('ankle_'))).toBe(true);
+    expect(rigFoot.deformers.some((id) => id.startsWith('knee_'))).toBe(true);
+    expect(rigFoot.deformers.some((id) => id.startsWith('leg_'))).toBe(true);
+  });
+
+  it('subdivideLayeredSkirt splits skirt into stable skirt_waist plus 3 independent swinging panels with lossless rest-pose composite', () => {
+    const W = 320;
+    const H = 460;
+    const source = createImage(W, H);
+    fillRect(source, 0, 0, W, H, [255, 255, 255, 255]);
+    fillRect(source, 86, 220, 148, 110, [182, 28, 38, 255]);
+    const parts: Part[] = [
+      { id: 'skirt', name: 'Skirt', group: 'body', head: false, image: solid(148, 110, [182, 28, 38, 255]), x: 86, y: 220, z: 4 },
+    ];
+    const res = subdivideLayeredSkirt(parts, LAYOUT);
+    expect(res.addedIds).toEqual(expect.arrayContaining(['skirt_waist', 'skirt_l', 'skirt_c', 'skirt_r']));
+    expect(res.parts.find((p) => p.id === 'skirt_l')?.parentId).toBe('skirt_waist');
+
+    const qa = evaluateCompositeQA(
+      res.parts.map((p) => ({ id: p.id, image: p.image, x: p.x, y: p.y, z: p.z })),
+      source,
+    );
+    expect(qa.fgIoU).toBeGreaterThan(0.99);
+    expect(qa.psnr).toBeGreaterThan(38);
+
+    const rig = buildRig(res.parts, LAYOUT, { width: W, height: H });
+    const physIds = rig.physics.map((p) => p.id);
+    expect(physIds).toEqual(expect.arrayContaining(['skirt_waist', 'skirt_l', 'skirt_c', 'skirt_r']));
+    expect(rig.physics.find((p) => p.id === 'skirt_l')?.parent).toBe('skirt_waist');
+  });
+
+  it('subdivideFineHairStrands expands Nano Banana Fine/Ultra hair (front bangs 3-way, tall hair_tip_l/r ends, and whole back_hair fan)', () => {
+    const parts: Part[] = [
+      { id: 'back_hair', name: 'Back Hair', group: 'hair', head: true, image: solid(160, 240, [152, 44, 38, 255]), x: 80, y: 24, z: 1 },
+      { id: 'hair_tip_l', name: 'Left Hair Tips', group: 'hair', head: true, image: solid(44, 110, [152, 44, 38, 255]), x: 64, y: 150, z: 5 },
+      { id: 'hair_tip_r', name: 'Right Hair Tips', group: 'hair', head: true, image: solid(44, 110, [152, 44, 38, 255]), x: 212, y: 150, z: 5 },
+      { id: 'front_hair', name: 'Front Hair', group: 'hair', head: true, image: solid(120, 52, [164, 48, 42, 255]), x: 100, y: 24, z: 11 },
+    ];
+    const res = subdivideFineHairStrands(parts, LAYOUT);
+    expect(res.addedIds).toEqual(
+      expect.arrayContaining([
+        'front_hair_l',
+        'front_hair_r',
+        'hair_tip_l_low',
+        'hair_tip_r_low',
+        'back_hair_low_l',
+        'back_hair_low',
+        'back_hair_low_r',
+      ]),
+    );
+    const rig = buildRig(res.parts, LAYOUT, { width: 320, height: 460 });
+    expect(rig.physics.find((p) => p.id === 'hair_tip_l_low')?.parent).toBe('hair_tip_l');
   });
 });

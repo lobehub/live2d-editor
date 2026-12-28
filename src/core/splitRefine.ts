@@ -4833,7 +4833,7 @@ export function carveDuplicateLimbsFromBody(parts: Part[], layout: Layout): Dupl
   let nextParts = parts;
   const carvedIds: string[] = [];
 
-  const legParts = parts.filter((p) => /^leg_[lr]$/i.test(p.id));
+  const legParts = parts.filter((p) => /^leg_[lr](?:_(?:thigh|calf|foot))?$/i.test(p.id));
   const bodyIdx = parts.findIndex((p) => /^(body|body_inner|jacket_torso)$/i.test(p.id));
   const skirtIdx = parts.findIndex((p) => /^skirt$/i.test(p.id));
 
@@ -5321,7 +5321,7 @@ const CLOSED_EYE_VARIANT_RE = /^eye_[lr]_(?:closed|smile)$/i;
 const STARRY_EYE_VARIANT_RE = /^eye_[lr]_starry$/i;
 const MOUTH_VARIANT_HARMONIZE_RE = /^mouth_(?:open|a|i|o|smile|pout|lip_open)$/i;
 const RESIDUAL_BODY_ACC_RE = /^acc_(?:soft|hard)_body_res\d+$/i;
-const LIMB_PART_RE = /^(?:arm|leg)_[lr](?:_(?:upper|forearm|hand))?$/i;
+const LIMB_PART_RE = /^(?:arm_[lr](?:_(?:upper|forearm|hand))?|leg_[lr](?:_(?:thigh|calf|foot))?)$/i;
 
 function isBareSkinRgb(r: number, g: number, b: number): boolean {
   const maxC = Math.max(r, g, b);

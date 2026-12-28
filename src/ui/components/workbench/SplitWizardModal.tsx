@@ -860,6 +860,8 @@ function WizardBody({
     if (subs.mouth) chips.push(t('wiz.sub.mouth'));
     if (subs.fineHair) chips.push(t('wiz.sub.fineHair'));
     if (subs.arms) chips.push(t('wiz.sub.arms'));
+    if (subs.legs) chips.push(t('wiz.sub.legs'));
+    if (subs.skirt) chips.push(t('wiz.sub.skirt'));
     if (subs.residual) chips.push(t('wiz.sub.residual'));
     if (targetExprLayers.length > 0) {
       chips.push(t('wiz.bbTier.exprCount').replace('{n}', String(targetExprLayers.length)));
@@ -1633,10 +1635,12 @@ function WizardBody({
                             'mouth',
                             'fineHair',
                             'arms',
+                            'legs',
+                            'skirt',
                             ...(selectedMode === 'backbone' ? (['residual'] as const) : []),
                           ] as (keyof SplitSubdivisionOptions)[]
                         ).map((key) => {
-                          const checked = subdivisions[key];
+                          const checked = !!subdivisions[key];
                           return (
                             <button
                               aria-pressed={checked}

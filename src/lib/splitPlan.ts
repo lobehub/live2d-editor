@@ -224,9 +224,17 @@ export function backboneRedrawIdOf(partId: string): string | null {
   if (partId in LAYERS) return partId;
   if (partId in CLOSEUPS) return partId;
   if (/^front_hair_[lcr]$/i.test(partId)) return 'front_hair';
+  if (/^back_hair_low(?:_[lcr])?$/i.test(partId)) return 'back_hair';
+  const sideHair = /^hair_side_([lr])_low$/i.exec(partId);
+  if (sideHair) return `hair_side_${sideHair[1].toLowerCase()}`;
+  const tipHair = /^hair_tip_([lr])_low$/i.exec(partId);
+  if (tipHair) return `hair_tip_${tipHair[1].toLowerCase()}`;
   if (/^brow_[lr]$/i.test(partId)) return 'brow';
   const arm = /^arm_([lr])_(upper|forearm|hand)$/i.exec(partId);
   if (arm) return `arm_${arm[1].toLowerCase()}`;
+  const leg = /^leg_([lr])_(thigh|calf|foot)$/i.exec(partId);
+  if (leg) return `leg_${leg[1].toLowerCase()}`;
+  if (/^skirt_(waist|l|c|r)$/i.test(partId)) return 'skirt';
   const eye = /^eye_[lr]_(sclera|iris|lashes(?:_upper|_lower)?|highlight(?:_sub)?)$/i.exec(partId);
   if (eye) return `eye_${eye[1].toLowerCase().replace(/_(upper|lower|sub)$/, '')}`;
   if (partId === 'mouth_lip_upper' || partId === 'mouth_lip_lower') return 'mouth';
@@ -793,6 +801,10 @@ export interface SplitSubdivisionOptions {
   mouth: boolean;
   /** Subdivide each visible arm into upper arm, forearm & hand joints. */
   arms: boolean;
+  /** Subdivide each visible leg into thigh, calf (& foot on full-body illustrations) joints. */
+  legs?: boolean;
+  /** Subdivide wide skirts into waistband + independent left / center / right flowing skirt panels. */
+  skirt?: boolean;
   /** Subdivide bangs & long hair tips into independent multi-strand physics locks. */
   fineHair: boolean;
   /** Recover small dropped ornaments via lossless residual diff (See-through mode). */
@@ -802,12 +814,12 @@ export interface SplitSubdivisionOptions {
 /** Default Stage 2 structural subdivisions pre-checked for each quality tier (non-artwork FX is always OFF). */
 export function defaultSubdivisionForTier(tierId: Tier['id']): SplitSubdivisionOptions {
   if (tierId === 'standard') {
-    return { arms: false, eyes: false, fineHair: false, mouth: false, residual: true };
+    return { arms: false, eyes: false, fineHair: false, legs: false, mouth: false, residual: true, skirt: false };
   }
   if (tierId === 'fine') {
-    return { arms: false, eyes: true, fineHair: true, mouth: true, residual: true };
+    return { arms: false, eyes: true, fineHair: true, legs: false, mouth: true, residual: true, skirt: false };
   }
-  return { arms: true, eyes: true, fineHair: true, mouth: true, residual: true };
+  return { arms: true, eyes: true, fineHair: true, legs: true, mouth: true, residual: true, skirt: true };
 }
 
 /** Custom user-confirmed split checklist passed when starting a split from the wizard. */
