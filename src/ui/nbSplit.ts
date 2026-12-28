@@ -1,6 +1,7 @@
 import { analyzeSplitParts, createImageTopic, decomposeBackbone, detectFaceLayout, detectParts, fetchGeneratedBlob, generateImage, uploadReference } from '../platform/index.ts';
 import { applyCommercialStage2, type CommercialStage2Stats } from '../core/commercialSplit.ts';
 import { assembleHybridBackbone, deriveProceduralLayers, extractResidualAccessories, type HybridBackboneStats, subdivideHairLayers } from '../core/hybridSplit.ts';
+import { autoHealProductionQA } from '../core/qaAutoHeal.ts';
 import { cleanReferenceBackground, isFaceLayoutCorrupted, resolveFaceLayoutFromLayers, sanitizeLayout, type FullLayerSample } from '../core/segmentation.ts';
 import {
   alignEyeScleraToPeers,
@@ -12,7 +13,9 @@ import {
   evaluateCompositeQA,
   extendArmUnderBody,
   extendHairRootsUnderParent,
+  extendLegUnderSkirt,
   extendNeckUnderFace,
+  extendShoulderCapUnderTorso,
   facialFeatureBoxesOf,
   harmonizeFaceVariantsToFace,
   healSkirtHemCreaseOnLegs,
@@ -905,11 +908,13 @@ export async function assembleSplit(
     // 4. Restore crisp original source pixels for every visibly exposed pixel while tone-matching occluded AI fill
     restoreVisibleSourcePixels(layerInputs, scaledSrc);
 
-    // 4.5. Carve duplicate limbs left on body/skirt, heal skirt-hem creases on legs, extend neck/arms/hair roots so motion never opens cracks or double limbs
+    // 4.5. Carve duplicate limbs left on body/skirt, extend legs/neck/arms/shoulders/hair roots & heal skirt hem creases so motion never opens cracks or double limbs
     assembledParts = carveDuplicateLimbsFromBody(assembledParts, scaledLayout).parts;
+    assembledParts = extendLegUnderSkirt(assembledParts, scaledLayout).parts;
     assembledParts = healSkirtHemCreaseOnLegs(assembledParts).parts;
     assembledParts = extendNeckUnderFace(assembledParts, scaledLayout).parts;
     assembledParts = extendArmUnderBody(assembledParts, scaledLayout).parts;
+    assembledParts = extendShoulderCapUnderTorso(assembledParts, scaledLayout).parts;
     assembledParts = extendHairRootsUnderParent(assembledParts, scaledLayout).parts;
 
     // 5. Clean any residual eyebrow, eye, or mouth ghosts on `face` after source restoration so skin stays clean under motion
@@ -972,6 +977,9 @@ export async function assembleSplit(
 
     // 7.5. Harmonize closed/smile/starry eyes and open mouth rims against exact local face skin tone
     assembledParts = harmonizeFaceVariantsToFace(assembledParts).parts;
+
+    // 7.75. Closed-loop QA auto-heal pass (verifies edge purity, joint seam overlap & iris containment)
+    assembledParts = autoHealProductionQA(assembledParts, scaledLayout, { height: aiH, width: aiW }, { maxPasses: 1, source: scaledSrc }).parts;
 
     // 8. Static composite Auto-QA against source illustration
     const qaInputs = assembledParts.map((p) => ({

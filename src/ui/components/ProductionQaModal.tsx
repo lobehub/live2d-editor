@@ -1,8 +1,9 @@
 import { Button, Flexbox, Modal, Segmented, Switch, Tag, Text } from '@lobehub/ui';
-import { CheckCircle2, Layers, Paintbrush, ShieldCheck, Sparkles } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { CheckCircle2, Layers, Paintbrush, RefreshCw, ShieldCheck, Sparkles, Wand2 } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
 
 import { evaluateProductionQA, type ProductionGrade, type ProductionQAScores } from '../../core/productionQA.ts';
+import { planTargetedRedraws, type AutoHealResult, type TargetedRedrawPlan } from '../../core/qaAutoHeal.ts';
 import { partLabel, t } from '../i18n.ts';
 import { useSnapshot, useStudio } from '../store.tsx';
 import { styles } from '../styles.ts';
@@ -45,11 +46,37 @@ export function ProductionQaModal({
   const [includeReferenceGuide, setIncludeReferenceGuide] = useState(true);
   const [hideDynamicVariants, setHideDynamicVariants] = useState(true);
   const [decontaminateOnExport, setDecontaminateOnExport] = useState(true);
+  const [lastHeal, setLastHeal] = useState<AutoHealResult | null>(null);
+
+  useEffect(() => {
+    if (!open) setLastHeal(null);
+  }, [open]);
 
   const report = useMemo(() => {
     if (!open || !s.model) return null;
     return evaluateProductionQA(s.model.parts, s.model.layout, s.model.canvas);
   }, [open, s.model, s.modelId]);
+
+  const redrawPlans = useMemo(() => {
+    if (!report || !s.model) return [];
+    return planTargetedRedraws(report, s.model.parts);
+  }, [report, s.model, s.modelId]);
+
+  const autoHealableCount = useMemo(
+    () => report?.issues.filter((i) => i.autoHealable).length ?? 0,
+    [report],
+  );
+
+  const runAutoHeal = () => {
+    const res = studio.autoHealModel();
+    if (res) setLastHeal(res);
+  };
+
+  const triggerTargetedRedraw = (plans: TargetedRedrawPlan[]) => {
+    if (plans.length === 0) return;
+    onClose();
+    window.dispatchEvent(new CustomEvent('studio:repair-layers', { detail: { plans } }));
+  };
 
   return (
     <Modal
@@ -72,15 +99,28 @@ export function ProductionQaModal({
                   {t('prodQa.score').replace('{score}', String(report.overall))}
                 </Text>
               </Flexbox>
-              <Button
-                data-testid="prod-qa-decontaminate"
-                icon={Sparkles}
-                onClick={() => { studio.decontaminateEdges(); }}
-                size={'small'}
-                variant={report.edgeHaloRatio >= 0.03 ? 'primary' : 'outline'}
-              >
-                {t('prodQa.decontamBtn')}
-              </Button>
+              <Flexbox align={'center'} gap={6} horizontal>
+                <Button
+                  data-testid="prod-qa-auto-heal"
+                  icon={Wand2}
+                  onClick={runAutoHeal}
+                  size={'small'}
+                  variant={autoHealableCount > 0 ? 'primary' : 'outline'}
+                >
+                  {t('prodQa.autoHealBtn')}
+                </Button>
+                {report.edgeHaloRatio >= 0.01 && (
+                  <Button
+                    data-testid="prod-qa-decontaminate"
+                    icon={Sparkles}
+                    onClick={() => { studio.decontaminateEdges(); }}
+                    size={'small'}
+                    variant={'outline'}
+                  >
+                    {t('prodQa.decontamBtn')}
+                  </Button>
+                )}
+              </Flexbox>
             </Flexbox>
             <Text className={styles.mono} fontSize={12} type={'secondary'}>
               {t('prodQa.meta')
@@ -88,6 +128,30 @@ export function ProductionQaModal({
                 .replace('{variants}', String(report.dynamicVariantCount))
                 .replace('{halo}', `${(report.edgeHaloRatio * 100).toFixed(2)}%`)}
             </Text>
+            {lastHeal && lastHeal.actions.length > 0 && (
+              <Flexbox
+                align={'center'}
+                data-testid="prod-qa-heal-summary"
+                gap={6}
+                horizontal
+                style={{
+                  background: 'var(--lobe-color-success-bg, rgba(82,196,26,.12))',
+                  borderRadius: 8,
+                  padding: '6px 10px',
+                }}
+                wrap={'wrap'}
+              >
+                <CheckCircle2 color="var(--lobe-color-success, #52c41a)" size={14} />
+                <Text fontSize={12}>
+                  {t('prodQa.autoHealSummary')
+                    .replace('{beforeGrade}', lastHeal.before.grade)
+                    .replace('{beforeScore}', String(lastHeal.before.overall))
+                    .replace('{afterGrade}', lastHeal.after.grade)
+                    .replace('{afterScore}', String(lastHeal.after.overall))
+                    .replace('{steps}', lastHeal.actions.map((a) => t(`prodQa.step.${a.kind}`)).join(' · '))}
+                </Text>
+              </Flexbox>
+            )}
             <Flexbox gap={6} style={{ marginTop: 4 }}>
               {DIM_KEYS.map((key) => {
                 const val = report.scores[key];
@@ -114,13 +178,27 @@ export function ProductionQaModal({
               </Flexbox>
             ) : (
               <>
-                <Text fontSize={12} type={'secondary'} weight={600}>
-                  {t('prodQa.issuesTitle').replace('{n}', String(report.issues.length))}
-                </Text>
-                <Flexbox gap={8} style={{ maxHeight: 180, overflowY: 'auto' }}>
+                <Flexbox align={'center'} horizontal justify={'space-between'}>
+                  <Text fontSize={12} type={'secondary'} weight={600}>
+                    {t('prodQa.issuesTitle').replace('{n}', String(report.issues.length))}
+                  </Text>
+                  {redrawPlans.length > 0 && autoHealableCount === 0 && (
+                    <Button
+                      data-testid="prod-qa-redraw-all"
+                      icon={RefreshCw}
+                      onClick={() => triggerTargetedRedraw(redrawPlans)}
+                      size={'small'}
+                      variant={'outline'}
+                    >
+                      {t('prodQa.redrawAllBtn').replace('{n}', String(redrawPlans.length))}
+                    </Button>
+                  )}
+                </Flexbox>
+                <Flexbox gap={8} style={{ maxHeight: 200, overflowY: 'auto' }}>
                   {report.issues.map((issue, idx) => {
                     const desc = t(`prodQa.issue.${issue.code}`).replace('{m}', issue.metric !== undefined ? String(issue.metric) : '');
                     const targetPart = issue.partIds.find((id) => s.model!.parts.some((p) => p.id === id));
+                    const matchingPlans = redrawPlans.filter((p) => p.issueCodes.includes(issue.code));
                     return (
                       <Flexbox align={'flex-start'} gap={8} horizontal justify={'space-between'} key={`${issue.code}-${idx}`}>
                         <Flexbox flex={1} gap={4} style={{ minWidth: 0 }}>
@@ -138,24 +216,43 @@ export function ProductionQaModal({
                             </Flexbox>
                           )}
                         </Flexbox>
-                        {issue.fixAction === 'decontaminate' && (
-                          <Button icon={Sparkles} onClick={() => { studio.decontaminateEdges(); }} size={'small'} variant={'outline'}>
-                            {t('prodQa.decontamBtn')}
-                          </Button>
-                        )}
-                        {issue.fixAction === 'paint' && targetPart && onTouchUpPart && (
-                          <Button
-                            icon={Paintbrush}
-                            onClick={() => {
-                              onClose();
-                              onTouchUpPart(targetPart);
-                            }}
-                            size={'small'}
-                            variant={'outline'}
-                          >
-                            {t('prodQa.paintLayer')}
-                          </Button>
-                        )}
+                        <Flexbox align={'center'} gap={4} horizontal>
+                          {issue.autoHealable && (
+                            <Button
+                              data-testid={`prod-qa-heal-${issue.code}`}
+                              icon={issue.code === 'edge_halo' ? Sparkles : Wand2}
+                              onClick={runAutoHeal}
+                              size={'small'}
+                              variant={'outline'}
+                            >
+                              {issue.code === 'edge_halo' ? t('prodQa.decontamBtn') : t('prodQa.autoHealShort')}
+                            </Button>
+                          )}
+                          {!issue.autoHealable && matchingPlans.length > 0 && (
+                            <Button
+                              data-testid={`prod-qa-redraw-${issue.code}`}
+                              icon={RefreshCw}
+                              onClick={() => triggerTargetedRedraw(matchingPlans)}
+                              size={'small'}
+                              variant={'outline'}
+                            >
+                              {t('prodQa.aiRedrawBtn')}
+                            </Button>
+                          )}
+                          {targetPart && onTouchUpPart && issue.code !== 'edge_halo' && issue.code !== 'empty_layer' && (
+                            <Button
+                              icon={Paintbrush}
+                              onClick={() => {
+                                onClose();
+                                onTouchUpPart(targetPart);
+                              }}
+                              size={'small'}
+                              variant={'text'}
+                            >
+                              {t('prodQa.paintLayer')}
+                            </Button>
+                          )}
+                        </Flexbox>
                       </Flexbox>
                     );
                   })}

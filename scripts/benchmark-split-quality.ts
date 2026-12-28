@@ -1,22 +1,19 @@
 /**
- * Production Split Quality Benchmark across all bundled ultra character packs.
- * Measures edge halo contamination, motion seam overlap safety, facial rig readiness,
- * modularity, and Cubism 5 PSD round-trip integrity — before and after edge decontamination.
+ * Production Split Quality & Closed-Loop Auto-Heal Benchmark across all bundled character packs.
+ * Measures edge halo contamination, pixel-accurate motion seam overlap safety, facial rig readiness,
+ * modularity, and remaining AI redraw targets — before and after `autoHealProductionQA`.
  *
  *   node --experimental-strip-types scripts/benchmark-split-quality.ts
  */
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PNG } from 'pngjs';
-import { decontaminatePartsEdges, evaluateProductionQA } from '../src/core/productionQA.ts';
+import { autoHealProductionQA } from '../src/core/qaAutoHeal.ts';
 import { assembleLayered, layoutFromParts } from '../src/core/zip.ts';
 
-const SAMPLES = [
-  'moon-pianist-ultra',
-  'field-reporter-ultra',
-  'blue-fan-ultra',
-  'sleepy-fox-ultra',
-];
+const SAMPLES = readdirSync('public/sample')
+  .filter((id) => existsSync(join('public/sample', id, 'manifest.json')))
+  .sort();
 
 function loadSample(id: string) {
   const dir = join('public/sample', id);
@@ -32,18 +29,22 @@ function loadSample(id: string) {
   return { canvas: res.canvas, layout, parts: res.parts };
 }
 
-console.log('| Sample | Layers | Grade Before -> After | Score Before -> After | Halo Before -> After | Cleaned px | Seam | Facial | Struct |');
-console.log('| --- | ---: | :---: | :---: | :---: | ---: | ---: | ---: | ---: |');
+console.log('| Sample | Layers | Grade Before -> After | Score Before -> After | Halo Before -> After | Seam Before -> After | Auto-Heal Steps | Remaining Issues |');
+console.log('| --- | ---: | :---: | :---: | :---: | :---: | --- | --- |');
 
 for (const id of SAMPLES) {
   const { canvas, layout, parts } = loadSample(id);
-  const before = evaluateProductionQA(parts, layout, canvas);
-  const cleaned = decontaminatePartsEdges(parts);
-  const after = evaluateProductionQA(cleaned.parts, layout, canvas);
+  const healed = autoHealProductionQA(parts, layout, canvas);
+  const { before, after, actions, remainingRedrawTargets } = healed;
+  const stepsStr = actions.map((a) => a.kind).join(', ') || 'none';
+  const remStr =
+    after.issues.length > 0
+      ? after.issues
+          .map((i) => `${i.code}${i.partIds.length ? `(${i.partIds.slice(0, 3).join(',')})` : ''}`)
+          .join(', ') +
+        (remainingRedrawTargets.length > 0 ? ` -> redraw:[${remainingRedrawTargets.map((r) => r.layerId).join(',')}]` : '')
+      : 'PASS (0)';
   console.log(
-    `| ${id} | ${parts.length} | ${before.grade} -> ${after.grade} | ${before.overall} -> ${after.overall} | ${(before.edgeHaloRatio * 100).toFixed(2)}% -> ${(after.edgeHaloRatio * 100).toFixed(2)}% | ${cleaned.cleanedPixels} | ${after.scores.seamSafety} | ${after.scores.facialReadiness} | ${after.scores.structure} |`,
+    `| ${id} | ${parts.length} | ${before.grade} -> ${after.grade} | ${before.overall} -> ${after.overall} | ${(before.edgeHaloRatio * 100).toFixed(2)}% -> ${(after.edgeHaloRatio * 100).toFixed(2)}% | ${before.scores.seamSafety} -> ${after.scores.seamSafety} | ${stepsStr} | ${remStr} |`,
   );
-  if (after.issues.length > 0) {
-    console.log(`  remaining issues: ${after.issues.map((i) => `${i.code}(${i.severity}${i.partIds.length ? ':' + i.partIds.slice(0, 3).join(',') : ''})`).join(', ')}`);
-  }
 }
