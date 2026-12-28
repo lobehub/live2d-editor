@@ -131,6 +131,57 @@ export const buildPrototypePrompt = (description: string, reference?: ReferenceM
     ...(reference ? [REFERENCE_SENTENCE[reference]] : []),
   ].join(' ');
 
+export interface StandardizePromptOptions {
+  /** Concise English character identity summary extracted during analysis (optional; model still reads the reference image directly). */
+  characterSummary?: string;
+  /** Detected suitability issue codes to target specifically during standardization. */
+  issues?: readonly string[];
+  /** Target framing: `full_body` completes head-to-toe standing figure; `keep` preserves the original framing (e.g. half-body). */
+  framing?: 'full_body' | 'keep';
+  /** Optional short user tweak note (e.g. "keep the Santa hat, add red boots"). */
+  userNote?: string;
+}
+
+/**
+ * Builds a targeted character-reference prompt that converts a dynamic/tilted/occluded illustration into a clean
+ * Live2D-ready front-facing A-pose standing illustration while preserving the character's identity and art style.
+ */
+export const buildStandardizePrompt = (opts: StandardizePromptOptions = {}): string => {
+  const issueSet = new Set(opts.issues ?? []);
+  const framing = opts.framing ?? 'full_body';
+  const summary = opts.characterSummary?.trim();
+  const note = opts.userNote?.trim();
+
+  const parts: string[] = [
+    'Redraw the EXACT SAME character from the attached reference illustration as a clean Live2D-ready standing character illustration, strictly preserving her face identity, hairstyle, hair colour, eye colour, outfit design, trims, colours, accessories, and the original art style, line quality and shading texture.',
+    framing === 'full_body'
+      ? 'Full body standing upright from head to toe with complete symmetrical legs and matching footwear, centred cleanly inside the canvas with comfortable white margin around head, hands and feet.'
+      : 'Keep the same framing scale as the reference (upper-body / half-body portrait), centred cleanly inside the canvas with comfortable white margin above the head and around both shoulders and arms so nothing is clipped by the edges.',
+    issueSet.has('pose_perspective')
+      ? 'Correct the camera and posture completely: strictly eye-level straight-on front view facing the viewer directly, upright symmetrical head and torso with zero head tilt, zero body twist, and zero low-angle or high-angle perspective distortion.'
+      : 'Strictly eye-level straight-on front view facing the viewer directly, upright symmetrical head and torso with zero perspective distortion.',
+    issueSet.has('limb_occlusion')
+      ? 'Uncross and separate both arms cleanly from the waist, hips, chest and skirt into a relaxed symmetrical neutral A-pose hanging naturally at the sides, with relaxed open hands clearly separated from the torso and outfit.'
+      : 'Both arms relaxed down and slightly away from the body in a clean symmetrical neutral A-pose so sleeves and hands never touch or overlap the torso or skirt.',
+    issueSet.has('face_occlusion')
+      ? 'Lightly part any bangs, hair strands, hands or shadows covering the eyes and eyebrows so both eyes are fully open, symmetrical, looking straight ahead, and both eyebrows are clearly visible; calm neutral expression with a gently closed mouth.'
+      : 'Calm neutral expression, both eyes wide open looking straight ahead, eyebrows clearly visible, mouth gently closed.',
+    'Flat even studio lighting with no dramatic cast shadows or harsh backlighting, on a plain pure solid white background (#FFFFFF); completely remove any borders, frames, scenery, background shadows, text, signatures or watermarks.',
+  ];
+
+  if (issueSet.has('subject_readiness')) {
+    parts.push('Draw ONLY the single main character alone on the canvas with clean finished anime illustration colouring.');
+  }
+  if (summary) {
+    parts.push(`Preserve these exact character details from the reference: ${summary}.`);
+  }
+  if (note) {
+    parts.push(`Additional user instructions to honour: ${note}.`);
+  }
+
+  return parts.join(' ');
+};
+
 /** The user's own description back out of a prototype prompt (what to show on a card), or null if it is not one of ours. */
 export const descriptionFromPrompt = (prompt: string): string | null => {
   if (!prompt.startsWith(PROMPT_HEAD)) return null;

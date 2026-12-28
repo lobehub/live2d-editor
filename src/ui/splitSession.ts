@@ -1,7 +1,15 @@
 import type { HybridBackboneStats } from '../core/hybridSplit.ts';
 import type { CompositeQAReport } from '../core/splitRefine.ts';
 import { isInsufficientCredits } from '../lib/billing.ts';
-import { checkBackboneStatus, NotSignedInError } from '../platform/index.ts';
+import {
+  addToGallery,
+  buildStandardizePrompt,
+  checkBackboneStatus,
+  fetchGeneratedBlob,
+  generateImage,
+  NotSignedInError,
+  uploadReference,
+} from '../platform/index.ts';
 import { scaleLayoutHint, type SplitLayoutHint } from '../lib/samples.ts';
 import {
   BACKBONE_EXPRESSION_IDS,
@@ -14,16 +22,19 @@ import {
   isCustomLayer,
   type LayerId,
   LAYERS,
+  nearestRatio,
   PACK_EXTRAS,
   resolveBackbonePriceUsd,
   type SplitArtworkAnalysis,
   type SplitCustomPlan,
   type SplitSubdivisionOptions,
+  type StandardizeFraming,
   TIERS,
   type Tier,
   tierForLayers,
   ULTRA_DEFAULT,
 } from '../lib/splitPlan.ts';
+import { shrinkForUpload } from './refImage.ts';
 import {
   analyzeArtwork,
   type Assembled,
@@ -101,6 +112,25 @@ export interface BackboneRunState {
   unitPriceUsd: number | null;
 }
 
+export interface StandardizeState {
+  /** True once a standardized standing illustration has been adopted as the active split source. */
+  applied: boolean;
+  /** Resolution of the current generated candidate awaiting user confirmation. */
+  candidateQuality: '1K' | '2K';
+  /** Preview object URL of the newly generated standard illustration awaiting confirmation. */
+  candidateUrl: string | null;
+  /** Human-readable error message from the last conversion attempt. */
+  error: string;
+  /** Raw error object for billing/quota handling (`CreditNotice`). */
+  errorObj: unknown;
+  /** Preserved object URL of the original uploaded artwork so the user can compare or revert at any time. */
+  originalSourceUrl: string | null;
+  /** True while Nano Banana 3 is generating a standardized version. */
+  running: boolean;
+  /** Live transport status from `generateImage` (e.g. `upload`, `running`). */
+  status: string;
+}
+
 export interface SplitSnapshot {
   /** Cached pre-split artwork analysis (detected standard parts + extras + bounding boxes). */
   analysis: SplitArtworkAnalysis | null;
@@ -132,6 +162,8 @@ export interface SplitSnapshot {
   /** Latest static composite Auto-QA report across assembled rest-pose layers. */
   qa: CompositeQAReport | null;
   sourceUrl: string;
+  /** Pre-split illustration standardization state (convert tilted/occluded art to front-view A-pose white background). */
+  standardize: StandardizeState;
   /** True once a split run or restored session has begun (pre-start wizard configuration keeps this false). */
   started: boolean;
   tierId: Tier['id'];
@@ -237,10 +269,16 @@ export class SplitSession {
   private skippedLayerIds = new Set<string>();
   private enabledExpressions: Set<CloseupId> | null = null;
   private subdivisions: SplitSubdivisionOptions | undefined = undefined;
+  /** Pre-split standardization state: keeps original source + analysis intact so conversion is lossless & reversible. */
+  private standardizeAbort: AbortController | null = null;
+  private candidateBlob: Blob | null = null;
+  private originalSource: Blob | null = null;
+  private originalAnalysis: SplitArtworkAnalysis | null = null;
+  private originalRefUpload: Promise<string> | null = null;
   /** while a split is being opened again, nothing may replace the model on the stage: its fine-tuning is kept until a layer is redrawn */
   private muted = false;
 
-  constructor(private readonly source: Blob, name: string, private readonly hooks: Hooks) {
+  constructor(private source: Blob, name: string, private readonly hooks: Hooks) {
     this.snap = {
       analysis: null,
       analyzing: false,
@@ -272,6 +310,16 @@ export class SplitSession {
       phase: 'preparing',
       qa: null,
       sourceUrl: URL.createObjectURL(source),
+      standardize: {
+        applied: false,
+        candidateQuality: '2K',
+        candidateUrl: null,
+        error: '',
+        errorObj: null,
+        originalSourceUrl: null,
+        running: false,
+        status: '',
+      },
       started: false,
       tierId: this.tier.id,
       floorTierId: 'standard',
@@ -372,10 +420,16 @@ export class SplitSession {
     this.abort.abort();
     this.backboneAbort?.abort();
     this.backboneAbort = null;
+    this.standardizeAbort?.abort();
+    this.standardizeAbort = null;
     this.queue.length = 0;
     for (const s of this.states.values()) if (s.thumb) URL.revokeObjectURL(s.thumb);
     for (const url of this.backboneThumbs.values()) URL.revokeObjectURL(url);
     this.backboneThumbs.clear();
+    if (this.snap.standardize.candidateUrl) URL.revokeObjectURL(this.snap.standardize.candidateUrl);
+    if (this.snap.standardize.originalSourceUrl && this.snap.standardize.originalSourceUrl !== this.snap.sourceUrl) {
+      URL.revokeObjectURL(this.snap.standardize.originalSourceUrl);
+    }
     URL.revokeObjectURL(this.snap.sourceUrl);
     this.listeners.clear();
   }
@@ -490,6 +544,226 @@ export class SplitSession {
       }
     })();
     return this.analysisPromise;
+  }
+
+  /**
+   * Converts the original uploaded artwork into a clean Live2D-ready front-facing A-pose standing illustration
+   * using Nano Banana 3, keeping the candidate ready for side-by-side comparison before the user adopts it.
+   */
+  async standardize(opts: { framing: StandardizeFraming; quality: '1K' | '2K'; userNote?: string }): Promise<boolean> {
+    if (!this.ctx || this.disposed || this.started) return false;
+    this.standardizeAbort?.abort();
+    const ctl = new AbortController();
+    this.standardizeAbort = ctl;
+
+    const patchStd = (patch: Partial<StandardizeState>) => {
+      this.snap = { ...this.snap, standardize: { ...this.snap.standardize, ...patch } };
+      this.refresh();
+    };
+    patchStd({ candidateQuality: opts.quality, error: '', errorObj: null, running: true, status: 'upload' });
+
+    try {
+      // Always draw from the true original artwork so retries never compound generational drift.
+      const baseBlob = this.originalSource ?? this.source;
+      const baseAnalysis = this.originalAnalysis ?? this.analysis;
+      if (!this.originalRefUpload) {
+        this.originalRefUpload = (async () => {
+          const prepared = await shrinkForUpload(baseBlob);
+          const ext = prepared.type === 'image/png' ? 'png' : 'jpg';
+          return uploadReference(prepared, `standardize-source.${ext}`);
+        })();
+        this.originalRefUpload.catch(() => {
+          this.originalRefUpload = null;
+        });
+      }
+      const refUrl = await this.originalRefUpload;
+      if (ctl.signal.aborted || this.disposed) return false;
+
+      let aspectRatio: string = '3:4';
+      if (opts.framing === 'keep') {
+        const dim = await sourceSize(baseBlob).catch(() => ({ height: 4, width: 3 }));
+        aspectRatio = nearestRatio(dim.width, dim.height);
+      }
+
+      const suit = baseAnalysis?.suitability;
+      const prompt = buildStandardizePrompt({
+        characterSummary: suit?.characterSummary,
+        framing: opts.framing,
+        issues: suit?.issues.map((i) => i.code),
+        userNote: opts.userNote,
+      });
+
+      const img = await generateImage(
+        {
+          aspectRatio,
+          imageUrls: [refUrl],
+          prompt,
+          resolution: opts.quality,
+        },
+        {
+          onStatus: (s) => {
+            if (!ctl.signal.aborted && !this.disposed) patchStd({ status: s });
+          },
+          signal: ctl.signal,
+        },
+      );
+      if (ctl.signal.aborted || this.disposed) return false;
+
+      patchStd({ status: 'downloading' });
+      const blob = await fetchGeneratedBlob(img.url);
+      if (ctl.signal.aborted || this.disposed) return false;
+
+      if (this.snap.standardize.candidateUrl) URL.revokeObjectURL(this.snap.standardize.candidateUrl);
+      this.candidateBlob = blob;
+      const candidateUrl = URL.createObjectURL(blob);
+      patchStd({ candidateQuality: opts.quality, candidateUrl, error: '', errorObj: null, running: false, status: '' });
+
+      // Save the generated standard illustration to the user's gallery in the background so it is never lost.
+      void addToGallery(blob, {
+        description: suit?.characterSummary || `${this.snap.name} (standardized)`,
+        name: `${this.snap.name} (Standard)`,
+        origin: 'generated',
+        sourceId: img.generationId,
+      }).catch((e: Error) => console.warn('[live2d-studio] could not keep standardized artwork in gallery', e));
+
+      return true;
+    } catch (e) {
+      if ((e as Error).name === 'AbortError' || this.disposed) return false;
+      if (e instanceof NotSignedInError) this.hooks.onAuthError();
+      else if (isInsufficientCredits(e)) this.hooks.onBillingError?.(e);
+      patchStd({ error: (e as Error).message, errorObj: e, running: false, status: '' });
+      return false;
+    } finally {
+      if (this.standardizeAbort === ctl) this.standardizeAbort = null;
+    }
+  }
+
+  /** Cancels any in-flight standardization and discards the unapplied preview candidate. */
+  clearStandardizeCandidate(): void {
+    this.standardizeAbort?.abort();
+    this.standardizeAbort = null;
+    if (this.snap.standardize.candidateUrl) URL.revokeObjectURL(this.snap.standardize.candidateUrl);
+    this.candidateBlob = null;
+    this.snap = {
+      ...this.snap,
+      standardize: {
+        ...this.snap.standardize,
+        candidateUrl: null,
+        error: '',
+        errorObj: null,
+        running: false,
+        status: '',
+      },
+    };
+    this.refresh();
+  }
+
+  /**
+   * Adopts the generated standardized illustration as the active split source, preserving the original artwork
+   * for instant revert, and immediately triggers a fresh free Step 2 analysis to refresh the part checklist.
+   */
+  async applyStandardized(): Promise<boolean> {
+    if (!this.candidateBlob || this.started || this.disposed) return false;
+    const nextBlob = this.candidateBlob;
+    const prevSourceUrl = this.snap.sourceUrl;
+    const originalUrl = this.snap.standardize.originalSourceUrl ?? prevSourceUrl;
+    if (!this.originalSource) {
+      this.originalSource = this.source;
+      this.originalAnalysis = this.analysis;
+    }
+    if (this.snap.standardize.candidateUrl) URL.revokeObjectURL(this.snap.standardize.candidateUrl);
+    this.candidateBlob = null;
+
+    // Revoke a previously applied standardized URL if the user converts more than once, but keep originalUrl intact.
+    if (prevSourceUrl !== originalUrl) URL.revokeObjectURL(prevSourceUrl);
+
+    this.source = nextBlob;
+    const nextSourceUrl = URL.createObjectURL(nextBlob);
+    this.analysis = null;
+    this.analysisPromise = null;
+    this.detected = false;
+    this.extras = [];
+    this.chosen.clear();
+    this.cache.clear();
+
+    this.snap = {
+      ...this.snap,
+      analysis: null,
+      analyzing: true,
+      sourceUrl: nextSourceUrl,
+      standardize: {
+        ...this.snap.standardize,
+        applied: true,
+        candidateUrl: null,
+        error: '',
+        errorObj: null,
+        originalSourceUrl: originalUrl,
+        running: false,
+        status: '',
+      },
+    };
+    this.refresh();
+
+    try {
+      const ctx = await prepareSplit(this.source);
+      if (this.disposed) return false;
+      this.ctx = ctx;
+      await this.analyze();
+      return true;
+    } catch (e) {
+      if (!this.disposed) {
+        this.snap = { ...this.snap, analyzing: false, error: (e as Error).message };
+        this.refresh();
+      }
+      return false;
+    }
+  }
+
+  /** Restores the original uploaded illustration and its cached analysis instantly (zero extra VLM calls). */
+  async revertToOriginal(): Promise<boolean> {
+    if (!this.originalSource || !this.snap.standardize.originalSourceUrl || this.started || this.disposed) return false;
+    this.standardizeAbort?.abort();
+    this.standardizeAbort = null;
+    if (this.snap.standardize.candidateUrl) URL.revokeObjectURL(this.snap.standardize.candidateUrl);
+    this.candidateBlob = null;
+
+    const currentUrl = this.snap.sourceUrl;
+    const originalUrl = this.snap.standardize.originalSourceUrl;
+    if (currentUrl !== originalUrl) URL.revokeObjectURL(currentUrl);
+
+    this.source = this.originalSource;
+    this.analysis = this.originalAnalysis;
+    this.analysisPromise = null;
+    this.extras = this.analysis?.extras ?? [];
+    this.detected = !!this.analysis;
+    this.chosen.clear();
+    for (const e of this.extras) this.chosen.add(e.id);
+    this.cache.clear();
+
+    this.snap = {
+      ...this.snap,
+      analysis: this.analysis,
+      analyzing: false,
+      sourceUrl: originalUrl,
+      standardize: {
+        ...this.snap.standardize,
+        applied: false,
+        candidateUrl: null,
+        error: '',
+        errorObj: null,
+        running: false,
+        status: '',
+      },
+    };
+    this.refresh();
+
+    try {
+      const ctx = await prepareSplit(this.source);
+      if (!this.disposed) this.ctx = ctx;
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   /** Looks for accessories once, when the ultra tier is first chosen. A failure just means there are none to offer. */
