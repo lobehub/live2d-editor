@@ -112,9 +112,20 @@ export function LeftPanel() {
   // the split in progress: kept while the page is open, so it can be looked at and changed
   const [session, setSession] = useState<SplitSessionType | null>(null);
   // pre-editor split wizard: lets the user pick See-through vs Nano Banana and Basic / Standard / Fine before entering the editor
-  const [wizard, setWizard] = useState<{ name: string; session: SplitSessionType; started: boolean; target: WizardTarget } | null>(null);
+  const [wizard, setWizard] = useState<{ name: string; session: SplitSessionType; started: boolean; target: WizardTarget; tokenRef: { current: number | undefined } } | null>(null);
   const wb = useWorkbench(true);
   useEffect(() => () => session?.dispose(), [session]);
+  // when the look owning the active split is deleted or stage clears, dispose and detach the split session immediately
+  const splitCancelRev = useRef(s.splitCancelRev);
+  useEffect(() => {
+    if (s.splitCancelRev === splitCancelRev.current) return;
+    splitCancelRev.current = s.splitCancelRev;
+    setWizard((cur) => {
+      if (cur && !cur.started) cur.session.dispose();
+      return null;
+    });
+    setSession(null);
+  }, [s.splitCancelRev]);
   // a project, draft, sample or file opened on the stage replaces what the split was showing: drop the old session instead of listing its layers
   const loadRev = useRef(s.loadRev);
   useEffect(() => {
@@ -133,12 +144,13 @@ export function LeftPanel() {
     if (pending) {
       const snap = studio.getSnapshot();
       const restoredName = snap.projectName || snap.model?.name || 'restored';
+      const token = studio.bindSplitToLook('main');
       const next = new SplitSession(pending.source, restoredName, {
-        onAssemble: (split, first, hasDrawn) => studio.applySplit(split, first, hasDrawn),
+        onAssemble: (split, first, hasDrawn) => studio.applySplit(split, first, hasDrawn, token),
         onAuthError: wb.expire,
         onBillingError: () => { void account.refreshBilling(); },
-        onSettle: () => { studio.settleSplit(); void account.refreshBilling(); },
-        onStart: () => studio.startSplit(),
+        onSettle: () => { studio.settleSplit(token); void account.refreshBilling(); },
+        onStart: () => studio.startSplit(token),
       });
       setSession(next);
       void next.init({ assemble: false, layout: pending.layout }).then(() => next.restore(pending.layers, { assemble: false, geoms: pending.geoms, tierId: pending.tierId }));
@@ -153,8 +165,8 @@ export function LeftPanel() {
     const m = s.model;
     if (!m) return;
     target.current = 'replace';
-    // Prefer the true original artwork kept in the split session over `m.source` (which is a flattened composite of parts).
-    const original = session?.exportState().source;
+    // Prefer the true original artwork kept in the split session only when it belongs to the look currently on stage.
+    const original = studio.isSplitForCurrentLook() ? session?.exportState().source : undefined;
     if (original) {
       void openAi(original, m.name);
       return;
@@ -173,16 +185,17 @@ export function LeftPanel() {
       return;
     }
     const workName = src instanceof File ? src.name.replace(/\.[^.]+$/, '') : name;
+    const tokenRef: { current: number | undefined } = { current: undefined };
     const next = new SplitSession(blob, workName, {
-      onAssemble: (split, first, hasDrawn) => studio.applySplit(split, first, hasDrawn),
+      onAssemble: (split, first, hasDrawn) => studio.applySplit(split, first, hasDrawn, tokenRef.current),
       onAuthError: wb.expire,
       onBillingError: () => { void account.refreshBilling(); },
-      onSettle: () => { studio.settleSplit(); void account.refreshBilling(); },
-      onStart: () => studio.startSplit(),
+      onSettle: () => { studio.settleSplit(tokenRef.current); void account.refreshBilling(); },
+      onStart: () => studio.startSplit(tokenRef.current),
     });
     setWizard((cur) => {
       if (cur && !cur.started) cur.session.dispose();
-      return { name: workName, session: next, started: false, target: nextTarget };
+      return { name: workName, session: next, started: false, target: nextTarget, tokenRef };
     });
     // Prepare image and probe See-through availability without replacing the current stage until the user starts splitting
     void next.init({ assemble: false });
@@ -206,7 +219,7 @@ export function LeftPanel() {
     const asReplace = active.target === 'replace' && !!s.model;
     const begin = asLook || asReplace ? async (run: () => Promise<void>) => run() : studio.startNewWork;
     void begin(async () => {
-      studio.expectLook(asLook ? active.name : null, asReplace);
+      active.tokenRef.current = studio.expectLook(asLook ? active.name : null, asReplace);
       setSession(active.session);
       setWizard((cur) => (cur && cur.session === active.session ? { ...cur, started: true } : cur));
       void active.session.start(mode, tierId, { plan, previewFirst: !asReplace });
