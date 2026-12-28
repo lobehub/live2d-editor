@@ -1,4 +1,4 @@
-import { Button, Flexbox, Modal, Segmented, Tag, Text, Tooltip } from '@lobehub/ui';
+import { Button, Flexbox, Modal, Tag, Text, Tooltip } from '@lobehub/ui';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -917,20 +917,13 @@ function WizardBody({
                 </Flexbox>
               ) : (
                 <>
-                  {/* Top summary bar + cached tier switcher */}
+                  {/* Top summary bar (tier is chosen in Step 1; user can go Back to change tier) */}
                   <Flexbox align={'center'} gap={8} horizontal justify={'space-between'} wrap={'wrap'}>
                     <Text fontSize={12} type={'secondary'}>
                       {t('wiz.analyzeSummary')
                         .replace('{present}', String(presentGroups.length + (snap.analysis?.extras.length ?? 0)))
                         .replace('{absent}', String(absentGroups.length))}
                     </Text>
-                    <Segmented
-                      data-testid="wiz-analyze-tier"
-                      onChange={(v) => applyTierPreset(v as Tier['id'])}
-                      options={TIERS.map((tier) => ({ label: tierShortLabel(tier.id), value: tier.id }))}
-                      size={'small'}
-                      value={selectedTier}
-                    />
                   </Flexbox>
 
                   {/* Section A: Detected Artwork Parts */}
