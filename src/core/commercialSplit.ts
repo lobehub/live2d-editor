@@ -1,6 +1,6 @@
 import { createImage } from './image.ts';
 import { headRollFromEyes } from './rig.ts';
-import { padAlphaEdges } from './splitRefine.ts';
+import { applyScaleToLayer, padAlphaEdges } from './splitRefine.ts';
 import type { Layout, Part, RawImage } from './types.ts';
 import type { FxKind } from './variants.ts';
 import { trimTransparent } from './zip.ts';
@@ -596,6 +596,8 @@ export function alignMouthVariantsToLips(
     }
   }
 
+  const facePart = parts.find((p) => p.id === 'face' || p.id === 'face_base');
+  const faceW = Math.max(layout.face.w, facePart ? facePart.image.width * 0.78 : 0);
   const cx = mouthBox.x + mouthBox.w / 2;
   const cy = mouthBox.y + mouthBox.h * 0.55;
   const maxDriftX = Math.max(mouthBox.w * 0.4, 12);
@@ -606,17 +608,46 @@ export function alignMouthVariantsToLips(
   const movedIds: string[] = [];
   const next = parts.map((p) => {
     if (!MOUTH_VARIANT_ALIGN_RE.test(p.id)) return p;
-    const curCx = p.x + p.image.width / 2;
-    const curCy = p.y + p.image.height / 2;
-    if (Math.abs(curCx - cx) <= maxDriftX && Math.abs(curCy - cy) <= maxDriftY) return p;
-    const nx = Math.round(cx - p.image.width / 2);
-    const ny = Math.round(cy - p.image.height * (p.id.toLowerCase() === 'mouth_cavity' ? 0.42 : 0.48));
-    if (p.id.toLowerCase() === 'mouth_cavity') {
-      cavityDx = nx - p.x;
-      cavityDy = ny - p.y;
+    const lc = p.id.toLowerCase();
+    let cur = p;
+    let changed = false;
+
+    // Proportionally downscale oversized AI open/laughing mouths (`mouth_a`, `mouth_open`, `mouth_i`, `mouth_o`)
+    // so wide-open expressions stay balanced with the character's delicate face instead of dominating the lower jaw.
+    if (faceW >= 40 && /^(mouth_a|mouth_open|mouth_lip_open|mouth_i|mouth_o|mouth_pout)$/.test(lc)) {
+      const isRoundO = lc === 'mouth_o' || lc === 'mouth_pout';
+      const maxW = isRoundO
+        ? Math.max(mouthBox.w * 1.2, faceW * 0.16)
+        : Math.max(mouthBox.w * 1.48, faceW * 0.25);
+      const maxH = isRoundO
+        ? Math.max(mouthBox.h * 1.9, faceW * 0.15)
+        : Math.max(mouthBox.h * 2.5, faceW * 0.2);
+      if (cur.image.width > maxW * 1.06 || cur.image.height > maxH * 1.06) {
+        const scale = Math.max(0.55, Math.min(maxW / cur.image.width, maxH / cur.image.height));
+        const pcx = cur.x + cur.image.width / 2;
+        const pcy = cur.y + cur.image.height / 2;
+        const scaled = applyScaleToLayer(cur.image, cur.x, cur.y, scale, pcx, pcy, 0, 0);
+        padAlphaEdges(scaled.image, 3, 12);
+        cur = { ...cur, image: scaled.image, x: scaled.x, y: scaled.y };
+        changed = true;
+      }
     }
-    movedIds.push(p.id);
-    return { ...p, x: nx, y: ny };
+
+    const curCx = cur.x + cur.image.width / 2;
+    const curCy = cur.y + cur.image.height / 2;
+    if (Math.abs(curCx - cx) > maxDriftX || Math.abs(curCy - cy) > maxDriftY) {
+      const nx = Math.round(cx - cur.image.width / 2);
+      const ny = Math.round(cy - cur.image.height * (lc === 'mouth_cavity' ? 0.42 : 0.48));
+      if (lc === 'mouth_cavity') {
+        cavityDx = nx - cur.x;
+        cavityDy = ny - cur.y;
+      }
+      cur = { ...cur, x: nx, y: ny };
+      changed = true;
+    }
+
+    if (changed) movedIds.push(p.id);
+    return cur;
   });
 
   if (movedIds.length === 0) return { parts, movedIds };

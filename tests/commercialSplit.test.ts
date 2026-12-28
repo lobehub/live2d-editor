@@ -459,4 +459,21 @@ describe('Stage 2 Commercial Recursive Subdivision', () => {
     const teeth = res.parts.find((q) => q.id === 'mouth_teeth_upper')!;
     expect(teeth.y).toBe(cav.y + 2);
   });
+
+  it('alignMouthVariantsToLips proportionally downscales oversized AI mouth_a so laughing does not look gigantic', () => {
+    const mCx = 160;
+    const mCy = 180;
+    const parts: Part[] = [
+      { id: 'face', name: 'Face', group: 'head', head: true, image: solid(104, 110, [242, 224, 226, 255]), x: 108, y: 54, z: 7 },
+      { id: 'mouth_lip_upper', name: 'Upper Lip', group: 'face', head: true, image: solid(22, 6, [210, 120, 126, 255]), x: mCx - 11, y: mCy - 4, z: 9.44 },
+      { id: 'mouth_lip_lower', name: 'Lower Lip', group: 'face', head: true, image: solid(22, 6, [210, 120, 126, 255]), x: mCx - 11, y: mCy, z: 9.4 },
+      // Oversized mouth_a (64x52 on a 104px wide face!)
+      { id: 'mouth_a', name: 'Mouth A', group: 'face', head: true, image: solid(64, 52, [145, 52, 62, 255]), x: mCx - 32, y: mCy - 26, z: 10 },
+    ];
+    const aligned = alignMouthVariantsToLips(parts, LAYOUT);
+    expect(aligned.movedIds).toContain('mouth_a');
+    const nextA = aligned.parts.find((x) => x.id === 'mouth_a')!;
+    expect(nextA.image.width).toBeLessThanOrEqual(40);
+    expect(nextA.image.height).toBeLessThanOrEqual(32);
+  });
 });

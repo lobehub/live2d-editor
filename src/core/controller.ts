@@ -18,14 +18,14 @@ export const EXPRESSIONS: Record<ExpressionId, Values> = {
   tsun: E({ ParamCatEarGlow: 1.05, ParamEyeLOpen: 0.82, ParamEyeROpen: 0.82, ParamBrowY: -0.35, ParamBrowAngle: 0.8, ParamMouthForm: -0.3, ParamCheek: 0.25, ParamFxAnger: 0.45 }),
   shy: E({ ParamCatEarGlow: 0.72, ParamEyeLOpen: 0.85, ParamEyeROpen: 0.85, ParamBrowY: 0.2, ParamMouthForm: 0.4, ParamCheek: 1, ParamEyeBallY: -0.3, ParamFxSweat: 0.65, ParamFxHeart: 0.85 }),
   wink: E({ ParamCatEarGlow: 1.28, ParamEyeRSmile: 1, ParamEyeStarry: 0.25, ParamBrowY: 0.2, ParamMouthForm: 1, ParamCheek: 0.55, ParamFxSparkle: 0.6, ParamFxHeart: 0.65 }),
-  surprised: E({ ParamCatEarGlow: 1.5, ParamEyeStarry: 1, ParamBrowY: 0.9, ParamMouthOpenY: 0.75, ParamMouthFunnel: 0.15, ParamCheek: 0.35, ParamFxSweat: 0.85, ParamFxSparkle: 0.7 }),
+  surprised: E({ ParamCatEarGlow: 1.4, ParamEyeLOpen: 1, ParamEyeROpen: 1, ParamEyeStarry: 0, ParamBrowY: 0.9, ParamMouthOpenY: 0.52, ParamMouthForm: -0.1, ParamMouthFunnel: 0.92, ParamCheek: 0.35, ParamFxSweat: 0.85, ParamFxSparkle: 0.35 }),
   sleep: E({ ParamCatEarGlow: 0.32, ParamEyeLOpen: 0.05, ParamEyeROpen: 0.05, ParamMouthForm: 0.1, ParamCheek: 0.3 }),
   angry: E({ ParamCatEarGlow: 1.45, ParamEyeLOpen: 0.7, ParamEyeROpen: 0.7, ParamBrowY: -0.7, ParamBrowAngle: 1, ParamMouthOpenY: 0.25, ParamMouthForm: -0.8, ParamCheek: 0.45, ParamFxAnger: 1, ParamFxGloom: 0.45 }),
   sad: E({ ParamCatEarGlow: 0.4, ParamEyeLOpen: 0.8, ParamEyeROpen: 0.8, ParamBrowY: 0.35, ParamBrowAngle: -0.9, ParamMouthForm: -0.6, ParamCheek: 0.15, ParamEyeBallY: -0.35, ParamFxTear: 0.45, ParamFxGloom: 0.65 }),
   // wailing: eyes squeezed shut, brows pulled up and slanted, mouth wide open with the corners dragged down, cheeks flushed
   cry: E({ ParamCatEarGlow: 0.3, ParamEyeLOpen: 0.04, ParamEyeROpen: 0.04, ParamBrowY: 0.7, ParamBrowAngle: -1, ParamMouthOpenY: 0.92, ParamMouthForm: -1, ParamMouthFunnel: 0.1, ParamCheek: 0.95, ParamEyeBallY: -0.2, ParamFxTear: 1, ParamFxGloom: 0.8 }),
-  // a yawn: eyes fully handed over to the closed layer (open <= 0.06) and the mouth a pure wide 'ah' (open >= 0.68, no funnel) so no two drawings cross-fade into a doubled eye/mouth; eyes nearly shut, mouth wide in an O, brows drooping — reads as sleepy rather than a half-lidded smile
-  sleepy: E({ ParamCatEarGlow: 0.45, ParamEyeLOpen: 0.04, ParamEyeROpen: 0.04, ParamBrowY: 0.15, ParamBrowAngle: -0.5, ParamMouthOpenY: 0.75, ParamMouthForm: -0.15, ParamMouthFunnel: 0, ParamCheek: 0.35, ParamEyeBallY: -0.4, ParamFxSweat: 0.35 }),
+  // sleepy: half-lidded droopy eyes, relaxed drooping brows, downward gaze, and a small soft drowsy 'o' yawn mouth
+  sleepy: E({ ParamCatEarGlow: 0.45, ParamEyeLOpen: 0.42, ParamEyeROpen: 0.42, ParamBrowY: -0.25, ParamBrowAngle: -0.45, ParamMouthOpenY: 0.36, ParamMouthForm: -0.2, ParamMouthFunnel: 0.88, ParamCheek: 0.35, ParamEyeBallY: -0.35, ParamFxSweat: 0.25 }),
   laugh: E({ ParamCatEarGlow: 1.4, ParamEyeLSmile: 1, ParamEyeRSmile: 1, ParamBrowY: 0.6, ParamMouthOpenY: 0.8, ParamMouthForm: 1, ParamCheek: 0.9, ParamFxSparkle: 0.95 }),
   pout: E({ ParamCatEarGlow: 0.9, ParamEyeLOpen: 0.88, ParamEyeROpen: 0.88, ParamBrowY: -0.2, ParamBrowAngle: 0.5, ParamMouthOpenY: 0.05, ParamMouthForm: -0.4, ParamMouthFunnel: 0.7, ParamCheek: 0.6, ParamEyeBallX: 0.3, ParamFxGloom: 0.35 }),
 };

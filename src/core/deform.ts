@@ -218,7 +218,7 @@ function applyDeformer(ctx: FrameCtx, d: Deformer, part: RigPart, x: number, y: 
               : d.kind === 'tongue'
                 ? 0.65 + 0.4 * m
                 : d.kind === 'open'
-                  ? 0.7 + 0.4 * m
+                  ? 0.68 + 0.28 * m
                   : d.kind === 'o'
                     ? 0.9 + 0.15 * m
                     : 1;
@@ -226,7 +226,7 @@ function applyDeformer(ctx: FrameCtx, d: Deformer, part: RigPart, x: number, y: 
       let ly = ly0 * sy - f * nx * nx * mh * 0.18 * (d.kind === 'o' ? 0.3 : 1);
       if (d.kind === 'teethLower') ly += m * mh * 0.35;
       else if (d.kind === 'tongue') ly += m * mh * 0.18;
-      const lx = lx0 * (1 + f * (d.kind === 'o' ? 0.03 : 0.1));
+      const lx = lx0 * (1 + f * (d.kind === 'o' ? 0.03 : 0.06));
       out[0] = px + lx * ct - ly * st;
       out[1] = py + lx * st + ly * ct;
       return;

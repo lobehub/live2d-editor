@@ -239,6 +239,45 @@ describe('Phase 2 hybrid backbone pipeline', () => {
     expect(accessories[0].y).toBeLessThan(62);
   });
 
+  it('extractResidualAccessories rejects protruding hands overlapping arm_r and bare pink thigh slivers below the waist while preserving golden chest charms', () => {
+    const W = 240;
+    const H = 360;
+    const source = createImage(W, H);
+    fillRect(source, 0, 0, W, H, [255, 255, 255, 255]);
+    fillRect(source, 80, 20, 80, 80, [238, 220, 224, 255]); // face
+    fillRect(source, 66, 100, 108, 150, [175, 28, 38, 255]); // red dress body
+    // Right arm sleeve + hand on source (slightly shifted right of arm_r layer)
+    fillRect(source, 174, 110, 28, 120, [175, 28, 38, 255]);
+    fillRect(source, 178, 220, 26, 46, [234, 206, 210, 255]); // hand skin
+    // Bare pink thigh sliver on source below dress hem (uncovered by leg_l)
+    fillRect(source, 82, 252, 26, 62, [234, 208, 214, 255]);
+    // Genuine golden brooch on the chest
+    fillRect(source, 108, 140, 24, 24, [248, 204, 44, 255]);
+
+    const backboneParts: Part[] = [
+      { id: 'face', name: 'Face', image: solid(80, 80, [238, 220, 224, 255]), x: 80, y: 20, z: 7 },
+      { id: 'body', name: 'Body', image: solid(108, 150, [175, 28, 38, 255]), x: 66, y: 100, z: 3 },
+      { id: 'arm_r', name: 'Right Arm', image: solid(28, 130, [175, 28, 38, 255]), x: 170, y: 110, z: 4.5 },
+    ];
+    const layout: Layout = {
+      bounds: { x: 60, y: 20, w: 148, h: 310 },
+      axisX: 120,
+      face: { x: 80, y: 20, w: 80, h: 80 },
+      eyeL: { x: 92, y: 48, w: 16, h: 12 },
+      eyeR: { x: 132, y: 48, w: 16, h: 12 },
+      mouth: { x: 112, y: 78, w: 16, h: 6 },
+      neckY: 100,
+    };
+
+    const accessories = extractResidualAccessories(source, backboneParts, layout, { coreRadius: 2, minCorePixels: 8, minArea: 60 });
+    // Only the golden chest brooch survives; hand overlapping arm_r and bare thigh sliver are rejected!
+    expect(accessories).toHaveLength(1);
+    expect(accessories[0].x).toBeGreaterThanOrEqual(100);
+    expect(accessories[0].x).toBeLessThanOrEqual(116);
+    expect(accessories[0].y).toBeGreaterThanOrEqual(130);
+    expect(accessories[0].y).toBeLessThanOrEqual(150);
+  });
+
   it('deriveProceduralLayers extracts clipped Add eye highlights and Multiply shadows without double-casting shader bangs shadow', () => {
     const W = 200;
     const H = 240;

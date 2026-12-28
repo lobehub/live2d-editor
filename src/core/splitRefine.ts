@@ -5316,3 +5316,401 @@ export function carveDuplicateLimbsFromBody(parts: Part[], layout: Layout): Dupl
   void layout;
   return { parts: nextParts, carvedIds };
 }
+
+const CLOSED_EYE_VARIANT_RE = /^eye_[lr]_(?:closed|smile)$/i;
+const STARRY_EYE_VARIANT_RE = /^eye_[lr]_starry$/i;
+const MOUTH_VARIANT_HARMONIZE_RE = /^mouth_(?:open|a|i|o|smile|pout|lip_open)$/i;
+const RESIDUAL_BODY_ACC_RE = /^acc_(?:soft|hard)_body_res\d+$/i;
+const LIMB_PART_RE = /^(?:arm|leg)_[lr](?:_(?:upper|forearm|hand))?$/i;
+
+function isBareSkinRgb(r: number, g: number, b: number): boolean {
+  const maxC = Math.max(r, g, b);
+  const minC = Math.min(r, g, b);
+  // Exclude pure neutral white fur / highlights / paper
+  if (minC >= 235 && maxC - minC <= 12) return false;
+  const luma = 0.299 * r + 0.587 * g + 0.114 * b;
+  const sat = maxC > 0 ? (maxC - minC) / maxC : 0;
+  return luma >= 145 && sat <= 0.42 && r >= g - 8 && r >= b - 12;
+}
+
+/**
+ * Harmonizes AI-generated facial expression variants (`eye_*_closed`, `eye_*_smile`, `eye_*_starry`, and
+ * `mouth_a/i/o/open/smile`) against the exact local skin colour of `face` directly underneath:
+ * - On `closed` / `smile` eyes, strips warm peachy eyelid skin rectangles away from the dark lash strokes
+ *   while colour-matching the soft 1–4px halo hugging the lashes to the underlying `face` skin tone.
+ * - On `starry` eyes and open mouth variants, harmonizes any warm outer skin margin pixels to the underlying
+ *   `face` skin tone so cool porcelain characters never show mismatched orange/warm rims during expressions.
+ */
+export function harmonizeFaceVariantsToFace(parts: Part[]): { parts: Part[]; harmonizedIds: string[] } {
+  const face = parts.find((p) => p.id === 'face' || p.id === 'face_base');
+  if (!face) return { parts, harmonizedIds: [] };
+
+  const fw = face.image.width;
+  const fh = face.image.height;
+  const fd = face.image.data;
+  const fox = Math.round(face.x);
+  const foy = Math.round(face.y);
+
+  // Estimate median face skin RGB from the central facial region
+  const rs: number[] = [];
+  const gs: number[] = [];
+  const bs: number[] = [];
+  const fx0 = Math.floor(fw * 0.2);
+  const fx1 = Math.ceil(fw * 0.8);
+  const fy0 = Math.floor(fh * 0.25);
+  const fy1 = Math.ceil(fh * 0.82);
+  const fStep = Math.max(1, Math.floor(Math.sqrt(((fx1 - fx0) * (fy1 - fy0)) / 900)));
+  for (let y = fy0; y < fy1; y += fStep) {
+    const row = y * fw;
+    for (let x = fx0; x < fx1; x += fStep) {
+      const o = (row + x) * 4;
+      if (fd[o + 3] < 200) continue;
+      rs.push(fd[o]);
+      gs.push(fd[o + 1]);
+      bs.push(fd[o + 2]);
+    }
+  }
+  if (rs.length < 16) return { parts, harmonizedIds: [] };
+  rs.sort((a, b) => a - b);
+  gs.sort((a, b) => a - b);
+  bs.sort((a, b) => a - b);
+  const mid = rs.length >> 1;
+  const faceMedR = rs[mid];
+  const faceMedG = gs[mid];
+  const faceMedB = bs[mid];
+  const faceMedLuma = 0.299 * faceMedR + 0.587 * faceMedG + 0.114 * faceMedB;
+
+  const sampleFace = (gx: number, gy: number): [number, number, number, boolean] => {
+    const fx = gx - fox;
+    const fy = gy - foy;
+    if (fx >= 0 && fx < fw && fy >= 0 && fy < fh) {
+      const fo = (fy * fw + fx) * 4;
+      if (fd[fo + 3] >= 160) return [fd[fo], fd[fo + 1], fd[fo + 2], true];
+    }
+    return [faceMedR, faceMedG, faceMedB, false];
+  };
+
+  let nextParts = parts;
+  const harmonizedIds: string[] = [];
+
+  for (let pIdx = 0; pIdx < parts.length; pIdx++) {
+    const part = parts[pIdx];
+    const isClosedEye = CLOSED_EYE_VARIANT_RE.test(part.id);
+    const isStarryEye = !isClosedEye && STARRY_EYE_VARIANT_RE.test(part.id);
+    const isMouthVar = !isClosedEye && !isStarryEye && MOUTH_VARIANT_HARMONIZE_RE.test(part.id);
+    if (!isClosedEye && !isStarryEye && !isMouthVar) continue;
+
+    const { width: w, height: h, data: sd } = part.image;
+    const ox = Math.round(part.x);
+    const oy = Math.round(part.y);
+    const total = w * h;
+
+    if (isClosedEye) {
+      // 1. Identify dark lash / crease strokes vs painted warm eyelid skin patches
+      const dist = new Uint8Array(total);
+      dist.fill(255);
+      const queue = new Int32Array(total);
+      let qh = 0;
+      let qt = 0;
+      let lashCoreCount = 0;
+      let opaqueCount = 0;
+
+      for (let y = 0; y < h; y++) {
+        const gy = oy + y;
+        const row = y * w;
+        for (let x = 0; x < w; x++) {
+          const idx = row + x;
+          const o = idx * 4;
+          const a = sd[o + 3];
+          if (a < 20) continue;
+          opaqueCount++;
+          const [fr, fg, fb] = sampleFace(ox + x, gy);
+          const fLuma = 0.299 * fr + 0.587 * fg + 0.114 * fb;
+          const r = sd[o];
+          const g = sd[o + 1];
+          const b = sd[o + 2];
+          const luma = 0.299 * r + 0.587 * g + 0.114 * b;
+          const isLash = a >= 40 && (luma < fLuma - 34 || luma < faceMedLuma - 38 || Math.max(r, g, b) < 150);
+          if (isLash) {
+            dist[idx] = 0;
+            queue[qt++] = idx;
+            lashCoreCount++;
+          }
+        }
+      }
+
+      // Guard: only strip eyelid skin blocks when real dark lash strokes exist (never erase white/pastel lashes)
+      if (lashCoreCount < 12 || opaqueCount < 24) continue;
+
+      // 2. Bounded BFS up to 5px from dark lash strokes
+      while (qh < qt) {
+        const cur = queue[qh++];
+        const d = dist[cur];
+        if (d >= 5) continue;
+        const x = cur % w;
+        const y = (cur / w) | 0;
+        const nd = d + 1;
+        if (x > 0 && dist[cur - 1] > nd) { dist[cur - 1] = nd; queue[qt++] = cur - 1; }
+        if (x < w - 1 && dist[cur + 1] > nd) { dist[cur + 1] = nd; queue[qt++] = cur + 1; }
+        if (y > 0 && dist[cur - w] > nd) { dist[cur - w] = nd; queue[qt++] = cur - w; }
+        if (y < h - 1 && dist[cur + w] > nd) { dist[cur + w] = nd; queue[qt++] = cur + w; }
+      }
+
+      const outImg = createImage(w, h);
+      outImg.data.set(sd);
+      const od = outImg.data;
+      let changed = 0;
+
+      for (let y = 0; y < h; y++) {
+        const gy = oy + y;
+        const row = y * w;
+        for (let x = 0; x < w; x++) {
+          const idx = row + x;
+          const o = idx * 4;
+          const a = od[o + 3];
+          if (a === 0) continue;
+          const d = dist[idx];
+          if (d === 0) continue; // Keep crisp lash core pixels untouched
+
+          const [fr, fg, fb, onFace] = sampleFace(ox + x, gy);
+          if (!onFace) continue;
+          const fLuma = 0.299 * fr + 0.587 * fg + 0.114 * fb;
+          const r = od[o];
+          const g = od[o + 1];
+          const b = od[o + 2];
+          const luma = 0.299 * r + 0.587 * g + 0.114 * b;
+          const maxC = Math.max(r, g, b);
+          const minC = Math.min(r, g, b);
+          const sat = maxC > 0 ? (maxC - minC) / maxC : 0;
+
+          if (luma >= fLuma - 34 && sat <= 0.58) {
+            // Bright / warm eyelid skin patch painted around the closed lash
+            if (d > 4) {
+              od[o + 3] = 0;
+              changed++;
+            } else {
+              const alphaScale = d === 1 ? 0.78 : d === 2 ? 0.45 : d === 3 ? 0.18 : 0.06;
+              const shadeRatio = Math.min(1.02, luma / Math.max(1, fLuma));
+              const tr = Math.min(255, Math.round(fr * shadeRatio));
+              const tg = Math.min(255, Math.round(fg * shadeRatio));
+              const tb = Math.min(255, Math.round(fb * shadeRatio));
+              od[o] = Math.round(r * 0.25 + tr * 0.75);
+              od[o + 1] = Math.round(g * 0.25 + tg * 0.75);
+              od[o + 2] = Math.round(b * 0.25 + tb * 0.75);
+              od[o + 3] = Math.round(a * alphaScale);
+              changed++;
+            }
+          } else if (luma >= fLuma - 56 && sat <= 0.55) {
+            // Soft warm eyelid shading right next to lash: shift colour temperature toward local face skin
+            const shadeRatio = Math.min(1, luma / Math.max(1, fLuma));
+            const tr = Math.round(fr * shadeRatio);
+            const tg = Math.round(fg * shadeRatio);
+            const tb = Math.round(fb * shadeRatio);
+            od[o] = Math.round(r * 0.4 + tr * 0.6);
+            od[o + 1] = Math.round(g * 0.4 + tg * 0.6);
+            od[o + 2] = Math.round(b * 0.4 + tb * 0.6);
+            if (d > 4) od[o + 3] = Math.round(a * 0.35);
+            changed++;
+          }
+        }
+      }
+
+      if (changed > 0) {
+        const trimmed = trimTransparent(outImg);
+        if (trimmed) {
+          padAlphaEdges(trimmed.image, 4, 16);
+          if (nextParts === parts) nextParts = [...parts];
+          nextParts[pIdx] = {
+            ...part,
+            image: trimmed.image,
+            x: ox + trimmed.dx,
+            y: oy + trimmed.dy,
+          };
+          harmonizedIds.push(part.id);
+        }
+      }
+      continue;
+    }
+
+    // Starry eyes & mouth variants: harmonize outer skin-rim pixels (within 4px of exterior transparent edge)
+    // to the exact underlying face skin tone so no warm/peach collar appears around the feature.
+    const edgeDist = new Uint8Array(total);
+    edgeDist.fill(255);
+    const queue = new Int32Array(total);
+    let qh = 0;
+    let qt = 0;
+    for (let y = 0; y < h; y++) {
+      const row = y * w;
+      for (let x = 0; x < w; x++) {
+        const idx = row + x;
+        if (sd[idx * 4 + 3] < 24) continue;
+        const onBoundary =
+          x === 0 ||
+          x === w - 1 ||
+          y === 0 ||
+          y === h - 1 ||
+          sd[(idx - 1) * 4 + 3] < 24 ||
+          sd[(idx + 1) * 4 + 3] < 24 ||
+          sd[(idx - w) * 4 + 3] < 24 ||
+          sd[(idx + w) * 4 + 3] < 24;
+        if (onBoundary) {
+          edgeDist[idx] = 0;
+          queue[qt++] = idx;
+        }
+      }
+    }
+    while (qh < qt) {
+      const cur = queue[qh++];
+      const d = edgeDist[cur];
+      if (d >= 4) continue;
+      const x = cur % w;
+      const y = (cur / w) | 0;
+      const nd = d + 1;
+      if (x > 0 && sd[(cur - 1) * 4 + 3] >= 24 && edgeDist[cur - 1] > nd) { edgeDist[cur - 1] = nd; queue[qt++] = cur - 1; }
+      if (x < w - 1 && sd[(cur + 1) * 4 + 3] >= 24 && edgeDist[cur + 1] > nd) { edgeDist[cur + 1] = nd; queue[qt++] = cur + 1; }
+      if (y > 0 && sd[(cur - w) * 4 + 3] >= 24 && edgeDist[cur - w] > nd) { edgeDist[cur - w] = nd; queue[qt++] = cur - w; }
+      if (y < h - 1 && sd[(cur + w) * 4 + 3] >= 24 && edgeDist[cur + w] > nd) { edgeDist[cur + w] = nd; queue[qt++] = cur + w; }
+    }
+
+    const outImg = createImage(w, h);
+    outImg.data.set(sd);
+    const od = outImg.data;
+    let changed = 0;
+
+    for (let y = 0; y < h; y++) {
+      const gy = oy + y;
+      const row = y * w;
+      for (let x = 0; x < w; x++) {
+        const idx = row + x;
+        const d = edgeDist[idx];
+        if (d > 4) continue;
+        const o = idx * 4;
+        const a = od[o + 3];
+        if (a < 24) continue;
+        const [fr, fg, fb, onFace] = sampleFace(ox + x, gy);
+        if (!onFace) continue;
+
+        const r = od[o];
+        const g = od[o + 1];
+        const b = od[o + 2];
+        const maxC = Math.max(r, g, b);
+        const minC = Math.min(r, g, b);
+        const luma = 0.299 * r + 0.587 * g + 0.114 * b;
+        const fLuma = 0.299 * fr + 0.587 * fg + 0.114 * fb;
+        const sat = maxC > 0 ? (maxC - minC) / maxC : 0;
+
+        // Protect white sclera/teeth, dark lashes/lip lines, vivid crimson mouth interior, and vivid iris pixels
+        if (minC >= 230 && maxC - minC <= 18) continue;
+        if (luma < fLuma - 42) continue;
+        if (isMouthVar && r - g > 38 && luma < 185) continue;
+        if (isStarryEye && sat > 0.36) continue;
+
+        // Only harmonize skin-like rim pixels whose colour meaningfully differs from local face skin
+        const toneDiff = (Math.abs(r - fr) + Math.abs(g - fg) + Math.abs(b - fb)) / 3;
+        if (sat <= 0.44 && toneDiff >= 10) {
+          const mix = d <= 1 ? 0.78 : d === 2 ? 0.58 : d === 3 ? 0.38 : 0.2;
+          const shadeRatio = Math.min(1.04, luma / Math.max(1, fLuma));
+          const tr = Math.min(255, Math.round(fr * shadeRatio));
+          const tg = Math.min(255, Math.round(fg * shadeRatio));
+          const tb = Math.min(255, Math.round(fb * shadeRatio));
+          od[o] = Math.round(r * (1 - mix) + tr * mix);
+          od[o + 1] = Math.round(g * (1 - mix) + tg * mix);
+          od[o + 2] = Math.round(b * (1 - mix) + tb * mix);
+          if (d === 0 && luma >= fLuma - 18) od[o + 3] = Math.round(a * 0.55);
+          changed++;
+        }
+      }
+    }
+
+    if (changed > 0) {
+      padAlphaEdges(outImg, 4, 16);
+      if (nextParts === parts) nextParts = [...parts];
+      nextParts[pIdx] = { ...part, image: outImg };
+      harmonizedIds.push(part.id);
+    }
+  }
+
+  return { parts: nextParts, harmonizedIds };
+}
+
+/**
+ * Drops bogus residual body accessories (`acc_soft_body_res*` / `acc_hard_body_res*`) that actually captured a
+ * duplicate hand/cuff overlapping `arm_*` or a bare thigh-skin shard overlapping `leg_*`, while keeping genuine
+ * ornamental brooches, bows, and charms intact.
+ */
+export function pruneBogusResidualLimbAccessories(parts: Part[]): { parts: Part[]; removedIds: string[] } {
+  const candidates = parts.filter((p) => RESIDUAL_BODY_ACC_RE.test(p.id));
+  if (candidates.length === 0) return { parts, removedIds: [] };
+
+  const limbs = parts.filter((p) => LIMB_PART_RE.test(p.id));
+  const removeSet = new Set<string>();
+
+  for (const acc of candidates) {
+    const aw = acc.image.width;
+    const ah = acc.image.height;
+    const ad = acc.image.data;
+    const aox = Math.round(acc.x);
+    const aoy = Math.round(acc.y);
+    const pad = 10;
+
+    // Build local dilated limb coverage mask aligned to `acc`'s bounding box
+    const limbCov = new Uint8Array(aw * ah);
+    for (const limb of limbs) {
+      const lw = limb.image.width;
+      const lh = limb.image.height;
+      const ld = limb.image.data;
+      const lox = Math.round(limb.x);
+      const loy = Math.round(limb.y);
+      const gx0 = Math.max(aox - pad, lox);
+      const gy0 = Math.max(aoy - pad, loy);
+      const gx1 = Math.min(aox + aw + pad, lox + lw);
+      const gy1 = Math.min(aoy + ah + pad, loy + lh);
+      if (gx1 <= gx0 || gy1 <= gy0) continue;
+
+      const step = 2;
+      for (let gy = gy0; gy < gy1; gy += step) {
+        const lRow = (gy - loy) * lw;
+        for (let gx = gx0; gx < gx1; gx += step) {
+          if (ld[(lRow + (gx - lox)) * 4 + 3] < 48) continue;
+          const ax0 = Math.max(0, gx - aox - pad);
+          const ay0 = Math.max(0, gy - aoy - pad);
+          const ax1 = Math.min(aw - 1, gx - aox + pad);
+          const ay1 = Math.min(ah - 1, gy - aoy + pad);
+          for (let ay = ay0; ay <= ay1; ay++) {
+            const aRow = ay * aw;
+            for (let ax = ax0; ax <= ax1; ax++) limbCov[aRow + ax] = 1;
+          }
+        }
+      }
+    }
+
+    let opaque = 0;
+    let skinPx = 0;
+    let limbOverlapPx = 0;
+    for (let y = 0; y < ah; y++) {
+      const row = y * aw;
+      for (let x = 0; x < aw; x++) {
+        const o = (row + x) * 4;
+        if (ad[o + 3] < 48) continue;
+        opaque++;
+        if (limbCov[row + x]) limbOverlapPx++;
+        if (isBareSkinRgb(ad[o], ad[o + 1], ad[o + 2])) skinPx++;
+      }
+    }
+    if (opaque === 0) {
+      removeSet.add(acc.id);
+      continue;
+    }
+    const skinRatio = skinPx / opaque;
+    const limbOverlapRatio = limbOverlapPx / opaque;
+    if (limbOverlapRatio >= 0.22 || skinRatio >= 0.42) {
+      removeSet.add(acc.id);
+    }
+  }
+
+  if (removeSet.size === 0) return { parts, removedIds: [] };
+  return {
+    parts: parts.filter((p) => !removeSet.has(p.id)),
+    removedIds: [...removeSet],
+  };
+}
