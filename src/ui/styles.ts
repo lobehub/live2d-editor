@@ -44,27 +44,20 @@ export const styles = createStaticStyles(({ css, cssVar }) => ({
       & > [data-panel] {
         position: fixed;
         z-index: 20;
-        inset-block: auto 0;
-        inset-inline: 0;
-        overflow-y: auto;
+        inset-block: auto calc(64px + env(safe-area-inset-bottom));
+        inset-inline: 8px;
+        overflow: hidden;
         width: auto;
-        max-height: min(54dvh, 460px);
-        padding: 12px 12px 0;
+        max-height: min(48dvh, 420px);
+        padding: 10px;
         background: ${cssVar.colorBgLayout};
-        border-start-start-radius: 20px;
-        border-start-end-radius: 20px;
-        box-shadow: 0 -8px 32px rgb(0 0 0 / 28%);
-        transform: translateY(105%);
+        border: 1px solid ${cssVar.colorBorderSecondary};
+        border-radius: 16px;
+        box-shadow: 0 8px 32px rgb(0 0 0 / 32%);
+        transform: translateY(120%);
         transition: transform 0.25s ease;
         overscroll-behavior: contain;
         visibility: hidden;
-
-        &::after {
-          content: '';
-          display: block;
-          flex: none;
-          height: calc(76px + env(safe-area-inset-bottom));
-        }
       }
       &[data-sheet='left'] > [data-panel='left'],
       &[data-sheet='right'] > [data-panel='right'] {
@@ -117,9 +110,10 @@ export const styles = createStaticStyles(({ css, cssVar }) => ({
     position: absolute;
     inset-block: 12px;
     inset-inline-end: 12px;
-    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
     width: 320px;
-    scrollbar-width: thin;
   `,
   top: css`
     pointer-events: auto;
