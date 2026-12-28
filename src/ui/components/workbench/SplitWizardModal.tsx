@@ -467,15 +467,6 @@ const wizardStyles = createStaticStyles(({ css, cssVar }) => ({
       font-weight: 600;
     }
   `,
-  summaryBox: css`
-    padding: 6px 8px;
-    border-radius: 7px;
-    background: ${cssVar.colorBgContainer};
-    border: 1px dashed ${cssVar.colorBorderSecondary};
-    font-size: 11px;
-    line-height: 1.45;
-    color: ${cssVar.colorTextSecondary};
-  `,
 }));
 
 const STAGE_PROGRESS: Record<BackboneStage, number> = {
@@ -2523,12 +2514,6 @@ function WizardBody({
                       value={stdUserNote}
                     />
                   </Flexbox>
-                  {suitability?.characterSummary && (
-                    <div className={wizardStyles.summaryBox}>
-                      <span>{t('wiz.std.summaryLabel')}</span>
-                      <span>{suitability.characterSummary}</span>
-                    </div>
-                  )}
                 </div>
 
                 {/* Live generation progress */}
