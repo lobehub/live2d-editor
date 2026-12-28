@@ -1,6 +1,5 @@
 import { applyCommercialStage2, type CommercialStage2Options, type CommercialStage2Stats } from './commercialSplit.ts';
 import { createImage } from './image.ts';
-import { mergeParts } from './layerEdit.ts';
 import { assemblePsdLayers, readPsd, type SeeThroughSidecar } from './psd.ts';
 import { extractForeground } from './segmentation.ts';
 import {
@@ -1193,37 +1192,132 @@ export function deriveProceduralLayers(
  *  7. Procedural Category-C lighting & clipping layers (`eye_*_highlight`, `hair_shadow_on_face`, `chin_shadow_on_neck`)
  *  8. Static Composite Auto-QA (`evaluateCompositeQA`)
  */
-/** Picks the natural parent layer onto which a user-skipped optional part should be folded without leaving a hole. */
-function skippedPartParentId(id: string, available: ReadonlySet<string>): string | null {
+/** Picks the natural kept parent layer onto which a user-skipped optional part should be folded without leaving a hole. */
+function skippedPartParentId(id: string, kept: ReadonlySet<string>): string | null {
   const k = id.toLowerCase();
   if (/^(headwear|hair_ornament|ahoge|hair_side_[lr])$/i.test(k)) {
-    if (available.has('front_hair')) return 'front_hair';
-    if (available.has('back_hair')) return 'back_hair';
+    if (kept.has('front_hair')) return 'front_hair';
+    if (kept.has('back_hair')) return 'back_hair';
   }
   if (/^(cat_ear_[lr]|hair_tip_[lr]|back_hair_low)$/i.test(k)) {
-    if (available.has('back_hair')) return 'back_hair';
-    if (available.has('front_hair')) return 'front_hair';
+    if (kept.has('back_hair')) return 'back_hair';
+    if (kept.has('front_hair')) return 'front_hair';
   }
-  if (/^(arm_[lr]|skirt|leg_[lr]|chest_bow|waist_ornament|tail)$/i.test(k)) {
-    if (available.has('body')) return 'body';
+  if (k === 'waist_ornament') {
+    if (kept.has('skirt')) return 'skirt';
+    if (kept.has('body')) return 'body';
+  }
+  if (/^(arm_[lr]|skirt|leg_[lr]|chest_bow|tail)$/i.test(k)) {
+    if (kept.has('body')) return 'body';
   }
   return null;
 }
 
-/** Folds any user-skipped optional parts seamlessly back into their parent layer so no pixels are lost. */
+/** Composites a list of parts in strict ascending Z order into one trimmed image, preserving original occlusion. */
+function compositeGroupInZOrder(group: Part[], keepParent: Part): Part {
+  const ordered = [...group].sort((a, b) => a.z - b.z);
+  let x0 = Infinity;
+  let y0 = Infinity;
+  let x1 = -Infinity;
+  let y1 = -Infinity;
+  for (const p of ordered) {
+    const px = Math.round(p.x);
+    const py = Math.round(p.y);
+    if (px < x0) x0 = px;
+    if (py < y0) y0 = py;
+    if (px + p.image.width > x1) x1 = px + p.image.width;
+    if (py + p.image.height > y1) y1 = py + p.image.height;
+  }
+  const w = Math.max(1, x1 - x0);
+  const h = Math.max(1, y1 - y0);
+  const out = createImage(w, h);
+  const od = out.data;
+
+  for (const p of ordered) {
+    const ox = Math.round(p.x) - x0;
+    const oy = Math.round(p.y) - y0;
+    const pw = p.image.width;
+    const ph = p.image.height;
+    const pd = p.image.data;
+    const mode = p.blendMode ?? 'normal';
+    for (let y = 0; y < ph; y++) {
+      const dy = oy + y;
+      const srcRow = y * pw;
+      const dstRow = dy * w;
+      for (let x = 0; x < pw; x++) {
+        const si = (srcRow + x) * 4;
+        const sa = pd[si + 3] / 255;
+        if (sa <= 0) continue;
+        const di = (dstRow + ox + x) * 4;
+        const da = od[di + 3] / 255;
+        const outA = sa + da * (1 - sa);
+        if (outA <= 0) continue;
+        let sr = pd[si];
+        let sg = pd[si + 1];
+        let sb = pd[si + 2];
+        if (da > 0 && mode === 'multiply') {
+          sr = (sr * od[di]) / 255;
+          sg = (sg * od[di + 1]) / 255;
+          sb = (sb * od[di + 2]) / 255;
+        } else if (da > 0 && mode === 'add') {
+          sr = Math.min(255, sr + od[di]);
+          sg = Math.min(255, sg + od[di + 1]);
+          sb = Math.min(255, sb + od[di + 2]);
+        }
+        od[di] = Math.round((sr * sa + od[di] * da * (1 - sa)) / outA);
+        od[di + 1] = Math.round((sg * sa + od[di + 1] * da * (1 - sa)) / outA);
+        od[di + 2] = Math.round((sb * sa + od[di + 2] * da * (1 - sa)) / outA);
+        od[di + 3] = Math.round(outA * 255);
+      }
+    }
+  }
+
+  const trimmed = trimTransparent(out);
+  if (!trimmed) return keepParent;
+  padAlphaEdges(trimmed.image, 2, 16);
+  return {
+    ...keepParent,
+    image: trimmed.image,
+    x: x0 + trimmed.dx,
+    y: y0 + trimmed.dy,
+  };
+}
+
+/** Folds any user-skipped optional parts seamlessly back into their parent layer in true Z order so no pixels or occlusion are lost. */
 export function foldSkippedParts(parts: Part[], skipParts?: ReadonlySet<string>): Part[] {
   if (!skipParts || skipParts.size === 0) return parts;
-  let cur = [...parts];
-  for (const skipId of skipParts) {
-    const match = cur.find((p) => p.id.toLowerCase() === skipId.toLowerCase());
-    if (!match) continue;
-    const avail = new Set(cur.map((p) => p.id));
-    const parentId = skippedPartParentId(match.id, avail);
-    if (!parentId || parentId === match.id) continue;
-    const merged = mergeParts(cur, match.id, parentId);
-    if (merged) cur = merged;
+  const skipLc = new Set([...skipParts].map((s) => s.toLowerCase()));
+  const kept = new Set(parts.filter((p) => !skipLc.has(p.id.toLowerCase())).map((p) => p.id));
+  const byParent = new Map<string, Part[]>();
+  const remapped = new Map<string, string>();
+
+  for (const p of parts) {
+    if (!skipLc.has(p.id.toLowerCase())) continue;
+    const parentId = skippedPartParentId(p.id, kept);
+    if (!parentId || parentId === p.id) continue;
+    const list = byParent.get(parentId) ?? [];
+    list.push(p);
+    byParent.set(parentId, list);
+    remapped.set(p.id, parentId);
   }
-  return cur;
+  if (remapped.size === 0) return parts;
+
+  const out: Part[] = [];
+  for (const p of parts) {
+    if (remapped.has(p.id)) continue;
+    const foldedChildren = byParent.get(p.id);
+    let next = foldedChildren ? compositeGroupInZOrder([p, ...foldedChildren], p) : p;
+    if (next.clippingId && remapped.has(next.clippingId)) {
+      const target = remapped.get(next.clippingId)!;
+      next = target === next.id ? { ...next, clippingId: undefined } : { ...next, clippingId: target };
+    }
+    if (next.parentId && remapped.has(next.parentId)) {
+      const target = remapped.get(next.parentId)!;
+      next = target === next.id ? { ...next, parentId: undefined } : { ...next, parentId: target };
+    }
+    out.push(next);
+  }
+  return out;
 }
 
 export function assembleHybridBackbone(

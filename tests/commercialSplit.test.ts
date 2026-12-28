@@ -354,19 +354,29 @@ describe('Stage 2 Commercial Recursive Subdivision', () => {
     expect(removedTears.length).toBe(res.parts.length);
   });
 
-  it('foldSkippedParts merges skipped optional parts seamlessly back onto their parent layer', () => {
+  it('foldSkippedParts merges skipped optional parts seamlessly back onto their parent layer in true Z order', () => {
     const parts: Part[] = [
+      { id: 'tail', name: 'Tail', group: 'body', head: false, image: solid(50, 50, [255, 0, 0, 255]), x: 105, y: 180, z: 2.5 },
+      { id: 'leg_l', name: 'Left Leg', group: 'body', head: false, image: solid(30, 80, [0, 255, 0, 255]), x: 110, y: 210, z: 2.8 },
       { id: 'body', name: 'Body', group: 'body', head: false, image: solid(60, 80, [80, 90, 120, 255]), x: 100, y: 170, z: 3 },
       { id: 'skirt', name: 'Skirt', group: 'body', head: false, image: solid(80, 60, [140, 60, 100, 255]), x: 90, y: 230, z: 4 },
       { id: 'front_hair', name: 'Front Hair', group: 'hair', head: true, image: solid(90, 50, [40, 45, 70, 255]), x: 85, y: 40, z: 11 },
       { id: 'headwear', name: 'Headwear', group: 'accessory', head: true, image: solid(70, 30, [220, 210, 230, 255]), x: 95, y: 20, z: 12 },
     ];
-    const folded = foldSkippedParts(parts, new Set(['skirt', 'headwear']));
+    const folded = foldSkippedParts(parts, new Set(['tail', 'leg_l', 'skirt', 'headwear']));
     expect(folded.map((p) => p.id)).toEqual(['body', 'front_hair']);
     const body = folded.find((p) => p.id === 'body')!;
     const hair = folded.find((p) => p.id === 'front_hair')!;
-    // Merged bounds cover both parent and folded child so zero pixels are lost
+    // Merged bounds cover both parent and folded children
     expect(body.y + body.image.height).toBeGreaterThanOrEqual(290);
     expect(hair.y).toBeLessThanOrEqual(20);
+    // True Z-order check: at (120, 200) body (z=3) must cover tail (z=2.5), NOT be overwritten by tail!
+    const px = (x: number, y: number) => {
+      const o = ((y - body.y) * body.image.width + (x - body.x)) * 4;
+      return [body.image.data[o], body.image.data[o + 1], body.image.data[o + 2]];
+    };
+    expect(px(120, 200)).toEqual([80, 90, 120]); // body covers tail
+    expect(px(120, 240)).toEqual([140, 60, 100]); // skirt (z=4) covers body (z=3) and leg_l (z=2.8)
+    expect(px(120, 285)).toEqual([140, 60, 100]); // skirt covers lower leg
   });
 });

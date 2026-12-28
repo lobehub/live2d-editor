@@ -243,7 +243,7 @@ function WizardBody({
   const [subdivisions, setSubdivisions] = useState<SplitSubdivisionOptions>(() => defaultSubdivisionForTier(selectedTier));
   const [enabledExprs, setEnabledExprs] = useState<Set<CloseupId>>(() => defaultExpressionsFor(selectedMode, selectedTier));
   const [hoveredKey, setHoveredKey] = useState<string | null>(null);
-  const [planSeededFromAnalysis, setPlanSeededFromAnalysis] = useState(false);
+  const [seededPlanSig, setSeededPlanSig] = useState<string | null>(null);
 
   // Sync unavailable backbone gracefully once init completes
   useEffect(() => {
@@ -254,13 +254,14 @@ function WizardBody({
 
   // Seed default checklist once analysis arrives
   useEffect(() => {
-    if (!snap.analysis || planSeededFromAnalysis) return;
+    const sig = `${selectedMode}:${selectedTier}`;
+    if (!snap.analysis || seededPlanSig === sig) return;
     setEnabledGroups(defaultGroupsFor(snap.analysis, selectedMode, selectedTier));
     setEnabledExtras(new Set(snap.analysis.extras.map((e) => e.id)));
     setSubdivisions(defaultSubdivisionForTier(selectedTier));
     setEnabledExprs(defaultExpressionsFor(selectedMode, selectedTier));
-    setPlanSeededFromAnalysis(true);
-  }, [planSeededFromAnalysis, selectedMode, selectedTier, snap.analysis]);
+    setSeededPlanSig(sig);
+  }, [seededPlanSig, selectedMode, selectedTier, snap.analysis]);
 
   const applyTierPreset = useCallback(
     (nextTier: Tier['id'], modeOverride?: SplitMode) => {
@@ -455,13 +456,17 @@ function WizardBody({
   const handleGoAnalyze = () => {
     savePrefs(selectedMode, selectedTier);
     setConfigSubstep('analyze');
+    const sig = `${selectedMode}:${selectedTier}`;
     if (snap.analysis) {
-      setEnabledGroups(defaultGroupsFor(snap.analysis, selectedMode, selectedTier));
-      setEnabledExtras(new Set(snap.analysis.extras.map((e) => e.id)));
-      setSubdivisions(defaultSubdivisionForTier(selectedTier));
-      setEnabledExprs(defaultExpressionsFor(selectedMode, selectedTier));
+      if (seededPlanSig !== sig) {
+        setEnabledGroups(defaultGroupsFor(snap.analysis, selectedMode, selectedTier));
+        setEnabledExtras(new Set(snap.analysis.extras.map((e) => e.id)));
+        setSubdivisions(defaultSubdivisionForTier(selectedTier));
+        setEnabledExprs(defaultExpressionsFor(selectedMode, selectedTier));
+        setSeededPlanSig(sig);
+      }
     } else {
-      setPlanSeededFromAnalysis(false);
+      setSeededPlanSig(null);
       void session.analyze();
     }
   };
