@@ -39,6 +39,10 @@ import {
   tierImages,
   type Tier,
 } from '../../../lib/splitPlan.ts';
+import previewExprImg from '../../assets/wizard-preview/preview-expr.webp?inline';
+import previewEyesImg from '../../assets/wizard-preview/preview-eyes.webp?inline';
+import previewHairImg from '../../assets/wizard-preview/preview-hair.webp?inline';
+import previewPropsImg from '../../assets/wizard-preview/preview-props.webp?inline';
 import { useAccount } from '../../account.tsx';
 import { partLabel, t } from '../../i18n.ts';
 import type { BackboneLayerItem, BackboneStage, SplitLayerState, SplitMode, SplitSession } from '../../splitSession.ts';
@@ -60,11 +64,39 @@ const PREF_MODE_KEY = 'l2d.split.mode';
 const PREF_TIER_KEY = 'l2d.split.tier';
 const TIER_RANK: Record<Tier['id'], number> = { standard: 0, fine: 1, ultra: 2 };
 const BACKBONE_EXPR_SET = new Set<string>(BACKBONE_EXPRESSION_IDS);
+const HEAD_HAIR_GROUP_KEYS = new Set<AnalyzablePartKey>([
+  'hair_side',
+  'hair_tip',
+  'headwear',
+  'hair_ornament',
+  'ahoge',
+  'cat_ears',
+]);
+const MOUTH_EXPR_KEYS = new Set<CloseupId>(['mouth_open', 'mouth_smile', 'mouth_a', 'mouth_i', 'mouth_o']);
 
 const wizardStyles = createStaticStyles(({ css, cssVar }) => ({
+  artworkStage: css`
+    container-type: size;
+    position: relative;
+    display: flex;
+    flex: 1;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    min-height: 0;
+    overflow: hidden;
+    background: ${cssVar.colorFillQuaternary};
+    border: 1px solid ${cssVar.colorBorderSecondary};
+    border-radius: 12px;
+
+    @media (max-width: 720px) {
+      flex: none;
+      height: 260px;
+    }
+  `,
   layerGrid: css`
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(80px, 1fr));
     gap: 8px;
     align-content: start;
     flex: 1;
@@ -79,14 +111,121 @@ const wizardStyles = createStaticStyles(({ css, cssVar }) => ({
   `,
   leftCol: css`
     display: flex;
-    flex: 0 0 216px;
+    flex: 0 0 236px;
     flex-direction: column;
-    gap: 8px;
+    gap: 10px;
     max-width: 100%;
+    min-height: 0;
 
     @media (max-width: 720px) {
       flex: none;
     }
+  `,
+  planPreviewCard: css`
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: 6px;
+    justify-content: space-between;
+    padding: 8px 10px;
+    background: ${cssVar.colorFillQuaternary};
+    border: 1px solid ${cssVar.colorBorder};
+    border-radius: 10px;
+  `,
+  planPreviewDivider: css`
+    padding-block-start: 6px;
+    border-block-start: 1px solid ${cssVar.colorBorderSecondary};
+  `,
+  sectionCard: css`
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px 11px;
+    background: ${cssVar.colorFillQuaternary};
+    border: 1px solid ${cssVar.colorBorder};
+    border-radius: 10px;
+  `,
+  subCard: css`
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 7px 9px;
+    background: ${cssVar.colorBgContainer};
+    border: 1px solid ${cssVar.colorBorderSecondary};
+    border-radius: 8px;
+  `,
+  subCardGrid: css`
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 7px;
+
+    @media (max-width: 560px) {
+      grid-template-columns: 1fr;
+    }
+  `,
+  subCardGridExpr: css`
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.32fr);
+    gap: 7px;
+
+    @media (max-width: 560px) {
+      grid-template-columns: 1fr;
+    }
+  `,
+  subGrid: css`
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+
+    @media (max-width: 560px) {
+      grid-template-columns: 1fr;
+    }
+  `,
+  visualSampleCard: css`
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    width: 100%;
+    padding: 6px;
+    text-align: start;
+    background: ${cssVar.colorBgContainer};
+    border: 1px solid ${cssVar.colorBorderSecondary};
+    border-radius: 8px;
+    transition: border-color 140ms ease, opacity 140ms ease, background-color 140ms ease;
+
+    &[data-enabled='true'] {
+      border-color: color-mix(in srgb, ${cssVar.colorPrimary} 38%, ${cssVar.colorBorderSecondary});
+    }
+
+    &[data-enabled='false'] {
+      cursor: pointer;
+      opacity: 0.56;
+
+      &:hover {
+        opacity: 0.88;
+        border-color: ${cssVar.colorBorder};
+      }
+    }
+  `,
+  visualSampleGrid: css`
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+
+    @media (max-width: 560px) {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  `,
+  visualSampleThumb: css`
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    aspect-ratio: 240 / 120;
+    overflow: hidden;
+    background: color-mix(in srgb, ${cssVar.colorFillTertiary} 75%, ${cssVar.colorBgLayout});
+    border-radius: 6px;
   `,
   main: css`
     display: flex;
@@ -135,7 +274,7 @@ const wizardStyles = createStaticStyles(({ css, cssVar }) => ({
     display: flex;
     flex: 1;
     flex-direction: column;
-    gap: 12px;
+    gap: 8px;
     min-height: 0;
     overflow-y: auto;
     padding-inline-end: 2px;
@@ -345,6 +484,7 @@ function WizardBody({
   const [elapsedSec, setElapsedSec] = useState(0);
   const [analyzeElapsedSec, setAnalyzeElapsedSec] = useState(0);
   const [previewId, setPreviewId] = useState<string | null>(null);
+  const [sourceDim, setSourceDim] = useState<{ h: number; w: number } | null>(null);
 
   // Interactive checklist state in Step 2 (Analyse & Customize)
   const [enabledGroups, setEnabledGroups] = useState<Set<AnalyzablePartKey>>(() => defaultGroupsFor(null, selectedMode, selectedTier));
@@ -657,7 +797,7 @@ function WizardBody({
     borderRadius: 10,
     cursor: disabled ? 'not-allowed' : 'pointer',
     opacity: disabled ? 0.5 : 1,
-    padding: 12,
+    padding: '10px 12px',
     textAlign: 'start',
     transition: 'border-color 150ms ease, background-color 150ms ease',
     width: '100%',
@@ -730,6 +870,106 @@ function WizardBody({
     return chips;
   }, [activeTier, skippedCount, snap.customPlan, targetExprLayers.length]);
 
+  const selectedPlanPreview = useMemo(() => {
+    const subs = defaultSubdivisionForTier(selectedTier);
+    const exprCount = defaultExpressionsFor(selectedMode, selectedTier).size;
+    const tierObj = TIERS.find((x) => x.id === selectedTier) ?? TIERS[0];
+    const bbUsd = snap.backbone.unitPriceUsd;
+    const credits =
+      selectedMode === 'backbone'
+        ? backboneTierCredits(selectedTier, wb.pricing, bbUsd)
+        : tierCredits(tierObj, wb.pricing);
+    const priceText =
+      selectedMode === 'backbone'
+        ? bbUsd !== null && credits !== undefined
+          ? t('wiz.bbTier.totalPrice').replace('{usd}', formatUsd(credits))
+          : exprCount === 0
+            ? t('wiz.bbTier.standardPrice')
+            : credits !== undefined
+              ? t('wiz.bbTier.exprPrice').replace('{usd}', formatUsd(credits))
+              : t('wiz.bbTier.exprPriceNoUsd').replace('{n}', String(exprCount))
+        : credits !== undefined
+          ? t('wiz.nbTier.price').replace('{usd}', formatUsd(credits))
+          : '';
+    const caps: string[] = [t('wiz.preview.cap.skeleton')];
+    if (subs.fineHair) caps.push(t('wiz.preview.cap.fineHair'));
+    if (subs.eyes) caps.push(t('wiz.preview.cap.eyes'));
+    if (subs.mouth) caps.push(t('wiz.preview.cap.mouth'));
+    if (subs.arms) caps.push(t('wiz.preview.cap.arms'));
+    if (selectedTier === 'ultra') caps.push(t('wiz.preview.cap.props'));
+    if (exprCount > 0) caps.push(t('wiz.preview.cap.expr').replace('{n}', String(exprCount)));
+    const samples: {
+      detail: string;
+      enabled: boolean;
+      img: string;
+      key: string;
+      minTier: Tier['id'];
+      title: string;
+    }[] = [
+      {
+        detail: subs.fineHair ? t('wiz.preview.sample.hair.fine') : t('wiz.preview.sample.hair.base'),
+        enabled: true,
+        img: previewHairImg,
+        key: 'hair',
+        minTier: 'standard',
+        title: t('wiz.preview.sample.hair'),
+      },
+      {
+        detail: subs.eyes ? t('wiz.preview.sample.eyes.on') : t('wiz.preview.sample.eyes.off'),
+        enabled: subs.eyes,
+        img: previewEyesImg,
+        key: 'eyes',
+        minTier: 'fine',
+        title: t('wiz.preview.sample.eyes'),
+      },
+      {
+        detail:
+          exprCount > 0
+            ? t('wiz.preview.sample.expr.on').replace('{n}', String(exprCount))
+            : t('wiz.preview.sample.expr.off'),
+        enabled: exprCount > 0,
+        img: previewExprImg,
+        key: 'expr',
+        minTier: 'fine',
+        title: t('wiz.preview.sample.expr'),
+      },
+      {
+        detail: selectedTier === 'ultra' ? t('wiz.preview.sample.props.on') : t('wiz.preview.sample.props.off'),
+        enabled: selectedTier === 'ultra',
+        img: previewPropsImg,
+        key: 'props',
+        minTier: 'ultra',
+        title: t('wiz.preview.sample.props'),
+      },
+    ];
+    return {
+      caps,
+      eta: t(`wiz.preview.eta.${selectedMode}.${selectedTier}`),
+      motion: t(`wiz.preview.motion.${selectedMode}.${selectedTier}`),
+      parts: t(`wiz.preview.parts.${selectedMode}.${selectedTier}`),
+      priceText,
+      samples,
+    };
+  }, [lang, selectedMode, selectedTier, snap.backbone.unitPriceUsd, wb.pricing]);
+
+  const headHairPresentGroups = useMemo(
+    () => presentGroups.filter((g) => HEAD_HAIR_GROUP_KEYS.has(g.key)),
+    [presentGroups],
+  );
+  const bodyOutfitPresentGroups = useMemo(
+    () => presentGroups.filter((g) => !HEAD_HAIR_GROUP_KEYS.has(g.key)),
+    [presentGroups],
+  );
+  const customExtras = useMemo(
+    () => (selectedMode === 'layers' && selectedTier === 'ultra' ? (snap.analysis?.extras ?? []) : []),
+    [selectedMode, selectedTier, snap.analysis],
+  );
+  const headExtras = useMemo(() => customExtras.filter((e) => e.onHead), [customExtras]);
+  const bodyExtras = useMemo(() => customExtras.filter((e) => !e.onHead), [customExtras]);
+  const eyeFaceExprChoices = useMemo(() => exprChoices.filter((id) => !MOUTH_EXPR_KEYS.has(id)), [exprChoices]);
+  const mouthExprChoices = useMemo(() => exprChoices.filter((id) => MOUTH_EXPR_KEYS.has(id)), [exprChoices]);
+  const sourceRatio = sourceDim && sourceDim.h > 0 ? sourceDim.w / sourceDim.h : 2 / 3;
+
   return (
     <div className={wizardStyles.root} data-testid="split-wizard">
       {/* 4-Step indicator */}
@@ -767,104 +1007,133 @@ function WizardBody({
       <div className={wizardStyles.main}>
         {/* Left: Artwork preview + interactive analysis bbox overlay */}
         <div className={wizardStyles.leftCol}>
-          <div style={{ position: 'relative', width: '100%' }}>
-            <PreviewThumbButton
-              iconSize={20}
-              label={snap.name}
-              onClick={() => setPreviewId('__source__')}
+          <div className={wizardStyles.artworkStage}>
+            <div
               style={{
-                aspectRatio: '3 / 4',
-                background: 'var(--lobe-color-fill-quaternary)',
-                border: '1px solid var(--lobe-color-border-secondary)',
-                borderRadius: 12,
-                maxHeight: '56vh',
-                width: '100%',
+                height: `min(100cqh, calc(100cqw / ${sourceRatio}))`,
+                position: 'relative',
+                width: `min(100cqw, calc(100cqh * ${sourceRatio}))`,
               }}
-              testId="wizard-source-preview"
             >
-              <img alt={snap.name} src={snap.sourceUrl} style={{ display: 'block', height: '100%', objectFit: 'contain', width: '100%' }} />
-            </PreviewThumbButton>
-            <ArtworkScanOverlay
-              active={(stage === 'analyze' && snap.analyzing) || stage === 'running'}
-              mode={stage === 'analyze' ? 'analyze' : 'running'}
-            />
-            {overlayBoxes.length > 0 && (
-              <div
-                data-testid="wizard-bbox-overlay"
-                style={{ inset: 0, pointerEvents: 'none', position: 'absolute' }}
+              <PreviewThumbButton
+                iconSize={20}
+                label={snap.name}
+                onClick={() => setPreviewId('__source__')}
+                style={{
+                  background: 'transparent',
+                  border: 'none',
+                  borderRadius: 0,
+                  display: 'block',
+                  height: '100%',
+                  width: '100%',
+                }}
+                testId="wizard-source-preview"
               >
-                {overlayBoxes.map((item) => {
-                  const isHovered = hoveredKey === item.id;
-                  return (
-                    <button
-                      aria-label={item.label}
-                      data-bbox={item.id}
-                      key={item.id}
-                      onClick={(ev) => {
-                        ev.stopPropagation();
-                        if (item.isExtra) toggleExtraId(item.id);
-                        else toggleGroup(item.id as AnalyzablePartKey);
-                      }}
-                      onMouseEnter={() => setHoveredKey(item.id)}
-                      onMouseLeave={() => setHoveredKey((cur) => (cur === item.id ? null : cur))}
-                      style={{
-                        background: isHovered
-                          ? 'color-mix(in srgb, var(--lobe-color-primary) 24%, transparent)'
-                          : item.checked
-                            ? 'color-mix(in srgb, var(--lobe-color-primary) 10%, transparent)'
-                            : 'color-mix(in srgb, var(--lobe-color-text-quaternary) 8%, transparent)',
-                        border: `${isHovered ? 2 : 1.5}px ${item.checked ? 'solid' : 'dashed'} ${
-                          isHovered
-                            ? 'var(--lobe-color-primary)'
+                <img
+                  alt={snap.name}
+                  onLoad={(ev) => {
+                    const { naturalHeight, naturalWidth } = ev.currentTarget;
+                    if (naturalWidth > 0 && naturalHeight > 0) {
+                      setSourceDim({ h: naturalHeight, w: naturalWidth });
+                    }
+                  }}
+                  src={snap.sourceUrl}
+                  style={{ display: 'block', height: '100%', objectFit: 'contain', width: '100%' }}
+                />
+              </PreviewThumbButton>
+              <ArtworkScanOverlay
+                active={(stage === 'analyze' && snap.analyzing) || stage === 'running'}
+                mode={stage === 'analyze' ? 'analyze' : 'running'}
+              />
+              {overlayBoxes.length > 0 && (
+                <div
+                  data-testid="wizard-bbox-overlay"
+                  style={{ inset: 0, pointerEvents: 'none', position: 'absolute' }}
+                >
+                  {overlayBoxes.map((item) => {
+                    const isHovered = hoveredKey === item.id;
+                    return (
+                      <button
+                        aria-label={item.label}
+                        data-bbox={item.id}
+                        key={item.id}
+                        onClick={(ev) => {
+                          ev.stopPropagation();
+                          if (item.isExtra) toggleExtraId(item.id);
+                          else toggleGroup(item.id as AnalyzablePartKey);
+                        }}
+                        onMouseEnter={() => setHoveredKey(item.id)}
+                        onMouseLeave={() => setHoveredKey((cur) => (cur === item.id ? null : cur))}
+                        style={{
+                          background: isHovered
+                            ? 'color-mix(in srgb, var(--lobe-color-primary) 24%, transparent)'
                             : item.checked
-                              ? 'var(--lobe-color-primary-border)'
-                              : 'var(--lobe-color-border)'
-                        }`,
-                        borderRadius: 5,
-                        cursor: 'pointer',
-                        height: `${(item.box.h / 1000) * 100}%`,
-                        left: `${(item.box.x / 1000) * 100}%`,
-                        opacity: hoveredKey && !isHovered ? 0.35 : 1,
-                        padding: 0,
-                        pointerEvents: 'auto',
-                        position: 'absolute',
-                        top: `${(item.box.y / 1000) * 100}%`,
-                        transition: 'opacity 120ms ease, border-color 120ms ease, background-color 120ms ease',
-                        width: `${(item.box.w / 1000) * 100}%`,
-                      }}
-                      title={item.label}
-                      type="button"
-                    >
-                      {isHovered && (
-                        <span
-                          style={{
-                            background: 'var(--lobe-color-primary)',
-                            borderRadius: 4,
-                            color: 'var(--lobe-color-text-light-solid)',
-                            fontSize: 10,
-                            fontWeight: 600,
-                            left: 2,
-                            lineHeight: 1.3,
-                            padding: '1px 4px',
-                            position: 'absolute',
-                            top: 2,
-                            whiteSpace: 'nowrap',
-                          }}
-                        >
-                          {item.label}
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
+                              ? 'color-mix(in srgb, var(--lobe-color-primary) 10%, transparent)'
+                              : 'color-mix(in srgb, var(--lobe-color-text-quaternary) 8%, transparent)',
+                          border: `${isHovered ? 2 : 1.5}px ${item.checked ? 'solid' : 'dashed'} ${
+                            isHovered
+                              ? 'var(--lobe-color-primary)'
+                              : item.checked
+                                ? 'var(--lobe-color-primary-border)'
+                                : 'var(--lobe-color-border)'
+                          }`,
+                          borderRadius: 5,
+                          cursor: 'pointer',
+                          height: `${(item.box.h / 1000) * 100}%`,
+                          left: `${(item.box.x / 1000) * 100}%`,
+                          opacity: hoveredKey && !isHovered ? 0.35 : 1,
+                          padding: 0,
+                          pointerEvents: 'auto',
+                          position: 'absolute',
+                          top: `${(item.box.y / 1000) * 100}%`,
+                          transition: 'opacity 120ms ease, border-color 120ms ease, background-color 120ms ease',
+                          width: `${(item.box.w / 1000) * 100}%`,
+                        }}
+                        title={item.label}
+                        type="button"
+                      >
+                        {isHovered && (
+                          <span
+                            style={{
+                              background: 'var(--lobe-color-primary)',
+                              borderRadius: 4,
+                              color: 'var(--lobe-color-text-light-solid)',
+                              fontSize: 10,
+                              fontWeight: 600,
+                              left: 2,
+                              lineHeight: 1.3,
+                              padding: '1px 4px',
+                              position: 'absolute',
+                              top: 2,
+                              whiteSpace: 'nowrap',
+                            }}
+                          >
+                            {item.label}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           </div>
 
-          <Flexbox gap={4}>
-            <Text ellipsis fontSize={13} weight={600}>
-              {snap.name}
-            </Text>
+          <Flexbox gap={5} style={{ flex: 'none' }}>
+            <Flexbox align={'center'} gap={6} horizontal justify={'space-between'}>
+              <Text ellipsis fontSize={13} weight={600}>
+                {snap.name}
+              </Text>
+              {sourceDim && (
+                <Text
+                  fontSize={11}
+                  style={{ flex: 'none', fontVariantNumeric: 'tabular-nums' }}
+                  type={'secondary'}
+                >
+                  {sourceDim.w}×{sourceDim.h}
+                </Text>
+              )}
+            </Flexbox>
             <Flexbox gap={4} horizontal wrap={'wrap'}>
               <Tag size={'small'}>{targetBadge}</Tag>
               {(stage === 'analyze' || stage === 'running' || stage === 'done') && (
@@ -1037,16 +1306,99 @@ function WizardBody({
                   </div>
                 </Flexbox>
 
-                <Flexbox
-                  style={{
-                    background: 'var(--lobe-color-fill-quaternary)',
-                    borderRadius: 8,
-                    padding: '8px 12px',
-                  }}
-                >
-                  <Text fontSize={12} style={{ lineHeight: 1.5 }} type={'secondary'}>
-                    {t('wiz.analyzeHint')}
-                  </Text>
+                <Flexbox gap={6} style={{ flex: 1, minHeight: 0 }}>
+                  <Flexbox align={'center'} gap={8} horizontal justify={'space-between'}>
+                    <Flexbox align={'center'} gap={6} horizontal>
+                      <Text fontSize={13} weight={600}>{t('wiz.preview.title')}</Text>
+                      <Tag color={'info'} size={'small'}>
+                        {modeLabel(selectedMode)} · {tierShortLabel(selectedTier)}
+                      </Tag>
+                    </Flexbox>
+                    <Flexbox align={'center'} gap={10} horizontal>
+                      <Flexbox align={'center'} gap={4} horizontal>
+                        <Clock size={12} style={{ opacity: 0.6 }} />
+                        <Text fontSize={11} style={{ fontVariantNumeric: 'tabular-nums' }} type={'secondary'}>
+                          {selectedPlanPreview.eta}
+                        </Text>
+                      </Flexbox>
+                      {selectedPlanPreview.priceText && (
+                        <Text fontSize={11} style={{ fontVariantNumeric: 'tabular-nums' }} type={'secondary'}>
+                          {selectedPlanPreview.priceText}
+                        </Text>
+                      )}
+                    </Flexbox>
+                  </Flexbox>
+
+                  <div className={wizardStyles.planPreviewCard} data-testid="wiz-plan-preview">
+                    <div className={wizardStyles.visualSampleGrid}>
+                      {selectedPlanPreview.samples.map((sample) => {
+                        const unlockTip = !sample.enabled
+                          ? t('wiz.preview.sample.unlockHint').replace('{tier}', tierShortLabel(sample.minTier))
+                          : undefined;
+                        return (
+                          <button
+                            className={wizardStyles.visualSampleCard}
+                            data-enabled={sample.enabled}
+                            data-sample-card={sample.key}
+                            key={sample.key}
+                            onClick={() => {
+                              if (!sample.enabled) applyTierPreset(sample.minTier);
+                            }}
+                            title={unlockTip}
+                            type="button"
+                          >
+                            <div className={wizardStyles.visualSampleThumb}>
+                              <img
+                                alt={sample.title}
+                                src={sample.img}
+                                style={{
+                                  display: 'block',
+                                  filter: sample.enabled ? 'none' : 'grayscale(0.85)',
+                                  height: '100%',
+                                  objectFit: 'contain',
+                                  width: '100%',
+                                }}
+                              />
+                              <span
+                                style={{
+                                  alignItems: 'center',
+                                  background: sample.enabled
+                                    ? 'var(--lobe-color-success)'
+                                    : 'color-mix(in srgb, var(--lobe-color-bg-layout) 82%, transparent)',
+                                  border: sample.enabled ? 'none' : '1px solid var(--lobe-color-border)',
+                                  borderRadius: 999,
+                                  color: sample.enabled ? 'var(--lobe-color-bg-layout)' : 'var(--lobe-color-text-tertiary)',
+                                  display: 'inline-flex',
+                                  height: 15,
+                                  insetBlockStart: 4,
+                                  insetInlineEnd: 4,
+                                  justifyContent: 'center',
+                                  position: 'absolute',
+                                  width: 15,
+                                }}
+                              >
+                                {sample.enabled ? <Check size={10} /> : <Lock size={9} />}
+                              </span>
+                            </div>
+                            <Flexbox gap={1} style={{ minWidth: 0, width: '100%' }}>
+                              <Text ellipsis fontSize={11} weight={600}>
+                                {sample.title}
+                              </Text>
+                              <Text ellipsis fontSize={10} type={'secondary'}>
+                                {sample.detail}
+                              </Text>
+                            </Flexbox>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className={wizardStyles.planPreviewDivider}>
+                      <Text fontSize={11} style={{ lineHeight: 1.45 }} type={'secondary'}>
+                        {t('wiz.preview.freeAnalyze')}
+                      </Text>
+                    </div>
+                  </div>
                 </Flexbox>
               </div>
 
@@ -1077,13 +1429,13 @@ function WizardBody({
             <div className={wizardStyles.stageShell} data-testid="wiz-analyze">
               {snap.analyzing ? (
                 <>
-                  <div className={wizardStyles.stageScroll}>
-                    <SplitDissectionStage
-                      elapsedSec={analyzeElapsedSec}
-                      mode="analyze"
-                      sourceUrl={snap.sourceUrl}
-                    />
-                  </div>
+                  <SplitDissectionStage
+                    elapsedSec={analyzeElapsedSec}
+                    fill
+                    mode="analyze"
+                    plannedChips={selectedPlanPreview.caps}
+                    sourceUrl={snap.sourceUrl}
+                  />
                   <Flexbox align={'center'} className={wizardStyles.stageFooter} gap={8} horizontal justify={'space-between'}>
                     <Text fontSize={12} type={'secondary'}>{t('wiz.analyzing')}</Text>
                     <Button
@@ -1103,116 +1455,178 @@ function WizardBody({
                     <Flexbox align={'center'} gap={8} horizontal justify={'space-between'} wrap={'wrap'}>
                       <Text fontSize={12} type={'secondary'}>
                         {t('wiz.analyzeSummary')
-                          .replace('{present}', String(presentGroups.length + (snap.analysis?.extras.length ?? 0)))
+                          .replace('{present}', String(presentGroups.length + customExtras.length))
                           .replace('{absent}', String(absentGroups.length))}
                       </Text>
                     </Flexbox>
 
-                    {/* Section A: Detected Artwork Parts */}
-                    <Flexbox
-                      gap={8}
-                      style={{
-                        border: '1px solid var(--lobe-color-border-secondary)',
-                        borderRadius: 10,
-                        padding: 12,
-                      }}
-                    >
-                      <Text fontSize={12} weight={600}>{t('wiz.group.artwork')}</Text>
-                      <Flexbox gap={6} horizontal wrap={'wrap'}>
+                    {/* Section A: Detected Artwork Parts (grouped as cards) */}
+                    <div className={wizardStyles.sectionCard}>
+                      <Flexbox align={'center'} gap={6} horizontal justify={'space-between'} wrap={'wrap'}>
+                        <Text fontSize={12} weight={600}>{t('wiz.group.artwork')}</Text>
+                      </Flexbox>
+                      <Flexbox align={'center'} gap={6} horizontal wrap={'wrap'}>
                         <span
                           style={{
                             alignItems: 'center',
-                            background: 'var(--lobe-color-fill-tertiary)',
+                            background: 'var(--lobe-color-bg-container)',
                             border: '1px solid var(--lobe-color-border-secondary)',
-                            borderRadius: 7,
+                            borderRadius: 6,
+                            color: 'var(--lobe-color-text-secondary)',
                             display: 'inline-flex',
-                            fontSize: 12,
-                            gap: 5,
-                            opacity: 0.85,
-                            padding: '4px 8px',
+                            fontSize: 11,
+                            gap: 4,
+                            padding: '2px 7px',
                           }}
                         >
-                          <Lock size={11} />
+                          <Lock size={10} />
                           {t('wiz.coreLocked')}
                         </span>
+                      </Flexbox>
 
-                        {presentGroups.map((g) => {
-                          const checked = enabledGroups.has(g.key);
-                          const label = lang === 'zh' ? g.nameZh : g.name;
-                          return (
-                            <button
-                              aria-pressed={checked}
-                              data-plan-group={g.key}
-                              key={g.key}
-                              onClick={() => toggleGroup(g.key)}
-                              onMouseEnter={() => setHoveredKey(g.key)}
-                              onMouseLeave={() => setHoveredKey((cur) => (cur === g.key ? null : cur))}
-                              style={chipStyle(checked, hoveredKey === g.key)}
-                              type="button"
-                            >
-                              {checked ? <Check size={12} /> : null}
-                              <span>{label}</span>
-                            </button>
-                          );
-                        })}
+                      {(headHairPresentGroups.length > 0 ||
+                        headExtras.length > 0 ||
+                        bodyOutfitPresentGroups.length > 0 ||
+                        bodyExtras.length > 0) && (
+                        <div className={wizardStyles.subCardGrid}>
+                          {(headHairPresentGroups.length > 0 || headExtras.length > 0) && (
+                            <div className={wizardStyles.subCard} data-part-card="head-hair">
+                              <Flexbox align={'center'} horizontal justify={'space-between'}>
+                                <Text fontSize={11} type={'secondary'} weight={600}>
+                                  {t('wiz.subGroup.headHair')}
+                                </Text>
+                                <Text fontSize={11} style={{ fontVariantNumeric: 'tabular-nums' }} type={'secondary'}>
+                                  {headHairPresentGroups.filter((g) => enabledGroups.has(g.key)).length +
+                                    headExtras.filter((e) => enabledExtras.has(e.id)).length}{' '}
+                                  / {headHairPresentGroups.length + headExtras.length}
+                                </Text>
+                              </Flexbox>
+                              <Flexbox gap={5} horizontal wrap={'wrap'}>
+                                {headHairPresentGroups.map((g) => {
+                                  const checked = enabledGroups.has(g.key);
+                                  const label = lang === 'zh' ? g.nameZh : g.name;
+                                  return (
+                                    <button
+                                      aria-pressed={checked}
+                                      data-plan-group={g.key}
+                                      key={g.key}
+                                      onClick={() => toggleGroup(g.key)}
+                                      onMouseEnter={() => setHoveredKey(g.key)}
+                                      onMouseLeave={() => setHoveredKey((cur) => (cur === g.key ? null : cur))}
+                                      style={{ ...chipStyle(checked, hoveredKey === g.key), fontSize: 11, padding: '3px 7px' }}
+                                      type="button"
+                                    >
+                                      {checked ? <Check size={11} /> : null}
+                                      <span>{label}</span>
+                                    </button>
+                                  );
+                                })}
+                                {headExtras.map((e) => {
+                                  const checked = enabledExtras.has(e.id);
+                                  const label = lang === 'zh' ? (e.nameZh || e.name) : (e.name || e.nameZh);
+                                  return (
+                                    <button
+                                      aria-pressed={checked}
+                                      data-plan-extra={e.id}
+                                      key={e.id}
+                                      onClick={() => toggleExtraId(e.id)}
+                                      onMouseEnter={() => setHoveredKey(e.id)}
+                                      onMouseLeave={() => setHoveredKey((cur) => (cur === e.id ? null : cur))}
+                                      style={{ ...chipStyle(checked, hoveredKey === e.id), fontSize: 11, padding: '3px 7px' }}
+                                      type="button"
+                                    >
+                                      {checked ? <Check size={11} /> : null}
+                                      <span>{label}</span>
+                                    </button>
+                                  );
+                                })}
+                              </Flexbox>
+                            </div>
+                          )}
 
-                        {selectedMode === 'layers' &&
-                          selectedTier === 'ultra' &&
-                          (snap.analysis?.extras ?? []).map((e) => {
-                            const checked = enabledExtras.has(e.id);
-                            const label = lang === 'zh' ? (e.nameZh || e.name) : (e.name || e.nameZh);
-                            return (
-                              <button
-                                aria-pressed={checked}
-                                data-plan-extra={e.id}
-                                key={e.id}
-                                onClick={() => toggleExtraId(e.id)}
-                                onMouseEnter={() => setHoveredKey(e.id)}
-                                onMouseLeave={() => setHoveredKey((cur) => (cur === e.id ? null : cur))}
-                                style={chipStyle(checked, hoveredKey === e.id)}
-                                type="button"
-                              >
-                                {checked ? <Check size={12} /> : null}
-                                <span>{label}</span>
-                              </button>
-                            );
-                          })}
+                          {(bodyOutfitPresentGroups.length > 0 || bodyExtras.length > 0) && (
+                            <div className={wizardStyles.subCard} data-part-card="body-outfit">
+                              <Flexbox align={'center'} horizontal justify={'space-between'}>
+                                <Text fontSize={11} type={'secondary'} weight={600}>
+                                  {t('wiz.subGroup.bodyOutfit')}
+                                </Text>
+                                <Text fontSize={11} style={{ fontVariantNumeric: 'tabular-nums' }} type={'secondary'}>
+                                  {bodyOutfitPresentGroups.filter((g) => enabledGroups.has(g.key)).length +
+                                    bodyExtras.filter((e) => enabledExtras.has(e.id)).length}{' '}
+                                  / {bodyOutfitPresentGroups.length + bodyExtras.length}
+                                </Text>
+                              </Flexbox>
+                              <Flexbox gap={5} horizontal wrap={'wrap'}>
+                                {bodyOutfitPresentGroups.map((g) => {
+                                  const checked = enabledGroups.has(g.key);
+                                  const label = lang === 'zh' ? g.nameZh : g.name;
+                                  return (
+                                    <button
+                                      aria-pressed={checked}
+                                      data-plan-group={g.key}
+                                      key={g.key}
+                                      onClick={() => toggleGroup(g.key)}
+                                      onMouseEnter={() => setHoveredKey(g.key)}
+                                      onMouseLeave={() => setHoveredKey((cur) => (cur === g.key ? null : cur))}
+                                      style={{ ...chipStyle(checked, hoveredKey === g.key), fontSize: 11, padding: '3px 7px' }}
+                                      type="button"
+                                    >
+                                      {checked ? <Check size={11} /> : null}
+                                      <span>{label}</span>
+                                    </button>
+                                  );
+                                })}
+                                {bodyExtras.map((e) => {
+                                  const checked = enabledExtras.has(e.id);
+                                  const label = lang === 'zh' ? (e.nameZh || e.name) : (e.name || e.nameZh);
+                                  return (
+                                    <button
+                                      aria-pressed={checked}
+                                      data-plan-extra={e.id}
+                                      key={e.id}
+                                      onClick={() => toggleExtraId(e.id)}
+                                      onMouseEnter={() => setHoveredKey(e.id)}
+                                      onMouseLeave={() => setHoveredKey((cur) => (cur === e.id ? null : cur))}
+                                      style={{ ...chipStyle(checked, hoveredKey === e.id), fontSize: 11, padding: '3px 7px' }}
+                                      type="button"
+                                    >
+                                      {checked ? <Check size={11} /> : null}
+                                      <span>{label}</span>
+                                    </button>
+                                  );
+                                })}
+                              </Flexbox>
+                            </div>
+                          )}
+                        </div>
+                      )}
 
-                        {absentGroups.map((g) => {
-                          const label = lang === 'zh' ? g.nameZh : g.name;
-                          return (
+                      {absentGroups.length > 0 && (
+                        <Flexbox align={'baseline'} gap={6} horizontal wrap={'wrap'}>
+                          <Text fontSize={11} style={{ color: 'var(--lobe-color-text-quaternary)' }}>
+                            {t('wiz.subGroup.absent')}：
+                          </Text>
+                          {absentGroups.map((g, idx) => (
                             <span
                               data-plan-absent={g.key}
                               key={g.key}
-                              style={{
-                                alignItems: 'center',
-                                border: '1px dashed var(--lobe-color-border-secondary)',
-                                borderRadius: 7,
-                                color: 'var(--lobe-color-text-quaternary)',
-                                display: 'inline-flex',
-                                fontSize: 11,
-                                gap: 4,
-                                padding: '4px 8px',
-                              }}
+                              style={{ color: 'var(--lobe-color-text-quaternary)', fontSize: 11 }}
                             >
-                              {label} · {t('wiz.absentTag')}
+                              {lang === 'zh' ? g.nameZh : g.name}
+                              {idx < absentGroups.length - 1 ? ' ·' : ''}
                             </span>
-                          );
-                        })}
-                      </Flexbox>
-                    </Flexbox>
+                          ))}
+                        </Flexbox>
+                      )}
+                    </div>
 
-                    {/* Section B: Zero-Cost Structural Subdivisions */}
-                    <Flexbox
-                      gap={8}
-                      style={{
-                        border: '1px solid var(--lobe-color-border-secondary)',
-                        borderRadius: 10,
-                        padding: 12,
-                      }}
-                    >
-                      <Text fontSize={12} weight={600}>{t('wiz.group.subdivision')}</Text>
-                      <Flexbox gap={6} horizontal wrap={'wrap'}>
+                    {/* Section B: Zero-Cost Structural Subdivisions (card + 2-col grid) */}
+                    <div className={wizardStyles.sectionCard}>
+                      <Flexbox align={'center'} horizontal justify={'space-between'}>
+                        <Text fontSize={12} weight={600}>{t('wiz.group.subdivision')}</Text>
+                        <Tag size={'small'}>{t('wiz.zeroCostTag')}</Tag>
+                      </Flexbox>
+                      <div className={wizardStyles.subGrid}>
                         {(
                           [
                             'eyes',
@@ -1229,52 +1643,93 @@ function WizardBody({
                               data-plan-sub={key}
                               key={key}
                               onClick={() => setSubdivisions((prev) => ({ ...prev, [key]: !prev[key] }))}
-                              style={chipStyle(checked)}
+                              style={{ ...chipStyle(checked), fontSize: 11, justifyContent: 'flex-start', padding: '4px 7px', width: '100%' }}
                               type="button"
                             >
-                              {checked ? <Check size={12} /> : null}
-                              <span>{t(`wiz.sub.${key}`)}</span>
+                              {checked ? <Check size={11} style={{ flex: 'none' }} /> : null}
+                              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                {t(`wiz.sub.${key}`)}
+                              </span>
                             </button>
                           );
                         })}
-                      </Flexbox>
-                    </Flexbox>
+                      </div>
+                    </div>
 
-                    {/* Section C: Optional Non-Artwork Expression Closeups */}
+                    {/* Section C: Optional Non-Artwork Expression Closeups (card + 2 sub-cards) */}
                     {exprChoices.length > 0 && (
-                      <Flexbox
-                        gap={8}
-                        style={{
-                          border: '1px solid var(--lobe-color-border-secondary)',
-                          borderRadius: 10,
-                          padding: 12,
-                        }}
-                      >
+                      <div className={wizardStyles.sectionCard}>
                         <Flexbox align={'center'} horizontal justify={'space-between'}>
                           <Text fontSize={12} weight={600}>{t('wiz.group.expressions')}</Text>
-                          <Text fontSize={11} type={'secondary'}>
+                          <Text fontSize={11} style={{ fontVariantNumeric: 'tabular-nums' }} type={'secondary'}>
                             {enabledExprs.size} / {exprChoices.length}
                           </Text>
                         </Flexbox>
-                        <Flexbox gap={6} horizontal wrap={'wrap'}>
-                          {exprChoices.map((id) => {
-                            const checked = enabledExprs.has(id);
-                            return (
-                              <button
-                                aria-pressed={checked}
-                                data-plan-expr={id}
-                                key={id}
-                                onClick={() => toggleExprId(id)}
-                                style={chipStyle(checked)}
-                                type="button"
-                              >
-                                {checked ? <Check size={12} /> : null}
-                                <span>{t(`layer.${id}`)}</span>
-                              </button>
-                            );
-                          })}
-                        </Flexbox>
-                      </Flexbox>
+
+                        <div className={wizardStyles.subCardGridExpr}>
+                          {eyeFaceExprChoices.length > 0 && (
+                            <div className={wizardStyles.subCard} data-expr-card="eye-face">
+                              <Flexbox align={'center'} horizontal justify={'space-between'}>
+                                <Text fontSize={11} type={'secondary'} weight={600}>
+                                  {t('wiz.exprGroup.eyeFace')}
+                                </Text>
+                                <Text fontSize={11} style={{ fontVariantNumeric: 'tabular-nums' }} type={'secondary'}>
+                                  {eyeFaceExprChoices.filter((id) => enabledExprs.has(id)).length} / {eyeFaceExprChoices.length}
+                                </Text>
+                              </Flexbox>
+                              <Flexbox gap={5} horizontal wrap={'wrap'}>
+                                {eyeFaceExprChoices.map((id) => {
+                                  const checked = enabledExprs.has(id);
+                                  return (
+                                    <button
+                                      aria-pressed={checked}
+                                      data-plan-expr={id}
+                                      key={id}
+                                      onClick={() => toggleExprId(id)}
+                                      style={{ ...chipStyle(checked), fontSize: 11, padding: '3px 7px' }}
+                                      type="button"
+                                    >
+                                      {checked ? <Check size={11} /> : null}
+                                      <span>{t(`layer.${id}`)}</span>
+                                    </button>
+                                  );
+                                })}
+                              </Flexbox>
+                            </div>
+                          )}
+
+                          {mouthExprChoices.length > 0 && (
+                            <div className={wizardStyles.subCard} data-expr-card="mouth">
+                              <Flexbox align={'center'} horizontal justify={'space-between'}>
+                                <Text fontSize={11} type={'secondary'} weight={600}>
+                                  {t('wiz.exprGroup.mouth')}
+                                </Text>
+                                <Text fontSize={11} style={{ fontVariantNumeric: 'tabular-nums' }} type={'secondary'}>
+                                  {mouthExprChoices.filter((id) => enabledExprs.has(id)).length} / {mouthExprChoices.length}
+                                </Text>
+                              </Flexbox>
+                              <Flexbox gap={5} horizontal wrap={'wrap'}>
+                                {mouthExprChoices.map((id) => {
+                                  const checked = enabledExprs.has(id);
+                                  return (
+                                    <button
+                                      aria-pressed={checked}
+                                      data-plan-expr={id}
+                                      key={id}
+                                      onClick={() => toggleExprId(id)}
+                                      style={{ ...chipStyle(checked), fontSize: 11, padding: '3px 7px' }}
+                                      type="button"
+                                    >
+                                      {checked ? <Check size={11} /> : null}
+                                      <span>{t(`layer.${id}`)}</span>
+                                    </button>
+                                  );
+                                })}
+                              </Flexbox>
+                            </div>
+                          )}
+                        </div>
+                      </div>
                     )}
 
                     {/* Clear reassurance: non-artwork FX overlays are never auto-split */}
@@ -1389,6 +1844,7 @@ function WizardBody({
                     <SplitDissectionStage
                       compact={targetExprLayers.length > 0}
                       elapsedSec={elapsedSec}
+                      fill={targetExprLayers.length === 0}
                       mode="backbone"
                       plannedChips={runningPlanChips}
                       sourceUrl={snap.sourceUrl}
