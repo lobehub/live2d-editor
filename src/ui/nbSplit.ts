@@ -15,6 +15,7 @@ import {
   extendNeckUnderFace,
   facialFeatureBoxesOf,
   harmonizeFaceVariantsToFace,
+  healSkirtHemCreaseOnLegs,
   isLayerMisplaced,
   type OcclusionConflict,
   promoteOccludingArmSegments,
@@ -899,8 +900,9 @@ export async function assembleSplit(
     // 4. Restore crisp original source pixels for every visibly exposed pixel while tone-matching occluded AI fill
     restoreVisibleSourcePixels(layerInputs, scaledSrc);
 
-    // 4.5. Carve duplicate limbs left on body/skirt, extend neck/arms/hair roots so motion never opens cracks or double limbs
+    // 4.5. Carve duplicate limbs left on body/skirt, heal skirt-hem creases on legs, extend neck/arms/hair roots so motion never opens cracks or double limbs
     assembledParts = carveDuplicateLimbsFromBody(assembledParts, scaledLayout).parts;
+    assembledParts = healSkirtHemCreaseOnLegs(assembledParts).parts;
     assembledParts = extendNeckUnderFace(assembledParts, scaledLayout).parts;
     assembledParts = extendArmUnderBody(assembledParts, scaledLayout).parts;
     assembledParts = extendHairRootsUnderParent(assembledParts, scaledLayout).parts;

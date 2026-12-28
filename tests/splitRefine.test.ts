@@ -18,6 +18,7 @@ import {
   extendNeckUnderFace,
   facialFeatureBoxesOf,
   harmonizeFaceVariantsToFace,
+  healSkirtHemCreaseOnLegs,
   inferOcclusionZOrder,
   isDynamicVariantId,
   isLayerMisplaced,
@@ -1430,5 +1431,57 @@ describe('splitRefine (See-through post-processing)', () => {
     expect(harm.harmonizedIds).toContain('mouth_smile');
     const nextSmile = harm.parts.find((p) => p.id === 'mouth_smile')!;
     expect(nextSmile.image.height).toBeLessThan(16);
+  });
+
+  it('restoreVisibleSourcePixels guards legs along the skirt hem rim and healSkirtHemCreaseOnLegs erases arched skirt-hem crease lines without touching stocking borders', () => {
+    // Source has skirt (y=0..48) with a dark 2px hem outline at y=49..50 right over pale bare thigh skin (y=20..100)
+    const W = 120;
+    const H = 120;
+    const source = createImage(W, H);
+    fillRect(source, 0, 0, W, H, [255, 255, 255, 255]);
+    fillRect(source, 30, 20, 60, 80, [240, 228, 232, 255]); // pale bare thigh
+    fillRect(source, 20, 0, 80, 48, [246, 244, 248, 255]); // white fur skirt hem
+    fillRect(source, 30, 48, 60, 2, [165, 118, 122, 255]); // dark rose-brown skirt-hem outline in source!
+
+    const skirt = createImage(80, 48);
+    fillRect(skirt, 0, 0, 80, 48, [246, 244, 248, 255]);
+    const legR = createImage(60, 80);
+    fillRect(legR, 0, 0, 60, 80, [242, 230, 234, 255]); // clean thigh
+
+    restoreVisibleSourcePixels(
+      [
+        { id: 'leg_r', image: legR, x: 30, y: 20, z: 2.8 },
+        { id: 'skirt', image: skirt, x: 20, y: 0, z: 4 },
+      ],
+      source,
+    );
+    // The dark skirt-hem outline at global y=48..49 (local y=28..29 on leg_r) must NOT be stamped onto leg_r!
+    const hemPx = (28 * legR.width + 30) * 4;
+    expect(legR.data[hemPx]).toBeGreaterThan(225);
+    expect(legR.data[hemPx + 1]).toBeGreaterThan(215);
+
+    // Even if AI itself drew an arched dark skirt-hem crease right along skirt's bottom edge on leg_r_thigh, healSkirtHemCreaseOnLegs erases it
+    const legWithCrease = createImage(60, 80);
+    fillRect(legWithCrease, 0, 0, 60, 80, [240, 228, 232, 255]);
+    fillRect(legWithCrease, 0, 27, 60, 3, [168, 120, 124, 255]); // AI-baked dark hem crease at global y=47..49!
+    const healed = healSkirtHemCreaseOnLegs([
+      { id: 'leg_r_thigh', name: 'Right Thigh', image: legWithCrease, x: 30, y: 20, z: 2.8 },
+      { id: 'skirt_r', name: 'Right Skirt', image: skirt, x: 20, y: 0, z: 4 },
+    ]);
+    expect(healed.healedIds).toContain('leg_r_thigh');
+    const nextLeg = healed.parts.find((p) => p.id === 'leg_r_thigh')!;
+    const healedO = (28 * nextLeg.image.width + 30) * 4;
+    expect(nextLeg.image.data[healedO]).toBeGreaterThan(225);
+    expect(nextLeg.image.data[healedO + 1]).toBeGreaterThan(212);
+
+    // Guard: if a dark stocking starts right at the skirt hem, do NOT blur the bare thigh into the dark stocking
+    const legWithStocking = createImage(60, 80);
+    fillRect(legWithStocking, 0, 0, 60, 28, [240, 228, 232, 255]); // bare upper thigh
+    fillRect(legWithStocking, 0, 28, 60, 52, [34, 34, 42, 255]); // black stocking below hem
+    const stockingRes = healSkirtHemCreaseOnLegs([
+      { id: 'leg_r_thigh', name: 'Right Thigh', image: legWithStocking, x: 30, y: 20, z: 2.8 },
+      { id: 'skirt_r', name: 'Right Skirt', image: skirt, x: 20, y: 0, z: 4 },
+    ]);
+    expect(stockingRes.healedIds).not.toContain('leg_r_thigh');
   });
 });

@@ -51,6 +51,7 @@ export {
   extendNeckUnderFace,
   facialFeatureBoxesOf,
   harmonizeFaceVariantsToFace,
+  healSkirtHemCreaseOnLegs,
   inferOcclusionZOrder,
   isDynamicVariantId,
   isLayerMisplaced,
