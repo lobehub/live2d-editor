@@ -906,7 +906,7 @@ export const ANALYZE_SPLIT_PROMPT =
   'Also list up to 6 additional clearly visible independent accessories/props in "extras" NOT covered above (e.g. bag, backpack, cape, wings, glasses, scarf, halo, held item), each with name (English), nameZh (Chinese), description (English phrase with colour/position), soft (boolean), onHead (boolean), and optional box ({x,y,w,h} in 0..1000). Return an empty extras array if none. ' +
   'Also return "suitability" with: ' +
   'framing ("full_body" head-to-toe | "three_quarter" cropped at thighs/knees/shins | "half_body" cropped at waist/hips | "bust_up" chest/shoulders up); ' +
-  'characterSummary (one concise English sentence <= 35 words describing the character hair, eyes, outfit, key accessories and art style so she can be faithfully redrawn); ' +
+  'characterSummary (one concise English sentence <= 45 words capturing BOTH the character identity — hair colour/style, eye shape/colour, age/vibe, outfit, accessories, legwear or bare legs — AND the exact art style / rendering technique such as semi-painterly thin coloured lineart vs cel-shaded so she can be faithfully redrawn without style loss); ' +
   'and issues (array of actual Live2D rigging obstacles only — return [] for a clean front-facing neutral standing illustration!). ' +
   'Issue codes & severities: ' +
   'pose_perspective (high if strong low/high camera angle, noticeable head/body tilt > 12 deg, heavy 3/4 or side turn > 25 deg, sitting/lying or foreshortening; medium for mild tilt/turn); ' +

@@ -405,20 +405,26 @@ describe('pre-split suitability diagnosis & standardize prompt', () => {
     expect(clean.suitability?.issues).toEqual([]);
   });
 
-  it('builds targeted standardization prompts honoring framing, detected issues, character summary, and user notes', () => {
+  it('builds targeted style-preserving standardization prompts honoring framing, detected issues, character summary, and user notes', () => {
     const prompt = buildStandardizePrompt({
-      characterSummary: 'red-haired girl in Santa hat and red dress',
+      characterSummary: 'semi-painterly red-haired girl in Santa hat and red dress, bare legs',
       framing: 'full_body',
       issues: ['pose_perspective', 'limb_occlusion', 'face_occlusion'],
-      userNote: 'add red and white lace-up boots',
+      userNote: 'add red velvet fur-trimmed ankle boots',
     });
     expect(prompt).toMatch(/EXACT SAME character/i);
-    expect(prompt).toMatch(/Full body standing upright from head to toe/i);
+    expect(prompt).toMatch(/lineless or semi-realistic painterly/i);
+    expect(prompt).toMatch(/NEVER flatten into simple generic cel-shading/i);
+    expect(prompt).toMatch(/do NOT make the face rounder/i);
+    expect(prompt).not.toMatch(/\bA-pose\b/i);
+    expect(prompt).not.toMatch(/Flat even studio lighting/i);
+    expect(prompt).toMatch(/Full-body standing figure upright from head to toe/i);
+    expect(prompt).toMatch(/side-by-side/i);
     expect(prompt).toMatch(/zero head tilt/i);
-    expect(prompt).toMatch(/Uncross and separate both arms/i);
-    expect(prompt).toMatch(/Lightly part any bangs/i);
+    expect(prompt).toMatch(/Uncross and reposition both arms/i);
+    expect(prompt).toMatch(/lightly parting any stray hair strands/i);
     expect(prompt).toMatch(/Santa hat and red dress/);
-    expect(prompt).toMatch(/add red and white lace-up boots/);
+    expect(prompt).toMatch(/red velvet fur-trimmed ankle boots/);
 
     const halfPrompt = buildStandardizePrompt({ framing: 'keep' });
     expect(halfPrompt).toMatch(/Keep the same framing scale/i);

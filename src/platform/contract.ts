@@ -144,7 +144,8 @@ export interface StandardizePromptOptions {
 
 /**
  * Builds a targeted character-reference prompt that converts a dynamic/tilted/occluded illustration into a clean
- * Live2D-ready front-facing A-pose standing illustration while preserving the character's identity and art style.
+ * Live2D-ready front-facing standing illustration while strictly preserving the original painting style,
+ * rendering quality, facial identity, and aesthetic vibe (avoiding generic flat cel-shaded or stiff doll drift).
  */
 export const buildStandardizePrompt = (opts: StandardizePromptOptions = {}): string => {
   const issueSet = new Set(opts.issues ?? []);
@@ -153,27 +154,28 @@ export const buildStandardizePrompt = (opts: StandardizePromptOptions = {}): str
   const note = opts.userNote?.trim();
 
   const parts: string[] = [
-    'Redraw the EXACT SAME character from the attached reference illustration as a clean Live2D-ready standing character illustration, strictly preserving her face identity, hairstyle, hair colour, eye colour, outfit design, trims, colours, accessories, and the original art style, line quality and shading texture.',
+    'Redraw the EXACT SAME character from the attached reference illustration as a high-craft standing character portrait. Strictly replicate the EXACT rendering medium and painting technique of the reference: if the reference is lineless or semi-realistic painterly thick-paint with soft tonal edges, keep it lineless semi-realistic painterly without adding dark ink outlines; if it is cel-shaded with crisp line art, keep that exact line weight and cel-shading. Preserve the exact brush texture, skin translucency, rich fabric folds, colour palette, and refined aesthetic — NEVER flatten into simple generic cel-shading, NEVER add thick black cartoon outlines that are absent in the reference, and NEVER downgrade detail quality.',
+    'Keep the EXACT same facial bone structure, age and mature/youthful vibe, eye shape, iris colour, nose, lips, and rich wispy layered hair texture of the reference — do NOT make the face rounder, younger, cuter, or more generic.',
     framing === 'full_body'
-      ? 'Full body standing upright from head to toe with complete symmetrical legs and matching footwear, centred cleanly inside the canvas with comfortable white margin around head, hands and feet.'
-      : 'Keep the same framing scale as the reference (upper-body / half-body portrait), centred cleanly inside the canvas with comfortable white margin above the head and around both shoulders and arms so nothing is clipped by the edges.',
+      ? 'Full-body standing figure upright from head to toe with both legs standing naturally side-by-side (feet level and facing forward, not mid-stride), centred cleanly inside the canvas with comfortable white margin around the head, hands and feet. Stay 100% faithful to the reference leg appearance (keep bare legs if bare, or matching tights/stockings only if worn in the reference) and complete the lower legs and refined matching footwear in the exact same rendering medium and outfit materials.'
+      : 'Keep the same framing scale as the reference (upper-body / three-quarter portrait), centred cleanly inside the canvas with comfortable white margin above the head and around both shoulders and arms so nothing is clipped by the edges.',
     issueSet.has('pose_perspective')
-      ? 'Correct the camera and posture completely: strictly eye-level straight-on front view facing the viewer directly, upright symmetrical head and torso with zero head tilt, zero body twist, and zero low-angle or high-angle perspective distortion.'
-      : 'Strictly eye-level straight-on front view facing the viewer directly, upright symmetrical head and torso with zero perspective distortion.',
+      ? 'Correct the camera angle and posture completely to a natural eye-level straight-on front view facing the viewer directly: head level and upright, shoulders and torso squared with zero head tilt, zero body twist, and zero low-angle or high-angle perspective distortion, while keeping natural organic flow in hair strands and fabric folds.'
+      : 'Natural eye-level straight-on front view facing the viewer directly, head level and torso upright with zero perspective distortion, keeping natural organic flow in hair strands and fabric folds.',
     issueSet.has('limb_occlusion')
-      ? 'Uncross and separate both arms cleanly from the waist, hips, chest and skirt into a relaxed symmetrical neutral A-pose hanging naturally at the sides, with relaxed open hands clearly separated from the torso and outfit.'
-      : 'Both arms relaxed down and slightly away from the body in a clean symmetrical neutral A-pose so sleeves and hands never touch or overlap the torso or skirt.',
+      ? 'Uncross and reposition both arms cleanly off the waist, hips, chest and skirt so both arms hang naturally and gracefully down at her sides with a clear relaxed gap between sleeves/hands and the torso/outfit, fingers softly relaxed — graceful and natural, never stiff or robotic.'
+      : 'Both arms hanging naturally and gracefully down at her sides with a clear relaxed gap between sleeves/hands and the torso/skirt so arms never touch or overlap the body, fingers softly relaxed.',
     issueSet.has('face_occlusion')
-      ? 'Lightly part any bangs, hair strands, hands or shadows covering the eyes and eyebrows so both eyes are fully open, symmetrical, looking straight ahead, and both eyebrows are clearly visible; calm neutral expression with a gently closed mouth.'
-      : 'Calm neutral expression, both eyes wide open looking straight ahead, eyebrows clearly visible, mouth gently closed.',
-    'Flat even studio lighting with no dramatic cast shadows or harsh backlighting, on a plain pure solid white background (#FFFFFF); completely remove any borders, frames, scenery, background shadows, text, signatures or watermarks.',
+      ? 'Keep her exact bangs and hairstyle silhouette while lightly parting any stray hair strands, hands or shadows covering the eyes and eyebrows so both eyes are fully open, looking straight ahead, and both eyebrows are clearly visible; calm refined expression with softly closed lips.'
+      : 'Calm refined expression matching the reference mood, both eyes open looking straight ahead, eyebrows clearly visible, lips softly closed.',
+    'Use clean, soft, refined studio lighting that preserves rich subtle shading and fabric sheen without harsh cast shadows or heavy backlighting, placed on a clean pure solid white background (#FFFFFF); completely remove any dark backdrops, borders, frames, scenery, background shadows, text, signatures or watermarks.',
   ];
 
   if (issueSet.has('subject_readiness')) {
-    parts.push('Draw ONLY the single main character alone on the canvas with clean finished anime illustration colouring.');
+    parts.push('Draw ONLY the single main character alone on the canvas with finished illustration colouring matching the reference style.');
   }
   if (summary) {
-    parts.push(`Preserve these exact character details from the reference: ${summary}.`);
+    parts.push(`Preserve these exact character and art-style details from the reference: ${summary}.`);
   }
   if (note) {
     parts.push(`Additional user instructions to honour: ${note}.`);
