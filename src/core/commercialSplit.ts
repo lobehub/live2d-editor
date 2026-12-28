@@ -542,6 +542,96 @@ function paintRoundedMouthInterior(
  *    clipped directly to `mouth_cavity` (`clippingId: 'mouth_cavity'`), enabling continuous lip-sync and mouth
  *    animation even without AI-drawn static viseme sheets.
  */
+function headRollFromParts(parts: Part[], layout: Layout): number {
+  const eyeCenter = (side: 'l' | 'r'): { x: number; y: number } | null => {
+    const re = new RegExp(`^eye_${side}(?:_(?:sclera|iris|pupil|lashes(?:_upper|_lower)?))?$`, 'i');
+    let x0 = Infinity;
+    let y0 = Infinity;
+    let x1 = -Infinity;
+    let y1 = -Infinity;
+    for (const p of parts) {
+      if (!re.test(p.id)) continue;
+      if (p.x < x0) x0 = p.x;
+      if (p.y < y0) y0 = p.y;
+      if (p.x + p.image.width > x1) x1 = p.x + p.image.width;
+      if (p.y + p.image.height > y1) y1 = p.y + p.image.height;
+    }
+    return x1 > x0 && y1 > y0 ? { x: (x0 + x1) / 2, y: (y0 + y1) / 2 } : null;
+  };
+  const eL = eyeCenter('l');
+  const eR = eyeCenter('r');
+  if (eL && eR) return headRollFromEyes(eL, eR);
+  return layoutHeadRoll(layout);
+}
+
+const MOUTH_VARIANT_ALIGN_RE = /^(?:mouth_cavity|mouth_open|mouth_lip_open|mouth_smile|mouth_a|mouth_i|mouth_o|mouth_pout)$/i;
+
+/**
+ * Re-centers any drifted dynamic mouth variant (`mouth_cavity`, `mouth_open`, `mouth_smile`, `mouth_a/i/o`, etc.)
+ * back onto the real base lips bounding box so unaligned AI variants can never float upward under the nose.
+ * Also translates clipped interior children (`mouth_teeth_*`, `mouth_tongue`) by the same delta when `mouth_cavity` moves.
+ */
+export function alignMouthVariantsToLips(
+  parts: Part[],
+  layout: Layout,
+  anchorBox?: { x: number; y: number; w: number; h: number },
+): { parts: Part[]; movedIds: string[] } {
+  let mouthBox = anchorBox ?? null;
+  if (!mouthBox) {
+    let x0 = Infinity;
+    let y0 = Infinity;
+    let x1 = -Infinity;
+    let y1 = -Infinity;
+    for (const p of parts) {
+      if (!/^(mouth|mouth_lip|mouth_closed|mouth_lip_upper|mouth_lip_lower)$/i.test(p.id)) continue;
+      if (p.x < x0) x0 = p.x;
+      if (p.y < y0) y0 = p.y;
+      if (p.x + p.image.width > x1) x1 = p.x + p.image.width;
+      if (p.y + p.image.height > y1) y1 = p.y + p.image.height;
+    }
+    if (x1 > x0 && y1 > y0) {
+      mouthBox = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+    } else {
+      mouthBox = layout.mouth;
+    }
+  }
+
+  const cx = mouthBox.x + mouthBox.w / 2;
+  const cy = mouthBox.y + mouthBox.h * 0.55;
+  const maxDriftX = Math.max(mouthBox.w * 0.4, 12);
+  const maxDriftY = Math.max(mouthBox.h * 0.6, 12);
+
+  let cavityDx = 0;
+  let cavityDy = 0;
+  const movedIds: string[] = [];
+  const next = parts.map((p) => {
+    if (!MOUTH_VARIANT_ALIGN_RE.test(p.id)) return p;
+    const curCx = p.x + p.image.width / 2;
+    const curCy = p.y + p.image.height / 2;
+    if (Math.abs(curCx - cx) <= maxDriftX && Math.abs(curCy - cy) <= maxDriftY) return p;
+    const nx = Math.round(cx - p.image.width / 2);
+    const ny = Math.round(cy - p.image.height * (p.id.toLowerCase() === 'mouth_cavity' ? 0.42 : 0.48));
+    if (p.id.toLowerCase() === 'mouth_cavity') {
+      cavityDx = nx - p.x;
+      cavityDy = ny - p.y;
+    }
+    movedIds.push(p.id);
+    return { ...p, x: nx, y: ny };
+  });
+
+  if (movedIds.length === 0) return { parts, movedIds };
+
+  if (cavityDx !== 0 || cavityDy !== 0) {
+    for (let i = 0; i < next.length; i++) {
+      const p = next[i];
+      if (p.clippingId?.toLowerCase() === 'mouth_cavity') {
+        next[i] = { ...p, x: p.x + cavityDx, y: p.y + cavityDy };
+      }
+    }
+  }
+  return { parts: next, movedIds };
+}
+
 export function subdivideCommercialMouth(
   parts: Part[],
   layout: Layout,
@@ -551,14 +641,20 @@ export function subdivideCommercialMouth(
   const wantInterior = opts.interiorParts ?? true;
 
   const byId = new Map(parts.map((p) => [p.id, p]));
-  const roll = layoutHeadRoll(layout);
+  const roll = headRollFromParts(parts, layout);
   const cosR = Math.cos(roll);
   const sinR = Math.sin(roll);
-  const out: Part[] = [];
+  let out: Part[] = [];
   const addedIds: string[] = [];
 
-  let mouthRef: Part | null =
+  const mouthSource: Part | null =
     byId.get('mouth') ?? byId.get('mouth_lip') ?? byId.get('mouth_closed') ?? byId.get('mouth_lip_upper') ?? null;
+  // Preserve the full pre-split mouth bounding box so cavity alignment never shifts upward onto the upper lip alone
+  const mouthBox = mouthSource
+    ? { h: mouthSource.image.height, w: mouthSource.image.width, x: mouthSource.x, y: mouthSource.y }
+    : layout.mouth;
+  const baseZ = mouthSource ? mouthSource.z : ((byId.get('face') ?? byId.get('face_base'))?.z ?? 7) + 0.6;
+  const baseDepth = mouthSource?.depth ?? 0.9;
 
   for (const p of parts) {
     const isBaseLip = /^(mouth|mouth_lip|mouth_closed)$/i.test(p.id);
@@ -602,29 +698,33 @@ export function subdivideCommercialMouth(
         z: Number((p.z + 0.04).toFixed(2)),
       });
       addedIds.push('mouth_lip_upper', 'mouth_lip_lower');
-      mouthRef = out[out.length - 1];
     } else {
       out.push(p);
     }
   }
 
+  // Re-center any drifted AI mouth variants (`mouth_cavity`, `mouth_open`, `mouth_smile`, `mouth_a/i/o`, etc.) onto the real lips
+  out = alignMouthVariantsToLips(out, layout, mouthBox).parts;
+
   if (!wantInterior) return { parts: out, addedIds };
 
   const outById = new Map(out.map((p) => [p.id, p]));
-  const facePart = outById.get('face') ?? outById.get('face_base');
-  const baseZ = mouthRef ? mouthRef.z : (facePart ? facePart.z + 0.6 : 9);
-  const baseDepth = mouthRef?.depth ?? 0.9;
 
-  // Compute anatomical mouth opening rectangle centered on the mouth box / lip part
+  // Compute anatomical mouth opening rectangle centered on the full lip bounding box
   const mb = layout.mouth;
-  const cx = mouthRef ? mouthRef.x + mouthRef.image.width / 2 : mb.x + mb.w / 2;
-  const cy = mouthRef ? mouthRef.y + mouthRef.image.height * 0.55 : mb.y + mb.h * 0.5;
-  const cavW = Math.max(16, Math.round(Math.max(mb.w * 0.92, mouthRef ? mouthRef.image.width * 0.84 : 0)));
+  const cx = mouthBox.x + mouthBox.w / 2;
+  const cy = mouthBox.y + mouthBox.h * 0.55;
+  const cavW = Math.max(16, Math.round(Math.max(mb.w * 0.92, mouthBox.w * 0.84)));
   const cavH = Math.max(12, Math.round(Math.max(mb.h * 1.9, cavW * 0.64)));
   const cavX = Math.round(cx - cavW / 2);
   const cavY = Math.round(cy - cavH * 0.36);
 
   let cavityPart = outById.get('mouth_cavity');
+  // When complete AI open-mouth visemes (`mouth_open`) already exist, `variants.ts` sets `vis.cavity = 0`,
+  // so avoid stamping redundant unrotated procedural teeth/tongue overlays on top.
+  if (outById.has('mouth_open') || outById.has('mouth_lip_open')) {
+    return { parts: out, addedIds };
+  }
   if (!cavityPart) {
     const cavImg = paintRoundedMouthInterior(cavW, cavH, (nx, ny) => {
       // Anime open-mouth silhouette: gently arched top, rounded bottom

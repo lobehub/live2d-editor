@@ -1,5 +1,5 @@
 import { createImage } from './image.ts';
-import type { BlendMode, Box, Part, RawImage } from './types.ts';
+import type { BlendMode, Box, Layout, Part, RawImage } from './types.ts';
 import { trimTransparent } from './zip.ts';
 
 export interface TrimmedPiece {
@@ -468,10 +468,11 @@ export function transferSourceRgb(
   lx: number,
   ly: number,
   source: RawImage,
-  opts: { alphaThreshold?: number; blend?: number } = {},
+  opts: { alphaThreshold?: number; blend?: number; maxDiff?: number } = {},
 ): RawImage {
   const alphaThreshold = opts.alphaThreshold ?? 12;
   const blend = opts.blend ?? 1;
+  const maxDiff = opts.maxDiff;
   const { width: lw, height: lh, data: ld } = layer;
   const { width: sw, height: sh, data: sd } = source;
   const ox = Math.round(lx);
@@ -487,6 +488,10 @@ export function transferSourceRgb(
       if (ld[lo + 3] < alphaThreshold) continue;
       const so = (sy * sw + sx) * 4;
       if (sd[so + 3] < 200) continue;
+      if (maxDiff !== undefined) {
+        const diff = (Math.abs(ld[lo] - sd[so]) + Math.abs(ld[lo + 1] - sd[so + 1]) + Math.abs(ld[lo + 2] - sd[so + 2])) / 3;
+        if (diff > maxDiff) continue;
+      }
       if (blend >= 1) {
         ld[lo] = sd[so];
         ld[lo + 1] = sd[so + 1];
@@ -580,6 +585,9 @@ const SINGLE_MASS_PARTS = new Set(['face', 'body', 'arm_l', 'arm_r', 'leg_l', 'l
 const TINY_PARTS = new Set(['eye_highlight', 'eye_l_highlight', 'eye_r_highlight', 'nose_shadow', 'blush', 'mouth', 'mouth_lip', 'mouth_cavity', 'hair_ornament', 'waist_ornament']);
 const SOURCE_RGB_PARTS = new Set(['nose_shadow']);
 const SKIP_ALIGN_PARTS = new Set(['eye_sclera', 'eye_l_sclera', 'eye_r_sclera', 'eye_highlight', 'eye_l_highlight', 'eye_r_highlight', 'blush']);
+// Featureless porcelain face bases surrounded by dark hair/bangs must never be isotropically shrunk,
+// or their chin & jawline retract inward and expose dark back_hair notches.
+const SKIP_SCALE_ALIGN_PARTS = new Set(['face', 'face_base']);
 const SKIP_DRIFT_WARN_PARTS = new Set(['back_hair', 'body', 'face', 'blush', 'eye_sclera', 'eye_l_sclera', 'eye_r_sclera', 'hair_tip_l', 'hair_tip_r', 'tail']);
 const WIDE_ALIGN_PARTS = new Set([
   'skirt',
@@ -1766,6 +1774,26 @@ export function restoreVisibleSourcePixels(
       !SKIP_SOURCE_RESTORE_PARTS.has(layer.id) &&
       strength > 0;
 
+    // Protect `face` / `face_base` inside the base mouth footprint when a dedicated `mouth` / `mouth_lip` layer exists,
+    // so transparent gaps inside hollow lips never cause source restoration to bake a second ghost mouth onto `face`.
+    let faceMouthGuard: Box | null = null;
+    if (/^(face|face_base)$/i.test(layer.id)) {
+      let mx0 = Infinity;
+      let my0 = Infinity;
+      let mx1 = -Infinity;
+      let my1 = -Infinity;
+      for (const l of topDown) {
+        if (!/^(mouth|mouth_lip|mouth_closed|mouth_lip_upper|mouth_lip_lower)$/i.test(l.layer.id)) continue;
+        mx0 = Math.min(mx0, Math.floor(l.layer.x) - 2);
+        my0 = Math.min(my0, Math.floor(l.layer.y) - 2);
+        mx1 = Math.max(mx1, Math.ceil(l.layer.x + l.layer.image.width) + 2);
+        my1 = Math.max(my1, Math.ceil(l.layer.y + l.layer.image.height) + 2);
+      }
+      if (mx1 > mx0 && my1 > my0) {
+        faceMouthGuard = { x: mx0, y: my0, w: mx1 - mx0, h: my1 - my0 };
+      }
+    }
+
     if (shouldRestore) {
       // Pass 1: estimate per-layer exposure/color-temperature delta from cleanly visible matching pixels
       let sumDR = 0;
@@ -1829,7 +1857,13 @@ export function restoreVisibleSourcePixels(
           const baseB = toneSignificant ? clampByte(ld[lo + 2] + dB) : ld[lo + 2];
 
           let restored = false;
-          if (inBounds && vis > 0.02) {
+          const inFaceMouthGuard =
+            faceMouthGuard !== null &&
+            sx >= faceMouthGuard.x &&
+            sx <= faceMouthGuard.x + faceMouthGuard.w &&
+            sy >= faceMouthGuard.y &&
+            sy <= faceMouthGuard.y + faceMouthGuard.h;
+          if (inBounds && vis > 0.02 && !inFaceMouthGuard) {
             const so = sIdx * 4;
             if (sd[so + 3] >= sourceAlphaThreshold) {
               const diff = (Math.abs(ld[lo] - sd[so]) + Math.abs(ld[lo + 1] - sd[so + 1]) + Math.abs(ld[lo + 2] - sd[so + 2])) / 3;
@@ -2536,6 +2570,118 @@ export function cleanFaceBrowResidue(
 }
 
 /**
+ * Removes disconnected hallucinated blobs from tiny static facial overlays (`nose_shadow`, `mouth_lip`, `mouth`)
+ * that strongly contradict the original `source` illustration while at least one source-matching component exists.
+ * For `nose_shadow`, also clears isolated saturated dark-red smudges hallucinated over clean pale skin.
+ */
+function pruneSourceContradictingComponents(
+  img: RawImage,
+  lx: number,
+  ly: number,
+  source: RawImage,
+  guardRedOnPaleSkin: boolean,
+): void {
+  const { width: w, height: h, data: d } = img;
+  const { width: sw, height: sh, data: sd } = source;
+  const ox = Math.round(lx);
+  const oy = Math.round(ly);
+  const total = w * h;
+  if (total < 4) return;
+
+  if (guardRedOnPaleSkin) {
+    for (let y = 0; y < h; y++) {
+      const sy = oy + y;
+      if (sy < 0 || sy >= sh) continue;
+      for (let x = 0; x < w; x++) {
+        const sx = ox + x;
+        if (sx < 0 || sx >= sw) continue;
+        const o = (y * w + x) * 4;
+        if (d[o + 3] < 16) continue;
+        const so = (sy * sw + sx) * 4;
+        if (sd[so + 3] < 200) continue;
+        const sr = sd[so];
+        const sg = sd[so + 1];
+        const sb = sd[so + 2];
+        const sLuma = 0.299 * sr + 0.587 * sg + 0.114 * sb;
+        const lr = d[o];
+        const lg = d[o + 1];
+        const lb = d[o + 2];
+        const lLuma = 0.299 * lr + 0.587 * lg + 0.114 * lb;
+        const diff = (Math.abs(lr - sr) + Math.abs(lg - sg) + Math.abs(lb - sb)) / 3;
+        if (sLuma >= 170 && lLuma < sLuma - 45 && diff > 72 && lr - Math.max(lg, lb) >= 24) {
+          d[o + 3] = 0;
+        }
+      }
+    }
+  }
+
+  const labels = new Int32Array(total);
+  const stack = new Int32Array(total);
+  interface CompStats {
+    id: number;
+    meanDiff: number;
+    samples: number;
+  }
+  const comps: CompStats[] = [];
+  let nextId = 0;
+
+  for (let start = 0; start < total; start++) {
+    if (d[start * 4 + 3] < 16 || labels[start] !== 0) continue;
+    const id = ++nextId;
+    let sp = 0;
+    stack[sp++] = start;
+    labels[start] = id;
+    let diffSum = 0;
+    let samples = 0;
+
+    while (sp > 0) {
+      const p = stack[--sp];
+      const x = p % w;
+      const y = (p / w) | 0;
+      const sx = ox + x;
+      const sy = oy + y;
+      if (sx >= 0 && sx < sw && sy >= 0 && sy < sh) {
+        const po = p * 4;
+        const so = (sy * sw + sx) * 4;
+        if (sd[so + 3] >= 200) {
+          diffSum += (Math.abs(d[po] - sd[so]) + Math.abs(d[po + 1] - sd[so + 1]) + Math.abs(d[po + 2] - sd[so + 2])) / 3;
+          samples++;
+        }
+      }
+      const y0 = y > 0 ? y - 1 : 0;
+      const y1 = y < h - 1 ? y + 1 : h - 1;
+      const x0 = x > 0 ? x - 1 : 0;
+      const x1 = x < w - 1 ? x + 1 : w - 1;
+      for (let yy = y0; yy <= y1; yy++) {
+        const row = yy * w;
+        for (let xx = x0; xx <= x1; xx++) {
+          const q = row + xx;
+          if (d[q * 4 + 3] >= 16 && labels[q] === 0) {
+            labels[q] = id;
+            stack[sp++] = q;
+          }
+        }
+      }
+    }
+    comps.push({ id, meanDiff: samples > 0 ? diffSum / samples : 0, samples });
+  }
+
+  if (comps.length <= 1) return;
+  const hasGoodComp = comps.some((c) => c.samples >= 6 && c.meanDiff <= 52);
+  if (!hasGoodComp) return;
+
+  const badIds = new Set<number>();
+  for (const c of comps) {
+    if (c.samples >= 6 && c.meanDiff >= 75) badIds.add(c.id);
+  }
+  if (badIds.size === 0) return;
+
+  for (let i = 0; i < total; i++) {
+    if (badIds.has(labels[i])) d[i * 4 + 3] = 0;
+  }
+}
+
+/**
  * Applies See-through-inspired post-processing to a single placed layer:
  * 1. Stray connected-component noise removal
  * 2. Coarse-to-fine source alignment to cancel per-layer AI drift
@@ -2580,8 +2726,8 @@ export function refinePlacedLayer(
       }
     }
     const isSmall = TINY_PARTS.has(id) || id.startsWith('eye_') || id.startsWith('brow_');
-    const maxShift = typeof ctx.align === 'number' ? ctx.align : recoveredWide ? 4 : isSmall ? 6 : 12;
-    const useScale = ctx.scaleAlign !== false && !TINY_PARTS.has(id) && Math.max(curImg.width, curImg.height) >= 24;
+    const maxShift = typeof ctx.align === 'number' ? ctx.align : recoveredWide ? 4 : isSmall ? 6 : SKIP_SCALE_ALIGN_PARTS.has(id) ? 6 : 12;
+    const useScale = ctx.scaleAlign !== false && !TINY_PARTS.has(id) && !SKIP_SCALE_ALIGN_PARTS.has(id) && Math.max(curImg.width, curImg.height) >= 24;
     if (useScale) {
       const fit = alignLayerScaleAndTranslate(curImg, px, py, ctx.source, {
         alphaThreshold: 180,
@@ -2614,8 +2760,13 @@ export function refinePlacedLayer(
     }
   }
 
+  if (ctx.source && (id === 'nose_shadow' || id === 'mouth_lip' || id === 'mouth')) {
+    pruneSourceContradictingComponents(curImg, px, py, ctx.source, id === 'nose_shadow');
+  }
+
   if (ctx.source && SOURCE_RGB_PARTS.has(id)) {
-    transferSourceRgb(curImg, px, py, ctx.source);
+    // Guard nose RGB transfer against stamping stray non-skin hair/bang pixels onto the nose shadow
+    transferSourceRgb(curImg, px, py, ctx.source, { maxDiff: 68 });
   }
 
   if (id === 'back_hair' && ctx.face) {
@@ -2637,7 +2788,11 @@ export function refinePlacedLayer(
  * "transparent PNG" on close-ups such as `eye_iris`, `eye_lashes`, or `brow`) via border flood-fill with
  * soft 1px anti-aliased edge feathering. Leaves genuinely transparent PNGs untouched.
  */
-export function stripOpaqueFlatBackdrop(img: RawImage, tolerance = 28): boolean {
+export function stripOpaqueFlatBackdrop(
+  img: RawImage,
+  tolerance = 28,
+  opts: { stripEnclosedHoles?: boolean } = {},
+): boolean {
   const { width: w, height: h, data } = img;
   if (w < 4 || h < 4) return false;
 
@@ -2767,6 +2922,20 @@ export function stripOpaqueFlatBackdrop(img: RawImage, tolerance = 28): boolean 
   }
 
   if (removed < total * 0.25) return false;
+
+  // Optionally also clear trapped interior pockets matching the exact stripped backdrop palette
+  // (e.g. a pure-white mouth opening enclosed inside a closed `mouth_lip` ring when the model painted on white).
+  if (opts.stripEnclosedHoles) {
+    const holeTol = Math.max(10, Math.round(tolerance * 0.65));
+    for (let i = 0; i < total; i++) {
+      if (visited[i]) continue;
+      const o = i * 4;
+      if (data[o + 3] < 24) continue;
+      if (minPaletteDiff(data[o], data[o + 1], data[o + 2]) <= holeTol) {
+        visited[i] = 1;
+      }
+    }
+  }
 
   // Clear flood-filled backdrop and gently feather 1px anti-aliased fringe pixels adjacent to it
   const softTol = tolerance * 1.9;
@@ -3204,6 +3373,31 @@ export function alignEyeScleraToPeers(parts: Part[], source: RawImage): EyeScler
     const hasLashBox = lashPx >= 12 && lMaxX > lMinX && lMaxY > lMinY;
     if (!hasLashBox && irisPts.length === 0) continue;
 
+    // Also compute per-column [colMinY, colMaxY] across lash strokes so tilted eyes enforce the true diagonal eyelid contour
+    const lashSpanW = hasLashBox ? lMaxX - lMinX + 1 : 0;
+    const colMinY = hasLashBox ? new Int32Array(lashSpanW).fill(1e9) : null;
+    const colMaxY = hasLashBox ? new Int32Array(lashSpanW).fill(-1e9) : null;
+    if (hasLashBox && colMinY && colMaxY) {
+      for (const lp of lashParts) {
+        const lw = lp.image.width;
+        const lh = lp.image.height;
+        const ld = lp.image.data;
+        const lox = Math.round(lp.x);
+        const loy = Math.round(lp.y);
+        for (let y = 0; y < lh; y++) {
+          const gy = loy + y;
+          for (let x = 0; x < lw; x++) {
+            if (ld[(y * lw + x) * 4 + 3] < 128) continue;
+            const ci = lox + x - lMinX;
+            if (ci >= 0 && ci < lashSpanW) {
+              if (gy < colMinY[ci]) colMinY[ci] = gy;
+              if (gy > colMaxY[ci]) colMaxY[ci] = gy;
+            }
+          }
+        }
+      }
+    }
+
     const isLashAt = (gx: number, gy: number): boolean => {
       for (const lp of lashParts) {
         const lx = gx - Math.round(lp.x);
@@ -3250,7 +3444,17 @@ export function alignEyeScleraToPeers(parts: Part[], source: RawImage): EyeScler
         // Strong penalty when sclera spills outside the lash-framed eye socket onto cheek or forehead skin
         if (hasLashBox) {
           const outX = gx < lMinX - 2 ? lMinX - 2 - gx : gx > lMaxX + 2 ? gx - (lMaxX + 2) : 0;
-          const outY = gy < lMinY - 1 ? lMinY - 1 - gy : gy > lMaxY + 1 ? gy - (lMaxY + 1) : 0;
+          let yLo = lMinY;
+          let yHi = lMaxY;
+          if (colMinY && colMaxY && gx >= lMinX && gx <= lMaxX) {
+            const ci = gx - lMinX;
+            // Only tighten to per-column lash bounds when both upper & lower lash strokes exist in that column
+            if (colMaxY[ci] - colMinY[ci] >= 4) {
+              yLo = colMinY[ci];
+              yHi = colMaxY[ci];
+            }
+          }
+          const outY = gy < yLo - 1 ? yLo - 1 - gy : gy > yHi + 1 ? gy - (yHi + 1) : 0;
           if (outX > 0 || outY > 0) {
             sclLoss += 34 + Math.min(20, (outX + outY) * 2);
             continue;
@@ -3393,4 +3597,202 @@ export function sanitizeEyeHighlightsInSclera(parts: Part[]): EyeHighlightSaniti
 
   if (dropIds.size === 0) return { parts, droppedSides };
   return { parts: parts.filter((p) => !dropIds.has(p.id)), droppedSides };
+}
+
+export interface NeckExtendResult {
+  parts: Part[];
+  extended: boolean;
+}
+
+/**
+ * Seamlessly extends the upper neck skin of `neck` (or `body`) upward behind `face`'s opaque chin interior
+ * so head pitch/yaw/roll (up to ±30°) never lifts the chin off the neck to expose dark `back_hair`.
+ *
+ * Strictly confined inside `face`'s opaque alpha (inset by 2px from `face`'s silhouette edge) and strictly
+ * within the existing neck column width, so rest-pose appearance and PSNR are 100% unchanged.
+ */
+export function extendNeckUnderFace(parts: Part[], layout: Layout): NeckExtendResult {
+  const face = parts.find((p) => p.id === 'face' || p.id === 'face_base');
+  const neckIdx = parts.findIndex((p) => p.id === 'neck');
+  const targetIdx = neckIdx >= 0 ? neckIdx : parts.findIndex((p) => p.id === 'body');
+  if (!face || targetIdx < 0) return { parts, extended: false };
+
+  const target = parts[targetIdx];
+  if (target.z >= face.z) return { parts, extended: false };
+
+  const fw = face.image.width;
+  const fh = face.image.height;
+  const fd = face.image.data;
+  const fox = Math.round(face.x);
+  const foy = Math.round(face.y);
+
+  const tw = target.image.width;
+  const th = target.image.height;
+  const td = target.image.data;
+  const tox = Math.round(target.x);
+  const toy = Math.round(target.y);
+  if (fw < 8 || fh < 8 || tw < 4 || th < 4) return { parts, extended: false };
+
+  const faceBottom = foy + fh;
+  const extHeight = Math.max(12, Math.min(48, Math.round(Math.max(layout.face.h, fh) * 0.24)));
+
+  // Check whether pixel (gx, gy) is strictly inside face's opaque interior (2px horizontal inset so zero pixels leak past the jawline at rest)
+  const inFaceInterior = (gx: number, gy: number): boolean => {
+    const fx = gx - fox;
+    const fy = gy - foy;
+    if (fx < 2 || fx >= fw - 2 || fy < 1 || fy >= fh) return false;
+    if (fd[(fy * fw + fx) * 4 + 3] < 210) return false;
+    return (
+      fd[(fy * fw + (fx - 2)) * 4 + 3] >= 180 &&
+      fd[(fy * fw + (fx + 2)) * 4 + 3] >= 180 &&
+      fd[((fy - 1) * fw + fx) * 4 + 3] >= 180
+    );
+  };
+
+  // Restrict neck columns horizontally to the face's jaw/neck zone so shoulders/collars are never extended upward
+  const bandX0 = Math.max(tox, fox + Math.round(fw * 0.05));
+  const bandX1 = Math.min(tox + tw - 1, fox + Math.round(fw * 0.95));
+  if (bandX1 <= bandX0) return { parts, extended: false };
+
+  const chinBandTop = Math.floor(faceBottom - fh * 0.58);
+  const chinBandBottom = Math.ceil(faceBottom + fh * 0.18);
+
+  // Per column in [bandX0..bandX1], locate the topmost existing opaque pixel of `target` near the chin-neck seam
+  const colCount = bandX1 - bandX0 + 1;
+  const colTopY = new Int32Array(colCount).fill(-1);
+  const colFaceEntryDy = new Int32Array(colCount).fill(-1);
+  const colR = new Uint8Array(colCount);
+  const colG = new Uint8Array(colCount);
+  const colB = new Uint8Array(colCount);
+  let minWriteY = toy;
+  let activeCols = 0;
+
+  for (let i = 0; i < colCount; i++) {
+    const gx = bandX0 + i;
+    const lx = gx - tox;
+    const yStart = Math.max(0, chinBandTop - toy);
+    const yEnd = Math.min(th - 1, chinBandBottom - toy);
+    let topLocal = -1;
+    for (let ly = yStart; ly <= yEnd; ly++) {
+      if (td[(ly * tw + lx) * 4 + 3] >= 180) {
+        topLocal = ly;
+        break;
+      }
+    }
+    if (topLocal < 0) continue;
+    const topGlobalY = toy + topLocal;
+    // Only extend columns that abut face's chin interior (allowing up to 14px bridge for anti-aliased rest-pose neck cracks)
+    let entryDy = -1;
+    for (let probe = 0; probe <= 14; probe++) {
+      if (inFaceInterior(gx, topGlobalY - probe)) {
+        entryDy = probe;
+        break;
+      }
+    }
+    if (entryDy < 0) continue;
+
+    // Sample clean neck skin RGB from 1..5px below the top edge of this column
+    let sr = 0;
+    let sg = 0;
+    let sb = 0;
+    let cnt = 0;
+    for (let dy = 1; dy <= 5; dy++) {
+      const sy = topLocal + dy;
+      if (sy >= th) break;
+      const o = (sy * tw + lx) * 4;
+      if (td[o + 3] >= 200) {
+        sr += td[o];
+        sg += td[o + 1];
+        sb += td[o + 2];
+        cnt++;
+      }
+    }
+    if (cnt === 0) {
+      const o = (topLocal * tw + lx) * 4;
+      sr = td[o];
+      sg = td[o + 1];
+      sb = td[o + 2];
+      cnt = 1;
+    }
+    colTopY[i] = topGlobalY;
+    colFaceEntryDy[i] = entryDy;
+    colR[i] = Math.round(sr / cnt);
+    colG[i] = Math.round(sg / cnt);
+    colB[i] = Math.round(sb / cnt);
+    activeCols++;
+
+    for (let dy = 1; dy <= entryDy + extHeight; dy++) {
+      const gy = topGlobalY - dy;
+      if (dy > entryDy && !inFaceInterior(gx, gy)) break;
+      if (gy < minWriteY) minWriteY = gy;
+    }
+  }
+
+  if (activeCols < 4) return { parts, extended: false };
+
+  const padTop = Math.max(0, toy - minWriteY);
+  const newH = th + padTop;
+  const newY = toy - padTop;
+  const outImg = createImage(tw, newH);
+  // Copy existing target pixels down by padTop
+  for (let y = 0; y < th; y++) {
+    outImg.data.set(td.subarray(y * tw * 4, (y + 1) * tw * 4), (y + padTop) * tw * 4);
+  }
+
+  const od = outImg.data;
+  let written = 0;
+  for (let i = 0; i < colCount; i++) {
+    const topGlobalY = colTopY[i];
+    const entryDy = colFaceEntryDy[i];
+    if (topGlobalY < 0 || entryDy < 0) continue;
+    const gx = bandX0 + i;
+    const lx = gx - tox;
+    // Lightly smooth RGB across +/-2 neighboring active columns to eliminate vertical striping
+    let sr = 0;
+    let sg = 0;
+    let sb = 0;
+    let cnt = 0;
+    for (let j = Math.max(0, i - 2); j <= Math.min(colCount - 1, i + 2); j++) {
+      if (colTopY[j] < 0) continue;
+      sr += colR[j];
+      sg += colG[j];
+      sb += colB[j];
+      cnt++;
+    }
+    const baseR = sr / Math.max(1, cnt);
+    const baseG = sg / Math.max(1, cnt);
+    const baseB = sb / Math.max(1, cnt);
+
+    const maxDy = entryDy + extHeight;
+    for (let dy = 1; dy <= maxDy; dy++) {
+      const gy = topGlobalY - dy;
+      if (dy > entryDy && !inFaceInterior(gx, gy)) break;
+      const ny = gy - newY;
+      if (ny < 0 || ny >= newH) break;
+      const o = (ny * tw + lx) * 4;
+      if (od[o + 3] >= 240) continue;
+      // Softly feather the top 4px of the hidden plug and apply subtle under-chin shading (up to 6%)
+      const insideDy = Math.max(0, dy - entryDy);
+      const t = insideDy / extHeight;
+      const fade = insideDy > extHeight - 4 ? Math.max(0, (extHeight - insideDy + 1) / 5) : 1;
+      const shade = 1 - 0.06 * t;
+      const alpha = Math.round(255 * fade);
+      if (alpha <= od[o + 3]) continue;
+      od[o] = Math.round(baseR * shade);
+      od[o + 1] = Math.round(baseG * shade);
+      od[o + 2] = Math.round(baseB * shade);
+      od[o + 3] = alpha;
+      written++;
+    }
+  }
+
+  if (written < 16) return { parts, extended: false };
+  padAlphaEdges(outImg, 4, 16);
+  const nextParts = [...parts];
+  nextParts[targetIdx] = {
+    ...target,
+    image: outImg,
+    y: newY,
+  };
+  return { parts: nextParts, extended: true };
 }

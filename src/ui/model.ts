@@ -1,8 +1,9 @@
 import { splitWithImageModel } from '../core/aiSplit.ts';
+import { alignMouthVariantsToLips } from '../core/commercialSplit.ts';
 import { assemblePsdLayers, buildPartsPsd, readPsd, type BuildPartsPsdOptions, type SeeThroughSidecar } from '../core/psd.ts';
 import { buildRig } from '../core/rig.ts';
 import { buildParts, detectLayout, extractForeground, PART_IDS } from '../core/segmentation.ts';
-import { sanitizeEyeHighlightsInSclera } from '../core/splitRefine.ts';
+import { extendNeckUnderFace, sanitizeEyeHighlightsInSclera } from '../core/splitRefine.ts';
 import type { Box, Layout, Part, RawImage, Rig } from '../core/types.ts';
 import { assembleLayered, buildPartsZip, layoutFromParts, makeManifest, type PartManifest, readZip, rigToJson } from '../core/zip.ts';
 import { createImage } from '../core/image.ts';
@@ -123,8 +124,10 @@ export async function importLayered(files: File[]): Promise<Model> {
 /** Builds a model from layer pixels already in memory (for example straight from the Nano Banana 3 split). */
 export function layeredModel(name: string, entries: { name: string; image: RawImage }[], manifest: PartManifest | null): Model {
   const res = assembleLayered(entries, manifest);
-  const parts = sanitizeEyeHighlightsInSclera(res.parts).parts;
-  const layout = res.layout ?? layoutFromParts(parts, res.canvas);
+  const sanitized = sanitizeEyeHighlightsInSclera(res.parts).parts;
+  const layout = res.layout ?? layoutFromParts(sanitized, res.canvas);
+  const mouthAligned = alignMouthVariantsToLips(sanitized, layout).parts;
+  const parts = extendNeckUnderFace(mouthAligned, layout).parts;
   const source = composite(parts, res.canvas);
   void PART_IDS;
   return makeModel(name, source, parts, layout, null, 'layered', res.warnings);

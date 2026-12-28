@@ -7,6 +7,7 @@ import {
   type CompositeQAReport,
   ensureEyeIrisesInSclera,
   evaluateCompositeQA,
+  extendNeckUnderFace,
   isDynamicVariantId,
   padAlphaEdges,
   type RestoreLayerInput,
@@ -31,6 +32,8 @@ export interface ResidualAccessoryOptions {
   minArea?: number;
   /** Maximum number of residual accessories to emit (largest first, default 12). */
   maxAccessories?: number;
+  /** Minimum mean RGB diff for fully covered residual patches (rejects subtle cast shadows on skin/clothes; default 64). */
+  minCoveredDiff?: number;
 }
 
 export interface HairSubdivideOptions {
@@ -704,6 +707,7 @@ export function extractResidualAccessories(
   const minCorePixels = opts.minCorePixels ?? Math.max(16, Math.round(fgArea * 0.00018));
   const minArea = opts.minArea ?? Math.max(64, Math.round(fgArea * 0.0006));
   const maxAccessories = opts.maxAccessories ?? 12;
+  const minCoveredDiff = opts.minCoveredDiff ?? 64;
 
   const labels = new Int32Array(total);
   const stack = new Int32Array(total);
@@ -731,6 +735,9 @@ export function extractResidualAccessories(
     let area = 0;
     let coreArea = 0;
     let uncoveredArea = 0;
+    let coveredArea = 0;
+    let coveredDiffSum = 0;
+    let shadowLikeCount = 0;
     let lumaSum = 0;
     let lumaSqSum = 0;
     let satSum = 0;
@@ -748,16 +755,48 @@ export function extractResidualAccessories(
       area++;
       if (coreSeeds[p]) coreArea++;
       const po = p * 4;
-      if (cd[po + 3] < 96) uncoveredArea++;
       const pr = sd[po];
       const pg = sd[po + 1];
       const pb = sd[po + 2];
       const luma = 0.299 * pr + 0.587 * pg + 0.114 * pb;
       const maxC = Math.max(pr, pg, pb);
       const minC = Math.min(pr, pg, pb);
+      const sat = maxC > 0 ? (maxC - minC) / maxC : 0;
+      if (cd[po + 3] < 96) {
+        uncoveredArea++;
+      } else {
+        coveredArea++;
+        const cr = cd[po];
+        const cg = cd[po + 1];
+        const cb = cd[po + 2];
+        const diff = (Math.abs(pr - cr) + Math.abs(pg - cg) + Math.abs(pb - cb)) / 3;
+        coveredDiffSum += diff;
+        const cLuma = 0.299 * cr + 0.587 * cg + 0.114 * cb;
+        const cMax = Math.max(cr, cg, cb);
+        const cMin = Math.min(cr, cg, cb);
+        const cSat = cMax > 0 ? (cMax - cMin) / cMax : 0;
+        const sSum = pr + pg + pb + 1;
+        const cSum = cr + cg + cb + 1;
+        const chromaDist =
+          Math.abs(pr / sSum - cr / cSum) +
+          Math.abs(pg / sSum - cg / cSum) +
+          Math.abs(pb / sSum - cb / cSum);
+        // Cast shadow / ambient occlusion over skin or clothing: darkened relative to underlying layer with small hue shift,
+        // or warm peach/beige/brown hair-cast shadow on pale bare shoulder/neck skin.
+        const isDarkenedShade = luma <= cLuma + 14 && chromaDist <= 0.14;
+        const isWarmSkinShadow =
+          cLuma >= 160 &&
+          cSat <= 0.34 &&
+          luma <= cLuma + 10 &&
+          pr >= pg - 6 &&
+          pg >= pb - 16 &&
+          sat <= 0.62 &&
+          diff < 135;
+        if (isDarkenedShade || isWarmSkinShadow) shadowLikeCount++;
+      }
       lumaSum += luma;
       lumaSqSum += luma * luma;
-      satSum += maxC > 0 ? (maxC - minC) / maxC : 0;
+      satSum += sat;
       sumX += x;
       sumY += y;
       if (x < minX) minX = x;
@@ -789,9 +828,23 @@ export function extractResidualAccessories(
     const meanSat = satSum / Math.max(1, area);
     const lumaStd = Math.sqrt(Math.max(0, lumaSqSum / Math.max(1, area) - meanLuma * meanLuma));
     const isFlatWhiteHole = hasWhiteCanvasBg && uncoveredRatio > 0.6 && meanLuma >= 238 && meanSat <= 0.06 && lumaStd <= 14;
-    // Reject hollow lineart shells (very low core fill), flat white background pockets, or oversized spans (>65% of character height)
+    // Reject covered-only cast shadows, shading patches, and thin hair-strand shadow ribbons/dashes on shoulders/neck/body
+    const isCoveredOnly = uncoveredRatio < 0.3 && coveredArea > 0;
+    const meanCoveredDiff = coveredArea > 0 ? coveredDiffSum / coveredArea : 255;
+    const shadowLikeRatio = coveredArea > 0 ? shadowLikeCount / coveredArea : 0;
+    const minSpan = Math.min(spanW, spanH);
+    const maxSpan = Math.max(spanW, spanH);
+    const fillDensity = area / Math.max(1, spanW * spanH);
+    const isThinCoveredSliver =
+      isCoveredOnly &&
+      (minSpan <= Math.max(8, Math.round(minDim * 0.012)) ||
+        (maxSpan / Math.max(1, minSpan) >= 2.6 && fillDensity < 0.42));
+    const isCastShadowOrRibbon =
+      isCoveredOnly &&
+      (shadowLikeRatio >= 0.55 || meanCoveredDiff < minCoveredDiff || coreFillRatio < 0.22 || isThinCoveredSliver);
+    // Reject hollow lineart shells (very low core fill), flat white background pockets, cast shadows, or oversized spans (>65% of character height)
     const tooLarge = spanH > layout.bounds.h * 0.65 && spanW > layout.bounds.w * 0.65;
-    if (coreArea >= minCorePixels && area >= minArea && coreFillRatio >= 0.08 && !tooLarge && !isFlatWhiteHole) {
+    if (coreArea >= minCorePixels && area >= minArea && coreFillRatio >= 0.08 && !tooLarge && !isFlatWhiteHole && !isCastShadowOrRibbon) {
       surviving.push({ id, area, coreArea, sumX, sumY, minX, maxX, minY, maxY });
     }
   }
@@ -1847,6 +1900,9 @@ export function assembleHybridBackbone(
     const restoreStats = restoreVisibleSourcePixels(restoreInputs, source);
     restoredPixels = restoreStats.restoredPixels;
   }
+
+  // 5.5. Extend upper neck skin strictly behind face's opaque chin interior so head turns never open a throat gap
+  parts = extendNeckUnderFace(parts, layout).parts;
 
   // 6. Procedural commercial lighting & clipping layers (derived AFTER lossless restoration so eye highlights are crisp)
   const proceduralParts: string[] = [];

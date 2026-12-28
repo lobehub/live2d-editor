@@ -115,18 +115,22 @@ function applyDeformer(ctx: FrameCtx, d: Deformer, part: RigPart, x: number, y: 
       return;
     }
     case 'neck': {
-      // The neck and choker live in the torso layer. When the head tilts or turns they must follow it, more near the chin and
-      // not at all at the shoulders, or the chin swings off the neck and a wedge of skin shows (a bendy neck, not a hinge).
+      // The neck and choker live in the torso layer. When the head pitches, turns, or rolls, the upper neck
+      // tucked under the chin must track all three head axes smoothly (near 1.0 at the chin seam, tapering to
+      // 0 above the collarbone/shoulders) so the chin never lifts off the neck to expose back_hair.
       const L = ctx.rig.layout;
-      const top = L.face.y + L.face.h * 0.55;
-      const bottom = L.neckY + L.face.h * 0.25;
-      const k = Math.max(0, Math.min(1, (bottom - y) / (bottom - top)));
+      const top = L.neckY - L.face.h * 0.05;
+      const bottom = L.neckY + L.face.h * 0.16;
+      const k = Math.max(0, Math.min(1, (bottom - y) / Math.max(1, bottom - top)));
       const w = k * k * (3 - 2 * k);
       if (w <= 0) return;
       const az = v.ParamAngleZ ?? 0;
       const ax = (v.ParamAngleX ?? 0) / 30;
-      // the head slides sideways by ax * depth * 0.1 * S; the neck follows about half as far
-      rot(x + ax * 0.03 * S * w, y, axis, bottom, az * 0.6 * w, out);
+      const ay = (v.ParamAngleY ?? 0) / 30;
+      // Match face's depth=0.5 translation at the chin seam and rotate about (axis, neckY) — the same pivot as headTurn
+      const nx = x + (ax * 0.03 + az * DEG * 0.025) * S * w;
+      const ny = y - ay * 0.032 * S * w;
+      rot(nx, ny, axis, ctx.neckY, az * 0.88 * w, out);
       return;
     }
     case 'catEar': {

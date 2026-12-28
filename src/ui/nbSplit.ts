@@ -8,6 +8,7 @@ import {
   type CompositeQAReport,
   ensureEyeIrisesInSclera,
   evaluateCompositeQA,
+  extendNeckUnderFace,
   isLayerMisplaced,
   type OcclusionConflict,
   refinePlacedLayer,
@@ -499,7 +500,8 @@ async function placeDrawnLayer(id: SplitLayerId, entry: DoneLayer, pctx: PlaceCo
     const spec: CloseupSpec = CLOSEUPS[id as CloseupId];
     // Strip accidental solid-white / fake PNG checkerboard backdrops on close-up overlays (keep `face` & `eye_sclera` untouched).
     const stripBackdrop = id !== 'face' && id !== 'eye_sclera';
-    const placed = placeCloseup(bmp, cropGeom!, k, stripBackdrop);
+    const stripEnclosedHoles = id === 'mouth_lip' || id === 'nose_shadow' || id === 'eye_lashes' || id === 'brow';
+    const placed = placeCloseup(bmp, cropGeom!, k, stripBackdrop, stripEnclosedHoles);
     if (placed && spec.split) {
       const [left, right] = splitLeftRightCC(canvasToRaw(placed.canvas), placed.x, placed.y, axisX);
       const name = (side: 'l' | 'r') => (spec.split!.part === 'brow' ? `brow_${side}` : `eye_${side}_${spec.split!.role}`);
@@ -854,7 +856,14 @@ export async function assembleSplit(
       drawnIds.has('back_hair') &&
       plannedFullIds.every((id) => drawnIds.has(id));
     if (coreFullReady && (subdivisions ? subdivisions.residual : true)) {
-      const extracted = extractResidualAccessories(scaledSrc, assembledParts, scaledLayout, { foreground: fgMask });
+      // Ultra splits already draw dedicated headwear/hair_ornament/chest_bow/waist_ornament + detected accessories,
+      // so raise covered-diff threshold to prevent shoulder/neck cast shadows from being split into floating shards.
+      const hasDedicatedOrnaments =
+        plannedIds.has('hair_ornament') && plannedIds.has('headwear') && plannedIds.has('chest_bow');
+      const extracted = extractResidualAccessories(scaledSrc, assembledParts, scaledLayout, {
+        foreground: fgMask,
+        ...(hasDedicatedOrnaments ? { minCoveredDiff: 78 } : {}),
+      });
       for (const acc of extracted) {
         residualIds.add(acc.id);
         residualAccessoryParts.push(acc.id);
@@ -879,6 +888,9 @@ export async function assembleSplit(
 
     // 4. Restore crisp original source pixels for every visibly exposed pixel while tone-matching occluded AI fill
     restoreVisibleSourcePixels(layerInputs, scaledSrc);
+
+    // 4.5. Extend upper neck skin strictly behind face's opaque chin interior so head pitch/roll never opens a throat crack
+    assembledParts = extendNeckUnderFace(assembledParts, scaledLayout).parts;
 
     // 5. Clean any residual eyebrow strokes on `face` after source restoration so brow rims stay clean skin
     if (drawnIds.has('face')) {
@@ -1015,8 +1027,14 @@ function placeFull(bmp: ImageBitmap, aiW: number, aiH: number): Omit<PlacedLayer
 }
 
 /** A close-up layer the model returned, cropped to what is drawn and scaled to where it belongs on the model canvas. */
-function placeCloseup(bmp: ImageBitmap, geom: CloseupGeom, k: number, stripFlatBackdrop = false): Omit<PlacedLayer, 'id'> | null {
-  const trimmed = trimLayer(bmp, stripFlatBackdrop);
+function placeCloseup(
+  bmp: ImageBitmap,
+  geom: CloseupGeom,
+  k: number,
+  stripFlatBackdrop = false,
+  stripEnclosedHoles = false,
+): Omit<PlacedLayer, 'id'> | null {
+  const trimmed = trimLayer(bmp, stripFlatBackdrop, stripEnclosedHoles);
   if (!trimmed) return null;
   const q = bmp.width / geom.canvasW;
   const box = closeupToModel(geom, k, { h: trimmed.h, w: trimmed.w, x: trimmed.x, y: trimmed.y }, q);
@@ -1135,7 +1153,7 @@ const shoulder = (p: PlacedLayer): [number, number] => {
 };
 
 /** Drops the model's faint stray pixels, then crops the layer to what is really drawn. Null when nothing is left. */
-function trimLayer(bmp: ImageBitmap, stripFlatBackdrop = false): Omit<PlacedLayer, 'id'> | null {
+function trimLayer(bmp: ImageBitmap, stripFlatBackdrop = false, stripEnclosedHoles = false): Omit<PlacedLayer, 'id'> | null {
   const c = document.createElement('canvas');
   c.width = bmp.width;
   c.height = bmp.height;
@@ -1143,7 +1161,7 @@ function trimLayer(bmp: ImageBitmap, stripFlatBackdrop = false): Omit<PlacedLaye
   g.drawImage(bmp, 0, 0);
   if (stripFlatBackdrop) {
     const img = g.getImageData(0, 0, c.width, c.height);
-    if (stripOpaqueFlatBackdrop({ data: img.data, height: c.height, width: c.width })) {
+    if (stripOpaqueFlatBackdrop({ data: img.data, height: c.height, width: c.width }, 28, { stripEnclosedHoles })) {
       g.putImageData(img, 0, 0);
     }
   }
