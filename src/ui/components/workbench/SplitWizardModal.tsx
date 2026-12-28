@@ -1,4 +1,4 @@
-import { Button, createStaticStyles, Flexbox, Modal, Segmented, Tag, Text, TextArea, Tooltip } from '@lobehub/ui';
+import { Button, createStaticStyles, Flexbox, Modal, Tag, Text, Tooltip } from '@lobehub/ui';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -11,12 +11,10 @@ import {
   Loader2,
   Lock,
   RefreshCw,
-  RotateCcw,
   ScanSearch,
   SlidersHorizontal,
   Sparkles,
   Square,
-  Wand2,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 
@@ -38,7 +36,6 @@ import {
   type SplitArtworkAnalysis,
   type SplitCustomPlan,
   type SplitSubdivisionOptions,
-  type StandardizeFraming,
   type SuitabilityIssue,
   TIERS,
   tierCredits,
@@ -304,86 +301,23 @@ const wizardStyles = createStaticStyles(({ css, cssVar }) => ({
       min-height: auto;
     }
   `,
-  appliedOverlayBar: css`
-    position: absolute;
-    z-index: 4;
-    inset-block-start: 8px;
-    inset-inline: 8px;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 6px;
-    pointer-events: none;
-  `,
-  appliedBadge: css`
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    padding: 2px 7px;
-    border-radius: 999px;
-    font-size: 10px;
-    font-weight: 600;
-    color: ${cssVar.colorTextLightSolid};
-    background: color-mix(in srgb, ${cssVar.colorSuccess} 90%, transparent);
-    pointer-events: auto;
-  `,
-  revertPillBtn: css`
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    padding: 2px 8px;
-    border-radius: 999px;
-    font-size: 10px;
-    font-weight: 500;
-    cursor: pointer;
-    color: ${cssVar.colorTextLightSolid};
-    background: rgba(15, 23, 42, 0.72);
-    border: 1px solid rgba(255, 255, 255, 0.22);
-    backdrop-filter: blur(4px);
-    pointer-events: auto;
-    transition: background-color 140ms ease;
-
-    &:hover {
-      background: rgba(15, 23, 42, 0.88);
-    }
-  `,
   suitabilityGood: css`
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    gap: 8px;
+    gap: 6px;
     padding: 6px 10px;
     border-radius: 9px;
     background: ${cssVar.colorSuccessBg};
     border: 1px solid ${cssVar.colorSuccessBorder};
   `,
-  suitabilityWarn: css`
+  suitabilityHint: css`
     display: flex;
     flex-direction: column;
-    gap: 7px;
-    padding: 9px 11px;
-    border-radius: 10px;
-    background: ${cssVar.colorWarningBg};
-    border: 1px solid ${cssVar.colorWarningBorder};
-  `,
-  suitabilityRec: css`
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    padding: 10px 12px;
-    border-radius: 10px;
-    background: color-mix(in srgb, ${cssVar.colorWarningBg} 82%, ${cssVar.colorErrorBg});
-    border: 1.5px solid ${cssVar.colorWarningBorder};
-  `,
-  suitabilityDismissed: css`
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    padding: 5px 10px;
-    border-radius: 8px;
+    gap: 6px;
+    padding: 8px 10px;
+    border-radius: 9px;
     background: ${cssVar.colorFillQuaternary};
-    border: 1px dashed ${cssVar.colorBorderSecondary};
+    border: 1px solid ${cssVar.colorBorderSecondary};
   `,
   issuePill: css`
     display: inline-flex;
@@ -397,74 +331,15 @@ const wizardStyles = createStaticStyles(({ css, cssVar }) => ({
     transition: border-color 120ms ease, background-color 120ms ease;
 
     &[data-severity='high'] {
-      background: ${cssVar.colorErrorBg};
-      border: 1px solid ${cssVar.colorErrorBorder};
-      color: ${cssVar.colorErrorText};
-    }
-
-    &[data-severity='medium'] {
       background: ${cssVar.colorWarningBg};
       border: 1px solid ${cssVar.colorWarningBorder};
       color: ${cssVar.colorWarningText};
     }
-  `,
-  fixChip: css`
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    padding: 2px 7px;
-    border-radius: 6px;
-    font-size: 11px;
-    background: ${cssVar.colorSuccessBg};
-    border: 1px solid ${cssVar.colorSuccessBorder};
-    color: ${cssVar.colorSuccessText};
-  `,
-  compareCol: css`
-    display: flex;
-    flex: 0 0 296px;
-    flex-direction: column;
-    gap: 8px;
-    max-width: 100%;
-    min-height: 0;
 
-    @media (max-width: 720px) {
-      flex: none;
-    }
-  `,
-  compareGrid: css`
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 8px;
-    flex: 1;
-    min-height: 0;
-  `,
-  comparePane: css`
-    display: flex;
-    flex-direction: column;
-    min-height: 0;
-    overflow: hidden;
-    border-radius: 10px;
-    background: ${cssVar.colorFillQuaternary};
-    border: 1px solid ${cssVar.colorBorderSecondary};
-
-    &[data-highlight='true'] {
-      border-color: ${cssVar.colorSuccess};
-    }
-  `,
-  compareHeader: css`
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 4px;
-    padding: 5px 8px;
-    font-size: 11px;
-    background: ${cssVar.colorBgContainer};
-    border-block-end: 1px solid ${cssVar.colorBorderSecondary};
-
-    &[data-highlight='true'] {
-      background: ${cssVar.colorSuccessBg};
-      color: ${cssVar.colorSuccessText};
-      font-weight: 600;
+    &[data-severity='medium'] {
+      background: ${cssVar.colorBgContainer};
+      border: 1px solid ${cssVar.colorBorderSecondary};
+      color: ${cssVar.colorTextSecondary};
     }
   `,
 }));
@@ -649,11 +524,10 @@ function WizardBody({
 
   const [selectedMode, setSelectedMode] = useState<SplitMode>(() => readPrefMode());
   const [selectedTier, setSelectedTier] = useState<Tier['id']>(() => readPrefTier());
-  const [configSubstep, setConfigSubstep] = useState<'config' | 'analyze' | 'standardize'>('config');
+  const [configSubstep, setConfigSubstep] = useState<'config' | 'analyze'>('config');
   const [reconfiguring, setReconfiguring] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [analyzeElapsedSec, setAnalyzeElapsedSec] = useState(0);
-  const [stdElapsedSec, setStdElapsedSec] = useState(0);
   const [previewId, setPreviewId] = useState<string | null>(null);
   const [sourceDim, setSourceDim] = useState<{ h: number; w: number } | null>(null);
 
@@ -665,12 +539,6 @@ function WizardBody({
   const [hoveredKey, setHoveredKey] = useState<string | null>(null);
   const [hoveredIssueCode, setHoveredIssueCode] = useState<string | null>(null);
   const [seededPlanSig, setSeededPlanSig] = useState<string | null>(null);
-  const [suitabilityDismissed, setSuitabilityDismissed] = useState(false);
-
-  // In-modal standardization controls (Step 2 sub-view)
-  const [stdFraming, setStdFraming] = useState<StandardizeFraming>('full_body');
-  const [stdQuality, setStdQuality] = useState<'1K' | '2K' | '4K'>('2K');
-  const [stdUserNote, setStdUserNote] = useState('');
 
   // Sync unavailable backbone gracefully once init completes
   useEffect(() => {
@@ -679,7 +547,7 @@ function WizardBody({
     }
   }, [snap.backbone.available, snap.phase, selectedMode]);
 
-  // Seed default checklist & standardization framing once analysis arrives (or after source swap)
+  // Seed default checklist once analysis arrives (or after source swap)
   useEffect(() => {
     const sig = `${snap.sourceUrl}:${selectedMode}:${selectedTier}`;
     if (!snap.analysis || seededPlanSig === sig) return;
@@ -687,10 +555,6 @@ function WizardBody({
     setEnabledExtras(new Set(snap.analysis.extras.map((e) => e.id)));
     setSubdivisions(defaultSubdivisionForTier(selectedTier));
     setEnabledExprs(defaultExpressionsFor(selectedMode, selectedTier));
-    if (snap.analysis.suitability) {
-      setStdFraming(snap.analysis.suitability.recommendedFraming);
-    }
-    setSuitabilityDismissed(false);
     setSeededPlanSig(sig);
   }, [seededPlanSig, selectedMode, selectedTier, snap.analysis, snap.sourceUrl]);
 
@@ -731,19 +595,6 @@ function WizardBody({
     return () => window.clearInterval(timer);
   }, [snap.analyzing]);
 
-  // Live timer during in-modal artwork standardization
-  useEffect(() => {
-    if (!snap.standardize.running) {
-      setStdElapsedSec(0);
-      return;
-    }
-    const startedAt = Date.now();
-    const tick = () => setStdElapsedSec(Math.max(0, Math.floor((Date.now() - startedAt) / 1000)));
-    tick();
-    const timer = window.setInterval(tick, 1000);
-    return () => window.clearInterval(timer);
-  }, [snap.standardize.running]);
-
   const activeMode: SplitMode = started && !reconfiguring ? snap.mode : selectedMode;
   const activeTier: Tier['id'] =
     started && !reconfiguring ? (snap.mode === 'backbone' ? snap.backbone.tierId : snap.tierId) : selectedTier;
@@ -775,17 +626,15 @@ function WizardBody({
       ? snap.backbone.status === 'running' || exprRunning
       : nbRunning || (snap.detecting && isUltraTier(snap.tierId)));
 
-  const stage: 'preparing' | 'initError' | 'configure' | 'analyze' | 'standardize' | 'running' | 'done' =
+  const stage: 'preparing' | 'initError' | 'configure' | 'analyze' | 'running' | 'done' =
     snap.phase === 'preparing'
       ? 'preparing'
       : snap.phase === 'error'
         ? 'initError'
         : !started || reconfiguring
-          ? configSubstep === 'standardize'
-            ? 'standardize'
-            : configSubstep === 'analyze'
-              ? 'analyze'
-              : 'configure'
+          ? configSubstep === 'analyze'
+            ? 'analyze'
+            : 'configure'
           : isRunning
             ? 'running'
             : 'done';
@@ -878,22 +727,8 @@ function WizardBody({
     if (displaySourceUrl) {
       items.push({
         id: '__source__',
-        label: snap.standardize.applied ? `${snap.name} (${t('wiz.suit.standardLabel')})` : snap.name,
+        label: snap.name,
         src: displaySourceUrl,
-      });
-    }
-    if (snap.standardize.originalSourceUrl && snap.standardize.originalSourceUrl !== snap.sourceUrl) {
-      items.push({
-        id: '__original__',
-        label: `${snap.name} (${t('wiz.suit.originalLabel')})`,
-        src: snap.standardize.originalSourceUrl,
-      });
-    }
-    if (snap.standardize.candidateUrl) {
-      items.push({
-        id: '__std_candidate__',
-        label: `${snap.name} (${t('wiz.suit.standardLabel')})`,
-        src: snap.standardize.candidateUrl,
       });
     }
     if (snap.mode === 'backbone') {
@@ -916,19 +751,10 @@ function WizardBody({
     snap.layers,
     snap.mode,
     snap.name,
-    snap.sourceUrl,
-    snap.standardize.applied,
-    snap.standardize.candidateUrl,
-    snap.standardize.originalSourceUrl,
     targetExprLayers,
   ]);
 
   const suitability = snap.analysis?.suitability ?? null;
-  const stdCredits = useMemo(
-    () => imageCredits(wb.pricing, { inputImages: 1, resolution: stdQuality }),
-    [stdQuality, wb.pricing],
-  );
-  const stdRequiredUsd = stdCredits !== undefined && stdCredits > 0 ? stdCredits / CREDITS_PER_DOLLAR : undefined;
 
   const issueLabelOf = useCallback(
     (issue: SuitabilityIssue): string => {
@@ -939,74 +765,18 @@ function WizardBody({
     [lang],
   );
 
-  // Risk bounding boxes rendered over the left artwork when hovering an issue or viewing a high-risk recommendation
+  // Highlight a specific risk bounding box on the left artwork only while hovering its hint pill
   const riskOverlayBoxes = useMemo(() => {
-    if ((stage !== 'analyze' && stage !== 'standardize') || !suitability || snap.analyzing) return [];
-    const showAll =
-      (stage === 'standardize' && !snap.standardize.candidateUrl) ||
-      (stage === 'analyze' && suitability.verdict === 'recommend' && !suitabilityDismissed && !hoveredKey);
+    if (stage !== 'analyze' || !suitability || snap.analyzing || !hoveredIssueCode) return [];
     return suitability.issues
-      .filter((i): i is SuitabilityIssue & { box: Rect } => !!i.box && (showAll || hoveredIssueCode === i.code))
+      .filter((i): i is SuitabilityIssue & { box: Rect } => !!i.box && hoveredIssueCode === i.code)
       .map((i) => ({
         box: i.box,
         code: i.code,
         label: issueLabelOf(i),
         severity: i.severity,
       }));
-  }, [
-    hoveredIssueCode,
-    hoveredKey,
-    issueLabelOf,
-    snap.analyzing,
-    snap.standardize.candidateUrl,
-    stage,
-    suitability,
-    suitabilityDismissed,
-  ]);
-
-  // Targeted correction tags shown in the standardization sub-view
-  const stdFixLabels = useMemo(() => {
-    const issueSet = new Set(suitability?.issues.map((i) => i.code) ?? []);
-    return [
-      issueSet.has('pose_perspective') ? t('wiz.suit.fix.pose_perspective') : t('wiz.suit.fix.pose'),
-      issueSet.has('limb_occlusion') ? t('wiz.suit.fix.limb_occlusion') : t('wiz.suit.fix.limb'),
-      issueSet.has('face_occlusion') ? t('wiz.suit.fix.face_occlusion') : t('wiz.suit.fix.face'),
-      t('wiz.suit.fix.backdrop'),
-      t('wiz.suit.fix.identity'),
-    ];
-  }, [suitability]);
-
-  const handleOpenStandardize = () => {
-    if (suitability) setStdFraming(suitability.recommendedFraming);
-    setConfigSubstep('standardize');
-  };
-
-  const handleExitStandardize = () => {
-    session.clearStandardizeCandidate();
-    setConfigSubstep('analyze');
-  };
-
-  const handleRunStandardize = async () => {
-    const ok = await session.standardize({
-      framing: stdFraming,
-      quality: stdQuality,
-      userNote: stdUserNote.trim() || undefined,
-    });
-    if (ok) void account.refreshBilling();
-  };
-
-  const handleApplyStandardized = async () => {
-    setConfigSubstep('analyze');
-    setSuitabilityDismissed(false);
-    setSeededPlanSig(null);
-    await session.applyStandardized();
-  };
-
-  const handleRevertOriginal = async () => {
-    setSuitabilityDismissed(false);
-    setSeededPlanSig(null);
-    await session.revertToOriginal();
-  };
+  }, [hoveredIssueCode, issueLabelOf, snap.analyzing, stage, suitability]);
 
   // Interactive bounding boxes rendered over the artwork preview in Step 2
   const overlayBoxes = useMemo(() => {
@@ -1319,16 +1089,16 @@ function WizardBody({
       >
         <StepPill
           active={stage === 'configure' || stage === 'preparing'}
-          done={stage === 'analyze' || stage === 'standardize' || stage === 'running' || stage === 'done'}
+          done={stage === 'analyze' || stage === 'running' || stage === 'done'}
           index={1}
           label={t('wiz.step.config')}
         />
         <ArrowRight size={13} style={{ opacity: 0.35 }} />
         <StepPill
-          active={stage === 'analyze' || stage === 'standardize'}
+          active={stage === 'analyze'}
           done={stage === 'running' || stage === 'done'}
           index={2}
-          label={stage === 'standardize' ? t('wiz.std.stepLabel') : t('wiz.step.analyze')}
+          label={t('wiz.step.analyze')}
         />
         <ArrowRight size={13} style={{ opacity: 0.35 }} />
         <StepPill active={stage === 'running'} done={stage === 'done'} index={3} label={t('wiz.step.run')} />
@@ -1338,109 +1108,9 @@ function WizardBody({
 
       {/* Main two-column layout */}
       <div className={wizardStyles.main}>
-        {/* Left: Artwork preview (or side-by-side before/after comparison during standardization) */}
-        {stage === 'standardize' && snap.standardize.candidateUrl ? (
-          <div className={wizardStyles.compareCol} data-testid="wiz-std-compare">
-            <div className={wizardStyles.compareGrid}>
-              <div className={wizardStyles.comparePane}>
-                <div className={wizardStyles.compareHeader}>
-                  <span>{t('wiz.suit.originalLabel')}</span>
-                </div>
-                <PreviewThumbButton
-                  iconSize={16}
-                  label={t('wiz.suit.originalLabel')}
-                  onClick={() => setPreviewId(snap.standardize.originalSourceUrl ? '__original__' : '__source__')}
-                  style={{
-                    background: 'transparent',
-                    border: 'none',
-                    borderRadius: 0,
-                    display: 'flex',
-                    flex: 1,
-                    minHeight: 0,
-                    padding: 6,
-                    width: '100%',
-                  }}
-                  testId="wiz-std-orig-preview"
-                >
-                  <img
-                    alt={t('wiz.suit.originalLabel')}
-                    src={snap.standardize.originalCutoutUrl ?? snap.standardize.originalSourceUrl ?? displaySourceUrl}
-                    style={{
-                      borderRadius: 6,
-                      display: 'block',
-                      height: '100%',
-                      objectFit: 'contain',
-                      width: '100%',
-                    }}
-                  />
-                </PreviewThumbButton>
-              </div>
-              <div className={wizardStyles.comparePane} data-highlight="true">
-                <div className={wizardStyles.compareHeader} data-highlight="true">
-                  <Flexbox align={'center'} gap={4} horizontal>
-                    <Check size={11} />
-                    <span>{t('wiz.suit.standardLabel')}</span>
-                  </Flexbox>
-                  <span>{snap.standardize.candidateQuality}</span>
-                </div>
-                <PreviewThumbButton
-                  iconSize={16}
-                  label={t('wiz.suit.standardLabel')}
-                  onClick={() => setPreviewId('__std_candidate__')}
-                  style={{
-                    background: 'transparent',
-                    border: 'none',
-                    borderRadius: 0,
-                    display: 'flex',
-                    flex: 1,
-                    minHeight: 0,
-                    padding: 6,
-                    width: '100%',
-                  }}
-                  testId="wiz-std-candidate-preview"
-                >
-                  <img
-                    alt={t('wiz.suit.standardLabel')}
-                    src={snap.standardize.candidateCutoutUrl ?? snap.standardize.candidateUrl}
-                    style={{
-                      borderRadius: 6,
-                      display: 'block',
-                      height: '100%',
-                      objectFit: 'contain',
-                      width: '100%',
-                    }}
-                  />
-                </PreviewThumbButton>
-              </div>
-            </div>
-            <Flexbox
-              align={'center'}
-              gap={6}
-              horizontal
-              style={{
-                background: 'var(--lobe-color-fill-quaternary)',
-                border: '1px solid var(--lobe-color-border-secondary)',
-                borderRadius: 8,
-                padding: '6px 9px',
-              }}
-            >
-              <CheckCircle2 size={13} style={{ color: 'var(--lobe-color-success)', flex: 'none' }} />
-              <Text fontSize={11} style={{ lineHeight: 1.4 }} type={'secondary'}>
-                {t('wiz.std.galleryHint')}
-              </Text>
-            </Flexbox>
-          </div>
-        ) : (
+        {/* Left: Artwork preview */}
         <div className={wizardStyles.leftCol}>
           <div className={wizardStyles.artworkStage}>
-            {snap.standardize.applied && (stage === 'analyze' || stage === 'configure') && (
-              <div className={wizardStyles.appliedOverlayBar} data-testid="wiz-applied-overlay">
-                <span className={wizardStyles.appliedBadge}>
-                  <Check size={10} />
-                  {t('wiz.suit.appliedBadge')}
-                </span>
-              </div>
-            )}
             <div
               style={{
                 height: `min(100cqh, calc(100cqw / ${sourceRatio}))`,
@@ -1482,8 +1152,8 @@ function WizardBody({
                 />
               </PreviewThumbButton>
               <ArtworkScanOverlay
-                active={(stage === 'analyze' && snap.analyzing) || (stage === 'standardize' && snap.standardize.running) || stage === 'running'}
-                mode={stage === 'analyze' || stage === 'standardize' ? 'analyze' : 'running'}
+                active={(stage === 'analyze' && snap.analyzing) || stage === 'running'}
+                mode={stage === 'analyze' ? 'analyze' : 'running'}
               />
               {overlayBoxes.length > 0 && riskOverlayBoxes.length === 0 && (
                 <div
@@ -1627,7 +1297,7 @@ function WizardBody({
             </Flexbox>
             <Flexbox gap={4} horizontal wrap={'wrap'}>
               <Tag size={'small'}>{targetBadge}</Tag>
-              {(stage === 'analyze' || stage === 'standardize' || stage === 'running' || stage === 'done') && (
+              {(stage === 'analyze' || stage === 'running' || stage === 'done') && (
                 <Tag color={'info'} size={'small'}>
                   {modeLabel(activeMode)} · {tierShortLabel(activeTier)}
                 </Tag>
@@ -1643,7 +1313,6 @@ function WizardBody({
             )}
           </Flexbox>
         </div>
-        )}
 
         {/* Right: Stage body */}
         <div className={wizardStyles.rightCol}>
@@ -1944,141 +1613,53 @@ function WizardBody({
               ) : (
                 <>
                   <div className={wizardStyles.stageScroll}>
-                    {/* Live2D Suitability Diagnosis Card (piggybacked on the same free Step 2 analysis) */}
+                    {/* Lightweight, non-blocking Live2D suitability hint (piggybacked on the free Step 2 analysis) */}
                     {suitability && (
                       suitability.verdict === 'good' ? (
                         <div className={wizardStyles.suitabilityGood} data-testid="wiz-suitability-good">
-                          <Flexbox align={'center'} gap={6} horizontal style={{ minWidth: 0 }}>
-                            <CheckCircle2 size={14} style={{ color: 'var(--lobe-color-success)', flex: 'none' }} />
-                            <Text ellipsis fontSize={12} style={{ color: 'var(--lobe-color-success-text)' }} weight={600}>
-                              {snap.standardize.applied ? t('wiz.suit.goodApplied') : t('wiz.suit.good')}
-                            </Text>
-                          </Flexbox>
-                          <Flexbox align={'center'} gap={4} horizontal style={{ flex: 'none' }}>
-                            {snap.standardize.applied && (
-                              <Button
-                                data-testid="wiz-revert-original"
-                                icon={RotateCcw}
-                                onClick={() => void handleRevertOriginal()}
-                                size={'small'}
-                                variant={'text'}
-                              >
-                                {t('wiz.suit.revertLink')}
-                              </Button>
-                            )}
-                            <Button
-                              data-testid="wiz-open-standardize"
-                              icon={Wand2}
-                              onClick={handleOpenStandardize}
-                              size={'small'}
-                              variant={'text'}
-                            >
-                              {snap.standardize.applied ? t('wiz.suit.reconvertLink') : t('wiz.suit.convertLink')}
-                            </Button>
-                          </Flexbox>
-                        </div>
-                      ) : suitabilityDismissed ? (
-                        <div className={wizardStyles.suitabilityDismissed} data-testid="wiz-suitability-dismissed">
-                          <Text fontSize={11} type={'secondary'}>
-                            {t('wiz.suit.dismissedNote')}
+                          <CheckCircle2 size={14} style={{ color: 'var(--lobe-color-success)', flex: 'none' }} />
+                          <Text ellipsis fontSize={12} style={{ color: 'var(--lobe-color-success-text)' }} weight={500}>
+                            {t('wiz.suit.good')}
                           </Text>
-                          <Flexbox align={'center'} gap={4} horizontal style={{ flex: 'none' }}>
-                            <Button onClick={() => setSuitabilityDismissed(false)} size={'small'} variant={'text'}>
-                              {t('wiz.suit.reopenAdvice')}
-                            </Button>
-                            <Button
-                              data-testid="wiz-open-standardize"
-                              icon={Wand2}
-                              onClick={handleOpenStandardize}
-                              size={'small'}
-                              variant={'text'}
-                            >
-                              {t('wiz.suit.convertLink')}
-                            </Button>
-                          </Flexbox>
                         </div>
                       ) : (
-                        (() => {
-                          const highCount = suitability.issues.filter((i) => i.severity === 'high').length;
-                          const medCount = suitability.issues.filter((i) => i.severity === 'medium').length;
-                          const badgeText =
-                            highCount > 0 && medCount > 0
-                              ? t('wiz.suit.badgeBoth')
-                                  .replace('{high}', String(highCount))
-                                  .replace('{med}', String(medCount))
-                              : highCount > 0
-                                ? t('wiz.suit.badgeHigh').replace('{high}', String(highCount))
-                                : t('wiz.suit.badgeMed').replace('{med}', String(medCount));
-                          const isRec = suitability.verdict === 'recommend';
-                          const convertLabel =
-                            stdCredits !== undefined
-                              ? t('wiz.suit.convertBtnPrice').replace('{usd}', formatUsd(stdCredits))
-                              : t('wiz.suit.convertBtn');
-                          return (
-                            <div
-                              className={isRec ? wizardStyles.suitabilityRec : wizardStyles.suitabilityWarn}
-                              data-testid="wiz-suitability-card"
-                              data-verdict={suitability.verdict}
-                            >
-                              <Flexbox align={'center'} gap={6} horizontal justify={'space-between'} wrap={'wrap'}>
-                                <Flexbox align={'center'} gap={6} horizontal>
-                                  <AlertTriangle
-                                    size={14}
-                                    style={{
-                                      color: isRec ? 'var(--lobe-color-error)' : 'var(--lobe-color-warning)',
-                                      flex: 'none',
-                                    }}
-                                  />
-                                  <Text fontSize={12} weight={600}>
-                                    {isRec ? t('wiz.suit.recTitle') : t('wiz.suit.warnTitle')}
-                                  </Text>
-                                </Flexbox>
-                                <Tag color={isRec ? 'error' : 'warning'} size={'small'}>
-                                  {badgeText}
-                                </Tag>
-                              </Flexbox>
-                              <Text fontSize={11} style={{ lineHeight: 1.45 }} type={'secondary'}>
-                                {isRec ? t('wiz.suit.recDesc') : t('wiz.suit.warnDesc')}
-                              </Text>
-                              <Flexbox gap={5} horizontal wrap={'wrap'}>
-                                {suitability.issues.map((issue) => (
-                                  <span
-                                    className={wizardStyles.issuePill}
-                                    data-issue-code={issue.code}
-                                    data-severity={issue.severity}
-                                    key={issue.code}
-                                    onMouseEnter={() => setHoveredIssueCode(issue.code)}
-                                    onMouseLeave={() =>
-                                      setHoveredIssueCode((cur) => (cur === issue.code ? null : cur))
-                                    }
-                                  >
-                                    <span>{issue.severity === 'high' ? '●' : '▲'}</span>
-                                    <span>{issueLabelOf(issue)}</span>
-                                  </span>
-                                ))}
-                              </Flexbox>
-                              <Flexbox align={'center'} gap={8} horizontal wrap={'wrap'}>
-                                <Button
-                                  data-testid="wiz-open-standardize"
-                                  icon={Wand2}
-                                  onClick={handleOpenStandardize}
-                                  size={'small'}
-                                  variant={isRec ? 'primary' : 'outline'}
+                        <div
+                          className={wizardStyles.suitabilityHint}
+                          data-testid="wiz-suitability-hint"
+                          data-verdict={suitability.verdict}
+                        >
+                          <Flexbox align={'center'} gap={6} horizontal>
+                            <AlertTriangle
+                              size={13}
+                              style={{
+                                color: 'var(--lobe-color-warning)',
+                                flex: 'none',
+                              }}
+                            />
+                            <Text fontSize={11} style={{ lineHeight: 1.45 }} type={'secondary'}>
+                              {suitability.verdict === 'recommend' ? t('wiz.suit.recTitle') : t('wiz.suit.warnTitle')}
+                            </Text>
+                          </Flexbox>
+                          {suitability.issues.length > 0 && (
+                            <Flexbox gap={5} horizontal wrap={'wrap'}>
+                              {suitability.issues.map((issue) => (
+                                <span
+                                  className={wizardStyles.issuePill}
+                                  data-issue-code={issue.code}
+                                  data-severity={issue.severity}
+                                  key={issue.code}
+                                  onMouseEnter={() => setHoveredIssueCode(issue.code)}
+                                  onMouseLeave={() =>
+                                    setHoveredIssueCode((cur) => (cur === issue.code ? null : cur))
+                                  }
                                 >
-                                  {convertLabel}
-                                </Button>
-                                <Button
-                                  data-testid="wiz-dismiss-suitability"
-                                  onClick={() => setSuitabilityDismissed(true)}
-                                  size={'small'}
-                                  variant={'text'}
-                                >
-                                  {t('wiz.suit.ignoreBtn')}
-                                </Button>
-                              </Flexbox>
-                            </div>
-                          );
-                        })()
+                                  <span>{issue.severity === 'high' ? '●' : '▲'}</span>
+                                  <span>{issueLabelOf(issue)}</span>
+                                </span>
+                              ))}
+                            </Flexbox>
+                          )}
+                        </div>
                       )
                     )}
 
@@ -2412,191 +1993,14 @@ function WizardBody({
                         icon={selectedMode === 'backbone' ? Cpu : Sparkles}
                         onClick={handleStartWithPlan}
                         size={'large'}
-                        variant={
-                          suitability?.verdict === 'recommend' && !suitabilityDismissed && !snap.standardize.applied
-                            ? 'outline'
-                            : 'primary'
-                        }
+                        variant={'primary'}
                       >
-                        {suitability?.verdict === 'recommend' && !suitabilityDismissed && !snap.standardize.applied
-                          ? t('wiz.suit.startRaw')
-                          : t('wiz.startWithPlan')}
+                        {t('wiz.startWithPlan')}
                       </Button>
                     </Flexbox>
                   </Flexbox>
                 </>
               )}
-            </div>
-          )}
-
-          {/* STEP 2B: In-Modal Artwork Standardization (before/after compare + light adjustments) */}
-          {stage === 'standardize' && (
-            <div className={wizardStyles.stageShell} data-testid="wiz-standardize">
-              <div className={wizardStyles.stageScroll}>
-                <Flexbox align={'center'} gap={8} horizontal justify={'space-between'} wrap={'wrap'}>
-                  <Flexbox align={'center'} gap={6} horizontal>
-                    <Wand2 size={15} />
-                    <Text fontSize={13} weight={600}>{t('wiz.std.title')}</Text>
-                    <Tag icon={<Sparkles size={11} />} size={'small'}>Nano Banana 3</Tag>
-                  </Flexbox>
-                  <Text fontSize={11} type={'secondary'}>{t('wiz.std.subtitle')}</Text>
-                </Flexbox>
-
-                {/* Auto-injected correction tags */}
-                <div className={wizardStyles.sectionCard}>
-                  <Flexbox align={'center'} horizontal justify={'space-between'}>
-                    <Text fontSize={12} weight={600}>{t('wiz.std.fixesTitle')}</Text>
-                    <Tag color={'success'} size={'small'}>{t('wiz.std.fixesTag')}</Tag>
-                  </Flexbox>
-                  <Flexbox gap={5} horizontal wrap={'wrap'}>
-                    {stdFixLabels.map((label) => (
-                      <span className={wizardStyles.fixChip} key={label}>
-                        <Check size={11} />
-                        <span>{label}</span>
-                      </span>
-                    ))}
-                  </Flexbox>
-                </div>
-
-                {/* Light user-adjustable controls (Option A: smart defaults + framing + optional 1-line note) */}
-                <div className={wizardStyles.sectionCard}>
-                  <Flexbox align={'center'} horizontal justify={'space-between'}>
-                    <Text fontSize={12} weight={600}>{t('wiz.std.optionsTitle')}</Text>
-                    <Text fontSize={11} type={'secondary'}>{t('wiz.std.optionsHint')}</Text>
-                  </Flexbox>
-                  <Flexbox gap={10} horizontal wrap={'wrap'}>
-                    <Flexbox gap={4} style={{ flex: '1 1 200px' }}>
-                      <Text fontSize={11} type={'secondary'}>{t('wiz.std.framingLabel')}</Text>
-                      <Segmented
-                        block
-                        disabled={snap.standardize.running}
-                        onChange={(v) => setStdFraming(v as StandardizeFraming)}
-                        options={[
-                          {
-                            label:
-                              suitability?.recommendedFraming === 'keep'
-                                ? t('wiz.std.framingKeepRec')
-                                : t('wiz.std.framingKeep'),
-                            value: 'keep',
-                          },
-                          {
-                            label:
-                              suitability?.recommendedFraming === 'full_body'
-                                ? t('wiz.std.framingFullRec')
-                                : t('wiz.std.framingFull'),
-                            value: 'full_body',
-                          },
-                        ]}
-                        size={'small'}
-                        value={stdFraming}
-                      />
-                    </Flexbox>
-                    <Flexbox gap={4} style={{ flex: '0 0 144px' }}>
-                      <Text fontSize={11} type={'secondary'}>{t('wiz.std.qualityLabel')}</Text>
-                      <Segmented
-                        block
-                        disabled={snap.standardize.running}
-                        onChange={(v) => setStdQuality(v as '1K' | '2K' | '4K')}
-                        options={['1K', '2K', '4K']}
-                        size={'small'}
-                        value={stdQuality}
-                      />
-                    </Flexbox>
-                  </Flexbox>
-                  <Flexbox gap={4}>
-                    <Text fontSize={11} type={'secondary'}>{t('wiz.std.noteLabel')}</Text>
-                    <TextArea
-                      autoSize={{ maxRows: 2, minRows: 1 }}
-                      data-testid="wiz-std-note"
-                      disabled={snap.standardize.running}
-                      onChange={(e) => setStdUserNote(e.target.value)}
-                      placeholder={t('wiz.std.notePlaceholder')}
-                      value={stdUserNote}
-                    />
-                  </Flexbox>
-                </div>
-
-                {/* Live generation progress */}
-                {snap.standardize.running && (
-                  <div className={wizardStyles.sectionCard} data-testid="wiz-std-running">
-                    <Flexbox align={'center'} horizontal justify={'space-between'}>
-                      <Flexbox align={'center'} gap={6} horizontal>
-                        <Loader2 className="spin" size={14} />
-                        <Text fontSize={12} weight={600}>{t('wiz.std.generating')}</Text>
-                      </Flexbox>
-                      <Text fontSize={11} style={{ fontVariantNumeric: 'tabular-nums' }} type={'secondary'}>
-                        {t('sp.backbone.elapsed').replace('{s}', String(stdElapsedSec))}
-                      </Text>
-                    </Flexbox>
-                    <ShimmerProgressBar done={false} percent={Math.min(92, 16 + stdElapsedSec * 3)} />
-                    <Text fontSize={11} style={{ lineHeight: 1.45 }} type={'secondary'}>
-                      {t('wiz.std.generatingHint')}
-                    </Text>
-                  </div>
-                )}
-
-                {/* Error & billing notice */}
-                {snap.standardize.error && (
-                  <CreditNotice
-                    error={snap.standardize.errorObj ?? snap.standardize.error}
-                    onRetry={() => void handleRunStandardize()}
-                    requiredUsd={stdRequiredUsd}
-                    wb={wb}
-                  />
-                )}
-              </div>
-
-              {/* Footer */}
-              <Flexbox align={'center'} className={wizardStyles.stageFooter} gap={6} horizontal justify={'space-between'}>
-                <Button
-                  data-testid="wiz-std-back"
-                  icon={ArrowLeft}
-                  onClick={handleExitStandardize}
-                  size={snap.standardize.candidateUrl ? 'middle' : undefined}
-                >
-                  {snap.standardize.candidateUrl ? t('wiz.std.discard') : t('wiz.std.backToList')}
-                </Button>
-                <Flexbox gap={6} horizontal style={{ flex: 'none', marginInlineStart: 'auto' }}>
-                  {snap.standardize.candidateUrl ? (
-                    <>
-                      <Button
-                        data-testid="wiz-std-regenerate"
-                        disabled={snap.standardize.running}
-                        icon={RefreshCw}
-                        loading={snap.standardize.running}
-                        onClick={() => void handleRunStandardize()}
-                      >
-                        {stdCredits !== undefined
-                          ? t('wiz.std.regenerateBtnPrice').replace('{usd}', formatUsd(stdCredits))
-                          : t('wiz.std.regenerateBtn')}
-                      </Button>
-                      <Button
-                        data-testid="wiz-std-apply"
-                        disabled={snap.standardize.running}
-                        icon={Check}
-                        onClick={() => void handleApplyStandardized()}
-                        variant={'primary'}
-                      >
-                        {t('wiz.std.applyBtn')}
-                      </Button>
-                    </>
-                  ) : (
-                    <Button
-                      data-testid="wiz-std-generate"
-                      disabled={snap.standardize.running}
-                      icon={Wand2}
-                      loading={snap.standardize.running}
-                      onClick={() => void handleRunStandardize()}
-                      size={'large'}
-                      variant={'primary'}
-                    >
-                      {stdCredits !== undefined
-                        ? t('wiz.std.generateBtnPrice').replace('{usd}', formatUsd(stdCredits))
-                        : t('wiz.std.generateBtn')}
-                    </Button>
-                  )}
-                </Flexbox>
-              </Flexbox>
             </div>
           )}
 
