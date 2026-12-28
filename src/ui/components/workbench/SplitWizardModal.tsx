@@ -347,6 +347,18 @@ function WizardBody({
     };
   }, [enabledExprs, enabledExtras, enabledGroups, snap.analysis, subdivisions]);
 
+  // Live planned layer count for Nano Banana mode (used both for cost & footer summary)
+  const plannedNbLayerIds = useMemo(() => {
+    const tierObj = TIERS.find((x) => x.id === selectedTier)!;
+    const skippedSet = new Set(customPlan.skippedLayerIds);
+    const exprAllow = new Set<string>(customPlan.enabledExpressions);
+    return [
+      ...tierObj.layers.filter((id) => !skippedSet.has(id)),
+      ...(selectedTier === 'ultra' ? customPlan.enabledExtraIds : []),
+      ...tierObj.closeups.filter((id) => !skippedSet.has(id) && (!BACKBONE_EXPR_SET.has(id) || exprAllow.has(id))),
+    ];
+  }, [customPlan, selectedTier]);
+
   // Live cost estimate reflecting the user's exact checked/skipped selections
   const selectedCredits = useMemo(() => {
     if (!wb.pricing) return undefined;
@@ -364,22 +376,14 @@ function WizardBody({
       }
       return total;
     }
-    const tierObj = TIERS.find((x) => x.id === selectedTier)!;
-    const skippedSet = new Set(customPlan.skippedLayerIds);
-    const exprAllow = new Set<string>(customPlan.enabledExpressions);
-    const plannedLayers = [
-      ...tierObj.layers.filter((id) => !skippedSet.has(id)),
-      ...(selectedTier === 'ultra' ? customPlan.enabledExtraIds : []),
-      ...tierObj.closeups.filter((id) => !skippedSet.has(id) && (!BACKBONE_EXPR_SET.has(id) || exprAllow.has(id))),
-    ];
     let total = 0;
-    for (const id of plannedLayers) {
+    for (const id of plannedNbLayerIds) {
       const each = imageCredits(wb.pricing, { inputImages: 1, resolution: layerResolution(id) });
       if (each === undefined) return undefined;
       total += each;
     }
     return total;
-  }, [customPlan, selectedMode, selectedTier, stage, wb.pricing]);
+  }, [customPlan.enabledExpressions, plannedNbLayerIds, selectedMode, selectedTier, stage, wb.pricing]);
 
   const requiredUsd = selectedCredits !== undefined && selectedCredits > 0 ? selectedCredits / CREDITS_PER_DOLLAR : undefined;
   const billing = account.billing;
@@ -1127,7 +1131,9 @@ function WizardBody({
                         ? t('wiz.costSummary')
                             .replace('{usd}', formatUsd(selectedCredits))
                             .replace('{credits}', formatCredits(selectedCredits))
-                        : t('wiz.bbTier.standardPrice')}
+                        : selectedMode === 'backbone'
+                          ? t('wiz.bbTier.standardPrice')
+                          : t('wiz.nbTier.count').replace('{n}', String(plannedNbLayerIds.length))}
                     </Text>
                     <Flexbox gap={8} horizontal>
                       <Button
