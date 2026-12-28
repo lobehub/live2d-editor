@@ -7,13 +7,12 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { AccountProvider, useAccount } from './account.tsx';
 import { StageSkeleton } from './components/LoadingSkeleton.tsx';
 import { LeftPanel } from './components/LeftPanel.tsx';
-import { PreviewDock } from './components/PreviewDock.tsx';
 import { RightPanel } from './components/RightPanel.tsx';
 import { SplitInspector } from './components/SplitInspector.tsx';
 import { TopBar } from './components/TopBar.tsx';
 import { UnsavedPrompt } from './components/UnsavedPrompt.tsx';
 import { t } from './i18n.ts';
-import { Studio, type WorkspaceMode } from './runtime.ts';
+import { Studio } from './runtime.ts';
 import { type EditorSlots, SlotsProvider } from './slots.tsx';
 import { StudioProvider, useSnapshot } from './store.tsx';
 import { styles } from './styles.ts';
@@ -27,10 +26,6 @@ function Shell({ studio }: { studio: Studio }) {
   // phones: the stage is full screen and one panel at a time slides up from the bottom
   const [sheet, setSheet] = useState<'left' | 'right' | null>(null);
   const toggle = (k: 'left' | 'right') => setSheet((cur) => (cur === k ? null : k));
-
-  useEffect(() => {
-    if (s.workspaceMode === 'preview') setSheet(null);
-  }, [s.workspaceMode]);
 
   // renderer + loop
   useEffect(() => {
@@ -77,15 +72,13 @@ function Shell({ studio }: { studio: Studio }) {
     return () => window.removeEventListener('beforeunload', leave);
   }, [s.unsaved]);
 
-  // drag & drop (active only in Edit mode so Preview mode stays read-only)
+  // drag & drop
   useEffect(() => {
     let depth = 0;
-    const isPreview = () => studio.getSnapshot().workspaceMode === 'preview';
-    const over = (e: DragEvent) => { if (!isPreview()) e.preventDefault(); };
-    const enter = (e: DragEvent) => { if (isPreview()) return; e.preventDefault(); depth++; setDragging(true); };
-    const leave = () => { if (!depth) return; depth = Math.max(0, depth - 1); if (!depth) setDragging(false); };
+    const over = (e: DragEvent) => e.preventDefault();
+    const enter = (e: DragEvent) => { e.preventDefault(); depth++; setDragging(true); };
+    const leave = () => { depth = Math.max(0, depth - 1); if (!depth) setDragging(false); };
     const drop = (e: DragEvent) => {
-      if (isPreview()) { depth = 0; setDragging(false); return; }
       e.preventDefault();
       depth = 0;
       setDragging(false);
@@ -104,7 +97,7 @@ function Shell({ studio }: { studio: Studio }) {
   }, [studio]);
 
   return (
-    <div className={styles.root} data-lang={s.lang} data-mode={s.workspaceMode} data-sheet={sheet ?? ''} data-stage={s.stageBg} data-theme={s.theme}>
+    <div className={styles.root} data-lang={s.lang} data-sheet={sheet ?? ''} data-stage={s.stageBg} data-theme={s.theme}>
       <canvas
         className={styles.stage}
         style={{ visibility: s.loading ? "hidden" : "visible" }}
@@ -119,14 +112,13 @@ function Shell({ studio }: { studio: Studio }) {
       />
       {s.loading && <StageSkeleton />}
       {s.bubble && (
-        <div data-testid="touch-bubble" key={s.bubble.key} style={{ background: 'var(--lobe-color-bg-elevated, #fffe)', border: '1px solid var(--lobe-color-border-secondary, #8884)', borderRadius: 14, bottom: s.workspaceMode === 'preview' ? 'calc(84px + env(safe-area-inset-bottom))' : '12%', boxShadow: '0 4px 16px #0003', fontSize: 14, left: '50%', maxWidth: 'min(320px, 70vw)', padding: '8px 14px', pointerEvents: 'none', position: 'absolute', transform: 'translateX(-50%)', zIndex: 5 }}>
+        <div data-testid="touch-bubble" key={s.bubble.key} style={{ background: 'var(--lobe-color-bg-elevated, #fffe)', border: '1px solid var(--lobe-color-border-secondary, #8884)', borderRadius: 14, bottom: '12%', boxShadow: '0 4px 16px #0003', fontSize: 14, left: '50%', maxWidth: 'min(320px, 70vw)', padding: '8px 14px', pointerEvents: 'none', position: 'absolute', transform: 'translateX(-50%)', zIndex: 5 }}>
           {s.bubble.text}
         </div>
       )}
       <LeftPanel />
       <TopBar />
       <RightPanel />
-      <PreviewDock />
       <div className={styles.dock} data-dock="">
         <Button icon={UserRound} onClick={() => toggle('left')} shape={'round'} variant={sheet === 'left' ? 'primary' : 'outline'}>{t('dock.control')}</Button>
         {sheet && <Button aria-label="close" icon={X} onClick={() => setSheet(null)} shape={'round'} />}
@@ -134,14 +126,14 @@ function Shell({ studio }: { studio: Studio }) {
       </div>
       <SplitInspector />
       <UnsavedPrompt />
-      <ToastHost position={s.workspaceMode === 'preview' ? 'bottom-right' : 'bottom'} />
+      <ToastHost position={'bottom'} />
       {dragging && <div className={styles.drop}>{t('dropHint')}</div>}
     </div>
   );
 }
 
-export function App({ defaultMode, slots = {} }: { defaultMode?: WorkspaceMode; slots?: EditorSlots }) {
-  const studio = useMemo(() => new Studio(defaultMode), [defaultMode]);
+export function App({ slots = {} }: { slots?: EditorSlots }) {
+  const studio = useMemo(() => new Studio(), []);
   return (
     <LazyMotion features={domAnimation} strict={false}>
       <ConfigProvider motion={m}>
