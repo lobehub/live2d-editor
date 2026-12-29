@@ -1,8 +1,9 @@
 import { Button, Flexbox, Modal, Segmented, Switch, Tag, Text } from '@lobehub/ui';
-import { CheckCircle2, Layers, Paintbrush, RefreshCw, ShieldCheck, Sparkles, Wand2 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { CheckCircle2, Layers, Paintbrush, RefreshCw, ShieldCheck, Sparkles, Upload, Wand2 } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { evaluateProductionQA, type ProductionGrade, type ProductionQAScores } from '../../core/productionQA.ts';
+import type { SyncRefinedPsdResult } from '../../core/psdSync.ts';
 import { planTargetedRedraws, type AutoHealResult, type TargetedRedrawPlan } from '../../core/qaAutoHeal.ts';
 import { partLabel, t } from '../i18n.ts';
 import { useSnapshot, useStudio } from '../store.tsx';
@@ -47,15 +48,23 @@ export function ProductionQaModal({
   const [hideDynamicVariants, setHideDynamicVariants] = useState(true);
   const [decontaminateOnExport, setDecontaminateOnExport] = useState(true);
   const [lastHeal, setLastHeal] = useState<AutoHealResult | null>(null);
+  const [lastSync, setLastSync] = useState<SyncRefinedPsdResult | null>(null);
+  const [syncing, setSyncing] = useState(false);
+  const importInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    if (!open) setLastHeal(null);
+    if (!open) {
+      setLastHeal(null);
+      setLastSync(null);
+    }
   }, [open]);
 
   const report = useMemo(() => {
     if (!open || !s.model) return null;
-    return evaluateProductionQA(s.model.parts, s.model.layout, s.model.canvas);
-  }, [open, s.model, s.modelId]);
+    return evaluateProductionQA(s.model.parts, s.model.layout, s.model.canvas, {
+      ...(lastSync?.summary.compositeQA ? { compositeQA: lastSync.summary.compositeQA } : {}),
+    });
+  }, [lastSync, open, s.model, s.modelId]);
 
   const redrawPlans = useMemo(() => {
     if (!report || !s.model) return [];
@@ -69,7 +78,25 @@ export function ProductionQaModal({
 
   const runAutoHeal = () => {
     const res = studio.autoHealModel();
-    if (res) setLastHeal(res);
+    if (res) {
+      setLastHeal(res);
+      setLastSync(null);
+    }
+  };
+
+  const handleImportRefinedPsd = async (file: File | undefined) => {
+    if (!file) return;
+    setSyncing(true);
+    try {
+      const res = await studio.syncRefinedPsd(file, { autoHeal: false });
+      if (res) {
+        setLastSync(res);
+        setLastHeal(null);
+      }
+    } finally {
+      setSyncing(false);
+      if (importInputRef.current) importInputRef.current.value = '';
+    }
   };
 
   const triggerTargetedRedraw = (plans: TargetedRedrawPlan[]) => {
@@ -149,6 +176,30 @@ export function ProductionQaModal({
                     .replace('{afterGrade}', lastHeal.after.grade)
                     .replace('{afterScore}', String(lastHeal.after.overall))
                     .replace('{steps}', lastHeal.actions.map((a) => t(`prodQa.step.${a.kind}`)).join(' · '))}
+                </Text>
+              </Flexbox>
+            )}
+            {lastSync && (
+              <Flexbox
+                align={'center'}
+                data-testid="prod-qa-sync-summary"
+                gap={6}
+                horizontal
+                style={{
+                  background: 'var(--lobe-color-info-bg, rgba(22,119,255,.12))',
+                  borderRadius: 8,
+                  padding: '6px 10px',
+                }}
+                wrap={'wrap'}
+              >
+                <CheckCircle2 color="var(--lobe-color-info, #1677ff)" size={14} />
+                <Text fontSize={12}>
+                  {t('prodQa.syncSummary')
+                    .replace('{layers}', String(lastSync.summary.totalLayers))
+                    .replace('{updated}', String(lastSync.summary.updatedLayers.length))
+                    .replace('{added}', String(lastSync.summary.addedLayers.length))
+                    .replace('{clips}', String(lastSync.summary.preservedClippings))
+                    .replace('{variants}', String(lastSync.summary.expressionVariants))}
                 </Text>
               </Flexbox>
             )}
@@ -304,23 +355,44 @@ export function ProductionQaModal({
               <Text fontSize={12}>{t('prodQa.optDecontam')}</Text>
               <Switch checked={decontaminateOnExport} onChange={setDecontaminateOnExport} size={'small'} />
             </Flexbox>
-            <Button
-              block
-              data-testid="prod-qa-export-psd"
-              icon={Layers}
-              onClick={() => {
-                studio.exportPsd({
-                  decontaminate: decontaminateOnExport,
-                  folderScheme,
-                  hideDynamicVariants,
-                  includeReferenceGuide,
-                  naming,
-                });
-              }}
-              variant={'primary'}
-            >
-              {t('prodQa.exportBtn')}
-            </Button>
+            <input
+              accept=".psd"
+              data-testid="prod-qa-import-psd-input"
+              onChange={(e) => { void handleImportRefinedPsd(e.target.files?.[0]); }}
+              ref={importInputRef}
+              style={{ display: 'none' }}
+              type="file"
+            />
+            <Flexbox gap={8} horizontal wrap={'wrap'}>
+              <Button
+                data-testid="prod-qa-export-psd"
+                icon={Layers}
+                onClick={() => {
+                  studio.exportPsd({
+                    decontaminate: decontaminateOnExport,
+                    folderScheme,
+                    hideDynamicVariants,
+                    includeReferenceGuide,
+                    naming,
+                  });
+                }}
+                style={{ flex: 1, minWidth: 180 }}
+                variant={'primary'}
+              >
+                {t('prodQa.exportBtn')}
+              </Button>
+              <Button
+                data-testid="prod-qa-import-psd"
+                icon={Upload}
+                loading={syncing}
+                onClick={() => importInputRef.current?.click()}
+                style={{ flex: 1, minWidth: 180 }}
+                variant={'outline'}
+              >
+                {t('prodQa.importPsdBtn')}
+              </Button>
+            </Flexbox>
+            <Text fontSize={11} type={'secondary'}>{t('prodQa.importPsdHint')}</Text>
           </PanelBlock>
         </Flexbox>
       )}

@@ -26,15 +26,25 @@ export {
   buildPartsPsd,
   buildSeeThroughSidecar,
   encodePackBitsRow,
+  isReferenceGuideName,
   readPsd,
+  resolvePsdLayerPartId,
   writePsd,
   type BuildPartsPsdOptions,
+  type PsdAssembleResult,
   type PsdDocument,
   type PsdLayer,
   type PsdWriteDocument,
   type PsdWriteLayer,
   type SeeThroughSidecar,
 } from './core/psd.ts';
+export {
+  syncRefinedPsd,
+  type ExistingRigSnapshot,
+  type PsdSyncSummary,
+  type SyncRefinedPsdOptions,
+  type SyncRefinedPsdResult,
+} from './core/psdSync.ts';
 export {
   alignLayerScaleAndTranslate,
   alignLayerToSource,
