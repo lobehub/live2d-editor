@@ -107,6 +107,8 @@ export interface BackboneRunState {
   layers: BackboneLayerItem[];
   /** Optional per-resolution USD pricing map returned by the host (e.g. `{ '1024': 0.15, '1280': 0.25 }`). */
   pricing: Record<string, number> | null;
+  /** True while the host backbone availability probe is still in flight. */
+  probing: boolean;
   provider: string | null;
   stage: BackboneStage;
   startedAt: number | null;
@@ -116,6 +118,15 @@ export interface BackboneRunState {
   tierId: Tier['id'];
   /** Resolved per-call USD price for the editor's default 1024px backbone pass, or null when unavailable. */
   unitPriceUsd: number | null;
+}
+
+export type SplitSourceInput = Blob | (() => Promise<Blob>);
+
+export interface SplitSessionOptions {
+  /** Known full-resolution pixel dimensions of the source artwork (avoids flashing thumbnail dimensions). */
+  initialDim?: { height: number; width: number };
+  /** Immediate preview URL (e.g. already-loaded gallery thumbnail) shown while a deferred full-res source downloads. */
+  previewUrl?: string;
 }
 
 export interface StandardizeState {
@@ -175,6 +186,8 @@ export interface SplitSnapshot {
   qa: CompositeQAReport | null;
   /** True original pixel dimensions of the active source image (preserved even when rendering a scaled preview cutout). */
   sourceDim: { height: number; width: number } | null;
+  /** True while a deferred full-resolution source artwork is still downloading in the background. */
+  sourceLoading: boolean;
   sourceUrl: string;
   /** Pre-split illustration standardization state (convert tilted/occluded art to front-view A-pose white background). */
   standardize: StandardizeState;
@@ -293,8 +306,17 @@ export class SplitSession {
   private originalRefUpload: Promise<string> | null = null;
   /** while a split is being opened again, nothing may replace the model on the stage: its fine-tuning is kept until a layer is redrawn */
   private muted = false;
+  private source: Blob | null;
+  private sourceLoader: (() => Promise<Blob>) | null;
+  private sourcePromise: Promise<Blob> | null = null;
+  private preparePromise: Promise<SplitCtx> | null = null;
+  private sourceUrlOwned: boolean;
 
-  constructor(private source: Blob, name: string, private readonly hooks: Hooks) {
+  constructor(source: SplitSourceInput, name: string, private readonly hooks: Hooks, opts: SplitSessionOptions = {}) {
+    const isBlob = typeof source !== 'function';
+    this.source = isBlob ? source : null;
+    this.sourceLoader = isBlob ? null : source;
+    this.sourceUrlOwned = isBlob;
     this.snap = {
       analysis: null,
       analyzing: false,
@@ -304,6 +326,7 @@ export class SplitSession {
         error: '',
         layers: [],
         pricing: null,
+        probing: false,
         provider: null,
         stage: 'idle',
         startedAt: null,
@@ -326,8 +349,9 @@ export class SplitSession {
       name,
       phase: 'preparing',
       qa: null,
-      sourceDim: null,
-      sourceUrl: URL.createObjectURL(source),
+      sourceDim: opts.initialDim ?? null,
+      sourceLoading: !isBlob,
+      sourceUrl: isBlob ? URL.createObjectURL(source) : (opts.previewUrl ?? ''),
       standardize: {
         applied: false,
         candidateCutoutUrl: null,
@@ -353,21 +377,177 @@ export class SplitSession {
   };
   getSnapshot = (): SplitSnapshot => this.snap;
 
+  /** Resolves the full-resolution source blob (deduplicated across callers) and upgrades `sourceUrl` seamlessly. */
+  private async ensureSource(): Promise<Blob> {
+    if (this.source) return this.source;
+    if (!this.sourceLoader) throw new Error('Source artwork is unavailable');
+    if (!this.sourcePromise) {
+      const loader = this.sourceLoader;
+      this.sourcePromise = (async () => {
+        const blob = await loader();
+        if (this.disposed) return blob;
+        this.source = blob;
+        const prevUrl = this.snap.sourceUrl;
+        const nextUrl = URL.createObjectURL(blob);
+        if (this.sourceUrlOwned && prevUrl) URL.revokeObjectURL(prevUrl);
+        this.sourceUrlOwned = true;
+        const dim = await sourceSize(blob).catch(() => this.snap.sourceDim);
+        if (this.disposed) {
+          URL.revokeObjectURL(nextUrl);
+          return blob;
+        }
+        this.snap = {
+          ...this.snap,
+          sourceDim: dim ?? this.snap.sourceDim,
+          sourceLoading: false,
+          sourceUrl: nextUrl,
+        };
+        this.refresh();
+        return blob;
+      })();
+      this.sourcePromise.catch(() => {
+        this.sourcePromise = null;
+      });
+    }
+    return this.sourcePromise;
+  }
+
+  /** Ensures the full source blob is downloaded and `prepareSplit` has produced `this.ctx`. */
+  private async ensurePrepared(opts: { layout?: SplitLayoutHint; withCutout?: boolean; yieldFrame?: boolean } = {}): Promise<SplitCtx> {
+    if (this.ctx) return this.ctx;
+    if (!this.preparePromise) {
+      this.preparePromise = (async () => {
+        const hadSyncSource = this.source !== null;
+        const blob = await this.ensureSource();
+        if (this.disposed) throw new Error('disposed');
+        // Yield one tick after an instant synchronous open so the modal commits & paints before heavy canvas/segmentation work.
+        if (opts.yieldFrame && hadSyncSource) {
+          await new Promise<void>((r) => setTimeout(r, 0));
+          if (this.disposed) throw new Error('disposed');
+        }
+        const dim = await sourceSize(blob).catch(() => this.snap.sourceDim);
+        if (this.disposed) throw new Error('disposed');
+        const cutoutTask =
+          opts.withCutout && typeof buildForegroundCutout === 'function'
+            ? buildForegroundCutout(blob).catch(() => null)
+            : Promise.resolve(null);
+        const ctx = await prepareSplit(blob, opts.layout && dim ? scaleLayoutHint(opts.layout, dim.width) : undefined);
+        if (this.disposed) throw new Error('disposed');
+        this.ctx = ctx;
+        if (dim && !this.snap.sourceDim) {
+          this.snap = { ...this.snap, sourceDim: dim };
+          this.refresh();
+        }
+        if (opts.withCutout) {
+          void cutoutTask.then((cutoutBlob) => {
+            if (!cutoutBlob || this.disposed) return;
+            const prevCutout = this.snap.cutoutUrl;
+            const nextCutout = URL.createObjectURL(cutoutBlob);
+            if (prevCutout && prevCutout !== this.originalCutoutUrl) URL.revokeObjectURL(prevCutout);
+            this.snap = { ...this.snap, cutoutUrl: nextCutout };
+            this.refresh();
+          });
+        }
+        return ctx;
+      })();
+      this.preparePromise.catch(() => {
+        this.preparePromise = null;
+      });
+    }
+    return this.preparePromise;
+  }
+
   /** Reads the picture and puts the local split on the stage, so there is something to see before anything is drawn. */
   async init(opts: {
     assemble?: boolean;
+    /** When true (pre-start interactive wizard), enters `ready` immediately so Step 1 renders on frame 1 while source/ctx/backbone prepare in the background. */
+    eagerConfigure?: boolean;
     layout?: SplitLayoutHint;
     probeBackbone?: boolean;
     restore?: { assemble?: boolean; geoms?: Record<string, CloseupGeom>; layers: Map<SplitLayerId, File>; tierId?: string };
   } = {}): Promise<void> {
+    const shouldProbe = opts.probeBackbone !== false;
+    if (opts.eagerConfigure && !opts.restore) {
+      this.snap = {
+        ...this.snap,
+        backbone: {
+          ...this.snap.backbone,
+          probing: shouldProbe,
+          status: shouldProbe ? 'idle' : 'unavailable',
+        },
+        error: '',
+        phase: 'ready',
+        sourceLoading: !this.source,
+      };
+      this.refresh();
+
+      const bbTask = (
+        shouldProbe
+          ? checkBackboneStatus().catch(() => ({ available: false, pricing: null, provider: null }))
+          : Promise.resolve({ available: false, pricing: null, provider: null })
+      ).then((bbStatus) => {
+        if (this.disposed) return;
+        if (bbStatus.available && !this.layersModeTouched && !this.started) {
+          this.mode = 'backbone';
+        }
+        const bbPricing = bbStatus.pricing ?? null;
+        this.snap = {
+          ...this.snap,
+          backbone: {
+            ...this.snap.backbone,
+            available: bbStatus.available,
+            pricing: bbPricing,
+            probing: false,
+            provider: bbStatus.provider,
+            stage: this.snap.backbone.status === 'running' ? this.snap.backbone.stage : 'idle',
+            status:
+              this.snap.backbone.status === 'running' || this.snap.backbone.status === 'done'
+                ? this.snap.backbone.status
+                : bbStatus.available
+                  ? 'idle'
+                  : 'unavailable',
+            unitPriceUsd: resolveBackbonePriceUsd(bbPricing),
+          },
+          mode: this.mode,
+        };
+        this.refresh();
+      });
+
+      const prepTask = this.ensurePrepared({
+        layout: opts.layout,
+        withCutout: true,
+        yieldFrame: true,
+      })
+        .then(() => {
+          if (this.disposed) return;
+          if (opts.assemble !== false) void this.assemble();
+        })
+        .catch((e) => {
+          if (this.disposed) return;
+          this.snap = {
+            ...this.snap,
+            analyzing: false,
+            error: (e as Error).message,
+            phase: 'error',
+            sourceLoading: false,
+          };
+          this.refresh();
+        });
+
+      await Promise.all([bbTask, prepTask]);
+      return;
+    }
+
     try {
-      const dim = await sourceSize(this.source).catch(() => null);
+      const blob = await this.ensureSource();
+      if (this.disposed) return;
+      const dim = await sourceSize(blob).catch(() => null);
       const [ctx, bbStatus, cutoutBlob] = await Promise.all([
-        prepareSplit(this.source, opts.layout && dim ? scaleLayoutHint(opts.layout, dim.width) : undefined),
-        opts.probeBackbone === false
+        prepareSplit(blob, opts.layout && dim ? scaleLayoutHint(opts.layout, dim.width) : undefined),
+        !shouldProbe
           ? Promise.resolve({ available: false, pricing: null, provider: null })
           : checkBackboneStatus().catch(() => ({ available: false, pricing: null, provider: null })),
-        !opts.restore && typeof buildForegroundCutout === 'function' ? buildForegroundCutout(this.source).catch(() => null) : Promise.resolve(null),
+        !opts.restore && typeof buildForegroundCutout === 'function' ? buildForegroundCutout(blob).catch(() => null) : Promise.resolve(null),
       ]);
       if (this.disposed) return;
       this.ctx = ctx;
@@ -385,15 +565,18 @@ export class SplitSession {
           ...this.snap.backbone,
           available: bbStatus.available,
           pricing: bbPricing,
+          probing: false,
           provider: bbStatus.provider,
           stage: 'idle',
           status: bbStatus.available ? 'idle' : 'unavailable',
           unitPriceUsd: resolveBackbonePriceUsd(bbPricing),
         },
         cutoutUrl,
+        error: '',
         mode: this.mode,
         phase: 'ready',
         sourceDim: dim,
+        sourceLoading: false,
       };
       this.refresh();
       if (opts.restore) {
@@ -402,7 +585,8 @@ export class SplitSession {
         void this.assemble();
       }
     } catch (e) {
-      this.snap = { ...this.snap, error: (e as Error).message, phase: 'error' };
+      if (this.disposed) return;
+      this.snap = { ...this.snap, error: (e as Error).message, phase: 'error', sourceLoading: false };
       this.refresh();
     }
   }
@@ -451,7 +635,7 @@ export class SplitSession {
     return {
       ...(hasCrops ? { crops } : {}),
       layers: [...this.done].map(([id, d]) => ({ file: d.file, id })),
-      source: this.source,
+      source: this.source ?? new Blob(),
       tierId: this.tier.id,
     };
   }
@@ -476,7 +660,7 @@ export class SplitSession {
       URL.revokeObjectURL(this.snap.cutoutUrl);
     }
     if (this.originalCutoutUrl) URL.revokeObjectURL(this.originalCutoutUrl);
-    URL.revokeObjectURL(this.snap.sourceUrl);
+    if (this.sourceUrlOwned && this.snap.sourceUrl) URL.revokeObjectURL(this.snap.sourceUrl);
     this.listeners.clear();
   }
 
@@ -565,14 +749,17 @@ export class SplitSession {
    * tiers or modes never re-runs analysis. Also seeds `extras` so ultra mode does not perform a duplicate vision call.
    */
   async analyze(): Promise<SplitArtworkAnalysis | null> {
-    if (!this.ctx || this.disposed) return null;
+    if (this.disposed) return null;
+    if (!this.ctx && !this.preparePromise && !this.sourceLoader) return null;
     if (this.analysis) return this.analysis;
     if (this.analysisPromise) return this.analysisPromise;
     this.snap = { ...this.snap, analyzing: true };
     this.refresh();
     this.analysisPromise = (async () => {
       try {
-        const res = await analyzeArtwork(this.ctx!);
+        const ctx = this.ctx ?? (await this.ensurePrepared());
+        if (this.disposed) return null;
+        const res = await analyzeArtwork(ctx);
         if (this.disposed) return null;
         this.analysis = res;
         if (!this.detected) {
@@ -582,6 +769,12 @@ export class SplitSession {
           this.syncPrompts();
         }
         return res;
+      } catch (e) {
+        if (!this.disposed && !this.ctx) {
+          this.snap = { ...this.snap, analyzing: false, error: (e as Error).message, phase: 'error', sourceLoading: false };
+          this.refresh();
+        }
+        return null;
       } finally {
         this.analysisPromise = null;
         if (!this.disposed) {
@@ -598,7 +791,8 @@ export class SplitSession {
    * using Nano Banana 3, keeping the candidate ready for side-by-side comparison before the user adopts it.
    */
   async standardize(opts: { framing: StandardizeFraming; quality: '1K' | '2K' | '4K'; userNote?: string }): Promise<boolean> {
-    if (!this.ctx || this.disposed || this.started) return false;
+    if (this.disposed || this.started) return false;
+    if (!this.ctx && !this.preparePromise && !this.sourceLoader) return false;
     this.standardizeAbort?.abort();
     const ctl = new AbortController();
     this.standardizeAbort = ctl;
@@ -610,6 +804,8 @@ export class SplitSession {
     patchStd({ candidateQuality: opts.quality, error: '', errorObj: null, running: true, status: 'upload' });
 
     try {
+      await this.ensurePrepared();
+      if (ctl.signal.aborted || this.disposed || !this.source) return false;
       // Always draw from the true original artwork so retries never compound generational drift.
       const baseBlob = this.originalSource ?? this.source;
       const baseAnalysis = this.originalAnalysis ?? this.analysis;
@@ -739,9 +935,10 @@ export class SplitSession {
     this.candidateBlob = null;
 
     // Revoke a previously applied standardized URL if the user converts more than once, but keep originalUrl intact.
-    if (prevSourceUrl !== originalUrl) URL.revokeObjectURL(prevSourceUrl);
+    if (this.sourceUrlOwned && prevSourceUrl !== originalUrl) URL.revokeObjectURL(prevSourceUrl);
 
     this.source = nextBlob;
+    this.sourceUrlOwned = true;
     const nextSourceUrl = URL.createObjectURL(nextBlob);
     const nextDim = await sourceSize(nextBlob).catch(() => null);
     this.analysis = null;
@@ -908,7 +1105,8 @@ export class SplitSession {
     tierId: Tier['id'],
     opts: { plan?: SplitCustomPlan; previewFirst?: boolean } = {},
   ): Promise<boolean> {
-    if (!this.ctx || this.disposed) return false;
+    if (this.disposed) return false;
+    if (!this.ctx && !this.preparePromise && !this.sourceLoader) return false;
     const previewFirst = opts.previewFirst !== false;
     const plan = opts.plan ?? null;
     this.customPlan = plan;
@@ -928,6 +1126,27 @@ export class SplitSession {
       this.mode = 'backbone';
       this.backboneTier = tierId;
       this.refresh();
+    } else {
+      this.mode = 'layers';
+      this.layersModeTouched = true;
+      this.setTier(tierId);
+      this.syncPrompts();
+      this.refresh();
+    }
+    if (!this.ctx) {
+      try {
+        await this.ensurePrepared();
+      } catch (e) {
+        if (!this.disposed) {
+          this.started = false;
+          this.snap = { ...this.snap, error: (e as Error).message, phase: 'error', sourceLoading: false };
+          this.refresh();
+        }
+        return false;
+      }
+      if (this.disposed) return false;
+    }
+    if (mode === 'backbone') {
       if (previewFirst && !this.assembledOnce) {
         await this.assemble();
         if (this.disposed) return false;
@@ -942,11 +1161,6 @@ export class SplitSession {
       if (exprs.length > 0) this.runExpressions(exprs);
       return true;
     }
-    this.mode = 'layers';
-    this.layersModeTouched = true;
-    this.setTier(tierId);
-    this.syncPrompts();
-    this.refresh();
     if (previewFirst && !this.assembledOnce) {
       await this.assemble();
       if (this.disposed) return false;
