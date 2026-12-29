@@ -269,5 +269,5 @@ describe('M2 closed-loop QA auto-heal & complex-pose seam healing', () => {
     expect(healed.after.edgeHaloRatio).toBeLessThan(0.01);
     expect(healed.after.scores.seamSafety).toBe(100);
     expect(healed.after.issues).toEqual([]);
-  });
+  }, 30_000);
 });

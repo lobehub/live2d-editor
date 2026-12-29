@@ -3,7 +3,7 @@ import { alignMouthVariantsToLips } from '../core/commercialSplit.ts';
 import { assemblePsdLayers, buildPartsPsd, readPsd, type BuildPartsPsdOptions, type SeeThroughSidecar } from '../core/psd.ts';
 import { buildRig } from '../core/rig.ts';
 import { buildParts, detectLayout, extractForeground, PART_IDS } from '../core/segmentation.ts';
-import { carveDuplicateLimbsFromBody, cleanFaceFeatureResidue, extendArmUnderBody, extendHairRootsUnderParent, extendNeckUnderFace, facialFeatureBoxesOf, harmonizeFaceVariantsToFace, healSkirtHemCreaseOnLegs, pruneBogusResidualLimbAccessories, restoreTuckedFrontHands, sanitizeEyeHighlightsInSclera } from '../core/splitRefine.ts';
+import { carveDuplicateLimbsFromBody, cleanFaceFeatureResidue, extendArmUnderBody, extendHairRootsUnderParent, extendNeckUnderFace, facialFeatureBoxesOf, harmonizeFaceVariantsToFace, healSkirtHemCreaseOnLegs, isDynamicVariantId, pruneBogusResidualLimbAccessories, restoreTuckedFrontHands, sanitizeEyeHighlightsInSclera } from '../core/splitRefine.ts';
 import type { Box, Layout, Part, RawImage, Rig } from '../core/types.ts';
 import { assembleLayered, buildPartsZip, layoutFromParts, makeManifest, type PartManifest, readZip, rigToJson } from '../core/zip.ts';
 import { createImage } from '../core/image.ts';
@@ -48,13 +48,15 @@ function buildPartTextures(parts: Part[], existing?: Map<string, HTMLCanvasEleme
   return textures;
 }
 
-/** composite parts back into a flat image (used as the "source" of layered imports) */
-function composite(parts: Part[], canvas: { width: number; height: number }, textures?: Map<string, HTMLCanvasElement>): RawImage {
+/** composite rest-pose parts back into a flat image (skipping hidden dynamic expression variants) */
+export function compositeRestParts(parts: Part[], canvas: { width: number; height: number }, textures?: Map<string, HTMLCanvasElement>): RawImage {
   const c = document.createElement('canvas');
   c.width = canvas.width;
   c.height = canvas.height;
   const ctx = c.getContext('2d', { willReadFrequently: true })!;
-  const sorted = [...parts].sort((a, b) => a.z - b.z);
+  const sorted = [...parts]
+    .filter((p) => !isDynamicVariantId(p.id))
+    .sort((a, b) => a.z - b.z);
   const byId = new Map(sorted.map((p) => [p.id, p]));
   const texOf = (p: Part) => textures?.get(p.id) ?? rawToCanvas(p.image);
   let clipTmp: HTMLCanvasElement | null = null;
@@ -87,6 +89,8 @@ function composite(parts: Part[], canvas: { width: number; height: number }, tex
   const d = ctx.getImageData(0, 0, c.width, c.height);
   return { width: c.width, height: c.height, data: d.data };
 }
+
+const composite = compositeRestParts;
 
 export function splitLocal(name: string, source: RawImage): Model {
   const fg = extractForeground(source);
@@ -125,9 +129,13 @@ export async function importLayered(files: File[]): Promise<Model> {
     }
     const doc = readPsd(new Uint8Array(await psdFile.arrayBuffer()));
     const res = assemblePsdLayers(doc, sidecar);
-    const source = composite(res.parts, res.canvas);
-    const name = psdFile.name.replace(/\.psd$/i, '') || 'psd';
-    return makeModel(name, source, res.parts, res.layout, null, 'layered', res.warnings);
+    const textures = buildPartTextures(res.parts);
+    const source =
+      res.referenceGuide && res.referenceGuide.width === res.canvas.width && res.referenceGuide.height === res.canvas.height
+        ? res.referenceGuide
+        : composite(res.parts, res.canvas, textures);
+    const name = psdFile.name.replace(/(?:\.cubism)?\.psd$/i, '') || 'psd';
+    return makeModel(name, source, res.parts, res.layout, null, 'layered', res.warnings, textures);
   }
   const entries: { name: string; image: RawImage }[] = [];
   let manifest = null;

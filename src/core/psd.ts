@@ -1,6 +1,6 @@
 import { deflateSync, inflateSync } from 'fflate';
 import { createImage } from './image.ts';
-import { depthOf } from './rig.ts';
+import { depthOf, isHeadPart } from './rig.ts';
 import { isDynamicVariantId, padAlphaEdges, splitLeftRightCC } from './splitRefine.ts';
 import type { BlendMode, Layout, Part, RawImage } from './types.ts';
 import { layoutFromParts, resolvePartId, trimTransparent } from './zip.ts';
@@ -483,37 +483,175 @@ export interface PsdAssembleResult {
   parts: Part[];
   canvas: { width: number; height: number };
   layout: Layout;
+  /** Extracted hidden/visible `Reference_Guide` / `参考原图` layer aligned to canvas coordinates, if present in the PSD. */
+  referenceGuide?: RawImage;
+  /** Non-variant hidden layers skipped during import (e.g. artist sketch/backup layers). */
+  skippedHiddenLayers?: string[];
   warnings: string[];
 }
 
+const REFERENCE_GUIDE_RE = /^(?:reference(?:[_\s-]?guide|[_\s-]?art(?:work)?|[_\s-]?image)?|ref(?:[_\s-]?guide)?|参考原图|参考图|原图参考|元絵|ガイド)$/i;
+
+/** Returns true for reference guide layers that should never become rigged parts. */
+export function isReferenceGuideName(rawName: string): boolean {
+  return REFERENCE_GUIDE_RE.test(rawName.trim());
+}
+
+/** Canonical Chinese / Japanese / English artist layer labels mapped to Studio rig part IDs. */
+const DISPLAY_LABEL_TO_ID: Record<string, string> = {
+  // Hair
+  '前发': 'front_hair', '前髪': 'front_hair', '刘海': 'front_hair', '左刘海': 'front_hair_l', '右刘海': 'front_hair_r', '中刘海': 'front_hair_c',
+  '后发': 'back_hair', '後髪': 'back_hair', '後ろ髪': 'back_hair', '后发下摆': 'back_hair_low', '后发发梢': 'back_hair_low',
+  '左侧发': 'hair_side_l', '右侧发': 'hair_side_r', '左横髪': 'hair_side_l', '右横髪': 'hair_side_r',
+  '左发梢': 'hair_tip_l', '右发梢': 'hair_tip_r', '呆毛': 'ahoge', 'アホ毛': 'ahoge',
+  '左双马尾': 'twintail_l', '右双马尾': 'twintail_r',
+  // Face & head
+  '脸底': 'face', '脸': 'face', '顔': 'face', '輪郭': 'face',
+  '腮红': 'blush', '頬紅': 'blush', 'チーク': 'blush',
+  '鼻影': 'nose_shadow', '鼻子': 'nose_shadow', '鼻': 'nose_shadow',
+  '左耳': 'ear_l', '右耳': 'ear_r', '左眉': 'brow_l', '右眉': 'brow_r', '左眉毛': 'brow_l', '右眉毛': 'brow_r',
+  '发影': 'hair_shadow_on_face', '刘海阴影': 'hair_shadow_on_face', '下巴阴影': 'chin_shadow_on_neck',
+  // Eyes
+  '左眼': 'eye_l', '右眼': 'eye_r', '左目': 'eye_l', '右目': 'eye_r',
+  '左眼眼白': 'eye_l_sclera', '右眼眼白': 'eye_r_sclera', '左白目': 'eye_l_sclera', '右白目': 'eye_r_sclera',
+  '左眼虹膜': 'eye_l_iris', '右眼虹膜': 'eye_r_iris', '左瞳': 'eye_l_iris', '右瞳': 'eye_r_iris',
+  '左眼睫毛': 'eye_l_lashes', '右眼睫毛': 'eye_r_lashes', '左まつ毛': 'eye_l_lashes', '右まつ毛': 'eye_r_lashes',
+  '左眼高光': 'eye_l_highlight', '右眼高光': 'eye_r_highlight',
+  '左眼闭眼': 'eye_l_closed', '右眼闭眼': 'eye_r_closed', '左閉じ目': 'eye_l_closed', '右閉じ目': 'eye_r_closed',
+  '左眼笑眼': 'eye_l_smile', '右眼笑眼': 'eye_r_smile',
+  '左眼星星眼': 'eye_l_starry', '右眼星星眼': 'eye_r_starry',
+  '左眼双眼皮': 'eye_l_eyelid_crease', '右眼双眼皮': 'eye_r_eyelid_crease',
+  // Mouth
+  '嘴': 'mouth', '口': 'mouth', '嘴唇': 'mouth_lip', '口腔': 'mouth_cavity', '口内': 'mouth_cavity',
+  '嘴张开': 'mouth_open', '张嘴': 'mouth_open', '嘴微笑': 'mouth_smile', '嘴嘟嘴': 'mouth_pout',
+  '嘴啊': 'mouth_a', '嘴咿': 'mouth_i', '嘴哦': 'mouth_o',
+  // Body & limbs
+  '身体与双腿': 'body', '身体': 'body', '上衣': 'body', '胴体': 'body', '体': 'body',
+  '颈部': 'neck', '脖子': 'neck', '首': 'neck', '衣领': 'collar', '襟': 'collar', '外套': 'jacket_torso',
+  '左臂': 'arm_l', '右臂': 'arm_r', '左手臂': 'arm_l', '右手臂': 'arm_r', '左腕': 'arm_l', '右腕': 'arm_r',
+  '裙子': 'skirt', '下装': 'skirt', 'スカート': 'skirt',
+  '左腿': 'leg_l', '右腿': 'leg_r', '左脚': 'leg_l', '右脚': 'leg_r', '鞋袜': 'footwear',
+  // Accessories
+  '头饰': 'headwear', '帽子': 'headwear', '发饰挂件': 'hair_ornament', '发饰': 'hair_ornament', '耳饰': 'hair_ornament',
+  '胸前蝴蝶结': 'chest_bow', '领饰': 'chest_bow', '腰间挂饰': 'waist_ornament', '尾巴': 'tail', 'しっぽ': 'tail',
+};
+
+let cubismReverseCache: Map<string, string> | null = null;
+function getCubismReverseMap(): Map<string, string> {
+  if (cubismReverseCache) return cubismReverseCache;
+  cubismReverseCache = new Map();
+  for (const [id, cubismName] of Object.entries(CUBISM_EXPORT_NAMES)) {
+    cubismReverseCache.set(cubismName.toLowerCase(), id);
+    cubismReverseCache.set(cubismName.toLowerCase().replace(/_/g, ' '), id);
+  }
+  return cubismReverseCache;
+}
+
 /**
- * Converts a parsed PSD (especially See-through V3 output with optional `*.psd.json` depth sidecar)
- * into Live2D Studio parts:
- * - Maps all 23 See-through V3 tags (and standard Live2D layer names) to Live2D Studio rig ids
- * - Auto-splits unsplit paired layers (`eyewhite`, `irides`, `eyelash`, `eyebrow`, `handwear`, `legwear`, `ears`)
- *   into left/right parts via connected-component clustering (`splitLeftRightCC`)
- * - Resolves viewer-left vs viewer-right by actual pixel center (avoiding anatomical `-l`/`-r` inversion)
- * - Preserves PSD bottom-to-top Z order (from See-through's Marigold depth) and maps `depth_median` when provided
+ * Resolves a PSD layer name exported in any Studio/Cubism/artist convention (`id`, `cubism`, `label`,
+ * or common CN/JP/EN Live2D aliases) back to its canonical Live2D Studio rig part ID, or `null` if custom.
+ */
+export function resolvePsdLayerPartId(rawName: string): string | null {
+  const trimmed = rawName.trim();
+  if (!trimmed) return null;
+  // Strip optional duplicate copy suffix added by Photoshop (e.g. "Face_Base copy", "Hair_Front_2")
+  const noCopy = trimmed.replace(/\s+copy(?:\s+\d+)?$/i, '').trim();
+  const compact = noCopy.replace(/[\s_-]+/g, '').toLowerCase();
+  if (compact in DISPLAY_LABEL_TO_ID) return DISPLAY_LABEL_TO_ID[compact];
+
+  const lower = noCopy.toLowerCase();
+  const snake = lower.replace(/[\s.-]+/g, '_').replace(/^_+|_+$/g, '');
+  if (snake in CUBISM_EXPORT_NAMES) return snake;
+
+  const cubismRev = getCubismReverseMap();
+  const directCubism = cubismRev.get(snake) ?? cubismRev.get(lower);
+  if (directCubism) return directCubism;
+
+  // Strip numeric prefixes like "01_Face_Base" or "03-Hair_Front"
+  const unprefixed = snake.replace(/^\d+[_-]?/, '');
+  if (unprefixed in CUBISM_EXPORT_NAMES) return unprefixed;
+  const prefCubism = cubismRev.get(unprefixed);
+  if (prefCubism) return prefCubism;
+
+  // Custom accessory exported with `Acc_<Name>` prefix
+  if (/^acc_[a-z0-9_]+$/i.test(snake) && !(snake in CUBISM_EXPORT_NAMES)) {
+    return snake;
+  }
+
+  return resolvePartId(noCopy);
+}
+
+/** Infers anatomical `group` and `head` attachment from a Cubism PSD folder name for custom artist layers. */
+function folderSemanticHints(folder?: string): { group?: string; head?: boolean } {
+  if (!folder) return {};
+  const f = folder.trim().toLowerCase().replace(/[\s-]+/g, '_');
+  if (/^(?:hair_front|hair_back|hair|bangs|髪|前髪|後髪|头发)$/.test(f)) return { group: 'hair', head: true };
+  if (/^(?:face|head|eye_[lr]|eyes|eyebrow|brow|mouth|nose|ear|顔|目|眉|口|脸|五官)$/.test(f)) return { group: 'face', head: true };
+  if (/^(?:fx|effect|effects|特效)$/.test(f)) return { group: 'fx', head: true };
+  if (/^(?:body|arm_[lr]|arms|leg_[lr]|legs|skirt|torso|体|身体|裙子)$/.test(f)) return { group: 'body', head: false };
+  if (/^(?:accessories|accessory|acc|饰品|配饰)$/.test(f)) return { group: 'accessory' };
+  return {};
+}
+
+function defaultGroupForId(id: string): string {
+  const k = id.toLowerCase();
+  if (/^fx_/.test(k)) return 'fx';
+  if (/^(?:back_hair|front_hair|twintail|hair_(?:side|tip|bangs)|ahoge)/.test(k)) return 'hair';
+  if (/^(?:face|face_base)$/.test(k)) return 'head';
+  if (/^(?:eye_|brow_|mouth|nose|blush|ear_|hair_shadow_on_face)/.test(k)) return 'face';
+  if (/^(?:headwear|hair_ornament|chest_bow|waist_ornament|cat_ear_|tail|acc_)/.test(k)) return 'accessory';
+  return 'body';
+}
+
+/**
+ * Converts a parsed PSD (Cubism 5 Standard PSD, Studio export, Photoshop/CSP artist PSD, or See-through V3
+ * output with optional `*.psd.json` depth sidecar) into Live2D Studio parts:
+ * - Maps all Cubism 5 ASCII names, CN/JP/EN display labels, and 23 See-through V3 tags back to canonical rig IDs
+ * - Extracts `Reference_Guide` / `参考原图` separately as `referenceGuide` (never rigged as a moving layer)
+ * - Auto-splits unsplit paired See-through layers (`eyewhite`, `irides`, `eyelash`, `eyebrow`, `handwear`, `legwear`, `ears`)
+ * - Preserves hidden dynamic expression variants (`Eye_L_Closed`, `Mouth_Open`, `左眼 闭眼`, etc.) across round-trips
+ * - Preserves PSD bottom-to-top Z order, clipping masks (`clippingId`), Multiply/Add blend modes, folder hints, and depth sidecars
  * - Applies alpha-edge RGB padding (`padAlphaEdges`) to prevent WebGL2 mipmap halos
  */
 export function assemblePsdLayers(doc: PsdDocument, sidecar?: SeeThroughSidecar | null): PsdAssembleResult {
   const warnings: string[] = [];
-  const isKeptLayer = (l: PsdLayer) => {
-    if (l.width <= 0 || l.height <= 0) return false;
-    if (l.visible) return true;
-    // Keep hidden dynamic expression variants (e.g. eye_l_closed, mouth_open) so PSD round-trips
-    // exported from Live2D Studio preserve all blink/smile/mouth variants while still skipping guides/sketches.
-    const slug = l.name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
-    return isDynamicVariantId(slug);
-  };
-  const visibleLayers = doc.layers.filter(isKeptLayer);
+  const skippedHiddenLayers: string[] = [];
+  let referenceGuide: RawImage | undefined;
+
+  const keptLayers: PsdLayer[] = [];
+  for (const l of doc.layers) {
+    if (l.width <= 0 || l.height <= 0) continue;
+    if (isReferenceGuideName(l.name)) {
+      if (!referenceGuide) {
+        referenceGuide =
+          l.left === 0 && l.top === 0 && l.width === doc.width && l.height === doc.height
+            ? { data: new Uint8ClampedArray(l.image.data), height: l.height, width: l.width }
+            : padImageToCanvas(l.image, l.left, l.top, { height: doc.height, width: doc.width });
+      }
+      continue;
+    }
+    if (l.visible) {
+      keptLayers.push(l);
+      continue;
+    }
+    // Keep hidden dynamic expression variants regardless of naming scheme (id / cubism / label / seethrough)
+    const resolved = resolvePsdLayerPartId(l.name);
+    const slug = resolved ?? l.name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+    if (isDynamicVariantId(slug)) {
+      keptLayers.push(l);
+    } else {
+      skippedHiddenLayers.push(l.name);
+    }
+  }
+  const visibleLayers = keptLayers;
   if (visibleLayers.length === 0) throw new Error('PSD contains no visible pixel layers');
 
   // Determine character center X from the face layer (if present), else canvas center
   let axisX = doc.width / 2;
   for (const l of visibleLayers) {
     const tag = parseSeeThroughTag(l.name);
-    if (tag.base === 'face' || resolvePartId(l.name) === 'face') {
+    const resolved = resolvePsdLayerPartId(l.name);
+    if (tag.base === 'face' || resolved === 'face') {
       const t = trimTransparent(l.image);
       if (t) {
         axisX = l.left + t.dx + t.image.width / 2;
@@ -546,6 +684,7 @@ export function assemblePsdLayers(doc: PsdDocument, sidecar?: SeeThroughSidecar 
   const parts: Part[] = [];
   const usedIds = new Set<string>();
   let currentClipBaseId: string | undefined;
+  let prevFolder: string | undefined;
 
   const pushPart = (p: Part, layer: PsdLayer): string => {
     let id = p.id;
@@ -560,9 +699,14 @@ export function assemblePsdLayers(doc: PsdDocument, sidecar?: SeeThroughSidecar 
     const clippingId = layer.clipping && currentClipBaseId && currentClipBaseId !== id ? currentClipBaseId : p.clippingId;
     const blendMode = layer.blendMode && layer.blendMode !== 'normal' ? layer.blendMode : p.blendMode;
     const parentId = layer.folder || p.parentId;
+    const folderHints = folderSemanticHints(layer.folder);
+    const group = p.group ?? folderHints.group ?? defaultGroupForId(id);
+    const head = p.head !== undefined ? p.head : isHeadPart(id) ? true : folderHints.head;
     parts.push({
       ...p,
+      group,
       id,
+      ...(head !== undefined ? { head } : {}),
       ...(pivot ? { pivot } : {}),
       ...(clippingId ? { clippingId } : {}),
       ...(blendMode && blendMode !== 'normal' ? { blendMode } : {}),
@@ -573,6 +717,10 @@ export function assemblePsdLayers(doc: PsdDocument, sidecar?: SeeThroughSidecar 
 
   for (let idx = 0; idx < visibleLayers.length; idx++) {
     const layer = visibleLayers[idx];
+    if (layer.folder !== prevFolder) {
+      currentClipBaseId = undefined;
+      prevFolder = layer.folder;
+    }
     const trimmed = trimTransparent(layer.image);
     if (!trimmed) continue;
     const x = layer.left + trimmed.dx;
@@ -662,8 +810,8 @@ export function assemblePsdLayers(doc: PsdDocument, sidecar?: SeeThroughSidecar 
       continue;
     }
 
-    // Standard Live2D Studio alias or generic Photoshop layer
-    const knownId = resolvePartId(layer.name);
+    // Cubism 5 ASCII name, CN/JP/EN display label, Studio ID, or custom Photoshop layer
+    const knownId = resolvePsdLayerPartId(layer.name);
     const id = knownId && !usedIds.has(knownId) ? knownId : sanitizeCustomId(layer.name, usedIds);
     emittedBaseId = pushPart({
       id,
@@ -706,6 +854,8 @@ export function assemblePsdLayers(doc: PsdDocument, sidecar?: SeeThroughSidecar 
     parts,
     canvas: { width: doc.width, height: doc.height },
     layout,
+    ...(referenceGuide ? { referenceGuide } : {}),
+    ...(skippedHiddenLayers.length > 0 ? { skippedHiddenLayers } : {}),
     warnings,
   };
 }
@@ -1118,6 +1268,9 @@ const CUBISM_EXPORT_NAMES: Record<string, string> = {
   arm_r_upper: 'Arm_R_Upper',
   back_hair: 'Hair_Back',
   back_hair_low: 'Hair_Back_Low',
+  back_hair_low_c: 'Hair_Back_Low_Center',
+  back_hair_low_l: 'Hair_Back_Low_L',
+  back_hair_low_r: 'Hair_Back_Low_R',
   blush: 'Face_Blush',
   body: 'Body_Torso',
   brow_l: 'Brow_L',
@@ -1132,27 +1285,34 @@ const CUBISM_EXPORT_NAMES: Record<string, string> = {
   ears: 'Face_Ears',
   eye_l: 'Eye_L',
   eye_l_closed: 'Eye_L_Closed',
+  eye_l_eyelid_crease: 'Eye_L_Crease',
   eye_l_highlight: 'Eye_L_Highlight',
   eye_l_highlight_sub: 'Eye_L_Highlight_Sub',
   eye_l_iris: 'Eye_L_Iris',
   eye_l_lashes: 'Eye_L_Lashes',
   eye_l_lashes_lower: 'Eye_L_Lashes_Lower',
   eye_l_lashes_upper: 'Eye_L_Lashes_Upper',
+  eye_l_pupil: 'Eye_L_Pupil',
   eye_l_sclera: 'Eye_L_Sclera',
+  eye_l_shadow: 'Eye_L_Shadow',
   eye_l_smile: 'Eye_L_Smile',
   eye_l_starry: 'Eye_L_Starry',
   eye_r: 'Eye_R',
   eye_r_closed: 'Eye_R_Closed',
+  eye_r_eyelid_crease: 'Eye_R_Crease',
   eye_r_highlight: 'Eye_R_Highlight',
   eye_r_highlight_sub: 'Eye_R_Highlight_Sub',
   eye_r_iris: 'Eye_R_Iris',
   eye_r_lashes: 'Eye_R_Lashes',
   eye_r_lashes_lower: 'Eye_R_Lashes_Lower',
   eye_r_lashes_upper: 'Eye_R_Lashes_Upper',
+  eye_r_pupil: 'Eye_R_Pupil',
   eye_r_sclera: 'Eye_R_Sclera',
+  eye_r_shadow: 'Eye_R_Shadow',
   eye_r_smile: 'Eye_R_Smile',
   eye_r_starry: 'Eye_R_Starry',
   face: 'Face_Base',
+  footwear: 'Body_Footwear',
   front_hair: 'Hair_Front',
   front_hair_c: 'Hair_Front_Center',
   front_hair_l: 'Hair_Front_L',
@@ -1166,9 +1326,13 @@ const CUBISM_EXPORT_NAMES: Record<string, string> = {
   hair_ornament: 'Acc_Hair_Ornament',
   hair_shadow_on_face: 'Shadow_Hair_Face',
   hair_side_l: 'Hair_Side_L',
+  hair_side_l_low: 'Hair_Side_L_Low',
   hair_side_r: 'Hair_Side_R',
+  hair_side_r_low: 'Hair_Side_R_Low',
   hair_tip_l: 'Hair_Tip_L',
+  hair_tip_l_low: 'Hair_Tip_L_Low',
   hair_tip_r: 'Hair_Tip_R',
+  hair_tip_r_low: 'Hair_Tip_R_Low',
   headwear: 'Acc_Headwear',
   jacket_torso: 'Body_Jacket',
   leg_l: 'Leg_L',
@@ -1188,6 +1352,7 @@ const CUBISM_EXPORT_NAMES: Record<string, string> = {
   mouth_lip_upper: 'Mouth_Lip_Upper',
   mouth_o: 'Mouth_O',
   mouth_open: 'Mouth_Open',
+  mouth_pout: 'Mouth_Pout',
   mouth_smile: 'Mouth_Smile',
   mouth_teeth: 'Mouth_Teeth',
   mouth_tongue: 'Mouth_Tongue',
@@ -1200,6 +1365,10 @@ const CUBISM_EXPORT_NAMES: Record<string, string> = {
   skirt_r: 'Skirt_R',
   skirt_waist: 'Skirt_Waist',
   tail: 'Acc_Tail',
+  twintail_l: 'Hair_Twintail_L',
+  twintail_l_low: 'Hair_Twintail_L_Low',
+  twintail_r: 'Hair_Twintail_R',
+  twintail_r_low: 'Hair_Twintail_R_Low',
   waist_ornament: 'Acc_Waist_Ornament',
 };
 

@@ -11,6 +11,7 @@ import { splitPartAtPoint, splitPartByLine, type LineSplitOptions, type LocalSpl
 import { decontaminatePartsEdges } from '../core/productionQA.ts';
 import { autoHealProductionQA, type AutoHealResult } from '../core/qaAutoHeal.ts';
 import type { BuildPartsPsdOptions } from '../core/psd.ts';
+import { syncRefinedPsd as syncRefinedPsdBytes, type SyncRefinedPsdResult } from '../core/psdSync.ts';
 import type { Layout, Part, RawImage } from '../core/types.ts';
 import type { PartManifest } from '../core/zip.ts';
 import { GLRenderer } from '../render/gl.ts';
@@ -43,7 +44,7 @@ async function mapConcurrent<T, R>(items: readonly T[], limit: number, fn: (item
 import { fetchSamples, layoutHintOf, readSampleSplit, splitCropsOf, type SplitLayoutHint } from '../lib/samples.ts';
 import type { CloseupGeom } from '../lib/splitPlan.ts';
 import { PackDraft, type Tier } from './packDraft.ts';
-import { blobThumbnail, makeModel, exportPartsPsd, exportPartsZip, projectManifest, projectThumbnail, exportRigJson, importLayered, layeredModel, loadLayeredFromUrl, rebuildFromLayout, splitLocal, type Model } from './model.ts';
+import { blobThumbnail, compositeRestParts, makeModel, exportPartsPsd, exportPartsZip, projectManifest, projectThumbnail, exportRigJson, importLayered, layeredModel, loadLayeredFromUrl, rebuildFromLayout, splitLocal, type Model } from './model.ts';
 
 export type { Theme } from './themeMode.ts';
 export type StageBg = 'grid' | 'alpha' | 'green' | 'dark';
@@ -1542,6 +1543,51 @@ export class Studio {
       haloAfter: res.haloAfter,
       haloBefore: res.haloBefore,
     };
+  };
+
+  /**
+   * Re-imports an externally refined PSD (from Photoshop / Clip Studio Paint / Cubism) into the active
+   * character as a single undoable edit, preserving tuned rig layout/pivots, character settings, voice,
+   * touch zones, and other looks while updating changed/added layers and rebuilding the live rig.
+   */
+  syncRefinedPsd = async (
+    file: File,
+    opts?: { autoHeal?: boolean },
+  ): Promise<SyncRefinedPsdResult | null> => {
+    const m = this.snap.model;
+    if (!m) return null;
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const res = syncRefinedPsdBytes(bytes, {
+        autoHeal: opts?.autoHeal ?? false,
+        existing: {
+          canvas: m.canvas,
+          layout: m.layout,
+          parts: m.parts,
+          source: m.source,
+        },
+      });
+      this.pushUndo(m);
+      const nextSource =
+        res.referenceGuide && res.referenceGuide.width === res.canvas.width && res.referenceGuide.height === res.canvas.height
+          ? res.referenceGuide
+          : compositeRestParts(res.parts, res.canvas);
+      const nextModel = makeModel(m.name, nextSource, res.parts, res.layout, null, 'layered', res.warnings);
+      this.setModel(nextModel, false, true, true);
+      const { summary } = res;
+      this.say(
+        t('prodQa.syncDone')
+          .replace('{layers}', String(summary.totalLayers))
+          .replace('{updated}', String(summary.updatedLayers.length))
+          .replace('{added}', String(summary.addedLayers.length))
+          .replace('{grade}', summary.qaAfter.grade)
+          .replace('{score}', String(summary.qaAfter.overall)),
+      );
+      return res;
+    } catch (e) {
+      this.say(`${t('failed')}: ${(e as Error).message}`);
+      return null;
+    }
   };
 
   exportPsd = (
