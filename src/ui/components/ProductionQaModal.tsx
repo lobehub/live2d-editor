@@ -1,7 +1,8 @@
 import { Button, Flexbox, Modal, Segmented, Switch, Tag, Text } from '@lobehub/ui';
-import { CheckCircle2, Layers, Paintbrush, RefreshCw, ShieldCheck, Sparkles, Upload, Wand2 } from 'lucide-react';
+import { Activity, CheckCircle2, Layers, PackageCheck, Paintbrush, RefreshCw, RotateCcw, ShieldCheck, Sparkles, Upload, Wand2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
+import { evaluateMotionStressQA, type MotionStressPoseId, type MotionStressPoseResult } from '../../core/motionStressQA.ts';
 import { evaluateProductionQA, type ProductionGrade, type ProductionQAScores } from '../../core/productionQA.ts';
 import type { SyncRefinedPsdResult } from '../../core/psdSync.ts';
 import { planTargetedRedraws, type AutoHealResult, type TargetedRedrawPlan } from '../../core/qaAutoHeal.ts';
@@ -50,14 +51,17 @@ export function ProductionQaModal({
   const [lastHeal, setLastHeal] = useState<AutoHealResult | null>(null);
   const [lastSync, setLastSync] = useState<SyncRefinedPsdResult | null>(null);
   const [syncing, setSyncing] = useState(false);
+  const [activePoseId, setActivePoseId] = useState<MotionStressPoseId | null>(null);
   const importInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!open) {
       setLastHeal(null);
       setLastSync(null);
+      setActivePoseId(null);
+      studio.clearStressPose();
     }
-  }, [open]);
+  }, [open, studio]);
 
   const report = useMemo(() => {
     if (!open || !s.model) return null;
@@ -65,6 +69,21 @@ export function ProductionQaModal({
       ...(lastSync?.summary.compositeQA ? { compositeQA: lastSync.summary.compositeQA } : {}),
     });
   }, [lastSync, open, s.model, s.modelId]);
+
+  const motionReport = useMemo(() => {
+    if (!open || !s.model) return null;
+    return evaluateMotionStressQA(s.model.parts, s.model.layout, s.model.canvas, { rig: s.model.rig });
+  }, [open, s.model, s.modelId]);
+
+  const toggleStressPose = (pose: MotionStressPoseResult) => {
+    if (activePoseId === pose.id) {
+      setActivePoseId(null);
+      studio.clearStressPose();
+    } else {
+      setActivePoseId(pose.id);
+      studio.previewStressPose(pose.params, pose.phys);
+    }
+  };
 
   const redrawPlans = useMemo(() => {
     if (!report || !s.model) return [];
@@ -312,6 +331,103 @@ export function ProductionQaModal({
             )}
           </PanelBlock>
 
+          {motionReport && (
+            <PanelBlock data-testid="prod-qa-motion-section" gap={8} padding={12}>
+              <Flexbox align={'center'} gap={8} horizontal justify={'space-between'} wrap={'wrap'}>
+                <Flexbox align={'center'} gap={8} horizontal>
+                  <Activity size={15} />
+                  <Text weight={600}>{t('prodQa.motionTitle')}</Text>
+                  <Tag color={GRADE_COLOR[motionReport.grade]} data-testid="prod-qa-motion-grade" size={'small'} style={{ fontWeight: 700 }}>
+                    {motionReport.grade}
+                  </Tag>
+                </Flexbox>
+                <Flexbox align={'center'} gap={6} horizontal>
+                  <Text className={styles.mono} fontSize={12} type={'secondary'}>
+                    {t('prodQa.motionScore')
+                      .replace('{score}', String(motionReport.score))
+                      .replace('{passed}', String(motionReport.poses.filter((p) => p.passed).length))
+                      .replace('{total}', String(motionReport.poses.length))}
+                  </Text>
+                  {activePoseId && (
+                    <Button
+                      data-testid="prod-qa-motion-reset"
+                      icon={RotateCcw}
+                      onClick={() => {
+                        setActivePoseId(null);
+                        studio.clearStressPose();
+                      }}
+                      size={'small'}
+                      variant={'outline'}
+                    >
+                      {t('prodQa.motionReset')}
+                    </Button>
+                  )}
+                </Flexbox>
+              </Flexbox>
+              <Flexbox gap={6} horizontal wrap={'wrap'}>
+                {motionReport.poses.map((pose) => {
+                  const selected = activePoseId === pose.id;
+                  return (
+                    <Button
+                      data-testid={`prod-qa-pose-${pose.id}`}
+                      key={pose.id}
+                      onClick={() => toggleStressPose(pose)}
+                      size={'small'}
+                      style={
+                        !pose.passed && !selected
+                          ? { borderColor: 'var(--lobe-color-error, #ff4d4f)', color: 'var(--lobe-color-error, #ff4d4f)' }
+                          : undefined
+                      }
+                      variant={selected ? 'primary' : 'outline'}
+                    >
+                      {pose.passed ? '✓ ' : '⚠ '}
+                      {t(`prodQa.pose.${pose.id}`)}
+                    </Button>
+                  );
+                })}
+              </Flexbox>
+              {activePoseId && (
+                <Text fontSize={11} type={'secondary'}>
+                  {t('prodQa.motionPreviewing').replace('{pose}', t(`prodQa.pose.${activePoseId}`))}
+                </Text>
+              )}
+              {motionReport.failedChecks.length === 0 ? (
+                <Flexbox align={'center'} gap={6} horizontal>
+                  <CheckCircle2 color="var(--lobe-color-success, #52c41a)" size={14} />
+                  <Text fontSize={12} type={'secondary'}>{t('prodQa.motionAllPass')}</Text>
+                </Flexbox>
+              ) : (
+                <Flexbox gap={6} style={{ maxHeight: 130, overflowY: 'auto' }}>
+                  {motionReport.failedChecks.slice(0, 6).map((chk, i) => (
+                    <Flexbox align={'center'} gap={6} horizontal justify={'space-between'} key={`${chk.poseId}-${chk.kind}-${chk.childId}-${i}`}>
+                      <Flexbox align={'center'} gap={6} horizontal wrap={'wrap'}>
+                        <Tag color={chk.severity === 'error' ? 'error' : 'warning'} size={'small'}>
+                          {t(`prodQa.pose.${chk.poseId}`)}
+                        </Tag>
+                        <Text fontSize={12}>{t(`prodQa.check.${chk.kind}`)}</Text>
+                        <Tag className={styles.mono} size={'small'}>{partLabel(chk.childId)}</Tag>
+                      </Flexbox>
+                      {onTouchUpPart && (
+                        <Button
+                          icon={Paintbrush}
+                          onClick={() => {
+                            studio.clearStressPose();
+                            onClose();
+                            onTouchUpPart(chk.childId);
+                          }}
+                          size={'small'}
+                          variant={'text'}
+                        >
+                          {t('prodQa.paintLayer')}
+                        </Button>
+                      )}
+                    </Flexbox>
+                  ))}
+                </Flexbox>
+              )}
+            </PanelBlock>
+          )}
+
           <PanelBlock gap={10} padding={12}>
             <Flexbox align={'center'} gap={6} horizontal>
               <ShieldCheck size={15} />
@@ -376,22 +492,40 @@ export function ProductionQaModal({
                     naming,
                   });
                 }}
-                style={{ flex: 1, minWidth: 180 }}
+                style={{ flex: 1, minWidth: 165 }}
                 variant={'primary'}
               >
                 {t('prodQa.exportBtn')}
+              </Button>
+              <Button
+                data-testid="prod-qa-export-bundle"
+                icon={PackageCheck}
+                onClick={() => {
+                  studio.exportCubismBundle({
+                    decontaminate: decontaminateOnExport,
+                    folderScheme,
+                    hideDynamicVariants,
+                    includeReferenceGuide,
+                    naming,
+                  });
+                }}
+                style={{ flex: 1, minWidth: 180 }}
+                variant={'outline'}
+              >
+                {t('prodQa.exportBundleBtn')}
               </Button>
               <Button
                 data-testid="prod-qa-import-psd"
                 icon={Upload}
                 loading={syncing}
                 onClick={() => importInputRef.current?.click()}
-                style={{ flex: 1, minWidth: 180 }}
+                style={{ flex: 1, minWidth: 165 }}
                 variant={'outline'}
               >
                 {t('prodQa.importPsdBtn')}
               </Button>
             </Flexbox>
+            <Text fontSize={11} type={'secondary'}>{t('prodQa.exportBundleHint')}</Text>
             <Text fontSize={11} type={'secondary'}>{t('prodQa.importPsdHint')}</Text>
           </PanelBlock>
         </Flexbox>

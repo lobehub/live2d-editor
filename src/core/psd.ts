@@ -1372,7 +1372,7 @@ const CUBISM_EXPORT_NAMES: Record<string, string> = {
   waist_ornament: 'Acc_Waist_Ornament',
 };
 
-function toCubismLayerName(id: string): string {
+export function toCubismLayerName(id: string): string {
   const direct = CUBISM_EXPORT_NAMES[id];
   if (direct) return direct;
   return id
@@ -1383,7 +1383,7 @@ function toCubismLayerName(id: string): string {
     .join('_');
 }
 
-function cubismFolderOf(part: Part): string {
+export function cubismFolderOf(part: Part): string {
   const id = part.id;
   if (/^fx_/i.test(id) || part.group === 'fx') return 'FX';
   if (/^eye_l/i.test(id)) return 'Eye_L';

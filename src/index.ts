@@ -25,10 +25,12 @@ export {
   assemblePsdLayers,
   buildPartsPsd,
   buildSeeThroughSidecar,
+  cubismFolderOf,
   encodePackBitsRow,
   isReferenceGuideName,
   readPsd,
   resolvePsdLayerPartId,
+  toCubismLayerName,
   writePsd,
   type BuildPartsPsdOptions,
   type PsdAssembleResult,
@@ -38,6 +40,29 @@ export {
   type PsdWriteLayer,
   type SeeThroughSidecar,
 } from './core/psd.ts';
+export {
+  buildCubism5Bundle,
+  buildCubismCdi3,
+  buildCubismExpressions,
+  buildCubismPhysics3,
+  type CubismBundleOptions,
+  type CubismBundleResult,
+  type CubismCdi3,
+  type CubismExp3,
+  type CubismPhysics3,
+} from './core/cubismBundle.ts';
+export {
+  buildWindStressPhysics,
+  evaluateMotionStressQA,
+  MOTION_STRESS_POSES,
+  type MotionStressCheck,
+  type MotionStressCheckKind,
+  type MotionStressOptions,
+  type MotionStressPoseDef,
+  type MotionStressPoseId,
+  type MotionStressPoseResult,
+  type MotionStressReport,
+} from './core/motionStressQA.ts';
 export {
   syncRefinedPsd,
   type ExistingRigSnapshot,
