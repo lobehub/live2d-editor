@@ -1569,7 +1569,7 @@ function WizardBody({
                 <Text fontSize={12} style={{ flex: '1 1 180px', lineHeight: 1.45 }} type={'secondary'}>
                   {t('wiz.editorLaterHint')}
                 </Text>
-                <Flexbox gap={8} horizontal style={{ flex: 'none', marginInlineStart: 'auto' }}>
+                <Flexbox align={'center'} gap={8} horizontal style={{ flex: 'none', marginInlineStart: 'auto' }}>
                   <Button data-testid="wiz-cancel" onClick={reconfiguring ? () => setReconfiguring(false) : onCancel}>
                     {t('art.cancel')}
                   </Button>
@@ -1577,7 +1577,6 @@ function WizardBody({
                     data-testid="wiz-next-analyze"
                     icon={ScanSearch}
                     onClick={handleGoAnalyze}
-                    size={'large'}
                     variant={'primary'}
                   >
                     {t('wiz.analyzeBtn')}
@@ -1981,7 +1980,7 @@ function WizardBody({
                           ? t('wiz.bbTier.standardPrice')
                           : t('wiz.nbTier.count').replace('{n}', String(plannedNbLayerIds.length))}
                     </Text>
-                    <Flexbox gap={8} horizontal style={{ flex: 'none', marginInlineStart: 'auto' }}>
+                    <Flexbox align={'center'} gap={8} horizontal style={{ flex: 'none', marginInlineStart: 'auto' }}>
                       <Button
                         data-testid="wiz-back-config"
                         icon={ArrowLeft}
@@ -1993,7 +1992,6 @@ function WizardBody({
                         data-testid="wiz-start"
                         icon={selectedMode === 'backbone' ? Cpu : Sparkles}
                         onClick={handleStartWithPlan}
-                        size={'large'}
                         variant={'primary'}
                       >
                         {t('wiz.startWithPlan')}
@@ -2224,7 +2222,7 @@ function WizardBody({
                 >
                   {t('wiz.changeMode')}
                 </Button>
-                <Flexbox gap={8} horizontal style={{ flex: 'none', marginInlineStart: 'auto' }}>
+                <Flexbox align={'center'} gap={8} horizontal style={{ flex: 'none', marginInlineStart: 'auto' }}>
                   <Button
                     data-testid="wiz-enter-refine"
                     disabled={!hasAnyResult}
@@ -2238,7 +2236,6 @@ function WizardBody({
                     disabled={!hasAnyResult}
                     icon={Layers}
                     onClick={() => onEnterEditor('control')}
-                    size={'large'}
                     variant={'primary'}
                   >
                     {t('wiz.enterEditor')}
