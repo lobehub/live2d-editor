@@ -354,7 +354,12 @@ export class SplitSession {
   getSnapshot = (): SplitSnapshot => this.snap;
 
   /** Reads the picture and puts the local split on the stage, so there is something to see before anything is drawn. */
-  async init(opts: { assemble?: boolean; layout?: SplitLayoutHint; probeBackbone?: boolean } = {}): Promise<void> {
+  async init(opts: {
+    assemble?: boolean;
+    layout?: SplitLayoutHint;
+    probeBackbone?: boolean;
+    restore?: { assemble?: boolean; geoms?: Record<string, CloseupGeom>; layers: Map<SplitLayerId, File>; tierId?: string };
+  } = {}): Promise<void> {
     try {
       const dim = await sourceSize(this.source).catch(() => null);
       const [ctx, bbStatus, cutoutBlob] = await Promise.all([
@@ -362,11 +367,16 @@ export class SplitSession {
         opts.probeBackbone === false
           ? Promise.resolve({ available: false, pricing: null, provider: null })
           : checkBackboneStatus().catch(() => ({ available: false, pricing: null, provider: null })),
-        typeof buildForegroundCutout === 'function' ? buildForegroundCutout(this.source).catch(() => null) : Promise.resolve(null),
+        !opts.restore && typeof buildForegroundCutout === 'function' ? buildForegroundCutout(this.source).catch(() => null) : Promise.resolve(null),
       ]);
       if (this.disposed) return;
       this.ctx = ctx;
-      if (bbStatus.available && !this.layersModeTouched) this.mode = 'backbone';
+      if (opts.restore) {
+        await this.restore(opts.restore.layers, { ...opts.restore, assemble: false });
+        if (this.disposed) return;
+      } else if (bbStatus.available && !this.layersModeTouched) {
+        this.mode = 'backbone';
+      }
       const bbPricing = bbStatus.pricing ?? null;
       const cutoutUrl = cutoutBlob ? URL.createObjectURL(cutoutBlob) : null;
       this.snap = {
@@ -386,7 +396,11 @@ export class SplitSession {
         sourceDim: dim,
       };
       this.refresh();
-      if (opts.assemble !== false) void this.assemble();
+      if (opts.restore) {
+        if (opts.restore.assemble !== false) void this.assemble();
+      } else if (opts.assemble !== false) {
+        void this.assemble();
+      }
     } catch (e) {
       this.snap = { ...this.snap, error: (e as Error).message, phase: 'error' };
       this.refresh();

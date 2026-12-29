@@ -1,4 +1,4 @@
-import { Button, Flexbox, Modal, Segmented, Tag, Text, TextArea, Tooltip } from '@lobehub/ui';
+import { Button, Flexbox, Modal, Segmented, Skeleton, Tag, Text, TextArea, Tooltip } from '@lobehub/ui';
 import { AlertTriangle, Check, ChevronDown, ChevronRight, Clock, Cpu, Layers, Loader2, Paintbrush, Pencil, Plus, RefreshCw, Sparkles, Square, X } from 'lucide-react';
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 
@@ -11,6 +11,8 @@ import type { SplitLayerId } from '../../nbSplit.ts';
 import type { BackboneLayerItem, BackboneStage, SplitLayerState, SplitMode, SplitSession } from '../../splitSession.ts';
 import { useSnapshot } from '../../store.tsx';
 import { LayerPreviewModal, type PreviewLayerItem, PreviewThumbButton } from '../LayerPreviewModal.tsx';
+import { SplitSkeleton } from '../LoadingSkeleton.tsx';
+import { PanelBlock } from '../PanelBlock.tsx';
 import { CreditNotice } from './CreditNotice.tsx';
 import { Gate } from './Gate.tsx';
 import type { Workbench } from './useWorkbench.ts';
@@ -209,12 +211,42 @@ function Resplit() {
  * provides per-layer prompt editing, single-layer/group redraw, on-demand dynamic expression
  * add-ons, re-assembly, and quick jumps to re-run the split wizard or manual layer tools.
  */
-export function SplitPane({ onPick, onClose, onOpenWizard, session, wb }: { onClose: () => void; onOpenWizard?: () => void; onPick: () => void; session: SplitSession | null; wb: Workbench }) {
+export function SplitPane({
+  loading,
+  onClose,
+  onOpenWizard,
+  onPick,
+  session,
+  wb,
+}: {
+  loading?: { done: number; total: number } | null;
+  onClose: () => void;
+  onOpenWizard?: () => void;
+  onPick: () => void;
+  session: SplitSession | null;
+  wb: Workbench;
+}) {
   void onPick;
   return (
     <>
-    <Gate intent={{ tab: 'split' }} wb={wb}>
-      {session ? <Body onClose={onClose} onOpenWizard={onOpenWizard} session={session} wb={wb} /> : (
+    <Gate
+      intent={{ tab: 'split' }}
+      loadingFallback={(
+        <PanelBlock data-testid="workbench" gap={12} padding={12}>
+          <SplitSkeleton label={t('wb.loading')} testId="split-auth-loading" />
+        </PanelBlock>
+      )}
+      wb={wb}
+    >
+      {session ? (
+        <Body onClose={onClose} onOpenWizard={onOpenWizard} session={session} wb={wb} />
+      ) : loading ? (
+        <SplitSkeleton
+          label={loading.total > 0 ? t('sp.loadingHistory') : t('sp.loading')}
+          progress={loading.total > 0 ? loading : null}
+          testId="split-loading"
+        />
+      ) : (
         <Flexbox data-testid="split-empty" gap={10}>
           <Text fontSize={12} type={'secondary'}>{t('sp.emptyBody')}</Text>
           <Resplit />
@@ -332,9 +364,13 @@ function Body({ onClose, onOpenWizard, session, wb }: { onClose: () => void; onO
         <Flexbox flex={1} gap={2} style={{ minWidth: 0 }}>
           <Text ellipsis weight={600}>{snap.name}</Text>
           <Flexbox align={'center'} gap={4} horizontal wrap={'wrap'}>
-            <Tag size={'small'}>
-              {isBackboneMode ? t('wiz.mode.seethrough') : t('wiz.mode.banana')} · {activeTierLabel}
-            </Tag>
+            {snap.phase === 'preparing' ? (
+              <Skeleton height={20} radius={4} width={96} />
+            ) : (
+              <Tag size={'small'}>
+                {isBackboneMode ? t('wiz.mode.seethrough') : t('wiz.mode.banana')} · {activeTierLabel}
+              </Tag>
+            )}
           </Flexbox>
         </Flexbox>
         <Button icon={X} onClick={onClose} size={'small'} title={t('sp.close')} variant={'text'} />
@@ -367,7 +403,9 @@ function Body({ onClose, onOpenWizard, session, wb }: { onClose: () => void; onO
         </Flexbox>
       )}
 
-      {snap.phase === 'preparing' && <Text type={'secondary'}>{t('sp.preparing')}</Text>}
+      {snap.phase === 'preparing' && (
+        <SplitSkeleton label={t('sp.preparing')} showHeader={false} testId="split-preparing-skeleton" />
+      )}
       {snap.phase === 'error' && (snap.error === 'noForeground' ? <Text data-testid="split-error" type={'danger'}>{t('noForeground')}</Text> : <CreditNotice error={snap.error ?? ''} onRetry={() => void session.init()} requiredUsd={requiredUsd} wb={wb} />)}
 
       {snap.phase === 'ready' && !!billingError && (

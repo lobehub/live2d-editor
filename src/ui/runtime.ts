@@ -97,6 +97,8 @@ export interface Snapshot {
   splitCancelRev: number;
   /** bumps when a project's saved split finishes hydrating in the background, so the split pane attaches it without blocking stage load */
   splitReadyRev: number;
+  /** background split hydration progress (`done / total` files downloaded) while a saved split is loading */
+  splitLoading: { done: number; total: number } | null;
   projectId: string | null;
   projectName: string;
   /** the id the model's autosaved draft is stored under (the project id once it is saved), and when it was last stored */
@@ -190,7 +192,7 @@ export class Studio {
     const mode = readThemeMode();
     this.snap = {
       lang: getLang(), theme: resolveTheme(mode), themeMode: mode, model: null, modelId: 0, toggles: { ...this.controller.toggles }, mesh: false, browOverlay: true, explode: false, explodeAmount: 0.6, framing: 'full', touch: true, touchVoice: false, touchTier: 'mid', bubble: null, stageBg: 'grid',
-      expression: 'normal', playing: [], fps: 0, triangles: 0, loading: false, message: null, inspector: false, unsaved: false, loadRev: 0, splitCancelRev: 0, splitReadyRev: 0, projectId: null, projectName: '', draftId: null, draftAt: null, saving: null, projectsRev: 0, confirmLoad: false,
+      expression: 'normal', playing: [], fps: 0, triangles: 0, loading: false, message: null, inspector: false, unsaved: false, loadRev: 0, splitCancelRev: 0, splitReadyRev: 0, splitLoading: null, projectId: null, projectName: '', draftId: null, draftAt: null, saving: null, projectsRev: 0, confirmLoad: false,
       hidden: this.hidden, opacity: this.opacity, solo: null, canUndo: false, canRedo: false, rev: 0, looks: [], lookId: 'main', paramResetRev: 0,
     };
   }
@@ -577,7 +579,7 @@ export class Studio {
     this.pendingSplit = null;
     this.pendingLooks = [];
     this.pendingLookName = '';
-    this.set({ loading: true });
+    this.set({ loading: true, splitLoading: null });
     this.say(t('loading'));
     await new Promise((r) => setTimeout(r, 30));
     if (seq !== this.loadSeq) return;
@@ -738,7 +740,7 @@ export class Studio {
   addLookFromImage = (f: File): Promise<void> => this.addLookFrom(f.name, async () => splitLocal(f.name.replace(/\.[^.]+$/, ''), await blobToRaw(f)));
   addLookFromLayers = (files: File[]): Promise<void> => this.addLookFrom(files[0].name, () => importLayered(files));
   private async addLookFrom(label: string, make: () => Promise<Model> | Model): Promise<void> {
-    this.set({ loading: true });
+    this.set({ loading: true, splitLoading: null });
     this.say(t('loading'));
     try {
       const m = await make();
@@ -918,19 +920,32 @@ export class Studio {
   }
 
   /** Reads the split kept with a saved work; an unreadable one is the same as none, so the work still opens. */
-  private async readSplit(id: string, split: SplitMeta | undefined, version: number | undefined, draft: boolean, manifest?: unknown, seq?: number): Promise<boolean> {
+  private async readSplit(
+    id: string,
+    split: SplitMeta | undefined,
+    version: number | undefined,
+    draft: boolean,
+    manifest?: unknown,
+    seq?: number,
+    onProgress?: (done: number, total: number) => void,
+  ): Promise<boolean> {
     if (seq === undefined) {
       this.pendingSplit = null;
       this.heldSplit = null;
     }
     if (!split) return false;
+    const total = 1 + split.layers.length;
+    let done = 0;
     try {
       const source = await fetchProjectFile(id, split.source.file, version, draft);
       if (seq !== undefined && seq !== this.loadSeq) return false;
+      onProgress?.(++done, total);
       const layers = new Map<string, File>();
       await mapConcurrent(split.layers, FILE_FETCH_CONCURRENCY, async (l) => {
         const blob = await fetchProjectFile(id, l.file, version, draft);
+        if (seq !== undefined && seq !== this.loadSeq) return;
         layers.set(l.id, new File([blob], `${l.id}.png`, { type: 'image/png' }));
+        onProgress?.(++done, total);
       });
       if (seq !== undefined && seq !== this.loadSeq) return false;
       const geoms = splitCropsOf(manifest);
@@ -950,10 +965,20 @@ export class Studio {
       if (seq !== this.loadSeq) return;
       this.attachHydratedLooks(loaded, targetLook);
     })();
+    if (manifest.split && seq === this.loadSeq && this.snap.model) {
+      this.set({ splitLoading: { done: 0, total: 1 + manifest.split.layers.length } });
+    }
     const splitTask = (async () => {
-      const ok = await this.readSplit(id, manifest.split, version, draft, manifest, seq);
+      if (!manifest.split) return;
+      const ok = await this.readSplit(id, manifest.split, version, draft, manifest, seq, (done, total) => {
+        if (seq !== this.loadSeq || !this.snap.model) return;
+        this.set({ splitLoading: { done, total } });
+      });
       if (seq !== this.loadSeq || !this.snap.model) return;
-      if (ok) this.set({ splitReadyRev: this.snap.splitReadyRev + 1 });
+      this.set({
+        splitLoading: null,
+        ...(ok ? { splitReadyRev: this.snap.splitReadyRev + 1 } : {}),
+      });
     })();
     const voiceTask = this.readVoice(id, manifest, version, draft).then((l) => {
       if (seq !== this.loadSeq) return;
@@ -1255,7 +1280,7 @@ export class Studio {
     this.solo = null;
     this.undoStack = [];
     this.redoStack = [];
-    this.set({ canRedo: false, canUndo: false, draftAt: null, draftId: null, hidden: this.hidden, model: null, modelId: ++this.modelId, opacity: this.opacity, projectId: null, projectName: '', solo: null, splitCancelRev: this.snap.splitCancelRev + 1, unsaved: false });
+    this.set({ canRedo: false, canUndo: false, draftAt: null, draftId: null, hidden: this.hidden, model: null, modelId: ++this.modelId, opacity: this.opacity, projectId: null, projectName: '', solo: null, splitCancelRev: this.snap.splitCancelRev + 1, splitLoading: null, unsaved: false });
   }
 
   /** Opens a saved project: its pictures come back from the account and the model is rebuilt from them. */

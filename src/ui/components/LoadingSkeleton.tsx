@@ -1,4 +1,5 @@
-import { Flexbox, Skeleton } from '@lobehub/ui';
+import { Flexbox, Skeleton, Text } from '@lobehub/ui';
+import { Loader2 } from 'lucide-react';
 
 import { useSnapshot } from '../store.tsx';
 import { styles } from '../styles.ts';
@@ -73,6 +74,92 @@ export function RightSkeleton() {
           ))}
         </PanelBlock>
       ))}
+    </Flexbox>
+  );
+}
+
+const SPLIT_SKELETON_ROWS = [
+  ['52%', '32%'],
+  ['68%', '36%'],
+  ['46%', '30%'],
+  ['60%', '34%'],
+];
+
+/** the split tab while saved split layers or session state are loading: progress hint + header, actions, tier bar and layer row placeholders */
+export function SplitSkeleton({
+  label,
+  progress,
+  showHeader = true,
+  testId = 'split-skeleton',
+}: {
+  label?: string;
+  progress?: { done: number; total: number } | null;
+  showHeader?: boolean;
+  testId?: string;
+}) {
+  const hasProgress = !!progress && progress.total > 0;
+  const pct = hasProgress ? Math.min(100, Math.round((progress.done / progress.total) * 100)) : 0;
+  return (
+    <Flexbox data-testid={testId} gap={12}>
+      {label && (
+        <Flexbox gap={6}>
+          <Flexbox align={'center'} gap={6} horizontal justify={'space-between'}>
+            <Flexbox align={'center'} gap={6} horizontal style={{ minWidth: 0 }}>
+              <Loader2 className="spin" size={13} style={{ flex: 'none', opacity: 0.72 }} />
+              <Text ellipsis fontSize={12} type={'secondary'}>{label}</Text>
+            </Flexbox>
+            {hasProgress && (
+              <Text
+                data-testid="split-loading-count"
+                fontSize={12}
+                style={{ flex: 'none', fontVariantNumeric: 'tabular-nums' }}
+                type={'secondary'}
+              >
+                {progress.done}/{progress.total}
+              </Text>
+            )}
+          </Flexbox>
+          {hasProgress && (
+            <div
+              style={{
+                background: 'var(--lobe-color-fill-tertiary, rgba(128,128,128,.2))',
+                borderRadius: 999,
+                height: 4,
+                overflow: 'hidden',
+                width: '100%',
+              }}
+            >
+              <div
+                style={{
+                  background: 'var(--lobe-color-primary, #fff)',
+                  borderRadius: 999,
+                  height: '100%',
+                  transition: 'width 200ms ease',
+                  width: `${Math.max(6, pct)}%`,
+                }}
+              />
+            </div>
+          )}
+        </Flexbox>
+      )}
+      {showHeader && (
+        <Flexbox align={'center'} gap={10} horizontal>
+          <Skeleton height={56} radius={6} style={{ flex: 'none' }} width={42} />
+          <Skeleton.Text rows={2} width={['72%', '46%']} />
+        </Flexbox>
+      )}
+      <Grid cells={2} />
+      <Skeleton height={28} radius={6} />
+      <Skeleton height={30} radius={6} />
+      <Flexbox gap={8}>
+        <Skeleton.Text rows={1} width={'24%'} />
+        {SPLIT_SKELETON_ROWS.map((widths, i) => (
+          <Flexbox align={'center'} gap={8} horizontal key={i}>
+            <Skeleton height={40} radius={6} style={{ flex: 'none' }} width={40} />
+            <Skeleton.Text rows={2} width={widths} />
+          </Flexbox>
+        ))}
+      </Flexbox>
     </Flexbox>
   );
 }
