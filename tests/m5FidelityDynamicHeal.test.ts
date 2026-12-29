@@ -133,6 +133,19 @@ describe('M5 Dynamic-Crack Pivot Auto-Heal & Pixel Fidelity Diff Inspector', () 
     const qa = fidelityDiffToCompositeQA(drifted);
     expect(qa.passed).toBe(false);
     expect(qa.flaggedLayers).toContain('front_hair');
+
+    // 3. Downsampled preview (e.g. 360px on a 1000x1000 canvas with non-integer offset) must have ZERO phase shift
+    const hiCanvas = { height: 1000, width: 1000 };
+    const hiParts: Part[] = [
+      { group: 'head', head: true, id: 'face', image: solid(303, 307, [250, 220, 200, 255]), name: 'Face', x: 347, y: 183, z: 7 },
+      { group: 'hair', head: true, id: 'front_hair', image: solid(351, 149, [55, 45, 115, 255]), name: 'Front Hair', x: 323, y: 129, z: 11 },
+    ];
+    const hiSrc = compositeRestPartsRaw(hiParts, hiCanvas);
+    const hiDown = computeFidelityDiff(hiSrc, hiParts, hiCanvas, { previewMaxSide: 360 });
+    expect(hiDown.identical).toBe(true);
+    expect(hiDown.psnr).toBe(99);
+    expect(hiDown.fgIoU).toBe(1);
+    expect(hiDown.changedPixelRatio).toBe(0);
   });
 
   it(

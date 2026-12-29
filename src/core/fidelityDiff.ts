@@ -185,6 +185,112 @@ function partsCoveringBox(parts: readonly Part[], box: Box): string[] {
 }
 
 /**
+ * Composites rest-pose Live2D parts on a sampled `(pw, ph)` grid where every pixel `(px, py)`
+ * evaluates all layers at the EXACT same full-resolution canvas coordinate `(gx, gy)` used by
+ * `downsampleNearest(source, pw, ph)`. This eliminates sub-pixel phase shift on thin anime lineart.
+ */
+function compositeRestPartsSampled(
+  parts: readonly Part[],
+  canvas: { width: number; height: number },
+  pw: number,
+  ph: number,
+): RawImage {
+  const cw = Math.max(1, Math.round(canvas.width));
+  const ch = Math.max(1, Math.round(canvas.height));
+  if (pw === cw && ph === ch) return compositeRestPartsRaw(parts, { height: ch, width: cw });
+
+  const out = createImage(pw, ph);
+  const od = out.data;
+
+  // Precompute exact full-res canvas coordinate for every preview column and row (matches downsampleNearest)
+  const mapX = new Int32Array(pw);
+  const mapY = new Int32Array(ph);
+  const sx = cw / pw;
+  const sy = ch / ph;
+  for (let x = 0; x < pw; x++) mapX[x] = Math.min(cw - 1, Math.floor((x + 0.5) * sx));
+  for (let y = 0; y < ph; y++) mapY[y] = Math.min(ch - 1, Math.floor((y + 0.5) * sy));
+
+  const sorted = [...parts]
+    .filter((p) => !isDynamicVariantId(p.id))
+    .sort((a, b) => a.z - b.z);
+  const byId = new Map<string, Part>(sorted.map((p) => [p.id, p]));
+
+  for (const p of sorted) {
+    const pwSrc = p.image.width;
+    const phSrc = p.image.height;
+    const pd = p.image.data;
+    const ox = Math.round(p.x);
+    const oy = Math.round(p.y);
+    const mode: BlendMode = p.blendMode ?? 'normal';
+    const clip = p.clippingId ? byId.get(p.clippingId) : undefined;
+    const clipOx = clip ? Math.round(clip.x) : 0;
+    const clipOy = clip ? Math.round(clip.y) : 0;
+    const clipW = clip ? clip.image.width : 0;
+    const clipH = clip ? clip.image.height : 0;
+    const clipD = clip ? clip.image.data : null;
+
+    const py0 = Math.max(0, Math.floor((oy / sy) - 1));
+    const py1 = Math.min(ph, Math.ceil(((oy + phSrc) / sy) + 1));
+    const px0 = Math.max(0, Math.floor((ox / sx) - 1));
+    const px1 = Math.min(pw, Math.ceil(((ox + pwSrc) / sx) + 1));
+    if (px1 <= px0 || py1 <= py0) continue;
+
+    for (let py = py0; py < py1; py++) {
+      const gy = mapY[py];
+      const ly = gy - oy;
+      if (ly < 0 || ly >= phSrc) continue;
+      const srcRow = ly * pwSrc;
+      const dstRow = py * pw;
+      for (let px = px0; px < px1; px++) {
+        const gx = mapX[px];
+        const lx = gx - ox;
+        if (lx < 0 || lx >= pwSrc) continue;
+        const so = (srcRow + lx) * 4;
+        let sa = pd[so + 3] / 255;
+        if (sa <= 0) continue;
+
+        if (clipD) {
+          const cx = gx - clipOx;
+          const cy = gy - clipOy;
+          if (cx < 0 || cx >= clipW || cy < 0 || cy >= clipH) continue;
+          const ca = clipD[(cy * clipW + cx) * 4 + 3] / 255;
+          if (ca <= 0) continue;
+          sa *= ca;
+        }
+
+        const doff = (dstRow + px) * 4;
+        const da = od[doff + 3] / 255;
+        const sr = pd[so];
+        const sg = pd[so + 1];
+        const sb = pd[so + 2];
+
+        if (mode === 'add') {
+          const oa = Math.min(1, sa + da * (1 - sa));
+          if (oa <= 0) continue;
+          od[doff] = Math.min(255, Math.round((od[doff] * da + sr * sa) / oa));
+          od[doff + 1] = Math.min(255, Math.round((od[doff + 1] * da + sg * sa) / oa));
+          od[doff + 2] = Math.min(255, Math.round((od[doff + 2] * da + sb * sa) / oa));
+          od[doff + 3] = Math.round(oa * 255);
+        } else {
+          const br = da > 0 ? blendCh(sr, od[doff], mode) : sr;
+          const bg = da > 0 ? blendCh(sg, od[doff + 1], mode) : sg;
+          const bb = da > 0 ? blendCh(sb, od[doff + 2], mode) : sb;
+          const oa = sa + da * (1 - sa);
+          if (oa <= 0) continue;
+          const inv = 1 / oa;
+          od[doff] = Math.round((br * sa + od[doff] * da * (1 - sa)) * inv);
+          od[doff + 1] = Math.round((bg * sa + od[doff + 1] * da * (1 - sa)) * inv);
+          od[doff + 2] = Math.round((bb * sa + od[doff + 2] * da * (1 - sa)) * inv);
+          od[doff + 3] = Math.round(oa * 255);
+        }
+      }
+    }
+  }
+
+  return out;
+}
+
+/**
  * Computes pixel-level reconstruction fidelity between the original reference artwork (`source`)
  * and the live rest-pose layer composite, returning PSNR, foreground IoU, hole ratio, spatial error
  * hotspots mapped to owning layers, and a visual RGBA diff heatmap for side-by-side / onion-skin QC.
@@ -206,24 +312,8 @@ export function computeFidelityDiff(
   const pw = Math.max(16, Math.round(cw * scale));
   const ph = Math.max(16, Math.round(ch * scale));
 
-  // Build composite on a compact preview grid directly when downsampling for speed (<25ms on 2K 43-layer models)
-  const scaledParts: Part[] =
-    scale < 0.999
-      ? parts
-          .filter((p) => !isDynamicVariantId(p.id))
-          .map((p) => {
-            const w = Math.max(1, Math.round(p.image.width * scale));
-            const h = Math.max(1, Math.round(p.image.height * scale));
-            return {
-              ...p,
-              image: downsampleNearest(p.image, w, h),
-              x: Math.round(p.x * scale),
-              y: Math.round(p.y * scale),
-            };
-          })
-      : [...parts];
-
-  const composite = compositeRestPartsRaw(scaledParts, { height: ph, width: pw });
+  // Sample every layer at the exact same full-res canvas coordinate as `sourcePreview` to guarantee zero phase shift
+  const composite = compositeRestPartsSampled(parts, { height: ch, width: cw }, pw, ph);
   const sourcePreview = downsampleNearest(source, pw, ph);
   const heatmap = createImage(pw, ph);
 
