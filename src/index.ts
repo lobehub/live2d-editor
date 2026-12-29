@@ -141,12 +141,21 @@ export {
   autoHealProductionQA,
   modelPartToRedrawLayerId,
   planTargetedRedraws,
+  solveJointPivotFromContact,
   type AutoHealAction,
   type AutoHealOptions,
   type AutoHealResult,
   type AutoHealStepKind,
   type TargetedRedrawPlan,
 } from './core/qaAutoHeal.ts';
+export {
+  compositeRestPartsRaw,
+  computeFidelityDiff,
+  fidelityDiffToCompositeQA,
+  type DiffHotspot,
+  type FidelityDiffOptions,
+  type FidelityDiffReport,
+} from './core/fidelityDiff.ts';
 export {
   alignMouthVariantsToLips,
   applyCommercialStage2,

@@ -1,12 +1,14 @@
-import { Button, Flexbox, Modal, Segmented, Switch, Tag, Text } from '@lobehub/ui';
-import { Activity, CheckCircle2, Layers, PackageCheck, Paintbrush, RefreshCw, RotateCcw, ShieldCheck, Sparkles, Upload, Wand2 } from 'lucide-react';
+import { Button, Flexbox, Modal, Segmented, Slider, Switch, Tag, Text } from '@lobehub/ui';
+import { Activity, CheckCircle2, Eye, Layers, PackageCheck, Paintbrush, RefreshCw, RotateCcw, ShieldCheck, Sparkles, Upload, Wand2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
+import { computeFidelityDiff, type FidelityDiffReport } from '../../core/fidelityDiff.ts';
 import { evaluateMotionStressQA, type MotionStressPoseId, type MotionStressPoseResult } from '../../core/motionStressQA.ts';
 import { evaluateProductionQA, type ProductionGrade, type ProductionQAScores } from '../../core/productionQA.ts';
 import type { SyncRefinedPsdResult } from '../../core/psdSync.ts';
 import { planTargetedRedraws, type AutoHealResult, type TargetedRedrawPlan } from '../../core/qaAutoHeal.ts';
 import { partLabel, t } from '../i18n.ts';
+import { rawToCanvas } from '../imageio.ts';
 import { useSnapshot, useStudio } from '../store.tsx';
 import { styles } from '../styles.ts';
 import { PanelBlock } from './PanelBlock.tsx';
@@ -32,6 +34,97 @@ function scoreBarColor(score: number): string {
   return 'var(--lobe-color-error, #ff4d4f)';
 }
 
+type DiffViewMode = 'wipe' | 'heatmap' | 'onion' | 'composite';
+
+function FidelityDiffCanvas({
+  diff,
+  mode,
+  onionOpacity,
+  wipePct,
+}: {
+  diff: FidelityDiffReport;
+  mode: DiffViewMode;
+  onionOpacity: number;
+  wipePct: number;
+}) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  const canvases = useMemo(
+    () => ({
+      composite: rawToCanvas(diff.composite),
+      heatmap: rawToCanvas(diff.heatmap),
+      source: rawToCanvas(diff.sourcePreview),
+    }),
+    [diff],
+  );
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const { width: w, height: h } = diff.composite;
+    if (el.width !== w || el.height !== h) {
+      el.width = w;
+      el.height = h;
+    }
+    const ctx = el.getContext('2d');
+    if (!ctx) return;
+    ctx.clearRect(0, 0, w, h);
+
+    if (mode === 'heatmap') {
+      ctx.drawImage(canvases.heatmap, 0, 0);
+    } else if (mode === 'composite') {
+      ctx.drawImage(canvases.composite, 0, 0);
+    } else if (mode === 'onion') {
+      ctx.drawImage(canvases.source, 0, 0);
+      ctx.save();
+      ctx.globalAlpha = onionOpacity / 100;
+      ctx.drawImage(canvases.composite, 0, 0);
+      ctx.restore();
+    } else {
+      const splitX = Math.round((w * wipePct) / 100);
+      ctx.drawImage(canvases.source, 0, 0);
+      if (splitX < w) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(splitX, 0, w - splitX, h);
+        ctx.clip();
+        ctx.clearRect(splitX, 0, w - splitX, h);
+        ctx.drawImage(canvases.composite, 0, 0);
+        ctx.restore();
+      }
+      ctx.save();
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)';
+      ctx.lineWidth = Math.max(2, Math.round(w / 180));
+      ctx.beginPath();
+      ctx.moveTo(splitX, 0);
+      ctx.lineTo(splitX, h);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }, [canvases, diff, mode, onionOpacity, wipePct]);
+
+  return (
+    <div
+      className={styles.checker}
+      style={{
+        alignItems: 'center',
+        borderRadius: 8,
+        display: 'flex',
+        justifyContent: 'center',
+        maxHeight: 280,
+        overflow: 'hidden',
+        padding: 6,
+        width: '100%',
+      }}
+    >
+      <canvas
+        data-testid="prod-qa-diff-canvas"
+        ref={ref}
+        style={{ display: 'block', height: 'auto', maxHeight: 268, maxWidth: '100%', objectFit: 'contain' }}
+      />
+    </div>
+  );
+}
+
 export function ProductionQaModal({
   onClose,
   onTouchUpPart,
@@ -52,6 +145,10 @@ export function ProductionQaModal({
   const [lastSync, setLastSync] = useState<SyncRefinedPsdResult | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [activePoseId, setActivePoseId] = useState<MotionStressPoseId | null>(null);
+  const [diffOpen, setDiffOpen] = useState(false);
+  const [diffMode, setDiffMode] = useState<DiffViewMode>('heatmap');
+  const [wipePct, setWipePct] = useState(50);
+  const [onionOpacity, setOnionOpacity] = useState(55);
   const importInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -59,6 +156,7 @@ export function ProductionQaModal({
       setLastHeal(null);
       setLastSync(null);
       setActivePoseId(null);
+      setDiffOpen(false);
       studio.clearStressPose();
     }
   }, [open, studio]);
@@ -74,6 +172,11 @@ export function ProductionQaModal({
     if (!open || !s.model) return null;
     return evaluateMotionStressQA(s.model.parts, s.model.layout, s.model.canvas, { rig: s.model.rig });
   }, [open, s.model, s.modelId]);
+
+  const diffReport = useMemo(() => {
+    if (!open || !diffOpen || !s.model) return null;
+    return computeFidelityDiff(s.model.source, s.model.parts, s.model.canvas, { previewMaxSide: 360 });
+  }, [diffOpen, open, s.model, s.modelId]);
 
   const toggleStressPose = (pose: MotionStressPoseResult) => {
     if (activePoseId === pose.id) {
@@ -146,15 +249,15 @@ export function ProductionQaModal({
                 </Text>
               </Flexbox>
               <Flexbox align={'center'} gap={6} horizontal>
-                <Button
-                  data-testid="prod-qa-auto-heal"
-                  icon={Wand2}
-                  onClick={runAutoHeal}
-                  size={'small'}
-                  variant={autoHealableCount > 0 ? 'primary' : 'outline'}
-                >
-                  {t('prodQa.autoHealBtn')}
-                </Button>
+                  <Button
+                    data-testid="prod-qa-auto-heal"
+                    icon={Wand2}
+                    onClick={runAutoHeal}
+                    size={'small'}
+                    variant={autoHealableCount > 0 || (motionReport?.failedChecks.length ?? 0) > 0 ? 'primary' : 'outline'}
+                  >
+                    {t('prodQa.autoHealBtn')}
+                  </Button>
                 {report.edgeHaloRatio >= 0.01 && (
                   <Button
                     data-testid="prod-qa-decontaminate"
@@ -427,6 +530,102 @@ export function ProductionQaModal({
               )}
             </PanelBlock>
           )}
+
+          <PanelBlock data-testid="prod-qa-diff-section" gap={8} padding={12}>
+            <Flexbox align={'center'} gap={8} horizontal justify={'space-between'} wrap={'wrap'}>
+              <Flexbox align={'center'} gap={6} horizontal>
+                <Eye size={15} />
+                <Text weight={600}>{t('prodQa.diffTitle')}</Text>
+              </Flexbox>
+              <Button
+                data-testid="prod-qa-diff-toggle"
+                onClick={() => setDiffOpen((v) => !v)}
+                size={'small'}
+                variant={diffOpen ? 'primary' : 'outline'}
+              >
+                {diffOpen ? t('prodQa.diffToggleClose') : t('prodQa.diffToggleOpen')}
+              </Button>
+            </Flexbox>
+            {diffOpen && diffReport && (
+              <Flexbox gap={8}>
+                <Text className={styles.mono} data-testid="prod-qa-diff-meta" fontSize={12} type={'secondary'}>
+                  {t('prodQa.diffMeta')
+                    .replace('{psnr}', diffReport.psnr >= 99 ? '∞' : diffReport.psnr.toFixed(1))
+                    .replace('{iou}', (diffReport.fgIoU * 100).toFixed(1))
+                    .replace('{holes}', (diffReport.holeRatio * 100).toFixed(2))
+                    .replace('{changed}', (diffReport.changedPixelRatio * 100).toFixed(2))}
+                </Text>
+                <Segmented
+                  block
+                  onChange={(v) => setDiffMode(v as DiffViewMode)}
+                  options={[
+                    { label: t('prodQa.diffMode.wipe'), value: 'wipe' },
+                    { label: t('prodQa.diffMode.heatmap'), value: 'heatmap' },
+                    { label: t('prodQa.diffMode.onion'), value: 'onion' },
+                    { label: t('prodQa.diffMode.composite'), value: 'composite' },
+                  ]}
+                  size={'small'}
+                  value={diffMode}
+                />
+                <FidelityDiffCanvas diff={diffReport} mode={diffMode} onionOpacity={onionOpacity} wipePct={wipePct} />
+                {diffMode === 'wipe' && (
+                  <Flexbox align={'center'} gap={8} horizontal>
+                    <Text fontSize={12} type={'secondary'}>{t('prodQa.diffWipeLabel')}</Text>
+                    <div style={{ flex: 1 }}>
+                      <Slider max={100} min={0} onChange={setWipePct} step={1} value={wipePct} />
+                    </div>
+                  </Flexbox>
+                )}
+                {diffMode === 'onion' && (
+                  <Flexbox align={'center'} gap={8} horizontal>
+                    <Text fontSize={12} type={'secondary'}>{t('prodQa.diffOnionLabel')}</Text>
+                    <div style={{ flex: 1 }}>
+                      <Slider max={100} min={0} onChange={setOnionOpacity} step={1} value={onionOpacity} />
+                    </div>
+                  </Flexbox>
+                )}
+                {diffMode === 'heatmap' && (
+                  <Text fontSize={11} type={'secondary'}>{t('prodQa.diffLegend')}</Text>
+                )}
+                {diffReport.hotspots.length === 0 ? (
+                  <Flexbox align={'center'} gap={6} horizontal>
+                    <CheckCircle2 color="var(--lobe-color-success, #52c41a)" size={14} />
+                    <Text fontSize={12} type={'secondary'}>{t('prodQa.diffClean')}</Text>
+                  </Flexbox>
+                ) : (
+                  <Flexbox gap={4}>
+                    <Text fontSize={12} type={'secondary'} weight={600}>
+                      {t('prodQa.diffHotspots').replace('{n}', String(diffReport.hotspots.length))}
+                    </Text>
+                    <Flexbox gap={6} horizontal wrap={'wrap'}>
+                      {diffReport.hotspots.slice(0, 4).map((h, idx) => {
+                        const target = h.partIds[0];
+                        return (
+                          <Flexbox align={'center'} gap={4} horizontal key={idx}>
+                            <Tag className={styles.mono} color={h.peakDelta >= 45 ? 'warning' : 'default'} size={'small'}>
+                              {target ? partLabel(target) : `#${idx + 1}`} Δ{h.meanDelta}
+                            </Tag>
+                            {target && onTouchUpPart && (
+                              <Button
+                                icon={Paintbrush}
+                                onClick={() => {
+                                  studio.clearStressPose();
+                                  onClose();
+                                  onTouchUpPart(target);
+                                }}
+                                size={'small'}
+                                variant={'text'}
+                              />
+                            )}
+                          </Flexbox>
+                        );
+                      })}
+                    </Flexbox>
+                  </Flexbox>
+                )}
+              </Flexbox>
+            )}
+          </PanelBlock>
 
           <PanelBlock gap={10} padding={12}>
             <Flexbox align={'center'} gap={6} horizontal>
