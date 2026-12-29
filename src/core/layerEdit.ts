@@ -6,7 +6,13 @@ import { trimTransparent } from './zip.ts';
 export interface PartPropsPatch {
   blendMode?: BlendMode;
   clippingId?: string | null;
+  /** Head-turn parallax depth override in [-0.5, 2.0]; `null` resets to automatic depth. */
+  depth?: number | null;
+  /** Explicit bone attachment (`true` = head, `false` = body); `null` resets to automatic. */
+  head?: boolean | null;
   name?: string;
+  /** Custom rotation pivot in canvas pixels; `null` resets to automatic anchor. */
+  pivot?: { x: number; y: number } | null;
 }
 
 export type BrushMode = 'restore' | 'heal' | 'erase' | 'color';
@@ -110,6 +116,49 @@ export function updatePartProps(parts: Part[], partId: string, patch: PartPropsP
       nextPart.name = trimmed;
       nextPart.nameZh = trimmed;
       changed = true;
+    }
+  }
+
+  if (patch.depth !== undefined) {
+    if (patch.depth === null) {
+      if (cur.depth !== undefined) {
+        delete nextPart.depth;
+        changed = true;
+      }
+    } else if (Number.isFinite(patch.depth)) {
+      const clampedDepth = Math.round(clamp(patch.depth, -0.5, 2.0) * 100) / 100;
+      if (cur.depth !== clampedDepth) {
+        nextPart.depth = clampedDepth;
+        changed = true;
+      }
+    }
+  }
+
+  if (patch.head !== undefined) {
+    if (patch.head === null) {
+      if (cur.head !== undefined) {
+        delete nextPart.head;
+        changed = true;
+      }
+    } else if (cur.head !== patch.head) {
+      nextPart.head = patch.head;
+      changed = true;
+    }
+  }
+
+  if (patch.pivot !== undefined) {
+    if (patch.pivot === null) {
+      if (cur.pivot !== undefined) {
+        delete nextPart.pivot;
+        changed = true;
+      }
+    } else if (Number.isFinite(patch.pivot.x) && Number.isFinite(patch.pivot.y)) {
+      const px = Math.round(patch.pivot.x * 10) / 10;
+      const py = Math.round(patch.pivot.y * 10) / 10;
+      if (!cur.pivot || cur.pivot.x !== px || cur.pivot.y !== py) {
+        nextPart.pivot = { x: px, y: py };
+        changed = true;
+      }
     }
   }
 

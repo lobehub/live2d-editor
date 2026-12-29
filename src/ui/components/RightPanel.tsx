@@ -314,6 +314,98 @@ function LayersTab() {
                       ))}
                     </select>
                   </Flexbox>
+                  {(() => {
+                    const srcPart = modelParts.find((p) => p.id === rp.id);
+                    if (!srcPart) return null;
+                    const resolvedHead = !!rp.head;
+                    const resolvedDepth = rp.depth;
+                    const pivotX = Math.max(0, Math.min(100, Math.round(((rp.anchor.x - rp.bounds.x) / Math.max(1, rp.bounds.w)) * 100)));
+                    const pivotY = Math.max(0, Math.min(100, Math.round(((rp.anchor.y - rp.bounds.y) / Math.max(1, rp.bounds.h)) * 100)));
+                    const setPivotPct = (pctX: number, pctY: number) => {
+                      studio.updatePartProps(rp.id, {
+                        pivot: {
+                          x: rp.bounds.x + (rp.bounds.w * pctX) / 100,
+                          y: rp.bounds.y + (rp.bounds.h * pctY) / 100,
+                        },
+                      });
+                    };
+                    return (
+                      <>
+                        <Flexbox align={'center'} gap={8} horizontal justify={'space-between'}>
+                          <Text fontSize={12} type={'secondary'}>{t('layerEdit.bone')}</Text>
+                          <Segmented
+                            data-testid={`layer-bone-${rp.id}`}
+                            onChange={(v) => studio.updatePartProps(rp.id, { head: v === 'head' })}
+                            options={[
+                              { label: t('layerEdit.boneHead'), value: 'head' },
+                              { label: t('layerEdit.boneBody'), value: 'body' },
+                            ]}
+                            size={'small'}
+                            value={resolvedHead ? 'head' : 'body'}
+                          />
+                        </Flexbox>
+                        <Flexbox gap={4}>
+                          <Flexbox align={'center'} horizontal justify={'space-between'}>
+                            <Text fontSize={12} type={'secondary'}>{t('layerEdit.depth')}</Text>
+                            <Flexbox align={'center'} gap={4} horizontal>
+                              <Tag className={styles.mono} size={'small'}>{resolvedDepth.toFixed(2)}</Tag>
+                              {srcPart.depth !== undefined && (
+                                <Button onClick={() => studio.updatePartProps(rp.id, { depth: null })} size={'small'} variant={'text'}>
+                                  {t('layerEdit.resetAuto')}
+                                </Button>
+                              )}
+                            </Flexbox>
+                          </Flexbox>
+                          <Slider
+                            data-testid={`layer-depth-${rp.id}`}
+                            max={2}
+                            min={-0.5}
+                            onChange={(v) => studio.updatePartProps(rp.id, { depth: v })}
+                            step={0.05}
+                            value={resolvedDepth}
+                          />
+                        </Flexbox>
+                        <Flexbox gap={4}>
+                          <Flexbox align={'center'} horizontal justify={'space-between'}>
+                            <Text fontSize={12} type={'secondary'}>{t('layerEdit.pivot')}</Text>
+                            <Flexbox align={'center'} gap={4} horizontal>
+                              <Button onClick={() => setPivotPct(50, 4)} size={'small'} variant={'outline'}>{t('layerEdit.pivotTop')}</Button>
+                              <Button onClick={() => setPivotPct(50, 50)} size={'small'} variant={'outline'}>{t('layerEdit.pivotCenter')}</Button>
+                              {srcPart.pivot && (
+                                <Button onClick={() => studio.updatePartProps(rp.id, { pivot: null })} size={'small'} variant={'text'}>
+                                  {t('layerEdit.resetAuto')}
+                                </Button>
+                              )}
+                            </Flexbox>
+                          </Flexbox>
+                          <Flexbox align={'center'} gap={8} horizontal>
+                            <Text className={styles.mono} fontSize={11} type={'secondary'}>X {pivotX}%</Text>
+                            <div style={{ flex: 1 }}>
+                              <Slider
+                                data-testid={`layer-pivot-x-${rp.id}`}
+                                max={100}
+                                min={0}
+                                onChange={(v) => setPivotPct(v, pivotY)}
+                                step={1}
+                                value={pivotX}
+                              />
+                            </div>
+                            <Text className={styles.mono} fontSize={11} type={'secondary'}>Y {pivotY}%</Text>
+                            <div style={{ flex: 1 }}>
+                              <Slider
+                                data-testid={`layer-pivot-y-${rp.id}`}
+                                max={100}
+                                min={0}
+                                onChange={(v) => setPivotPct(pivotX, v)}
+                                step={1}
+                                value={pivotY}
+                              />
+                            </div>
+                          </Flexbox>
+                        </Flexbox>
+                      </>
+                    );
+                  })()}
                 </Flexbox>
               )}
             </PanelBlock>

@@ -9,6 +9,8 @@ import type { FxKind } from '../core/variants.ts';
 import { deletePart, findMergeDownTarget, mergeParts, reorderPartZ, updatePartProps, type PartPropsPatch } from '../core/layerEdit.ts';
 import { splitPartAtPoint, splitPartByLine, type LineSplitOptions, type LocalSplitResult, type PointSplitOptions } from '../core/layerSplit.ts';
 import { decontaminatePartsEdges } from '../core/productionQA.ts';
+import { buildCubism5Bundle, type CubismBundleOptions } from '../core/cubismBundle.ts';
+import { defaultValues, type Values } from '../core/params.ts';
 import { autoHealProductionQA, type AutoHealResult } from '../core/qaAutoHeal.ts';
 import type { BuildPartsPsdOptions } from '../core/psd.ts';
 import { syncRefinedPsd as syncRefinedPsdBytes, type SyncRefinedPsdResult } from '../core/psdSync.ts';
@@ -311,10 +313,12 @@ export class Studio {
       const dt = Math.min(0.1, Math.max(0, (now - last) / 1000));
       last = now;
       if (!ro) this.resize();
-      const v = this.controller.update(dt);
+      const v = this.stressPoseOverride ? this.stressPoseOverride.params : this.controller.update(dt);
       const m = this.snap.model;
       if (m && this.renderer) {
-        const ph = this.physics.step(dt, m.rig.physics, v, this.controller.toggles.physics, this.controller.settings);
+        const ph = this.stressPoseOverride
+          ? this.stressPoseOverride.phys
+          : this.physics.step(dt, m.rig.physics, v, this.controller.toggles.physics, this.controller.settings);
         this.renderer.render(v, ph, { view: this.view, mesh: this.snap.mesh, browOverlay: this.snap.browOverlay, hidden: this.hidden, opacity: this.opacity, solo: this.solo, explode: this.snap.explode ? { amount: this.snap.explodeAmount, yaw: this.orbit.yaw, pitch: this.orbit.pitch } : null });
       } else if (this.renderer && this.blank) {
         // the work on the stage was deleted: one empty frame wipes the last picture
@@ -1590,6 +1594,62 @@ export class Studio {
     }
   };
 
+  /** Active deterministic stress-test pose lock (used during live motion stress QA inspection). */
+  private stressPoseOverride: { params: Values; phys: Record<string, number> } | null = null;
+
+  /** Locks the live WebGL stage into a specific extreme motion stress pose for visual crack inspection. */
+  previewStressPose = (params: Record<string, number>, phys: Record<string, number> = {}): void => {
+    const merged: Values = { ...defaultValues(), ...params };
+    this.stressPoseOverride = { params: merged, phys: { ...phys } };
+    this.controller.values = merged;
+    this.notifyValues();
+  };
+
+  /** Releases any active stress-test pose lock and resumes live interactive animation. */
+  clearStressPose = (): void => {
+    if (!this.stressPoseOverride) return;
+    this.stressPoseOverride = null;
+    this.physics.reset();
+    this.controller.update(0);
+    this.notifyValues();
+  };
+
+  /** Exports a complete Cubism 5 commercial delivery kit (.cubism5.zip: PSD + cdi3 + physics3 + exp3 + QA certificate). */
+  exportCubismBundle = (
+    opts?: Omit<CubismBundleOptions, 'name' | 'rig' | 'referenceGuide' | 'hidden' | 'opacity'> & {
+      includeReferenceGuide?: boolean;
+    },
+  ): void => {
+    const m = this.snap.model;
+    if (!m) return;
+    try {
+      const res = buildCubism5Bundle(m.parts, m.layout, m.canvas, {
+        decontaminate: opts?.decontaminate ?? true,
+        folderScheme: opts?.folderScheme ?? 'cubism',
+        hidden: this.snap.hidden,
+        hideDynamicVariants: opts?.hideDynamicVariants ?? true,
+        name: m.name,
+        naming: opts?.naming ?? 'cubism',
+        opacity: this.snap.opacity,
+        padToCanvas: opts?.padToCanvas ?? false,
+        rig: m.rig,
+        ...(opts?.includeReferenceGuide ? { referenceGuide: m.source } : {}),
+      });
+      downloadBytes(res.bytes, res.fileName, 'application/zip');
+      if (!this.snap.projectId) this.set({ unsaved: false });
+      const size = res.bytes.length >= 1024 * 1024 ? `${(res.bytes.length / (1024 * 1024)).toFixed(1)} MB` : `${(res.bytes.length / 1024).toFixed(0)} KB`;
+      this.say(
+        t('prodQa.bundleDone')
+          .replace('{file}', res.fileName)
+          .replace('{size}', size)
+          .replace('{staticGrade}', res.staticQA.grade)
+          .replace('{motionGrade}', res.motionQA.grade),
+      );
+    } catch (e) {
+      this.say(`${t('failed')}: ${(e as Error).message}`);
+    }
+  };
+
   exportPsd = (
     opts?: Pick<BuildPartsPsdOptions, 'folderScheme' | 'hideDynamicVariants' | 'naming' | 'padToCanvas'> & {
       decontaminate?: boolean;
@@ -1804,6 +1864,7 @@ export class Studio {
 
   /** Sets a manual parameter slider value and notifies subscribers synchronously so UI readouts stay locked in sync. */
   setParamBase = (id: string, value: number): void => {
+    if (this.stressPoseOverride) this.stressPoseOverride = null;
     this.controller.setBase(id, value);
     this.controller.values[id] = this.controller.base[id];
     if (id === 'ParamBreath') this.syncToggles();
@@ -1813,6 +1874,7 @@ export class Studio {
   /** the breath slider takes over from the automatic breathing */
   syncToggles = (): void => this.set({ toggles: { ...this.controller.toggles } });
   resetParams = (): void => {
+    this.stressPoseOverride = null;
     this.controller.reset();
     this.controller.toggles.breath = true;
     this.controller.update(0);
