@@ -161,7 +161,12 @@ export function LeftPanel() {
       onStart: () => studio.startSplit(token),
     });
     setSession(next);
-    void next.init({ assemble: false, layout: pending.layout, probeBackbone: !!account.user }).then(() => next.restore(pending.layers, { assemble: false, geoms: pending.geoms, tierId: pending.tierId }));
+    void next.init({
+      assemble: false,
+      layout: pending.layout,
+      probeBackbone: false,
+      restore: { assemble: false, geoms: pending.geoms, layers: pending.layers, tierId: pending.tierId },
+    });
     return true;
   };
   // a project, draft, sample or file opened on the stage replaces what the split was showing: drop the old session instead of listing its layers
@@ -404,7 +409,23 @@ export function LeftPanel() {
 
         </>
       )}
-      {tab === 'split' && <SplitPane onClose={() => setSession(null)} onOpenWizard={resplit} onPick={() => aiRef.current?.click()} session={session} wb={wb} />}
+      {tab === 'split' && (
+        <SplitPane
+          loading={
+            s.splitLoading ??
+            (!session && !wizard && studio.pendingSplit
+              ? { done: studio.pendingSplit.layers.size + 1, total: studio.pendingSplit.layers.size + 1 }
+              : !session && !wizard && s.loading
+                ? { done: 0, total: 0 }
+                : null)
+          }
+          onClose={() => setSession(null)}
+          onOpenWizard={resplit}
+          onPick={() => aiRef.current?.click()}
+          session={session}
+          wb={wb}
+        />
+      )}
       {tab === 'split' && (
         <PanelBlock gap={8} horizontal padding={8}>
           <Button block data-testid="open-inspector" disabled={!s.model} icon={ScanFace} onClick={studio.openInspector} size={'small'}>{t('inspector')}</Button>

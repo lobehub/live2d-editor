@@ -51,12 +51,12 @@ export function InlineSignInBar({ intent, messageKey = 'wb.signInInline' }: { in
 }
 
 /** Shows the sign-in state, and renders its children only for a signed-in account. */
-export function Gate({ children, intent, wb }: { children: ReactNode; intent?: Omit<SignInIntent, 'savedAt'>; wb?: Workbench }) {
+export function Gate({ children, intent, loadingFallback, wb }: { children: ReactNode; intent?: Omit<SignInIntent, 'savedAt'>; loadingFallback?: ReactNode; wb?: Workbench }) {
   const account = useAccount();
   const session = wb?.session ?? account.session;
   const user = wb?.user ?? account.user;
 
-  if (session === 'loading') return <PanelBlock padding={12}><Text type={'secondary'}>{t('wb.loading')}</Text></PanelBlock>;
+  if (session === 'loading') return loadingFallback ?? <PanelBlock padding={12}><Text type={'secondary'}>{t('wb.loading')}</Text></PanelBlock>;
   if (session === 'down') {
     return (
       <PanelBlock gap={8} padding={12}>
