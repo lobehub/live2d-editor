@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 
 import { ToggleButton } from './ToggleButton.tsx';
 import { consumeSignInIntent } from '../../lib/signInIntent.ts';
-import { fetchGeneratedBlob } from '../../platform/index.ts';
+import { fetchGalleryBlob, fetchGeneratedBlob, type GalleryItem, galleryFileUrl, generatedImageUrl } from '../../platform/index.ts';
 import { rawToCanvas } from '../imageio.ts';
 import { CreationsPane } from './workbench/CreationsPane.tsx';
 import { ProjectSwitcher, WorksPane } from './ProjectSwitcher.tsx';
@@ -18,7 +18,7 @@ import { LooksPane } from './LooksPane.tsx';
 import { CharacterCard } from './pack/CharacterCard.tsx';
 import { CharacterPanel } from './pack/CharacterPanel.tsx';
 import { useAccount } from '../account.tsx';
-import { type SplitMode, type SplitSession as SplitSessionType, SplitSession } from '../splitSession.ts';
+import { type SplitMode, type SplitSession as SplitSessionType, SplitSession, type SplitSessionOptions, type SplitSourceInput } from '../splitSession.ts';
 import type { TargetedRedrawPlan } from '../../core/qaAutoHeal.ts';
 import type { SplitCustomPlan, Tier } from '../../lib/splitPlan.ts';
 import { useWorkbench } from './workbench/useWorkbench.ts';
@@ -221,31 +221,43 @@ export function LeftPanel() {
     }
     resplit();
   };
-  const openAi = async (src: Blob | string, name = 'generated') => {
+  const openAi = (src: Blob | string | GalleryItem, name = 'generated') => {
     const nextTarget: WizardTarget = target.current;
     target.current = 'character';
-    let blob: Blob;
-    try {
-      blob = typeof src === 'string' ? await fetchGeneratedBlob(src) : src;
-    } catch (e) {
-      studio.say(`${t('failed')}: ${(e as Error).message}`);
-      return;
+    let sourceInput: SplitSourceInput;
+    let workName: string;
+    let sessionOpts: SplitSessionOptions | undefined;
+
+    if (typeof src === 'string') {
+      sourceInput = () => fetchGeneratedBlob(src);
+      workName = name;
+      sessionOpts = { previewUrl: generatedImageUrl(src) };
+    } else if (src instanceof Blob) {
+      sourceInput = src;
+      workName = src instanceof File ? src.name.replace(/\.[^.]+$/, '') : name;
+    } else {
+      sourceInput = () => fetchGalleryBlob(src.id);
+      workName = src.name;
+      sessionOpts = {
+        ...(src.width > 0 && src.height > 0 ? { initialDim: { height: src.height, width: src.width } } : {}),
+        previewUrl: galleryFileUrl(src.id, 'thumb'),
+      };
     }
-    const workName = src instanceof File ? src.name.replace(/\.[^.]+$/, '') : name;
+
     const tokenRef: { current: number | undefined } = { current: undefined };
-    const next = new SplitSession(blob, workName, {
+    const next = new SplitSession(sourceInput, workName, {
       onAssemble: (split, first, hasDrawn) => studio.applySplit(split, first, hasDrawn, tokenRef.current),
       onAuthError: wb.expire,
       onBillingError: () => { void account.refreshBilling(); },
       onSettle: () => { studio.settleSplit(tokenRef.current); void account.refreshBilling(); },
       onStart: () => studio.startSplit(tokenRef.current),
-    });
+    }, sessionOpts);
     setWizard((cur) => {
       if (cur && !cur.started) cur.session.dispose();
       return { name: workName, session: next, started: false, target: nextTarget, tokenRef };
     });
-    // Prepare image and probe See-through availability without replacing the current stage until the user starts splitting
-    void next.init({ assemble: false, probeBackbone: !!account.user });
+    // Open Step 1 immediately while full-res download, local preparation, and See-through probe settle in the background
+    void next.init({ assemble: false, eagerConfigure: true, probeBackbone: !!account.user });
   };
 
   const handleWizardCancel = () => {
@@ -452,7 +464,7 @@ export function LeftPanel() {
       />
       <CharacterPanel initialSection={panelSection} onClose={() => setPanelOpen(false)} open={panelOpen} />
       <Modal destroyOnHidden footer={null} onCancel={() => setGalleryOpen(false)} open={galleryOpen} title={t('tab.works')} width={720}>
-        <CreationsPane onAiSplit={(blob, name) => { setGalleryOpen(false); void openAi(blob, name); }} wb={wb} />
+        <CreationsPane onAiSplit={(item) => { setGalleryOpen(false); openAi(item); }} onClose={() => setGalleryOpen(false)} wb={wb} />
       </Modal>
 
       {(s.model || s.unsaved) && (

@@ -1,8 +1,8 @@
 import { Button, DropdownMenu, Flexbox, Segmented, Text } from '@lobehub/ui';
-import { Download, ImagePlus, MoreHorizontal, ScanFace, Trash2, Wand2 } from 'lucide-react';
+import { Download, ImagePlus, Loader2, MoreHorizontal, ScanFace, Trash2, Wand2 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { addToGallery, deleteGalleryItem, fetchGalleryBlob, type GalleryItem, galleryFileUrl, listGallery } from '../../../platform/index.ts';
+import { addToGallery, checkBackboneStatus, deleteGalleryItem, fetchGalleryBlob, type GalleryItem, galleryFileUrl, listGallery } from '../../../platform/index.ts';
 import { t } from '../../i18n.ts';
 import { useStudio } from '../../store.tsx';
 import { Gate } from './Gate.tsx';
@@ -36,11 +36,12 @@ type Filter = 'all' | GalleryItem['origin'];
 const baseName = (n: string) => n.replace(/\.[^.]+$/, '').slice(0, 60) || 'image';
 
 /** The person's gallery, kept in our own database and storage: pictures generated here and pictures uploaded, told apart and filterable. */
-function Gallery({ onAiSplit, refreshKey }: { onAiSplit: (blob: Blob, name: string) => void; refreshKey: number }) {
+function Gallery({ onAiSplit, onClose, refreshKey }: { onAiSplit: (item: GalleryItem) => void; onClose?: () => void; refreshKey: number }) {
   const studio = useStudio();
   const [items, setItems] = useState<GalleryItem[] | null>(null);
   const [error, setError] = useState('');
   const [confirming, setConfirming] = useState<string | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
   const [filter, setFilter] = useState<Filter>('all');
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState('');
@@ -51,6 +52,8 @@ function Gallery({ onAiSplit, refreshKey }: { onAiSplit: (blob: Blob, name: stri
     listGallery().then(setItems, (e: Error) => { setError(e.message); setItems([]); });
   }, []);
   useEffect(() => { load(); }, [load, refreshKey]);
+  // Pre-warm backbone status while browsing the gallery so opening the split wizard resolves availability in 0ms
+  useEffect(() => { void checkBackboneStatus().catch(() => {}); }, []);
 
   const upload = async (file: File) => {
     setUploading(true);
@@ -65,11 +68,16 @@ function Gallery({ onAiSplit, refreshKey }: { onAiSplit: (blob: Blob, name: stri
     }
   };
 
-  const withBlob = async (c: GalleryItem, run: (blob: Blob) => void) => {
+  const withBlob = async (c: GalleryItem, run: (blob: Blob) => Promise<void> | void) => {
+    if (busyId) return;
+    setBusyId(c.id);
     try {
-      run(await fetchGalleryBlob(c.id));
+      await run(await fetchGalleryBlob(c.id));
+      onClose?.();
     } catch (e) {
       studio.say(`${t('failed')}: ${(e as Error).message}`);
+    } finally {
+      setBusyId((cur) => (cur === c.id ? null : cur));
     }
   };
 
@@ -110,21 +118,26 @@ function Gallery({ onAiSplit, refreshKey }: { onAiSplit: (blob: Blob, name: stri
             <img alt="" loading="lazy" src={galleryFileUrl(c.id, 'thumb')} style={{ height: '100%', objectFit: 'cover', objectPosition: 'top', width: '100%' }} />
             <OriginBadge origin={c.origin} />
             <Flexbox gap={4} horizontal style={{ bottom: 4, left: 4, position: 'absolute', right: 4 }}>
-              <Button icon={Wand2} onClick={() => void withBlob(c, (b) => onAiSplit(b, c.name))} size={'small'} style={{ ...bar, flex: 1, minWidth: 0 }} title={t('split.open')} variant={'text'}>
+              <Button disabled={busyId !== null} icon={Wand2} onClick={() => onAiSplit(c)} size={'small'} style={{ ...bar, flex: 1, minWidth: 0 }} title={t('split.open')} variant={'text'}>
                 {t('tab.split')}
               </Button>
               <DropdownMenu
                 items={[
-                  { icon: ScanFace, key: 'quick', label: t('wb.useThis'), onClick: () => void withBlob(c, (b) => void studio.loadImageFile(new File([b], `${c.name}.${b.type === 'image/jpeg' ? 'jpg' : b.type === 'image/webp' ? 'webp' : 'png'}`, { type: b.type }))) },
+                  { icon: ScanFace, key: 'quick', label: t('wb.useThis'), onClick: () => void withBlob(c, (b) => studio.loadImageFile(new File([b], `${c.name}.${b.type === 'image/jpeg' ? 'jpg' : b.type === 'image/webp' ? 'webp' : 'png'}`, { type: b.type }))) },
                   { icon: Download, key: 'download', label: t('wb.download'), onClick: () => { window.open(galleryFileUrl(c.id, 'full'), '_blank', 'noopener'); } },
                   { type: 'divider' },
                   { danger: true, icon: Trash2, key: 'delete', label: t('wb.delete'), onClick: () => setConfirming(c.id) },
                 ]}
                 placement={'topRight'}
               >
-                <Button aria-label={t('art.more')} data-testid={`more-${c.id}`} icon={MoreHorizontal} size={'small'} style={bar} variant={'text'} />
+                <Button aria-label={t('art.more')} data-testid={`more-${c.id}`} disabled={busyId !== null} icon={MoreHorizontal} size={'small'} style={bar} variant={'text'} />
               </DropdownMenu>
             </Flexbox>
+            {busyId === c.id && (
+              <Flexbox align={'center'} data-testid={`busy-${c.id}`} justify={'center'} style={{ background: 'rgba(0,0,0,.55)', inset: 0, position: 'absolute' }}>
+                <Loader2 className="spin" size={22} style={{ color: '#fff' }} />
+              </Flexbox>
+            )}
             {confirming === c.id && (
               <Flexbox align={'center'} data-testid="confirm-delete" gap={8} justify={'center'} style={{ background: 'rgba(0,0,0,.65)', inset: 0, position: 'absolute' }}>
                 <Text style={{ color: '#fff' }}>{t('art.deleteAsk')}</Text>
@@ -141,10 +154,10 @@ function Gallery({ onAiSplit, refreshKey }: { onAiSplit: (blob: Blob, name: stri
   );
 }
 
-export function CreationsPane({ onAiSplit, wb }: { onAiSplit: (blob: Blob, name: string) => void; wb: Workbench }) {
+export function CreationsPane({ onAiSplit, onClose, wb }: { onAiSplit: (item: GalleryItem) => void; onClose?: () => void; wb: Workbench }) {
   return (
     <Gate intent={{ modal: 'gallery' }} wb={wb}>
-      <Gallery onAiSplit={onAiSplit} refreshKey={wb.refreshKey} />
+      <Gallery onAiSplit={onAiSplit} onClose={onClose} refreshKey={wb.refreshKey} />
     </Gate>
   );
 }

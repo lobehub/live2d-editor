@@ -540,12 +540,12 @@ function WizardBody({
   const [hoveredIssueCode, setHoveredIssueCode] = useState<string | null>(null);
   const [seededPlanSig, setSeededPlanSig] = useState<string | null>(null);
 
-  // Sync unavailable backbone gracefully once init completes
+  // Sync unavailable backbone gracefully once availability probe settles
   useEffect(() => {
-    if (snap.phase === 'ready' && !snap.backbone.available && selectedMode === 'backbone') {
+    if (snap.phase === 'ready' && !snap.backbone.probing && !snap.backbone.available && selectedMode === 'backbone') {
       setSelectedMode('layers');
     }
-  }, [snap.backbone.available, snap.phase, selectedMode]);
+  }, [snap.backbone.available, snap.backbone.probing, snap.phase, selectedMode]);
 
   // Seed default checklist once analysis arrives (or after source swap)
   useEffect(() => {
@@ -1071,7 +1071,8 @@ function WizardBody({
   const bodyExtras = useMemo(() => customExtras.filter((e) => !e.onHead), [customExtras]);
   const eyeFaceExprChoices = useMemo(() => exprChoices.filter((id) => !MOUTH_EXPR_KEYS.has(id)), [exprChoices]);
   const mouthExprChoices = useMemo(() => exprChoices.filter((id) => MOUTH_EXPR_KEYS.has(id)), [exprChoices]);
-  const sourceRatio = sourceDim && sourceDim.h > 0 ? sourceDim.w / sourceDim.h : 2 / 3;
+  const ratioDim = snap.sourceDim ? { h: snap.sourceDim.height, w: snap.sourceDim.width } : sourceDim;
+  const sourceRatio = ratioDim && ratioDim.h > 0 ? ratioDim.w / ratioDim.h : 2 / 3;
 
   return (
     <div className={wizardStyles.root} data-testid="split-wizard">
@@ -1329,7 +1330,7 @@ function WizardBody({
                 {snap.error === 'noForeground' ? (
                   <Text data-testid="wizard-error" type={'danger'}>{t('noForeground')}</Text>
                 ) : (
-                  <CreditNotice error={snap.error} onRetry={() => void session.init({ assemble: false })} wb={wb} />
+                  <CreditNotice error={snap.error} onRetry={() => void session.init({ assemble: false, eagerConfigure: true, probeBackbone: !!account.user })} wb={wb} />
                 )}
               </div>
               <Flexbox className={wizardStyles.stageFooter} horizontal justify={'flex-end'}>
@@ -1348,12 +1349,12 @@ function WizardBody({
                     <button
                       aria-pressed={selectedMode === 'backbone'}
                       data-testid="wiz-mode-seethrough"
-                      disabled={!snap.backbone.available}
+                      disabled={!snap.backbone.probing && !snap.backbone.available}
                       onClick={() => {
-                        if (!snap.backbone.available) return;
+                        if (!snap.backbone.probing && !snap.backbone.available) return;
                         setSelectedMode('backbone');
                       }}
-                      style={cardStyle(selectedMode === 'backbone', !snap.backbone.available)}
+                      style={cardStyle(selectedMode === 'backbone', !snap.backbone.probing && !snap.backbone.available)}
                       type="button"
                     >
                       <Flexbox gap={6}>
@@ -1362,12 +1363,12 @@ function WizardBody({
                             <Cpu size={15} />
                             <Text fontSize={14} weight={600}>{t('wiz.mode.seethrough')}</Text>
                           </Flexbox>
-                          <Tag color={snap.backbone.available ? 'blue' : undefined} size={'small'}>
-                            {snap.backbone.available ? t('wiz.mode.seethroughTag') : t('wiz.mode.unavailable')}
+                          <Tag color={snap.backbone.available || snap.backbone.probing ? 'blue' : undefined} size={'small'}>
+                            {snap.backbone.available || snap.backbone.probing ? t('wiz.mode.seethroughTag') : t('wiz.mode.unavailable')}
                           </Tag>
                         </Flexbox>
                         <Text fontSize={12} style={{ lineHeight: 1.5 }} type={'secondary'}>
-                          {snap.backbone.available ? t('wiz.mode.seethroughDesc') : t('sp.backbone.unavailable')}
+                          {snap.backbone.available || snap.backbone.probing ? t('wiz.mode.seethroughDesc') : t('sp.backbone.unavailable')}
                         </Text>
                       </Flexbox>
                     </button>
