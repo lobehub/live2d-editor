@@ -3,12 +3,13 @@ import { LobeHub } from '@lobehub/icons';
 import { Check, MoreHorizontal, Pencil, Plus, Search, Trash2 } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 
-import { fetchSamples, type SampleEntry } from '../../lib/samples.ts';
+import { cachedSamples, fetchSamples, type SampleEntry } from '../../lib/samples.ts';
 import { type DraftRow, getProject, type ProjectDetail, listDrafts, listProjects, type ProjectRow, projectFileUrl, renameProject } from '../../platform/index.ts';
 import { t } from '../i18n.ts';
 import { usePack } from '../packDraft.ts';
 import { packIdentity } from './pack/PackExport.tsx';
 import { useSnapshot, useStudio } from '../store.tsx';
+import { readWorksCache, removeWorkFromCache, writeWorksCache } from '../worksCache.ts';
 import { NameModal } from './NameModal.tsx';
 import { PanelBlock } from './PanelBlock.tsx';
 import { GeneratePane } from './workbench/GeneratePane.tsx';
@@ -89,28 +90,57 @@ export function workThumbUrl(
 export function WorksPane({ cards = false, onEdit, onNew, onPicked, wb }: { cards?: boolean; onEdit?: () => void; onNew?: () => void; onPicked?: () => void; wb: Workbench }) {
   const studio = useStudio();
   const { draftId, lang, model, projectId, projectsRev, unsaved } = useSnapshot();
-  const [items, setItems] = useState<ProjectRow[]>([]);
-  const [drafts, setDrafts] = useState<DraftRow[]>([]);
-  const [samples, setSamples] = useState<SampleEntry[] | null>(null);
+  const userId = wb.user?.id ?? null;
+  const initialCache = readWorksCache(userId);
+  const [items, setItems] = useState<ProjectRow[]>(() => initialCache?.items ?? []);
+  const [drafts, setDrafts] = useState<DraftRow[]>(() => initialCache?.drafts ?? []);
+  const [samples, setSamples] = useState<SampleEntry[] | null>(() => cachedSamples());
   const [renaming, setRenaming] = useState<ProjectRow | null>(null);
   const [deleting, setDeleting] = useState<{ id: string; label: string } | null>(null);
   const [removing, setRemoving] = useState(false);
-  const [loaded, setLoaded] = useState(false);
+  const [loaded, setLoaded] = useState<boolean>(() => initialCache !== null);
   const [query, setQuery] = useState('');
   const [picked, setPicked] = useState<string | null>(null);
   const [details, setDetails] = useState<Record<string, ProjectDetail>>({});
   const loadSeqRef = useRef(0);
+  const loadedRef = useRef(loaded);
+  loadedRef.current = loaded;
+  const lastUserRef = useRef(userId);
   const live = usePack(studio.pack);
-  const usable = !!wb.user;
+  const usable = !!userId;
 
-  useEffect(() => { void fetchSamples().then(setSamples, () => setSamples([])); }, []);
-  const load = useCallback(() => {
+  useEffect(() => {
+    if (samples !== null) return;
+    void fetchSamples().then(setSamples, () => setSamples([]));
+  }, [samples]);
+  const load = useCallback((uid: string) => {
     const seq = ++loadSeqRef.current;
-    const p = listProjects().then((rows) => { if (loadSeqRef.current === seq) setItems(rows); }, () => { if (loadSeqRef.current === seq) setItems([]); });
-    const d = listDrafts().then((rows) => { if (loadSeqRef.current === seq) setDrafts(rows); }, () => { if (loadSeqRef.current === seq) setDrafts([]); });
-    void Promise.all([p, d]).then(() => { if (loadSeqRef.current === seq) setLoaded(true); });
+    let nextItems: ProjectRow[] | null = null;
+    let nextDrafts: DraftRow[] | null = null;
+    const p = listProjects().then(
+      (rows) => { nextItems = rows; if (loadSeqRef.current === seq) setItems(rows); },
+      () => { if (loadSeqRef.current === seq && !loadedRef.current) setItems([]); },
+    );
+    const d = listDrafts().then(
+      (rows) => { nextDrafts = rows; if (loadSeqRef.current === seq) setDrafts(rows); },
+      () => { if (loadSeqRef.current === seq && !loadedRef.current) setDrafts([]); },
+    );
+    void Promise.all([p, d]).then(() => {
+      if (loadSeqRef.current !== seq) return;
+      if (nextItems !== null && nextDrafts !== null) writeWorksCache(uid, nextItems, nextDrafts);
+      setLoaded(true);
+    });
   }, []);
-  useEffect(() => { if (usable) load(); }, [usable, load, projectsRev]);
+  useEffect(() => {
+    if (lastUserRef.current !== userId) {
+      lastUserRef.current = userId;
+      const next = readWorksCache(userId);
+      setItems(next?.items ?? []);
+      setDrafts(next?.drafts ?? []);
+      setLoaded(next !== null);
+    }
+    if (userId) load(userId);
+  }, [userId, load, projectsRev]);
 
   const ids = new Set(items.map((p) => p.id));
   const pendingDrafts = new Map(drafts.filter((d) => ids.has(d.id)).map((d) => [d.id, d]));
@@ -355,6 +385,7 @@ export function WorksPane({ cards = false, onEdit, onNew, onPicked, wb }: { card
           try {
             await (ids.has(d.id) ? studio.removeProject(d.id) : studio.removeDraft(d.id));
             // Drop the deleted character immediately from local state so it never lingers while listProjects refetches.
+            removeWorkFromCache(userId, d.id);
             setItems((prev) => prev.filter((p) => p.id !== d.id));
             setDrafts((prev) => prev.filter((dr) => dr.id !== d.id));
             setPicked((cur) => (cur === d.id ? null : cur));

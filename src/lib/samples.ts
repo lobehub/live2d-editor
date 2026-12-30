@@ -46,6 +46,10 @@ export const samplesIndexUrl = (): string => {
 };
 
 let cached: Promise<SampleEntry[]> | null = null;
+let cachedList: SampleEntry[] | null = null;
+
+/** Synchronously returns the resolved samples list if `fetchSamples()` has already completed, else `null`. */
+export const cachedSamples = (): SampleEntry[] | null => cachedList;
 
 /** The available samples. A failed or empty index falls back to the one bundled character so the studio always has a model. */
 export function fetchSamples(): Promise<SampleEntry[]> {
@@ -55,13 +59,18 @@ export function fetchSamples(): Promise<SampleEntry[]> {
       const res = await fetch(url);
       if (res.ok) {
         const list = resolveSamples(await res.json(), url);
-        if (list.length) return list;
+        if (list.length) {
+          cachedList = list;
+          return list;
+        }
       }
     } catch {
       // fall through to the bundled sample
     }
     const base = new URL(`${assetsBase()}sample/claude/`, typeof location === 'undefined' ? 'http://localhost/' : location.href).toString();
-    return [{ base, id: 'claude', name: 'Claude', nameZh: 'Claude' }];
+    const fallback: SampleEntry[] = [{ base, id: 'claude', name: 'Claude', nameZh: 'Claude' }];
+    cachedList = fallback;
+    return fallback;
   })();
   return cached;
 }

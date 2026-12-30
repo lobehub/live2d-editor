@@ -29,6 +29,7 @@ import type { FxKind } from '../../core/variants.ts';
 import { type Lang, t } from '../i18n.ts';
 import { usePerfStats, useSnapshot, useStudio } from '../store.tsx';
 import { styles } from '../styles.ts';
+import { prefetchWorks } from '../worksCache.ts';
 
 const REPO_URL = 'https://github.com/lobehub/lobehub-live2d-studio';
 const LANG_SHORT: Record<Lang, string> = { en: 'EN', ja: '日本語', zh: '中文' };
@@ -328,7 +329,7 @@ export function LeftPanel() {
         onAiSplit={(url) => void openAi(url)}
         wb={wb}
       />
-      {!booting && <CharacterCard onEdit={() => { setPanelSection('info'); setPanelOpen(true); }} onSwitch={() => setListOpen(true)} />}
+      {!booting && <CharacterCard onEdit={() => { setPanelSection('info'); setPanelOpen(true); }} onPrefetch={() => prefetchWorks(wb.user?.id ?? null)} onSwitch={() => setListOpen(true)} />}
 
 
       {booting && <LeftSkeleton />}

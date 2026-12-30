@@ -46,6 +46,7 @@ async function mapConcurrent<T, R>(items: readonly T[], limit: number, fn: (item
 import { fetchSamples, layoutHintOf, readSampleSplit, splitCropsOf, type SplitLayoutHint } from '../lib/samples.ts';
 import type { CloseupGeom } from '../lib/splitPlan.ts';
 import { PackDraft, type Tier } from './packDraft.ts';
+import { clearWorksCache, removeWorkFromCache, writeWorksCache } from './worksCache.ts';
 import { blobThumbnail, compositeRestParts, makeModel, exportPartsPsd, exportPartsZip, projectManifest, projectThumbnail, exportRigJson, importLayered, layeredModel, loadLayeredFromUrl, rebuildFromLayout, splitLocal, type Model } from './model.ts';
 
 export type { Theme } from './themeMode.ts';
@@ -1020,6 +1021,7 @@ export class Studio {
   private loadedSampleId: string | null = null;
 
   setActiveUser = (userId: string | null): void => {
+    if (userId !== this.activeUserId) clearWorksCache();
     this.activeUserId = userId;
   };
 
@@ -1053,10 +1055,15 @@ export class Studio {
           await this.loadSample(saved.id);
           if (this.snap.model) return;
         } else {
+          // Warm the samples index in the background so opening the character switcher does not wait for it later.
+          void fetchSamples();
+          let projectsOk = true;
+          let draftsOk = true;
           const [projects, drafts] = await Promise.all([
-            listProjects().catch(() => []),
-            listDrafts().catch(() => []),
+            listProjects().catch(() => { projectsOk = false; return [] as Awaited<ReturnType<typeof listProjects>>; }),
+            listDrafts().catch(() => { draftsOk = false; return [] as Awaited<ReturnType<typeof listDrafts>>; }),
           ]);
+          if (projectsOk && draftsOk) writeWorksCache(userId, projects, drafts);
           const projIds = new Set(projects.map((p) => p.id));
           const draftIds = new Set(drafts.map((d) => d.id));
           if (saved && (saved.kind === 'project' || saved.kind === 'draft')) {
@@ -1262,6 +1269,7 @@ export class Studio {
       }
     }
     forgetLastWork(this.activeUserId, id);
+    removeWorkFromCache(this.activeUserId, id);
     const wasOnStage = this.snap.draftId === id || this.snap.projectId === id;
     if (wasOnStage) this.clearStage();
     // Refresh character lists right away instead of blocking behind downloading the next character on stage.
@@ -1277,6 +1285,7 @@ export class Studio {
     }
     try {
       const [projects, drafts] = await Promise.all([listProjects(), listDrafts()]);
+      writeWorksCache(this.activeUserId, projects, drafts);
       // User already picked another character (or started creating one) while we were listing; do not overwrite their choice.
       if (this.modelId !== stageRev || this.snap.model) return;
       const ids = new Set(projects.map((p) => p.id));
@@ -1356,6 +1365,7 @@ export class Studio {
     // an autosave that was already running when the work was deleted would store it again; the draft of this id goes too
     await deleteDraft(id).catch(() => undefined);
     forgetLastWork(this.activeUserId, id);
+    removeWorkFromCache(this.activeUserId, id);
     const wasOnStage = this.snap.projectId === id || this.snap.draftId === id;
     if (wasOnStage) this.clearStage();
     // Refresh character lists right away instead of blocking behind downloading the next character on stage.
