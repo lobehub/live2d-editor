@@ -1,5 +1,6 @@
 import { expect, it, vi } from 'vitest';
 import { Controller } from '../src/core/controller.ts';
+import { voiceProgressMetrics } from '../src/ui/components/pack/VoiceProgressBar.tsx';
 import { hasTouchAudio, PackDraft } from '../src/ui/packDraft.ts';
 
 it('requires matching audio and prefers recorded touch lines', () => {
@@ -26,11 +27,46 @@ it('applies the selected voice without replacing custom audio or saving partial 
     await expect(draft.applyGeneric('female')).rejects.toThrow('500');
     expect(draft.get().lines).toEqual([original]);
     fail = false;
-    await expect(draft.applyGeneric('male')).resolves.toBe(9);
+    const ticks: Array<[number, number]> = [];
+    await expect(draft.applyGeneric('male', (done, total) => ticks.push([done, total]))).resolves.toBe(9);
+    expect(ticks[0]).toEqual([0, 9]);
+    expect(ticks[ticks.length - 1]).toEqual([9, 9]);
+    expect(ticks.map(([d]) => d)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
     expect(draft.get().lines[0]).toBe(original);
     expect(hasTouchAudio(draft.get())).toBe(true);
     expect(draft.presetOf()).toBe('male');
   } finally {
     vi.unstubAllGlobals();
   }
+});
+
+it('computes voice progress metrics across preparing, active, clamped, and completed states', () => {
+  expect(voiceProgressMetrics(0, 0)).toEqual({
+    complete: false,
+    done: 0,
+    indeterminate: true,
+    percent: 0,
+    total: 0,
+  });
+  expect(voiceProgressMetrics(128, 132)).toEqual({
+    complete: false,
+    done: 128,
+    indeterminate: false,
+    percent: 97,
+    total: 132,
+  });
+  expect(voiceProgressMetrics(132, 132)).toEqual({
+    complete: true,
+    done: 132,
+    indeterminate: false,
+    percent: 100,
+    total: 132,
+  });
+  expect(voiceProgressMetrics(150, 132)).toEqual({
+    complete: true,
+    done: 132,
+    indeterminate: false,
+    percent: 100,
+    total: 132,
+  });
 });
