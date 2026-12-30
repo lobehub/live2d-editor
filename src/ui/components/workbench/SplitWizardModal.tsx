@@ -1,4 +1,4 @@
-import { Button, createStaticStyles, Flexbox, Modal, Tag, Text, Tooltip } from '@lobehub/ui';
+import { Button, createStaticStyles, Flexbox, Modal, Tag, Text, Tooltip, useMotionComponent } from '@lobehub/ui';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -55,6 +55,7 @@ import {
   ArtworkScanOverlay,
   ShimmerProgressBar,
   SplitDissectionStage,
+  TierCalibrationOverlay,
 } from './SplitMotionStage.tsx';
 import type { Workbench } from './useWorkbench.ts';
 
@@ -76,15 +77,12 @@ const MOUTH_EXPR_KEYS = new Set<CloseupId>(['mouth_open', 'mouth_smile', 'mouth_
 
 const wizardStyles = createStaticStyles(({ css, cssVar }) => ({
   artworkStage: css`
-    container-type: size;
     position: relative;
     display: flex;
     flex: 1;
-    align-items: center;
-    justify-content: center;
+    flex-direction: column;
     width: 100%;
     min-height: 0;
-    padding: 8px;
     overflow: hidden;
     background:
       radial-gradient(
@@ -102,6 +100,18 @@ const wizardStyles = createStaticStyles(({ css, cssVar }) => ({
       flex: none;
       height: 240px;
     }
+  `,
+  artworkViewport: css`
+    container-type: size;
+    position: relative;
+    display: flex;
+    flex: 1;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    min-height: 0;
+    padding: 12px;
+    overflow: hidden;
   `,
   stageCorner: css`
     pointer-events: none;
@@ -140,6 +150,54 @@ const wizardStyles = createStaticStyles(({ css, cssVar }) => ({
     border-inline-end-width: 1.5px;
     border-end-end-radius: 2px;
   `,
+  stageTick: css`
+    pointer-events: none;
+    position: absolute;
+    top: 50%;
+    width: 6px;
+    height: 1px;
+    background: color-mix(in srgb, ${cssVar.colorPrimary} 36%, ${cssVar.colorBorder});
+    transform: translateY(-50%);
+  `,
+  stageTickL: css`
+    inset-inline-start: 8px;
+  `,
+  stageTickR: css`
+    inset-inline-end: 8px;
+  `,
+  stageHud: css`
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 12px;
+    background: color-mix(in srgb, ${cssVar.colorBgContainer} 88%, transparent);
+    border-block-start: 1px solid ${cssVar.colorBorderSecondary};
+  `,
+  stepTrack: css`
+    position: relative;
+    flex: 0 0 20px;
+    height: 1px;
+    overflow: hidden;
+    background: ${cssVar.colorBorder};
+  `,
+  stepTrackFill: css`
+    position: absolute;
+    inset: 0;
+    background: ${cssVar.colorPrimary};
+    transform-origin: left center;
+    transform: scaleX(0);
+    transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+
+    &[data-done='true'] {
+      transform: scaleX(1);
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      transition: none;
+    }
+  `,
   layerGrid: css`
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(80px, 1fr));
@@ -172,10 +230,48 @@ const wizardStyles = createStaticStyles(({ css, cssVar }) => ({
       overflow: visible;
     }
   `,
+  tierSection: css`
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  `,
+  tierRail: css`
+    padding: 4px;
+    background: ${cssVar.colorFillQuaternary};
+    border: 1px solid ${cssVar.colorBorderSecondary};
+    border-radius: 12px;
+  `,
+  tierTrack: css`
+    position: relative;
+  `,
+  tierSlider: css`
+    pointer-events: none;
+    position: absolute;
+    inset-block: 0;
+    inset-inline-start: 0;
+    z-index: 0;
+    width: calc((100% - 12px) / 4);
+    background: ${cssVar.colorBgContainer};
+    border: 1px solid ${cssVar.colorPrimary};
+    border-radius: 8px;
+    box-shadow: ${cssVar.boxShadowTertiary};
+    transform: translateX(calc(var(--tier-idx, 1) * (100% + 4px)));
+    transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+
+    @media (prefers-reduced-motion: reduce) {
+      transition: none;
+    }
+
+    @media (max-width: 600px) {
+      display: none;
+    }
+  `,
   tierGrid: css`
+    position: relative;
+    z-index: 1;
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 6px;
+    gap: 4px;
 
     @media (max-width: 600px) {
       grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -185,24 +281,37 @@ const wizardStyles = createStaticStyles(({ css, cssVar }) => ({
     display: flex;
     flex-direction: column;
     justify-content: space-between;
-    gap: 6px;
+    gap: 8px;
     width: 100%;
     min-width: 0;
     padding: 8px;
     text-align: start;
     cursor: pointer;
-    background: ${cssVar.colorBgContainer};
-    border: 1px solid ${cssVar.colorBorderSecondary};
+    background: transparent;
+    border: 1px solid transparent;
     border-radius: 8px;
-    transition: border-color 150ms ease, background-color 150ms ease;
+    transition: background-color 150ms ease, border-color 150ms ease, transform 120ms ease-out;
 
-    &[data-selected='true'] {
-      background: ${cssVar.colorPrimaryBg};
-      border-color: ${cssVar.colorPrimary};
+    &:hover:not(:disabled):not([data-selected='true']) {
+      background: color-mix(in srgb, ${cssVar.colorBgContainer} 56%, transparent);
     }
 
-    &:hover:not(:disabled) {
-      border-color: ${cssVar.colorPrimary};
+    &:active:not(:disabled) {
+      transform: scale(0.985);
+    }
+
+    @media (max-width: 600px) {
+      &[data-selected='true'] {
+        background: ${cssVar.colorBgContainer};
+        border-color: ${cssVar.colorPrimary};
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      transition: none;
+      &:active:not(:disabled) {
+        transform: none;
+      }
     }
 
     &:disabled {
@@ -220,7 +329,7 @@ const wizardStyles = createStaticStyles(({ css, cssVar }) => ({
     height: 2px;
     border-radius: 999px;
     background: ${cssVar.colorFillSecondary};
-    transition: background-color 150ms ease;
+    transition: background-color 180ms ease, opacity 180ms ease;
 
     &[data-lit='true'] {
       background: ${cssVar.colorTextQuaternary};
@@ -259,8 +368,8 @@ const wizardStyles = createStaticStyles(({ css, cssVar }) => ({
     flex-direction: column;
     overflow: hidden;
     background: ${cssVar.colorBgContainer};
-    border: 1px solid ${cssVar.colorBorder};
-    border-radius: 10px;
+    border: 1px solid ${cssVar.colorBorderSecondary};
+    border-radius: 12px;
   `,
   blueprintHeader: css`
     display: flex;
@@ -269,22 +378,43 @@ const wizardStyles = createStaticStyles(({ css, cssVar }) => ({
     gap: 8px;
     align-items: center;
     justify-content: space-between;
-    padding: 6px 12px;
+    padding: 8px 12px;
     background: ${cssVar.colorFillQuaternary};
     border-block-end: 1px solid ${cssVar.colorBorderSecondary};
+  `,
+  moduleDots: css`
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  `,
+  moduleDot: css`
+    width: 6px;
+    height: 6px;
+    border-radius: 999px;
+    background: ${cssVar.colorFillSecondary};
+    transition: background-color 180ms ease, transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+
+    &[data-on='true'] {
+      background: ${cssVar.colorSuccess};
+      transform: scale(1.1);
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      transition: none;
+    }
   `,
   blueprintViewport: css`
     display: flex;
     flex: 1;
     flex-direction: column;
-    gap: 8px;
+    gap: 12px;
     justify-content: space-between;
-    padding: 8px 12px;
+    padding: 12px;
     background:
       radial-gradient(
-        circle at 20% 45%,
-        color-mix(in srgb, ${cssVar.colorPrimary} 8%, transparent) 0%,
-        transparent 60%
+        circle at 18% 24%,
+        color-mix(in srgb, ${cssVar.colorPrimary} 6%, transparent) 0%,
+        transparent 58%
       ),
       radial-gradient(${cssVar.colorFillSecondary} 1px, transparent 1px),
       ${cssVar.colorFillQuaternary};
@@ -294,10 +424,10 @@ const wizardStyles = createStaticStyles(({ css, cssVar }) => ({
     display: flex;
     flex-direction: column;
     gap: 6px;
-    padding: 8px 10px;
-    background: color-mix(in srgb, ${cssVar.colorBgContainer} 86%, transparent);
+    padding: 8px 12px;
+    background: color-mix(in srgb, ${cssVar.colorBgContainer} 90%, transparent);
     border: 1px solid ${cssVar.colorBorderSecondary};
-    border-radius: 6px;
+    border-radius: 8px;
   `,
   blueprintSpecRow: css`
     display: flex;
@@ -306,20 +436,11 @@ const wizardStyles = createStaticStyles(({ css, cssVar }) => ({
   `,
   blueprintSpecDot: css`
     flex: none;
-    width: 6px;
-    height: 6px;
-    margin-block-start: 4px;
+    width: 5px;
+    height: 5px;
+    margin-block-start: 6px;
     border-radius: 999px;
     background: ${cssVar.colorPrimary};
-  `,
-  blueprintFooter: css`
-    display: flex;
-    flex: none;
-    gap: 6px;
-    align-items: center;
-    padding: 6px 12px;
-    background: ${cssVar.colorBgContainer};
-    border-block-start: 1px solid ${cssVar.colorBorderSecondary};
   `,
   sectionCard: css`
     display: flex;
@@ -334,7 +455,7 @@ const wizardStyles = createStaticStyles(({ css, cssVar }) => ({
     display: flex;
     flex-direction: column;
     gap: 6px;
-    padding: 7px 9px;
+    padding: 8px;
     background: ${cssVar.colorBgContainer};
     border: 1px solid ${cssVar.colorBorderSecondary};
     border-radius: 8px;
@@ -342,7 +463,7 @@ const wizardStyles = createStaticStyles(({ css, cssVar }) => ({
   subCardGrid: css`
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 7px;
+    gap: 8px;
 
     @media (max-width: 560px) {
       grid-template-columns: 1fr;
@@ -351,7 +472,7 @@ const wizardStyles = createStaticStyles(({ css, cssVar }) => ({
   subCardGridExpr: css`
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1.32fr);
-    gap: 7px;
+    gap: 8px;
 
     @media (max-width: 560px) {
       grid-template-columns: 1fr;
@@ -368,49 +489,82 @@ const wizardStyles = createStaticStyles(({ css, cssVar }) => ({
   `,
   visualSampleCard: css`
     display: flex;
-    flex-direction: column;
-    gap: 6px;
+    align-items: center;
+    gap: 12px;
     width: 100%;
-    padding: 6px;
+    min-height: 84px;
+    padding: 12px;
     text-align: start;
     background: ${cssVar.colorBgContainer};
     border: 1px solid ${cssVar.colorBorderSecondary};
     border-radius: 8px;
-    transition: border-color 140ms ease, opacity 140ms ease, background-color 140ms ease;
+    transition: border-color 180ms ease, opacity 180ms ease, background-color 180ms ease, transform 120ms ease-out;
 
     &[data-enabled='true'] {
-      border-color: color-mix(in srgb, ${cssVar.colorPrimary} 38%, ${cssVar.colorBorderSecondary});
+      border-color: color-mix(in srgb, ${cssVar.colorPrimary} 34%, ${cssVar.colorBorderSecondary});
     }
 
     &[data-enabled='false'] {
       cursor: pointer;
-      opacity: 0.56;
+      opacity: 0.6;
 
       &:hover {
-        opacity: 0.88;
-        border-color: ${cssVar.colorBorder};
+        opacity: 0.94;
+        border-color: ${cssVar.colorPrimary};
       }
+
+      &:active {
+        transform: scale(0.988);
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      transition: none;
     }
   `,
   visualSampleGrid: css`
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 8px;
+    flex: 1;
+    align-content: center;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
 
     @media (max-width: 560px) {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
+      grid-template-columns: 1fr;
     }
   `,
   visualSampleThumb: css`
     position: relative;
     display: flex;
+    flex: none;
     align-items: center;
     justify-content: center;
-    width: 100%;
-    aspect-ratio: 240 / 108;
+    width: 92px;
+    height: 60px;
     overflow: hidden;
-    background: color-mix(in srgb, ${cssVar.colorFillTertiary} 75%, ${cssVar.colorBgLayout});
+    background: color-mix(in srgb, ${cssVar.colorFillTertiary} 72%, ${cssVar.colorBgLayout});
+    border: 1px solid ${cssVar.colorBorderSecondary};
     border-radius: 6px;
+  `,
+  sampleStatusBadge: css`
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 16px;
+    height: 16px;
+    border-radius: 999px;
+
+    &[data-enabled='true'] {
+      background: ${cssVar.colorSuccess};
+      color: ${cssVar.colorBgLayout};
+    }
+
+    &[data-enabled='false'] {
+      background: ${cssVar.colorFillTertiary};
+      border: 1px solid ${cssVar.colorBorderSecondary};
+      color: ${cssVar.colorTextTertiary};
+    }
   `,
   main: css`
     display: flex;
@@ -452,7 +606,7 @@ const wizardStyles = createStaticStyles(({ css, cssVar }) => ({
   stageFooter: css`
     flex: none;
     margin-block-start: auto;
-    padding-block-start: 10px;
+    padding-block-start: 12px;
     border-block-start: 1px solid ${cssVar.colorBorderSecondary};
   `,
   stageScroll: css`
@@ -489,12 +643,12 @@ const wizardStyles = createStaticStyles(({ css, cssVar }) => ({
   outpaintCard: css`
     display: flex;
     align-items: flex-start;
-    gap: 9px;
+    gap: 8px;
     width: 100%;
-    padding: 8px 10px;
+    padding: 8px 12px;
     text-align: start;
     cursor: pointer;
-    border-radius: 9px;
+    border-radius: 8px;
     background: ${cssVar.colorFillQuaternary};
     border: 1px solid ${cssVar.colorBorderSecondary};
     transition: border-color 140ms ease, background-color 140ms ease;
@@ -531,8 +685,8 @@ const wizardStyles = createStaticStyles(({ css, cssVar }) => ({
     display: flex;
     align-items: center;
     gap: 6px;
-    padding: 6px 10px;
-    border-radius: 9px;
+    padding: 6px 12px;
+    border-radius: 8px;
     background: ${cssVar.colorSuccessBg};
     border: 1px solid ${cssVar.colorSuccessBorder};
   `,
@@ -540,8 +694,8 @@ const wizardStyles = createStaticStyles(({ css, cssVar }) => ({
     display: flex;
     flex-direction: column;
     gap: 6px;
-    padding: 8px 10px;
-    border-radius: 9px;
+    padding: 8px 12px;
+    border-radius: 8px;
     background: ${cssVar.colorFillQuaternary};
     border: 1px solid ${cssVar.colorBorderSecondary};
   `,
@@ -549,7 +703,7 @@ const wizardStyles = createStaticStyles(({ css, cssVar }) => ({
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    padding: 2px 7px;
+    padding: 2px 8px;
     border-radius: 6px;
     font-size: 11px;
     line-height: 1.4;
@@ -640,9 +794,23 @@ function availableExpressionsFor(tierId: Tier['id']): CloseupId[] {
   return tierObj.closeups.filter((id) => EXPRESSION_SET.has(id));
 }
 
+function usePrefersReducedMotion(): boolean {
+  const [reduced, setReduced] = useState(
+    () => typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches,
+  );
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const onChange = (e: MediaQueryListEvent) => setReduced(e.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+  return reduced;
+}
+
 function StepPill({ active, done, index, label }: { active: boolean; done: boolean; index: number; label: string }) {
   return (
-    <Flexbox align={'center'} gap={6} horizontal style={{ opacity: active || done ? 1 : 0.48 }}>
+    <Flexbox align={'center'} gap={6} horizontal style={{ opacity: active || done ? 1 : 0.45, transition: 'opacity 180ms ease' }}>
       <span
         style={{
           alignItems: 'center',
@@ -656,9 +824,11 @@ function StepPill({ active, done, index, label }: { active: boolean; done: boole
           display: 'inline-flex',
           flex: 'none',
           fontSize: 11,
+          fontVariantNumeric: 'tabular-nums',
           fontWeight: 600,
           height: 20,
           justifyContent: 'center',
+          transition: 'background-color 180ms ease, color 180ms ease',
           width: 20,
         }}
       >
@@ -668,6 +838,14 @@ function StepPill({ active, done, index, label }: { active: boolean; done: boole
         {label}
       </Text>
     </Flexbox>
+  );
+}
+
+function StepConnector({ done }: { done: boolean }) {
+  return (
+    <span aria-hidden="true" className={wizardStyles.stepTrack}>
+      <span className={wizardStyles.stepTrackFill} data-done={done} />
+    </span>
   );
 }
 
@@ -725,9 +903,12 @@ function WizardBody({
 }: Omit<SplitWizardModalProps, 'open' | 'session'> & { session: SplitSession }) {
   const { lang } = useSnapshot();
   const account = useAccount();
+  const Motion = useMotionComponent();
+  const reducedMotion = usePrefersReducedMotion();
   const snap = useSyncExternalStore(session.subscribe, session.getSnapshot);
 
   const [selectedTier, setSelectedTier] = useState<Tier['id']>(() => readPrefTier());
+  const [tierPulseKey, setTierPulseKey] = useState(1);
   const [configSubstep, setConfigSubstep] = useState<'config' | 'analyze'>('config');
   const [reconfiguring, setReconfiguring] = useState(false);
   const [outpaintElapsedSec, setOutpaintElapsedSec] = useState(0);
@@ -760,6 +941,7 @@ function WizardBody({
   const applyTierPreset = useCallback(
     (nextTier: Tier['id']) => {
       setSelectedTier(nextTier);
+      setTierPulseKey((k) => k + 1);
       setEnabledGroups(defaultGroupsFor(snap.analysis, nextTier));
       setSubdivisions(defaultSubdivisionForTier(nextTier));
       setEnabledExprs(defaultExpressionsFor(nextTier));
@@ -1208,7 +1390,7 @@ function WizardBody({
       {/* 4-Step indicator */}
       <Flexbox
         align={'center'}
-        gap={10}
+        gap={12}
         horizontal
         style={{
           borderBlockEnd: '1px solid var(--lobe-color-border-secondary)',
@@ -1223,16 +1405,16 @@ function WizardBody({
           index={1}
           label={t('wiz.step.config')}
         />
-        <ArrowRight size={13} style={{ opacity: 0.35 }} />
+        <StepConnector done={stage === 'analyze' || stage === 'running' || stage === 'done'} />
         <StepPill
           active={stage === 'analyze'}
           done={stage === 'running' || stage === 'done'}
           index={2}
           label={t('wiz.step.analyze')}
         />
-        <ArrowRight size={13} style={{ opacity: 0.35 }} />
+        <StepConnector done={stage === 'running' || stage === 'done'} />
         <StepPill active={stage === 'running'} done={stage === 'done'} index={3} label={t('wiz.step.run')} />
-        <ArrowRight size={13} style={{ opacity: 0.35 }} />
+        <StepConnector done={stage === 'done'} />
         <StepPill active={stage === 'done'} done={false} index={4} label={t('wiz.step.done')} />
       </Flexbox>
 
@@ -1241,21 +1423,24 @@ function WizardBody({
         {/* Left: Artwork preview */}
         <div className={wizardStyles.leftCol}>
           <div className={wizardStyles.artworkStage}>
-            {!((stage === 'analyze' && snap.analyzing) || stage === 'running') && (
-              <>
-                <span aria-hidden="true" className={`${wizardStyles.stageCorner} ${wizardStyles.stageCornerTL}`} />
-                <span aria-hidden="true" className={`${wizardStyles.stageCorner} ${wizardStyles.stageCornerTR}`} />
-                <span aria-hidden="true" className={`${wizardStyles.stageCorner} ${wizardStyles.stageCornerBL}`} />
-                <span aria-hidden="true" className={`${wizardStyles.stageCorner} ${wizardStyles.stageCornerBR}`} />
-              </>
-            )}
-            <div
-              style={{
-                height: `min(100cqh, calc(100cqw / ${sourceRatio}))`,
-                position: 'relative',
-                width: `min(100cqw, calc(100cqh * ${sourceRatio}))`,
-              }}
-            >
+            <div className={wizardStyles.artworkViewport}>
+              {!((stage === 'analyze' && snap.analyzing) || stage === 'running') && (
+                <>
+                  <span aria-hidden="true" className={`${wizardStyles.stageCorner} ${wizardStyles.stageCornerTL}`} />
+                  <span aria-hidden="true" className={`${wizardStyles.stageCorner} ${wizardStyles.stageCornerTR}`} />
+                  <span aria-hidden="true" className={`${wizardStyles.stageCorner} ${wizardStyles.stageCornerBL}`} />
+                  <span aria-hidden="true" className={`${wizardStyles.stageCorner} ${wizardStyles.stageCornerBR}`} />
+                  <span aria-hidden="true" className={`${wizardStyles.stageTick} ${wizardStyles.stageTickL}`} />
+                  <span aria-hidden="true" className={`${wizardStyles.stageTick} ${wizardStyles.stageTickR}`} />
+                </>
+              )}
+              <div
+                style={{
+                  height: `min(100cqh, calc(100cqw / ${sourceRatio}))`,
+                  position: 'relative',
+                  width: `min(100cqw, calc(100cqh * ${sourceRatio}))`,
+                }}
+              >
               <PreviewThumbButton
                 iconSize={20}
                 label={snap.name}
@@ -1291,6 +1476,7 @@ function WizardBody({
                   }}
                 />
               </PreviewThumbButton>
+              {stage === 'configure' && <TierCalibrationOverlay pulseKey={tierPulseKey} />}
               <ArtworkScanOverlay
                 active={(stage === 'analyze' && snap.analyzing) || stage === 'running'}
                 mode={stage === 'analyze' ? 'analyze' : 'running'}
@@ -1379,11 +1565,18 @@ function WizardBody({
                       : isHigh
                         ? 'var(--lobe-color-error)'
                         : 'var(--lobe-color-warning)';
+                    const pillBg = hoverOutpaint
+                      ? 'var(--lobe-color-primary)'
+                      : isHigh
+                        ? 'var(--lobe-color-error)'
+                        : 'var(--lobe-color-warning-bg)';
+                    const pillBorder =
+                      !hoverOutpaint && !isHigh ? '1px solid var(--lobe-color-warning-border)' : 'none';
                     const pillTextColor = hoverOutpaint
                       ? 'var(--lobe-color-bg-layout)'
                       : isHigh
                         ? 'var(--lobe-color-text-light-solid)'
-                        : '#141414';
+                        : 'var(--lobe-color-warning-text)';
                     return (
                       <div
                         data-risk-box={item.code}
@@ -1404,14 +1597,15 @@ function WizardBody({
                         {isHovered && (
                           <span
                             style={{
-                              background: stroke,
+                              background: pillBg,
+                              border: pillBorder,
                               borderRadius: 4,
                               color: pillTextColor,
                               fontSize: 10,
                               fontWeight: 600,
                               left: 2,
                               lineHeight: 1.3,
-                              padding: '1px 5px',
+                              padding: '2px 6px',
                               position: 'absolute',
                               top: 2,
                               whiteSpace: 'nowrap',
@@ -1426,7 +1620,28 @@ function WizardBody({
                   })}
                 </div>
               )}
+              </div>
             </div>
+            {stage === 'configure' && (snap.sourceDim || sourceDim) && (
+              <div className={wizardStyles.stageHud}>
+                <Text
+                  className={styles.mono}
+                  fontSize={10}
+                  style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}
+                  type={'secondary'}
+                >
+                  {snap.sourceDim ? `${snap.sourceDim.width}×${snap.sourceDim.height}` : `${sourceDim!.w}×${sourceDim!.h}`}
+                </Text>
+                <Text
+                  className={styles.mono}
+                  fontSize={10}
+                  style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}
+                  weight={600}
+                >
+                  L{TIER_RANK[selectedTier] + 1} · {tierShortLabel(selectedTier)}
+                </Text>
+              </div>
+            )}
           </div>
 
           <Flexbox gap={6} style={{ flex: 'none', minWidth: 0, width: '100%' }}>
@@ -1434,28 +1649,34 @@ function WizardBody({
               <Text ellipsis fontSize={12} style={{ flex: '1 1 0', minWidth: 0 }} title={snap.name} weight={600}>
                 {snap.name}
               </Text>
-              {(snap.sourceDim || sourceDim) && (
-                <Text
-                  className={styles.mono}
-                  fontSize={11}
-                  style={{ flex: 'none', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}
-                  type={'secondary'}
-                >
-                  {snap.sourceDim ? `${snap.sourceDim.width}×${snap.sourceDim.height}` : `${sourceDim!.w}×${sourceDim!.h}`}
-                </Text>
+              {stage === 'configure' ? (
+                <Tag size={'small'} style={{ flex: 'none', margin: 0 }}>{targetBadge}</Tag>
+              ) : (
+                (snap.sourceDim || sourceDim) && (
+                  <Text
+                    className={styles.mono}
+                    fontSize={11}
+                    style={{ flex: 'none', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}
+                    type={'secondary'}
+                  >
+                    {snap.sourceDim ? `${snap.sourceDim.width}×${snap.sourceDim.height}` : `${sourceDim!.w}×${sourceDim!.h}`}
+                  </Text>
+                )
               )}
             </Flexbox>
-            <Flexbox gap={4} horizontal wrap={'wrap'}>
-              <Tag size={'small'}>{targetBadge}</Tag>
-              {(stage === 'analyze' || stage === 'running' || stage === 'done') && (
-                <Tag color={'info'} size={'small'}>
-                  Nano Banana · {tierShortLabel(activeTier)}
-                </Tag>
-              )}
-              {(stage === 'running' || stage === 'done') && skippedCount > 0 && (
-                <Tag size={'small'}>{t('wiz.skippedSummary').replace('{n}', String(skippedCount))}</Tag>
-              )}
-            </Flexbox>
+            {stage !== 'configure' && (
+              <Flexbox gap={4} horizontal wrap={'wrap'}>
+                <Tag size={'small'}>{targetBadge}</Tag>
+                {(stage === 'analyze' || stage === 'running' || stage === 'done') && (
+                  <Tag color={'info'} size={'small'}>
+                    Nano Banana · {tierShortLabel(activeTier)}
+                  </Tag>
+                )}
+                {(stage === 'running' || stage === 'done') && skippedCount > 0 && (
+                  <Tag size={'small'}>{t('wiz.skippedSummary').replace('{n}', String(skippedCount))}</Tag>
+                )}
+              </Flexbox>
+            )}
             {stage === 'analyze' && !snap.analyzing && (
               <Text fontSize={11} style={{ lineHeight: 1.45 }} type={'secondary'}>
                 {t('wiz.hoverArtworkHint')}
@@ -1492,96 +1713,13 @@ function WizardBody({
           {stage === 'configure' && (
             <div className={wizardStyles.stageShell}>
               <div className={wizardStyles.stageScroll}>
-                {/* Section 1: 4-Column Precision Tier Strip */}
-                <div className={wizardStyles.sectionCard}>
+                {/* Zone 1: Borderless Header + Precision Sliding Tier Rail */}
+                <div className={wizardStyles.tierSection}>
                   <Flexbox align={'center'} gap={8} horizontal justify={'space-between'} wrap={'wrap'}>
                     <Flexbox align={'center'} gap={6} horizontal>
                       <Sparkles size={13} style={{ color: 'var(--lobe-color-primary)', flex: 'none' }} />
                       <Text fontSize={12} weight={600}>{t('wiz.tierTitle')}</Text>
                       <Tag size={'small'} style={{ margin: 0 }}>Nano Banana</Tag>
-                    </Flexbox>
-                    <Text fontSize={11} style={{ fontVariantNumeric: 'tabular-nums' }} type={'secondary'}>
-                      {selectedPlanPreview.countBadge}
-                    </Text>
-                  </Flexbox>
-                  <div className={wizardStyles.tierGrid}>
-                    {TIERS.map((tier) => {
-                      const selected = selectedTier === tier.id;
-                      const rank = TIER_RANK[tier.id];
-                      const name = tierShortLabel(tier.id);
-                      const nbCount = tierImages(tier);
-                      const credits = tierCredits(tier, wb.pricing);
-                      const primaryMetric = t(`wiz.nbTier.${tier.id}.short`).replaceAll('{n}', String(nbCount));
-                      const priceLine =
-                        credits !== undefined
-                          ? `${t('wiz.nbTier.aiShort').replace('{n}', String(nbCount))} · ${formatUsd(credits)}`
-                          : t('wiz.nbTier.aiShort').replace('{n}', String(nbCount));
-
-                      return (
-                        <button
-                          aria-pressed={selected}
-                          className={wizardStyles.tierTile}
-                          data-selected={selected}
-                          data-testid={`wiz-tier-${tier.id}`}
-                          disabled={!tier.available}
-                          key={tier.id}
-                          onClick={() => applyTierPreset(tier.id)}
-                          type="button"
-                        >
-                          <Flexbox gap={6} style={{ minWidth: 0, width: '100%' }}>
-                            <Flexbox align={'center'} gap={4} horizontal justify={'space-between'} style={{ minWidth: 0 }}>
-                              <Text ellipsis fontSize={13} style={{ minWidth: 0 }} weight={600}>
-                                {name}
-                              </Text>
-                              {tier.id === 'fine' && (
-                                <span className={wizardStyles.tierBadge} data-tone="primary">
-                                  {t('wiz.tagRecShort')}
-                                </span>
-                              )}
-                              {tier.id === 'ultra_plus' && (
-                                <span className={wizardStyles.tierBadge} data-tone="pro">
-                                  {t('wiz.tagProShort')}
-                                </span>
-                              )}
-                            </Flexbox>
-                            <div aria-hidden="true" className={wizardStyles.tierMeter}>
-                              {[0, 1, 2, 3].map((seg) => (
-                                <span
-                                  className={wizardStyles.tierMeterBar}
-                                  data-lit={seg <= rank}
-                                  data-selected={selected}
-                                  key={seg}
-                                />
-                              ))}
-                            </div>
-                          </Flexbox>
-                          <Flexbox gap={2} style={{ minWidth: 0, width: '100%' }}>
-                            <Text ellipsis fontSize={11} style={{ fontVariantNumeric: 'tabular-nums', fontWeight: 500 }}>
-                              {primaryMetric}
-                            </Text>
-                            {priceLine && (
-                              <Text ellipsis fontSize={10} style={{ fontVariantNumeric: 'tabular-nums' }} type={'secondary'}>
-                                {priceLine}
-                              </Text>
-                            )}
-                          </Flexbox>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {/* Section 2: Live Tech Blueprint Preview (matching Step 2 Dissection Stage DNA) */}
-                <div className={wizardStyles.blueprintCard} data-testid="wiz-plan-preview">
-                  <div className={wizardStyles.blueprintHeader}>
-                    <Flexbox align={'center'} gap={6} horizontal style={{ minWidth: 0 }}>
-                      <Layers size={13} style={{ color: 'var(--lobe-color-primary)', flex: 'none' }} />
-                      <Text ellipsis fontSize={12} weight={600}>
-                        {t('wiz.preview.title')}
-                      </Text>
-                      <Tag color={'info'} size={'small'} style={{ flex: 'none', margin: 0 }}>
-                        {tierShortLabel(selectedTier)}
-                      </Tag>
                     </Flexbox>
                     <Flexbox align={'center'} gap={8} horizontal style={{ flex: 'none' }}>
                       <Flexbox align={'center'} gap={4} horizontal>
@@ -1595,6 +1733,105 @@ function WizardBody({
                           {selectedPlanPreview.priceText}
                         </Text>
                       )}
+                    </Flexbox>
+                  </Flexbox>
+
+                  <div className={wizardStyles.tierRail}>
+                    <div
+                      className={wizardStyles.tierTrack}
+                      style={{ '--tier-idx': TIER_RANK[selectedTier] } as React.CSSProperties}
+                    >
+                      <div aria-hidden="true" className={wizardStyles.tierSlider} />
+                      <div className={wizardStyles.tierGrid}>
+                        {TIERS.map((tier) => {
+                          const selected = selectedTier === tier.id;
+                          const rank = TIER_RANK[tier.id];
+                          const name = tierShortLabel(tier.id);
+                          const nbCount = tierImages(tier);
+                          const credits = tierCredits(tier, wb.pricing);
+                          const primaryMetric = t(`wiz.nbTier.${tier.id}.short`).replaceAll('{n}', String(nbCount));
+                          const priceLine =
+                            credits !== undefined
+                              ? `${t('wiz.nbTier.aiShort').replace('{n}', String(nbCount))} · ${formatUsd(credits)}`
+                              : t('wiz.nbTier.aiShort').replace('{n}', String(nbCount));
+
+                          return (
+                            <button
+                              aria-pressed={selected}
+                              className={wizardStyles.tierTile}
+                              data-selected={selected}
+                              data-testid={`wiz-tier-${tier.id}`}
+                              disabled={!tier.available}
+                              key={tier.id}
+                              onClick={() => applyTierPreset(tier.id)}
+                              type="button"
+                            >
+                              <Flexbox gap={6} style={{ minWidth: 0, width: '100%' }}>
+                                <Flexbox align={'center'} gap={4} horizontal justify={'space-between'} style={{ minWidth: 0 }}>
+                                  <Text ellipsis fontSize={13} style={{ minWidth: 0 }} weight={600}>
+                                    {name}
+                                  </Text>
+                                  {tier.id === 'fine' && (
+                                    <span className={wizardStyles.tierBadge} data-tone="primary">
+                                      {t('wiz.tagRecShort')}
+                                    </span>
+                                  )}
+                                  {tier.id === 'ultra_plus' && (
+                                    <span className={wizardStyles.tierBadge} data-tone="pro">
+                                      {t('wiz.tagProShort')}
+                                    </span>
+                                  )}
+                                </Flexbox>
+                                <div aria-hidden="true" className={wizardStyles.tierMeter}>
+                                  {[0, 1, 2, 3].map((seg) => (
+                                    <span
+                                      className={wizardStyles.tierMeterBar}
+                                      data-lit={seg <= rank}
+                                      data-selected={selected}
+                                      key={seg}
+                                    />
+                                  ))}
+                                </div>
+                              </Flexbox>
+                              <Flexbox gap={2} style={{ minWidth: 0, width: '100%' }}>
+                                <Text ellipsis fontSize={11} style={{ fontVariantNumeric: 'tabular-nums', fontWeight: 500 }}>
+                                  {primaryMetric}
+                                </Text>
+                                {priceLine && (
+                                  <Text ellipsis fontSize={10} style={{ fontVariantNumeric: 'tabular-nums' }} type={'secondary'}>
+                                    {priceLine}
+                                  </Text>
+                                )}
+                              </Flexbox>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Zone 2: Unified Live Rig Blueprint HUD */}
+                <div className={wizardStyles.blueprintCard} data-testid="wiz-plan-preview">
+                  <div className={wizardStyles.blueprintHeader}>
+                    <Flexbox align={'center'} gap={6} horizontal style={{ minWidth: 0 }}>
+                      <Layers size={13} style={{ color: 'var(--lobe-color-primary)', flex: 'none' }} />
+                      <Text ellipsis fontSize={12} weight={600}>
+                        {t('wiz.preview.title')}
+                      </Text>
+                      <Tag color={'info'} size={'small'} style={{ flex: 'none', margin: 0 }}>
+                        {tierShortLabel(selectedTier)}
+                      </Tag>
+                    </Flexbox>
+                    <Flexbox align={'center'} gap={8} horizontal style={{ flex: 'none' }}>
+                      <div aria-hidden="true" className={wizardStyles.moduleDots}>
+                        {selectedPlanPreview.samples.map((s) => (
+                          <span className={wizardStyles.moduleDot} data-on={s.enabled} key={s.key} />
+                        ))}
+                      </div>
+                      <Text fontSize={11} style={{ fontVariantNumeric: 'tabular-nums' }} type={'secondary'}>
+                        {selectedPlanPreview.countBadge}
+                      </Text>
                     </Flexbox>
                   </div>
 
@@ -1625,35 +1862,33 @@ function WizardBody({
                                   filter: sample.enabled ? 'none' : 'grayscale(0.85)',
                                   height: '100%',
                                   objectFit: 'contain',
+                                  transition: 'filter 180ms ease, opacity 180ms ease',
                                   width: '100%',
                                 }}
                               />
-                              <span
-                                style={{
-                                  alignItems: 'center',
-                                  background: sample.enabled
-                                    ? 'var(--lobe-color-success)'
-                                    : 'color-mix(in srgb, var(--lobe-color-bg-layout) 82%, transparent)',
-                                  border: sample.enabled ? 'none' : '1px solid var(--lobe-color-border)',
-                                  borderRadius: 999,
-                                  color: sample.enabled ? 'var(--lobe-color-bg-layout)' : 'var(--lobe-color-text-tertiary)',
-                                  display: 'inline-flex',
-                                  height: 15,
-                                  insetBlockStart: 4,
-                                  insetInlineEnd: 4,
-                                  justifyContent: 'center',
-                                  position: 'absolute',
-                                  width: 15,
-                                }}
-                              >
-                                {sample.enabled ? <Check size={10} /> : <Lock size={9} />}
-                              </span>
                             </div>
-                            <Flexbox gap={1} style={{ minWidth: 0, width: '100%' }}>
-                              <Text ellipsis fontSize={11} weight={600}>
-                                {sample.title}
-                              </Text>
-                              <Text ellipsis fontSize={10} type={'secondary'}>
+                            <Flexbox gap={4} style={{ flex: 1, minWidth: 0 }}>
+                              <Flexbox align={'center'} gap={6} horizontal justify={'space-between'} style={{ minWidth: 0 }}>
+                                <Text ellipsis fontSize={12} style={{ minWidth: 0 }} weight={600}>
+                                  {sample.title}
+                                </Text>
+                                <Motion.span
+                                  animate={{ opacity: 1, scale: 1 }}
+                                  className={wizardStyles.sampleStatusBadge}
+                                  data-enabled={sample.enabled}
+                                  initial={reducedMotion ? false : { opacity: 0.4, scale: 0.78 }}
+                                  key={`${sample.key}-${sample.enabled ? 'on' : 'off'}`}
+                                  transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                                >
+                                  {sample.enabled ? <Check size={10} strokeWidth={2.5} /> : <Lock size={9} />}
+                                </Motion.span>
+                              </Flexbox>
+                              <Text
+                                ellipsis={{ rows: 2 }}
+                                fontSize={11}
+                                style={{ lineHeight: 1.35 }}
+                                type={'secondary'}
+                              >
                                 {sample.detail}
                               </Text>
                             </Flexbox>
@@ -1662,7 +1897,13 @@ function WizardBody({
                       })}
                     </div>
 
-                    <div className={wizardStyles.blueprintSpec}>
+                    <Motion.div
+                      animate={{ opacity: 1, y: 0 }}
+                      className={wizardStyles.blueprintSpec}
+                      initial={reducedMotion ? false : { opacity: 0, y: 4 }}
+                      key={selectedTier}
+                      transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                    >
                       <div className={wizardStyles.blueprintSpecRow}>
                         <span aria-hidden="true" className={wizardStyles.blueprintSpecDot} />
                         <Text fontSize={11} style={{ lineHeight: 1.5 }} type={'secondary'}>
@@ -1681,22 +1922,18 @@ function WizardBody({
                           {selectedPlanPreview.motion}
                         </Text>
                       </div>
-                    </div>
-                  </div>
-
-                  <div className={wizardStyles.blueprintFooter}>
-                    <ScanSearch size={12} style={{ color: 'var(--lobe-color-primary)', flex: 'none' }} />
-                    <Text fontSize={11} style={{ lineHeight: 1.4 }} type={'secondary'}>
-                      {t('wiz.preview.freeAnalyze')}
-                    </Text>
+                    </Motion.div>
                   </div>
                 </div>
               </div>
 
-              <Flexbox align={'center'} className={wizardStyles.stageFooter} gap={8} horizontal justify={'space-between'} wrap={'wrap'}>
-                <Text fontSize={12} style={{ flex: '1 1 180px', lineHeight: 1.45 }} type={'secondary'}>
-                  {t('wiz.editorLaterHint')}
-                </Text>
+              <Flexbox align={'center'} className={wizardStyles.stageFooter} gap={12} horizontal justify={'space-between'} wrap={'wrap'}>
+                <Flexbox align={'center'} gap={6} horizontal style={{ flex: '1 1 200px', minWidth: 0 }}>
+                  <ScanSearch size={13} style={{ color: 'var(--lobe-color-primary)', flex: 'none' }} />
+                  <Text fontSize={12} style={{ lineHeight: 1.4 }} type={'secondary'}>
+                    {t('wiz.preview.freeAnalyze')}
+                  </Text>
+                </Flexbox>
                 <Flexbox align={'center'} gap={8} horizontal style={{ flex: 'none', marginInlineStart: 'auto' }}>
                   <Button data-testid="wiz-cancel" onClick={reconfiguring ? () => setReconfiguring(false) : onCancel}>
                     {t('art.cancel')}
@@ -1857,7 +2094,7 @@ function WizardBody({
                             display: 'inline-flex',
                             fontSize: 11,
                             gap: 4,
-                            padding: '2px 7px',
+                            padding: '2px 8px',
                           }}
                         >
                           <Lock size={10} />
@@ -1894,7 +2131,7 @@ function WizardBody({
                                       onClick={() => toggleGroup(g.key)}
                                       onMouseEnter={() => setHoveredKey(g.key)}
                                       onMouseLeave={() => setHoveredKey((cur) => (cur === g.key ? null : cur))}
-                                      style={{ ...chipStyle(checked, hoveredKey === g.key), fontSize: 11, padding: '3px 7px' }}
+                                      style={{ ...chipStyle(checked, hoveredKey === g.key), fontSize: 11, padding: '2px 8px' }}
                                       type="button"
                                     >
                                       {checked ? <Check size={11} /> : null}
@@ -1913,7 +2150,7 @@ function WizardBody({
                                       onClick={() => toggleExtraId(e.id)}
                                       onMouseEnter={() => setHoveredKey(e.id)}
                                       onMouseLeave={() => setHoveredKey((cur) => (cur === e.id ? null : cur))}
-                                      style={{ ...chipStyle(checked, hoveredKey === e.id), fontSize: 11, padding: '3px 7px' }}
+                                      style={{ ...chipStyle(checked, hoveredKey === e.id), fontSize: 11, padding: '2px 8px' }}
                                       type="button"
                                     >
                                       {checked ? <Check size={11} /> : null}
@@ -1949,7 +2186,7 @@ function WizardBody({
                                       onClick={() => toggleGroup(g.key)}
                                       onMouseEnter={() => setHoveredKey(g.key)}
                                       onMouseLeave={() => setHoveredKey((cur) => (cur === g.key ? null : cur))}
-                                      style={{ ...chipStyle(checked, hoveredKey === g.key), fontSize: 11, padding: '3px 7px' }}
+                                      style={{ ...chipStyle(checked, hoveredKey === g.key), fontSize: 11, padding: '2px 8px' }}
                                       type="button"
                                     >
                                       {checked ? <Check size={11} /> : null}
@@ -1968,7 +2205,7 @@ function WizardBody({
                                       onClick={() => toggleExtraId(e.id)}
                                       onMouseEnter={() => setHoveredKey(e.id)}
                                       onMouseLeave={() => setHoveredKey((cur) => (cur === e.id ? null : cur))}
-                                      style={{ ...chipStyle(checked, hoveredKey === e.id), fontSize: 11, padding: '3px 7px' }}
+                                      style={{ ...chipStyle(checked, hoveredKey === e.id), fontSize: 11, padding: '2px 8px' }}
                                       type="button"
                                     >
                                       {checked ? <Check size={11} /> : null}
@@ -2047,7 +2284,7 @@ function WizardBody({
                               data-plan-sub={key}
                               key={key}
                               onClick={() => setSubdivisions((prev) => ({ ...prev, [key]: !prev[key] }))}
-                              style={{ ...chipStyle(checked), fontSize: 11, justifyContent: 'flex-start', padding: '4px 7px', width: '100%' }}
+                              style={{ ...chipStyle(checked), fontSize: 11, justifyContent: 'flex-start', padding: '4px 8px', width: '100%' }}
                               type="button"
                             >
                               {checked ? <Check size={11} style={{ flex: 'none' }} /> : null}
@@ -2090,7 +2327,7 @@ function WizardBody({
                                       data-plan-expr={id}
                                       key={id}
                                       onClick={() => toggleExprId(id)}
-                                      style={{ ...chipStyle(checked), fontSize: 11, padding: '3px 7px' }}
+                                      style={{ ...chipStyle(checked), fontSize: 11, padding: '2px 8px' }}
                                       type="button"
                                     >
                                       {checked ? <Check size={11} /> : null}
@@ -2121,7 +2358,7 @@ function WizardBody({
                                       data-plan-expr={id}
                                       key={id}
                                       onClick={() => toggleExprId(id)}
-                                      style={{ ...chipStyle(checked), fontSize: 11, padding: '3px 7px' }}
+                                      style={{ ...chipStyle(checked), fontSize: 11, padding: '2px 8px' }}
                                       type="button"
                                     >
                                       {checked ? <Check size={11} /> : null}
@@ -2241,7 +2478,7 @@ function WizardBody({
                     border: '1px solid var(--lobe-color-success-border)',
                     borderRadius: 8,
                     flex: 'none',
-                    padding: '6px 10px',
+                    padding: '6px 12px',
                   }}
                 >
                   <CheckCircle2 size={14} style={{ color: 'var(--lobe-color-success)', flex: 'none' }} />
