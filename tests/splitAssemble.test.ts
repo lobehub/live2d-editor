@@ -613,4 +613,96 @@ describe('assembleSplit mixed 1K/2K full-canvas layers and drift warnings', () =
     );
     expect(ultraAssembled.enhancement?.subdividedHairParts ?? []).toEqual([]);
   });
+
+  it('flags empty headwear on Ultra splits and losslessly recovers a dropped bonnet/hat from source without carving body diffs', async () => {
+    const W = 240;
+    const H = 320;
+    const raw = createImage(W, H);
+    paintRect(raw, 0, 0, W, H, [255, 255, 255, 255]);
+
+    // Ornate Lolita bonnet/hat sitting on the crown above face (y=8..42, x=70..170)
+    paintRect(raw, 70, 8, 100, 34, [42, 32, 54, 255]);
+    paintRect(raw, 80, 14, 80, 18, [238, 232, 236, 255]); // white lace trim
+    paintRect(raw, 108, 16, 24, 14, [185, 32, 52, 255]); // red rose on bonnet
+    // Front hair crown/bangs below bonnet (y=40..66)
+    paintRect(raw, 76, 40, 88, 26, [225, 145, 175, 255]);
+    // Back hair (y=36..220)
+    paintRect(raw, 62, 36, 116, 184, [215, 130, 165, 255]);
+    // Face (y=50..108, x=84..156)
+    paintRect(raw, 84, 50, 72, 58, [246, 224, 212, 255]);
+    // Side hair ornaments (red bows on left & right of head, y=56..78)
+    paintRect(raw, 56, 56, 18, 22, [190, 28, 48, 255]);
+    paintRect(raw, 166, 56, 18, 22, [190, 28, 48, 255]);
+    // Body / torso + chest bow + small body alignment difference (simulating skirt/arm diff that must NOT become an Ultra residual)
+    paintRect(raw, 80, 108, 80, 176, [44, 50, 86, 255]);
+    paintRect(raw, 104, 114, 32, 18, [198, 42, 66, 255]);
+    paintRect(raw, 96, 210, 28, 24, [245, 210, 60, 255]); // body-area diff
+
+    const owner = new Uint8Array(W * H);
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        const o = (y * W + x) * 4;
+        if (raw.data[o] < 250 || raw.data[o + 1] < 250 || raw.data[o + 2] < 250) owner[y * W + x] = 1;
+      }
+    }
+
+    // Ultra front_hair cleanly erased the bonnet and painted pink hair crown instead
+    const aiFront = makeSurface(W, H);
+    paintRect(aiFront, 76, 36, 88, 30, [225, 145, 175, 255]);
+    const aiBack = makeSurface(W, H);
+    paintRect(aiBack, 62, 36, 116, 184, [215, 130, 165, 255]);
+    const aiBody = makeSurface(W, H);
+    paintRect(aiBody, 80, 108, 80, 176, [44, 50, 86, 255]);
+    const aiHairOrn = makeSurface(W / 2, H / 2);
+    paintRect(aiHairOrn, 28, 28, 9, 11, [190, 28, 48, 255]);
+    paintRect(aiHairOrn, 83, 28, 9, 11, [190, 28, 48, 255]);
+    const aiChestBow = makeSurface(W / 2, H / 2);
+    paintRect(aiChestBow, 52, 57, 16, 9, [198, 42, 66, 255]);
+    // Blank transparent 1K headwear (model returned empty PNG)
+    const blankHeadwear1K = makeSurface(W / 2, H / 2);
+
+    const ctx = makeSplitCtx(raw, owner);
+    const ids = ['back_hair', 'front_hair', 'body', 'headwear', 'hair_ornament', 'chest_bow'];
+    const doneBlank = new Map<string, DoneLayer>([
+      ['back_hair', { file: makeLayerFile('back_hair.png', aiBack), version: 1 }],
+      ['front_hair', { file: makeLayerFile('front_hair.png', aiFront), version: 1 }],
+      ['body', { file: makeLayerFile('body.png', aiBody), version: 1 }],
+      ['hair_ornament', { file: makeLayerFile('hair_ornament.png', aiHairOrn), version: 1 }],
+      ['chest_bow', { file: makeLayerFile('chest_bow.png', aiChestBow), version: 1 }],
+      ['headwear', { file: makeLayerFile('headwear.png', blankHeadwear1K), version: 1 }],
+    ]);
+
+    const assembled = await assembleSplit(ctx, 'ultra-blank-hat', ids, doneBlank, new Map());
+
+    // 1. Blank headwear is flagged with `empty` warning instead of silent success
+    expect(assembled.warnings.headwear).toBe('empty');
+
+    // 2. Crown-only residual recovery restored the bonnet as `headwear` above the head
+    const recoveredHat = assembled.manifest.parts.find((p) => p.id === 'headwear');
+    expect(recoveredHat).toBeDefined();
+    expect(recoveredHat!.head).toBe(true);
+    expect(recoveredHat!.z).toBeGreaterThanOrEqual(12);
+    expect(recoveredHat!.y).toBeLessThan(30);
+    expect(assembled.enhancement?.residualAccessoryParts).toContain('headwear');
+
+    // 3. Body-area alignment diffs were NOT carved into fake Ultra body accessories
+    expect(assembled.manifest.parts.some((p) => p.id.startsWith('acc_soft_body_res') || p.id.startsWith('acc_hard_body_res'))).toBe(false);
+
+    // 4. Failed headwear (absent from `done` entirely) still triggers crown recovery once core head layers finish
+    const doneFailed = new Map(doneBlank);
+    doneFailed.delete('headwear');
+    const assembledFailed = await assembleSplit(ctx, 'ultra-failed-hat', ids, doneFailed, new Map());
+    expect(assembledFailed.manifest.parts.some((p) => p.id === 'headwear')).toBe(true);
+
+    // 5. Normal non-empty headwear suppresses residual carving completely (no duplicate headwear or body residuals)
+    const validHeadwear1K = makeSurface(W / 2, H / 2);
+    paintRect(validHeadwear1K, 35, 4, 50, 17, [42, 32, 54, 255]);
+    paintRect(validHeadwear1K, 40, 7, 40, 9, [238, 232, 236, 255]);
+    paintRect(validHeadwear1K, 54, 8, 12, 7, [185, 32, 52, 255]);
+    const doneValid = new Map(doneBlank);
+    doneValid.set('headwear', { file: makeLayerFile('headwear.png', validHeadwear1K), version: 1 });
+    const assembledValid = await assembleSplit(ctx, 'ultra-valid-hat', ids, doneValid, new Map());
+    expect(assembledValid.warnings.headwear).toBeUndefined();
+    expect(assembledValid.enhancement?.residualAccessoryParts ?? []).toEqual([]);
+  });
 });

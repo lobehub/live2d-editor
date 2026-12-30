@@ -372,12 +372,20 @@ describe('vision face layout parsing and mapping', () => {
           'only the headwear: the hat, cap, headband, hair frill, mask or headdress worn on top of the head, with any bow or badge attached to it; complete the part hidden behind the hair. No hair, no face, no hanging charms.',
       ),
     ).toBe('headwear');
+    expect(
+      layerIdOfPrompt(
+        LAYER_PREFIX +
+          'only the visible headwear worn on the head (hat, cap, beret, headband, hair frill, mask or headdress) with any bow or badge attached to it, keeping its exact position, scale, tilt and lower edge from the input. Do NOT move, enlarge or droop the headwear downward, and do NOT invent or paint a dark hidden underside or inner bowl extending down over the bangs, forehead, face or eyes. No hair, no face, no hanging charms.',
+      ),
+    ).toBe('headwear');
 
     // Skirt forbids moving/rotating/shrinking and hollow 3D waistband openings
     expect(LAYERS.skirt).toMatch(/exact position, scale/i);
     expect(LAYERS.skirt).toMatch(/hollow|inner waistband|waist opening/i);
-    // Headwear forbids drooping downward or inventing a hidden underside over bangs/face/eyes
+    // Headwear covers bonnets/lace headdresses, forbids blank outputs and drooping underside over bangs/face/eyes
     expect(LAYERS.headwear).toMatch(/exact position, scale/i);
+    expect(LAYERS.headwear).toMatch(/bonnet|lace headdress/i);
+    expect(LAYERS.headwear).toMatch(/do NOT output a blank/i);
     expect(LAYERS.headwear).toMatch(/underside|inner/i);
     expect(LAYERS.headwear).not.toMatch(/complete the part hidden behind the hair/i);
   });

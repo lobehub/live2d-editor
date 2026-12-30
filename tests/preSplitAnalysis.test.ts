@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const analyzeArtworkMock = vi.fn();
@@ -7,6 +9,7 @@ const assembleSplitMock = vi.fn(async (..._args: unknown[]) => ({
   warnings: {},
 }));
 const drawLayerMock = vi.fn();
+const isBlankLayerFileMock = vi.fn<(file: File) => Promise<boolean>>(async () => false);
 
 vi.mock('../src/ui/nbSplit.ts', () => ({
   analyzeArtwork: (...args: unknown[]) => analyzeArtworkMock(...args),
@@ -14,6 +17,7 @@ vi.mock('../src/ui/nbSplit.ts', () => ({
   cropGeomOf: vi.fn(() => undefined),
   detectExtras: vi.fn(async () => []),
   drawLayer: (...args: unknown[]) => drawLayerMock(...args),
+  isBlankLayerFile: (file: File) => isBlankLayerFileMock(file),
   layerDefaultPrompt: (id: string, tier: string, _extras?: unknown[], activeUltra?: string[]) =>
     `${tier}:${id}:${activeUltra ? activeUltra.join(',') : 'all'}`,
   prepareSplit: vi.fn(async () => ({})),
@@ -61,6 +65,8 @@ beforeEach(() => {
   analyzeArtworkMock.mockReset();
   assembleSplitMock.mockClear();
   drawLayerMock.mockReset();
+  isBlankLayerFileMock.mockReset();
+  isBlankLayerFileMock.mockResolvedValue(false);
   vi.stubGlobal('URL', { createObjectURL: () => 'blob:x', revokeObjectURL: () => {} });
 });
 
@@ -186,6 +192,36 @@ describe('Pre-split artwork analysis and custom skip plan', () => {
     const hairSkippedHeadwear = tierPrompt('front_hair', 'ultra', [], ['hair_ornament'])!;
     expect(hairSkippedHeadwear).not.toContain('any hat, cap');
     expect(hairSkippedHeadwear).toContain('hair clips');
+    expect(hairSkippedHeadwear).toMatch(/Keep any hat, bonnet.*intact/i);
+
+    const hairNoExclusions = tierPrompt('front_hair', 'ultra', [], ['skirt'])!;
+    expect(hairNoExclusions).not.toContain('Do NOT draw ;');
+    expect(hairNoExclusions).toMatch(/Keep any hat, bonnet.*intact/i);
+  });
+
+  it('automatically retries headwear once with a non-blank reminder when Nano Banana returns a blank transparent PNG', async () => {
+    let headwearCalls = 0;
+    const promptsSeen: string[] = [];
+    drawLayerMock.mockImplementation(async (_ctx, id: string, prompt: string) => {
+      if (id === 'headwear') {
+        headwearCalls++;
+        promptsSeen.push(prompt);
+        return { name: headwearCalls === 1 ? 'headwear-blank.png' : 'headwear-ok.png' } as unknown as File;
+      }
+      return { name: `${id}.png` } as unknown as File;
+    });
+    isBlankLayerFileMock.mockImplementation(async (file: File) => file.name === 'headwear-blank.png');
+
+    const session = new SplitSession(new Blob(['x']), 'bonnet-girl', { onAssemble: () => {}, onAuthError: () => {} });
+    await session.init({ assemble: false });
+    session.setTier('ultra_plus');
+    session.run(['headwear']);
+    await vi.waitFor(() => {
+      expect(session.getSnapshot().layers.find((l) => l.id === 'headwear')?.status).toBe('done');
+    });
+
+    expect(headwearCalls).toBe(2);
+    expect(promptsSeen[1]).toContain('previous output was completely blank');
   });
 
   it('caches SplitSession.analyze() across repeated calls and skips unchecked layers, extras, and expressions in Nano Banana mode', async () => {
@@ -218,5 +254,12 @@ describe('Pre-split artwork analysis and custom skip plan', () => {
     expect(ids).toContain('eyes_closed');
     expect(ids).not.toContain('eyes_starry');
     expect(ids).not.toContain('mouth_o');
+  });
+
+  it('SplitWizardModal renders absent part groups as clickable force-include buttons and respects enabledGroups in customPlan', () => {
+    const src = readFileSync(resolve(import.meta.dirname, '../src/ui/components/workbench/SplitWizardModal.tsx'), 'utf8');
+    expect(src).not.toContain('if (!present || !enabledGroups.has(g.key))');
+    expect(src).toContain('if (!enabledGroups.has(g.key))');
+    expect(src).toMatch(/<button[\s\S]*?data-plan-absent=\{g\.key\}[\s\S]*?onClick=\{\(\) => toggleGroup\(g\.key\)\}/);
   });
 });

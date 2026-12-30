@@ -44,6 +44,7 @@ import {
   type DoneLayer,
   detectExtras,
   drawLayer,
+  isBlankLayerFile,
   layerDefaultPrompt,
   outpaintCroppedEdges,
   type OutpaintTransportStage,
@@ -187,6 +188,40 @@ interface Hooks {
 const PARALLEL = 5;
 /** A failed draw is tried once more (transient upstream errors, rate limits); a sign-in problem or a stop is not retried. */
 const RETRIES = 1;
+
+/** Full-canvas layers that must not silently succeed as an all-transparent blank image (retried once automatically). */
+const NON_EMPTY_RETRY_LAYERS = new Set<string>([
+  'arm_l',
+  'arm_r',
+  'back_hair',
+  'body',
+  'chest_bow',
+  'front_hair',
+  'front_hair_l',
+  'front_hair_r',
+  'hair_ornament',
+  'hair_side_l',
+  'hair_side_r',
+  'hair_tip_l',
+  'hair_tip_r',
+  'headwear',
+  'skirt',
+  'waist_ornament',
+]);
+const shouldRetryBlankLayer = (id: SplitLayerId): boolean => NON_EMPTY_RETRY_LAYERS.has(id) || isCustomLayer(id);
+const BLANK_RETRY_HINT =
+  ' IMPORTANT: The previous output was completely blank/transparent — make sure the requested visible part from the input is clearly drawn in place with crisp opaque colours and alpha.';
+const appendBlankRetryHint = (prompt: string): string =>
+  prompt.includes('previous output was completely blank') ? prompt : `${prompt}${BLANK_RETRY_HINT}`;
+
+/** Safely checks whether a drawn file is blank; ignores missing mock exports in partial unit-test harnesses. */
+async function checkBlankLayerFile(file: File): Promise<boolean> {
+  try {
+    return typeof isBlankLayerFile === 'function' ? await isBlankLayerFile(file) : false;
+  } catch {
+    return false;
+  }
+}
 
 /** Full-canvas layers whose silhouettes locate the head opening cleanly before face/eye/mouth close-ups are cropped. */
 const FACE_ANCHOR_LAYERS = new Set<SplitLayerId>(['back_hair', 'front_hair', 'hair_side_l', 'hair_side_r', 'body', 'arm_l', 'arm_r']);
@@ -1357,9 +1392,21 @@ export class SplitSession {
       let file: File;
       let prompt = this.state(id).prompt;
       let usedSafeFallback = false;
+      let retriedBlank = false;
       for (let attempt = 0; ; attempt++) {
         try {
           file = await drawLayer(this.ctx!, id, prompt, signal, onStatus);
+          if (
+            !signal.aborted &&
+            !retriedBlank &&
+            attempt < RETRIES &&
+            shouldRetryBlankLayer(id) &&
+            (await checkBlankLayerFile(file))
+          ) {
+            retriedBlank = true;
+            prompt = appendBlankRetryHint(prompt);
+            continue;
+          }
           break;
         } catch (e) {
           if (signal.aborted || (e as Error).name === 'AbortError' || e instanceof NotSignedInError || isInsufficientCredits(e)) throw e;
