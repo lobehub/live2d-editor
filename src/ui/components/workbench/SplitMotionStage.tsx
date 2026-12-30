@@ -157,6 +157,7 @@ const motionStyles = createStaticStyles(({ css, cssVar }) => ({
   stageCard: css`
     position: relative;
     display: flex;
+    flex: none;
     flex-direction: column;
     overflow: hidden;
     border: 1px solid ${cssVar.colorBorderSecondary};
@@ -164,12 +165,12 @@ const motionStyles = createStaticStyles(({ css, cssVar }) => ({
     background: ${cssVar.colorBgContainer};
   `,
   stageCardFill: css`
-    flex: 1;
-    min-height: 0;
+    flex: 1 0 auto;
   `,
   viewport: css`
     position: relative;
     display: flex;
+    flex: none;
     flex-direction: column;
     justify-content: center;
     overflow: hidden;
@@ -186,7 +187,7 @@ const motionStyles = createStaticStyles(({ css, cssVar }) => ({
     border-block-end: 1px solid ${cssVar.colorBorderSecondary};
   `,
   viewportFill: css`
-    flex: 1;
+    flex: 1 0 auto;
     min-height: 196px;
     padding: 20px 18px;
   `,

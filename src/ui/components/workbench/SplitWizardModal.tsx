@@ -519,6 +519,10 @@ const wizardStyles = createStaticStyles(({ css, cssVar }) => ({
     overflow-y: auto;
     padding-inline-end: 2px;
 
+    > * {
+      flex-shrink: 0;
+    }
+
     @media (max-width: 720px) {
       flex: none;
       overflow-y: visible;
@@ -2032,13 +2036,15 @@ function WizardBody({
             <div className={wizardStyles.stageShell} data-testid="wiz-analyze">
               {snap.analyzing ? (
                 <>
-                  <SplitDissectionStage
-                    elapsedSec={analyzeElapsedSec}
-                    fill
-                    mode="analyze"
-                    plannedChips={selectedPlanPreview.caps}
-                    sourceUrl={displaySourceUrl}
-                  />
+                  <div className={wizardStyles.stageScroll}>
+                    <SplitDissectionStage
+                      elapsedSec={analyzeElapsedSec}
+                      fill
+                      mode="analyze"
+                      plannedChips={selectedPlanPreview.caps}
+                      sourceUrl={displaySourceUrl}
+                    />
+                  </div>
                   <Flexbox align={'center'} className={wizardStyles.stageFooter} gap={8} horizontal justify={'space-between'}>
                     <Text fontSize={12} type={'secondary'}>{t('wiz.analyzing')}</Text>
                     <Button
