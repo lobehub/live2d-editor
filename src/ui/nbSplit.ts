@@ -32,10 +32,12 @@ import {
   isLayerMisplaced,
   type OcclusionConflict,
   promoteOccludingArmSegments,
+  recoverMissingNeckFromSource,
   refinePlacedLayer,
   restoreVisibleSourcePixels,
   sanitizeClosedEyeVariants,
   sanitizeEyeHighlightsInSclera,
+  sanitizeNeckLayerOrder,
   solveOcclusionDag,
   splitLeftRightCC,
   stripOpaqueFlatBackdrop,
@@ -1034,6 +1036,12 @@ export async function assembleSplit(
 
     // 4. Restore crisp original source pixels for every visibly exposed pixel while tone-matching occluded AI fill
     restoreVisibleSourcePixels(layerInputs, scaledSrc);
+
+    // 4.25. Enforce anatomical neck order and recover missing/truncated neck skin from source once face & body are ready
+    assembledParts = sanitizeNeckLayerOrder(assembledParts, scaledLayout).parts;
+    if (drawnIds.has('face') && drawnIds.has('body')) {
+      assembledParts = recoverMissingNeckFromSource(assembledParts, scaledLayout, scaledSrc, { foreground: fgMask }).parts;
+    }
 
     // 4.5. Carve duplicate limbs left on body/skirt, extend legs/neck/arms/shoulders/hair roots & heal skirt hem creases so motion never opens cracks or double limbs
     assembledParts = carveDuplicateLimbsFromBody(assembledParts, scaledLayout).parts;
