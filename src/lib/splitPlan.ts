@@ -49,7 +49,7 @@ export const LAYERS = {
   leg_l: LEG_PROMPT('LEFT'),
   leg_r: LEG_PROMPT('RIGHT'),
   headwear:
-    'only the visible headwear worn on the head (hat, cap, beret, headband, hair frill, mask or headdress) with any bow or badge attached to it, keeping its exact position, scale, tilt and lower edge from the input. Do NOT move, enlarge or droop the headwear downward, and do NOT invent or paint a dark hidden underside or inner bowl extending down over the bangs, forehead, face or eyes. No hair, no face, no hanging charms.',
+    'only the visible headwear worn on the head (hat, cap, beret, bonnet, lace headdress, maid headpiece, headband, hair frill, crown, mask or hood) with any lace, flowers, roses, ribbons, bows or badges attached to it, keeping its exact position, scale, tilt and lower edge from the input (do NOT output a blank transparent canvas if any headwear or lace headdress is visible). Do NOT move, enlarge or droop the headwear downward, and do NOT invent or paint a dark hidden underside or inner bowl extending down over the bangs, forehead, face or eyes. No hair, no face, no hanging ear charms.',
   hair_ornament:
     'only the ornaments that hang from the hair and ears, keeping their exact positions and sizes from the input: hair clips with their dangling charms, ribbons and tails, bells, tassels and earrings. Complete each one cleanly in place without shifting or resizing. Keep the rest of the canvas transparent (no hair, no hat, no face, no outfit).',
   chest_bow:
@@ -295,8 +295,21 @@ export const ultraBodyPrompt = (chosen: LayerId[], extras: DetectedPart[] = []):
   return `ONLY the upper torso garment sprite as an isolated 2D Live2D layer, keeping its exact position, scale and painting style from the input: ${keepPhrase}. Stop cleanly at the inner shoulder seam where the sleeves attach (do NOT duplicate outer sleeves or sleeve cuffs). ${lowerLine} Keep the head, hair, hat, arms, sleeves and hands completely transparent.${excludeLine} Smoothly complete only the small fabric areas of this upper garment behind overlapping hair strands, ribbons or sleeves.`;
 };
 /** The front hair without the ornaments, headwear, ears, ahoge and (in Ultra+) separated side bangs that have their own layers. */
-export const ultraFrontHairPrompt = (chosen: LayerId[], extras: DetectedPart[] = []): string =>
-  `${HAIR_BLOCK_FRONT} Do NOT draw ${unique([...chosen.map((c) => (['headwear', 'hair_ornament', 'ahoge', 'cat_ear_l', 'cat_ear_r', 'front_hair_l', 'front_hair_r'].includes(c) ? (EXCLUDES[c] ?? '') : '')), ...extras.filter((e) => e.onHead).map((e) => e.description)].filter(Boolean)).join(', ')}; paint the hair plainly where they were.`;
+export const ultraFrontHairPrompt = (chosen: LayerId[], extras: DetectedPart[] = []): string => {
+  const excluded = unique([
+    ...chosen.map((c) =>
+      ['headwear', 'hair_ornament', 'ahoge', 'cat_ear_l', 'cat_ear_r', 'front_hair_l', 'front_hair_r'].includes(c)
+        ? (EXCLUDES[c] ?? '')
+        : '',
+    ),
+    ...extras.filter((e) => e.onHead).map((e) => e.description),
+  ].filter(Boolean));
+  const keepHeadwearLine = chosen.includes('headwear')
+    ? ''
+    : ' Keep any hat, bonnet, lace headdress, headband or headwear worn on the head intact on this layer.';
+  if (excluded.length === 0) return `${HAIR_BLOCK_FRONT}${keepHeadwearLine}`;
+  return `${HAIR_BLOCK_FRONT} Do NOT draw ${excluded.join(', ')}; paint the hair plainly where they were.${keepHeadwearLine}`;
+};
 const ULTRA_PLUS_BACK_HAIR_PROMPT =
   `${HAIR_BLOCK_BACK} Do NOT draw the lower back hair hanging below the shoulders (it is drawn as its own layer); stop smoothly around shoulder/upper-back height as a clean rounded mass.`;
 /** Ultra+ face base without human ears (since `ears` draws `ear_l` and `ear_r` separately for 3D head-turn parallax). */
@@ -757,6 +770,10 @@ const LEGACY_PROMPTS: [string, string][] = [
     'only the headwear: the hat, cap, headband, hair frill, mask or headdress worn on top of the head, with any bow or badge attached to it; complete the part hidden behind the hair. No hair, no face, no hanging charms.',
   ],
   [
+    'headwear',
+    'only the visible headwear worn on the head (hat, cap, beret, headband, hair frill, mask or headdress) with any bow or badge attached to it, keeping its exact position, scale, tilt and lower edge from the input. Do NOT move, enlarge or droop the headwear downward, and do NOT invent or paint a dark hidden underside or inner bowl extending down over the bangs, forehead, face or eyes. No hair, no face, no hanging charms.',
+  ],
+  [
     'hair_ornament',
     'only the ornaments that hang from the hair and ears: hair clips with their dangling charms, ribbons and tails, bells, tassels and earrings. Complete each one as a whole object. No hair, no hat, no face, no clothes.',
   ],
@@ -1071,7 +1088,7 @@ export interface SplitCustomPlan {
 export const ANALYZE_SPLIT_PROMPT =
   'You inspect ONE anime character illustration before Live2D rigging to report: (1) which optional body/outfit parts are ACTUALLY visible, (2) any extra accessories, and (3) whether the illustration is suitable for direct Live2D splitting or should first be standardized into a clean front-view A-pose standing illustration. ' +
   'For each standard group key in "groups" (arms, hair_side, hair_tip, back_hair_low, headwear, hair_ornament, ahoge, cat_ears, jacket_torso, collar, chest_bow, skirt, waist_ornament, legs, tail), return: present (boolean) and box ({x,y,w,h} in 0..1000 normalised image coordinates, or null when present is false). ' +
-  'Definitions: arms = visible sleeves/arms; hair_side = distinct long side locks framing the cheeks/jaw; hair_tip = loose hair tips hanging below the shoulders; back_hair_low = long back hair hanging below the shoulders behind the body/torso (false for short hair); headwear = hat/cap/headband/headdress/hair frill/sleep mask worn on the head; hair_ornament = clips/ribbons/bells/tassels/earrings on hair or ears; ahoge = single stray antenna strand sticking up from crown; cat_ears = animal ears (fox/cat/wolf/bunny); jacket_torso = distinct outer jacket/coat/cardigan/capelet/shawl worn over a shirt or dress (false for a single-layer dress/top); collar = distinct neckline collar/lapel/fur collar trim/choker/shoulder straps around the neck and upper chest; chest_bow = bow/tie/brooch/necklace at collar; skirt = skirt or dress lower flare; waist_ornament = bows/tags/pouches/charms hanging at waist; legs = visible thighs/knees/stockings/shoes (false for bust-up/waist-up crops); tail = animal tail. ' +
+  'Definitions: arms = visible sleeves/arms; hair_side = distinct long side locks framing the cheeks/jaw; hair_tip = loose hair tips hanging below the shoulders; back_hair_low = long back hair hanging below the shoulders behind the body/torso (false for short hair); headwear = any hat/cap/beret/bonnet/lace headdress/maid headpiece/headband/hair frill/crown/tiara/sleep mask worn on top of or framing the head (still true even if partially cropped at the top frame edge); hair_ornament = clips/ribbons/bells/tassels/earrings on hair or ears; ahoge = single stray antenna strand sticking up from crown; cat_ears = animal ears (fox/cat/wolf/bunny); jacket_torso = distinct outer jacket/coat/cardigan/capelet/shawl worn over a shirt or dress (false for a single-layer dress/top); collar = distinct neckline collar/lapel/fur collar trim/choker/shoulder straps around the neck and upper chest; chest_bow = bow/tie/brooch/necklace at collar; skirt = skirt or dress lower flare; waist_ornament = bows/tags/pouches/charms hanging at waist; legs = visible thighs/knees/stockings/shoes (false for bust-up/waist-up crops); tail = animal tail. ' +
   'Also list up to 6 additional clearly visible independent accessories/props in "extras" NOT covered above (e.g. bag, backpack, cape, wings, glasses, scarf, halo, held item), each with name (English), nameZh (Chinese), description (English phrase with colour/position), soft (boolean), onHead (boolean), and optional box ({x,y,w,h} in 0..1000). Return an empty extras array if none. ' +
   'Also return "suitability" with: ' +
   'framing ("full_body" head-to-toe | "three_quarter" cropped at thighs/knees/shins | "half_body" cropped at waist/hips | "bust_up" chest/shoulders up); ' +

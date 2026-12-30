@@ -498,6 +498,9 @@ async function placeDrawnLayer(id: SplitLayerId, entry: DoneLayer, pctx: PlaceCo
         }
       }
     }
+    if (parts.length === 0) {
+      warn = 'empty';
+    }
   } else {
     const spec: CloseupSpec = CLOSEUPS[id as CloseupId];
     // Strip accidental solid-white / fake PNG checkerboard backdrops on close-up overlays (keep `face` & `eye_sclera` untouched).
@@ -693,26 +696,60 @@ export async function assembleSplit(
       subdividedHairParts.push(...sub.addedIds);
     }
 
-    // 2. Residual accessory recovery once all planned full-canvas layers are drawn (recovers dropped bows/pins/props)
+    // 2. Residual accessory recovery once all planned full-canvas layers are drawn (recovers dropped bows/pins/props/headwear)
     const plannedFullIds = ids.filter((id) => id in LAYERS || isCustomLayer(id));
     const coreFullReady =
       drawnIds.has('body') &&
       drawnIds.has('front_hair') &&
       drawnIds.has('back_hair') &&
       plannedFullIds.every((id) => drawnIds.has(id));
-    if (coreFullReady && (subdivisions ? subdivisions.residual : true)) {
+    const coreHeadReady =
+      drawnIds.has('body') &&
+      drawnIds.has('front_hair') &&
+      drawnIds.has('back_hair') &&
+      (!plannedIds.has('hair_ornament') || drawnIds.has('hair_ornament'));
+    const hasDedicatedBodyOrnaments =
+      plannedIds.has('hair_ornament') && plannedIds.has('chest_bow');
+    const headwearRendered = presentIds.has('headwear');
+    const missingPlannedHeadwear = plannedIds.has('headwear') && !headwearRendered;
+    if (
+      (coreFullReady || (coreHeadReady && missingPlannedHeadwear)) &&
+      (subdivisions ? subdivisions.residual : true)
+    ) {
       // Ultra splits already draw dedicated headwear/hair_ornament/chest_bow/waist_ornament + detected accessories,
-      // so skip pixel-diff residual carving on Ultra (which otherwise picks up arm/leg alignment diffs as fake accessories).
-      const hasDedicatedOrnaments =
-        plannedIds.has('hair_ornament') && plannedIds.has('headwear') && plannedIds.has('chest_bow');
+      // so skip noisy full-body residual carving on Ultra — EXCEPT when `headwear` produced no rendered pixels
+      // (blank/failed/skipped), in which case run targeted crown-only recovery so a dropped hat/bonnet is restored losslessly.
+      const hasDedicatedOrnaments = hasDedicatedBodyOrnaments && headwearRendered;
       if (!hasDedicatedOrnaments) {
         const extracted = extractResidualAccessories(scaledSrc, assembledParts, scaledLayout, {
           foreground: fgMask,
         });
+        const crownOnly = hasDedicatedBodyOrnaments && !headwearRendered;
+        const faceMidY = scaledLayout.face.y + scaledLayout.face.h * 0.45;
+        const crownCutoffY = scaledLayout.face.y + scaledLayout.face.h * 0.25;
+        let promotedHeadwear = false;
         for (const acc of extracted) {
-          residualIds.add(acc.id);
-          residualAccessoryParts.push(acc.id);
-          assembledParts.push(acc);
+          const isCrownCandidate =
+            acc.head === true &&
+            acc.y < crownCutoffY &&
+            acc.y + acc.image.height * 0.5 < faceMidY;
+          if (crownOnly && !isCrownCandidate) continue;
+          let part = acc;
+          if (crownOnly && !promotedHeadwear && isCrownCandidate) {
+            promotedHeadwear = true;
+            part = {
+              ...acc,
+              group: 'accessory',
+              head: true,
+              id: 'headwear',
+              name: 'Headwear',
+              nameZh: '头饰',
+              z: Math.max(12, acc.z),
+            };
+          }
+          residualIds.add(part.id);
+          residualAccessoryParts.push(part.id);
+          assembledParts.push(part);
         }
       }
     }
@@ -1093,3 +1130,27 @@ function trimCanvas(c: HTMLCanvasElement): Omit<PlacedLayer, 'id'> | null {
 
 /** alpha below this is the model's faint noise, not drawing */
 const NOISE_ALPHA = 24;
+
+/** Returns true when a generated layer image contains no visible drawn pixels (all alpha below `NOISE_ALPHA`). */
+export async function isBlankLayerFile(file: File): Promise<boolean> {
+  if (typeof createImageBitmap !== 'function' || typeof document === 'undefined') return false;
+  let bmp: ImageBitmap | null = null;
+  try {
+    bmp = await createImageBitmap(file);
+    const c = document.createElement('canvas');
+    c.width = bmp.width;
+    c.height = bmp.height;
+    const g = c.getContext('2d', { willReadFrequently: true });
+    if (!g) return false;
+    g.drawImage(bmp, 0, 0);
+    const px = new Uint32Array(g.getImageData(0, 0, c.width, c.height).data.buffer);
+    for (let i = 0; i < px.length; i++) {
+      if (px[i] >>> 24 >= NOISE_ALPHA) return false;
+    }
+    return true;
+  } catch {
+    return false;
+  } finally {
+    bmp?.close();
+  }
+}

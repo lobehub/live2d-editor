@@ -10,6 +10,7 @@ import {
   Layers,
   Loader2,
   Lock,
+  Plus,
   RefreshCw,
   ScanSearch,
   SlidersHorizontal,
@@ -832,12 +833,12 @@ function WizardBody({
     [detectedCroppedEdges.length, wb.pricing],
   );
 
-  // Compute skipped layer IDs & current custom plan from checklist state
+  // Compute skipped layer IDs & current custom plan from checklist state.
+  // Absent groups start unchecked via `defaultGroupsFor`, so clicking one in the absent row force-includes it cleanly.
   const customPlan = useMemo<SplitCustomPlan>(() => {
     const skipped: string[] = [];
     for (const g of ANALYZABLE_PART_GROUPS) {
-      const present = snap.analysis ? snap.analysis.groups[g.key]?.present !== false : true;
-      if (!present || !enabledGroups.has(g.key)) {
+      if (!enabledGroups.has(g.key)) {
         skipped.push(...g.layerIds);
       }
     }
@@ -848,7 +849,7 @@ function WizardBody({
       skippedLayerIds: skipped,
       subdivisions,
     };
-  }, [detectedCroppedEdges, enabledExprs, enabledExtras, enabledGroups, outpaintEnabled, snap.analysis, subdivisions]);
+  }, [detectedCroppedEdges, enabledExprs, enabledExtras, enabledGroups, outpaintEnabled, subdivisions]);
 
   // Live planned layer count for Nano Banana (used both for cost & footer summary)
   const plannedNbLayerIds = useMemo(() => {
@@ -1982,20 +1983,42 @@ function WizardBody({
                       )}
 
                       {absentGroups.length > 0 && (
-                        <Flexbox align={'baseline'} gap={6} horizontal wrap={'wrap'}>
+                        <Flexbox align={'center'} gap={6} horizontal wrap={'wrap'}>
                           <Text fontSize={11} style={{ color: 'var(--lobe-color-text-quaternary)' }}>
                             {t('wiz.subGroup.absent')}：
                           </Text>
-                          {absentGroups.map((g, idx) => (
-                            <span
-                              data-plan-absent={g.key}
-                              key={g.key}
-                              style={{ color: 'var(--lobe-color-text-quaternary)', fontSize: 11 }}
-                            >
-                              {lang === 'zh' ? g.nameZh : g.name}
-                              {idx < absentGroups.length - 1 ? ' ·' : ''}
-                            </span>
-                          ))}
+                          {absentGroups.map((g) => {
+                            const forced = enabledGroups.has(g.key);
+                            const label = lang === 'zh' ? g.nameZh : g.name;
+                            return (
+                              <button
+                                aria-pressed={forced}
+                                data-plan-absent={g.key}
+                                key={g.key}
+                                onClick={() => toggleGroup(g.key)}
+                                style={{
+                                  alignItems: 'center',
+                                  background: forced ? 'var(--lobe-color-primary-bg)' : 'transparent',
+                                  border: `1px ${forced ? 'solid' : 'dashed'} ${
+                                    forced ? 'var(--lobe-color-primary-border)' : 'var(--lobe-color-border-secondary)'
+                                  }`,
+                                  borderRadius: 6,
+                                  color: forced ? 'inherit' : 'var(--lobe-color-text-tertiary)',
+                                  cursor: 'pointer',
+                                  display: 'inline-flex',
+                                  fontSize: 11,
+                                  gap: 4,
+                                  padding: '2px 7px',
+                                  transition: 'border-color 120ms ease, background-color 120ms ease, color 120ms ease',
+                                }}
+                                title={t('wiz.absentForceHint')}
+                                type="button"
+                              >
+                                {forced ? <Check size={10} /> : <Plus size={10} />}
+                                <span>{label}</span>
+                              </button>
+                            );
+                          })}
                         </Flexbox>
                       )}
                     </div>
