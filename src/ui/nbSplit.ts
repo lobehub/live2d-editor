@@ -1,4 +1,4 @@
-import { analyzeSplitParts, createImageTopic, decomposeBackbone, detectFaceLayout, detectParts, fetchGeneratedBlob, generateImage, uploadReference } from '../platform/index.ts';
+import { analyzeSplitParts, createImageTopic, detectFaceLayout, detectParts, fetchGeneratedBlob, generateImage, uploadReference } from '../platform/index.ts';
 import { applyCommercialStage2, type CommercialStage2Stats } from '../core/commercialSplit.ts';
 import {
   buildEdgeOutpaintPrompt,
@@ -10,7 +10,7 @@ import {
   mergeEdgeCropWithSuitability,
   prepareOutpaintCanvas,
 } from '../core/edgeOutpaint.ts';
-import { assembleHybridBackbone, deriveProceduralLayers, extractResidualAccessories, type HybridBackboneStats, subdivideHairLayers } from '../core/hybridSplit.ts';
+import { deriveProceduralLayers, extractResidualAccessories, subdivideHairLayers } from '../core/hybridSplit.ts';
 import { autoHealProductionQA } from '../core/qaAutoHeal.ts';
 import { cleanReferenceBackground, isFaceLayoutCorrupted, resolveFaceLayoutFromLayers, sanitizeLayout, type FullLayerSample } from '../core/segmentation.ts';
 import {
@@ -47,8 +47,6 @@ import {
 } from '../core/splitRefine.ts';
 import type { PartManifest } from '../core/zip.ts';
 import {
-  BACKBONE_EXPRESSION_IDS,
-  backboneRedrawIdOf,
   CLOSEUPS,
   detectedFaceToLayout,
   type DetectedPart,
@@ -389,113 +387,6 @@ const referenceUrl = (ctx: SplitCtx, which: 'full' | CropId): Promise<string> =>
   return p;
 };
 
-export { BACKBONE_EXPRESSION_IDS, backboneRedrawIdOf };
-
-export interface BackboneAssembled extends Assembled {
-  provider?: string;
-  stats: HybridBackboneStats;
-}
-
-/**
- * Synchronises `ctx`'s face/eye closeup crops to an exact backbone layout so subsequent Nano Banana expression
- * add-ons (`eyes_closed`, `mouth_open`, etc.) crop tightly around the real face/eyes of the backbone rig.
- */
-export async function syncCtxLayout(ctx: SplitCtx, layout: Layout): Promise<void> {
-  if (!ctx?.local || !ctx.raw || typeof document === 'undefined') return;
-  ctx.local.layout = structuredClone(layout);
-  ctx.crops = await buildCrops(ctx.raw, layout);
-  ctx.uploads.delete('face');
-  ctx.uploads.delete('eyes');
-}
-
-/**
- * Runs a single-pass multi-layer decomposition through the platform's dedicated GPU backbone
- * (e.g. See-through V3) and post-processes it with Phase 2 hybrid assembly (upscale to source,
- * hair subdivision, residual accessory recovery, global occlusion DAG, lossless source restore,
- * and procedural lighting). Returns `null` when no backbone is configured.
- */
-export interface BackbonePlanOptions {
-  skipParts?: ReadonlySet<string>;
-  subdivisions?: SplitSubdivisionOptions;
-}
-
-export async function runBackboneSplit(
-  ctx: SplitCtx,
-  name: string,
-  signal: AbortSignal,
-  onStatus?: (s: string) => void,
-  planOpts?: BackbonePlanOptions,
-): Promise<BackboneAssembled | null> {
-  onStatus?.('uploading');
-  const imageUrl = await referenceUrl(ctx, 'full');
-  if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
-  const res = await decomposeBackbone({ imageUrl, resolution: 1024, splitLeftRight: true }, { onStatus, signal });
-  if (!res) return null;
-  if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
-
-  onStatus?.('assembling');
-  // Yield one tick so the UI can paint the assembling stage before synchronous pixel work runs.
-  await new Promise((r) => setTimeout(r, 0));
-  if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
-
-  const fgMask: SourceForegroundMask | null = ctx.local.owner
-    ? { data: ctx.local.owner, height: ctx.raw.height, width: ctx.raw.width }
-    : null;
-  const sub = planOpts?.subdivisions;
-  const commercial = sub
-    ? {
-        arms: sub.arms ? {} : (false as const),
-        eyes: sub.eyes ? {} : (false as const),
-        fineHair: sub.fineHair ? {} : (false as const),
-        fx: false as const,
-        legs: sub.legs ? {} : (false as const),
-        mouth: sub.mouth ? {} : (false as const),
-        skirt: sub.skirt ? {} : (false as const),
-      }
-    : { fx: false as const };
-  const hybrid = assembleHybridBackbone(ctx.raw, res.psdBytes, {
-    commercial,
-    foreground: fgMask,
-    ...(sub && !sub.residual ? { residual: false as const } : {}),
-    ...(sub && !sub.fineHair ? { subdivideHair: false as const } : {}),
-    sidecar: res.sidecar ?? undefined,
-    ...(planOpts?.skipParts?.size ? { skipParts: planOpts.skipParts } : {}),
-  });
-
-  const entries = hybrid.parts.map((p) => ({ image: p.image, name: `${p.id}.png` }));
-  const manifest: PartManifest = {
-    canvas: hybrid.canvas,
-    format: 'lobehub-live2d-studio/parts@1',
-    layout: hybrid.layout,
-    name,
-    parts: hybrid.parts.map((p) => ({
-      file: `${p.id}.png`,
-      id: p.id,
-      x: p.x,
-      y: p.y,
-      z: p.z,
-      ...(p.group ? { group: p.group } : {}),
-      ...(p.name ? { name: p.name } : {}),
-      ...(p.nameZh ? { nameZh: p.nameZh } : {}),
-      ...(p.depth !== undefined ? { depth: p.depth } : {}),
-      ...(p.head !== undefined ? { head: p.head } : {}),
-      ...(p.pivot ? { pivot: [p.pivot.x, p.pivot.y] as [number, number] } : {}),
-      ...(p.clippingId ? { clippingId: p.clippingId } : {}),
-      ...(p.blendMode && p.blendMode !== 'normal' ? { blendMode: p.blendMode } : {}),
-      ...(p.parentId ? { parentId: p.parentId } : {}),
-    })),
-  };
-
-  return {
-    entries,
-    manifest,
-    ...(res.provider ? { provider: res.provider } : {}),
-    qa: hybrid.qa,
-    stats: hybrid.stats,
-    warnings: {},
-  };
-}
-
 /** Draws one layer with Nano Banana 3 (one billed generation) and returns it as a PNG file. */
 export async function drawLayer(ctx: SplitCtx, id: SplitLayerId, prompt: string, signal: AbortSignal, onStatus?: (s: string) => void): Promise<File> {
   const full = id in LAYERS || isCustomLayer(id);
@@ -638,201 +529,6 @@ async function placeDrawnLayer(id: SplitLayerId, entry: DoneLayer, pctx: PlaceCo
   const out = { parts, ...(warn ? { warn } : {}) };
   cache.set(key, out);
   return out;
-}
-
-/**
- * Merges Nano Banana 3 dynamic expression variants (`eyes_closed`, `mouth_open`, etc.) and single-layer
- * redraws cleanly on top of a cached `BackboneAssembled` rig without disturbing the remaining backbone layers.
- */
-export async function mergeBackboneOverlays(
-  ctx: SplitCtx,
-  base: BackboneAssembled,
-  overlays: Map<SplitLayerId, DoneLayer>,
-  cache: PlacedCache,
-): Promise<BackboneAssembled> {
-  if (overlays.size === 0) return base;
-  const aiW = base.manifest.canvas.width;
-  const aiH = base.manifest.canvas.height;
-  const k = aiW / Math.max(1, ctx.raw.width);
-  const lay = base.manifest.layout ?? ctx.local.layout;
-  const axisX = lay.axisX * (base.manifest.layout ? 1 : k);
-  const faceRect: Rect = base.manifest.layout
-    ? { h: lay.face.h, w: lay.face.w, x: lay.face.x, y: lay.face.y }
-    : { h: lay.face.h * k, w: lay.face.w * k, x: lay.face.x * k, y: lay.face.y * k };
-  const fgMask: SourceForegroundMask | null = ctx.local.owner
-    ? { data: ctx.local.owner, height: ctx.raw.height, width: ctx.raw.width }
-    : null;
-  let scaledSource: RawImage | null = null;
-  const getScaledSource = (): RawImage => {
-    if (scaledSource) return scaledSource;
-    if (aiW === ctx.raw.width && aiH === ctx.raw.height) {
-      scaledSource = ctx.raw;
-      return ctx.raw;
-    }
-    const sc = document.createElement('canvas');
-    sc.width = aiW;
-    sc.height = aiH;
-    const sg = sc.getContext('2d', { willReadFrequently: true })!;
-    sg.imageSmoothingQuality = 'high';
-    sg.drawImage(rawToCanvas(ctx.raw), 0, 0, aiW, aiH);
-    scaledSource = canvasToRaw(sc);
-    return scaledSource;
-  };
-  const pctx: PlaceContext = { aiH, aiW, axisX, cache, ctx, faceRect, fgMask, getScaledSource, k };
-
-  const entries = base.entries.map((e) => ({ ...e }));
-  const manifestParts = base.manifest.parts.map((p) => ({ ...p }));
-  const byId = new Map<string, number>();
-  for (let i = 0; i < manifestParts.length; i++) byId.set(manifestParts[i].id, i);
-
-  const warnings: Record<string, string> = {};
-  let staticTouched = false;
-
-  for (const [id, entry] of overlays) {
-    const placed = await placeDrawnLayer(id, entry, pctx);
-    if (placed.warn) warnings[id] = placed.warn;
-    for (const piece of placed.parts) {
-      const image = canvasToRaw(piece.canvas);
-      const existingIdx = byId.get(piece.id);
-      if (existingIdx !== undefined) {
-        entries[existingIdx] = { image, name: `${piece.id}.png` };
-        manifestParts[existingIdx] = { ...manifestParts[existingIdx], x: piece.x, y: piece.y };
-        if (!/^eye_[lr]_(closed|smile|starry)$|^mouth_(open|smile|a|i|o|pout)$/.test(piece.id)) staticTouched = true;
-      } else {
-        const m = metaOf(piece.id);
-        const facePart = manifestParts.find((p) => /^(face|face_base)$/i.test(p.id));
-        const frontHairPart = manifestParts.find((p) => /^(front_hair(?:_[lcr])?|hair_bangs)$/i.test(p.id));
-        const mouthPart = manifestParts.find((p) => /^(mouth|mouth_lip(?:_upper|_lower)?|mouth_closed)$/i.test(p.id));
-        const eyeParts = manifestParts.filter((p) => /^eye_[lr](?:_(sclera|iris|pupil|shadow|lashes\w*|highlight\w*|eyelid_crease))?$/i.test(p.id));
-
-        const faceZ = facePart?.z ?? 7;
-        const frontHairZ = frontHairPart?.z ?? Math.max(faceZ + 4, 11);
-        const mouthZ = mouthPart?.z ?? faceZ + 0.5;
-        const maxEyeZ = eyeParts.length ? Math.max(...eyeParts.map((p) => p.z)) : faceZ + 1;
-        const minEyeZ = eyeParts.length ? Math.min(...eyeParts.map((p) => p.z)) : faceZ + 1;
-        const eyeDepth = eyeParts.reduce<number | undefined>((best, p) => (p.depth !== undefined ? Math.max(best ?? -Infinity, p.depth) : best), undefined);
-
-        let z = m.z;
-        let depth = m.depth;
-        let head = m.head;
-        let parentId: string | undefined;
-        let clippingId = m.clippingId;
-
-        if (piece.id === 'blush') {
-          const upperBound = Math.min(mouthZ, minEyeZ, frontHairZ);
-          z = upperBound > faceZ + 0.05
-            ? Number((faceZ + Math.min(0.25, (upperBound - faceZ) * 0.4)).toFixed(2))
-            : Number((faceZ + 0.25).toFixed(2));
-          if (!clippingId && byId.has('face')) clippingId = 'face';
-          if (byId.has('face')) parentId = 'face';
-          head = true;
-          if (facePart?.depth !== undefined) depth = Number((facePart.depth + 0.02).toFixed(3));
-        } else if (/^mouth_/i.test(piece.id)) {
-          const baseMouthZ = Math.max(mouthZ, faceZ + 0.5);
-          z = frontHairZ > baseMouthZ + 0.05
-            ? Number(Math.min(frontHairZ - 0.1, baseMouthZ + 0.15).toFixed(2))
-            : Number((baseMouthZ + 0.15).toFixed(2));
-          head = true;
-          if (mouthPart?.depth !== undefined) depth = mouthPart.depth;
-          else if (facePart?.depth !== undefined) depth = facePart.depth;
-        } else if (/^eye_[lr]_/i.test(piece.id)) {
-          const baseEyeZ = Math.max(maxEyeZ, faceZ + 0.8);
-          z = frontHairZ > baseEyeZ + 0.05
-            ? Number(Math.min(frontHairZ - 0.1, baseEyeZ + 0.2).toFixed(2))
-            : Number((baseEyeZ + 0.2).toFixed(2));
-          head = true;
-          if (eyeDepth !== undefined) depth = eyeDepth;
-          else if (facePart?.depth !== undefined) depth = facePart.depth;
-        } else if (m.group === 'face' || m.group === 'head') {
-          z = Math.max(m.z, Number((faceZ + 0.3).toFixed(2)));
-          head = true;
-          if (facePart?.depth !== undefined) depth = facePart.depth;
-        }
-
-        if (!clippingId) {
-          const eyeMatch = /^eye_([lr])_(iris|highlight\w*)$/i.exec(piece.id);
-          if (eyeMatch && byId.has(`eye_${eyeMatch[1].toLowerCase()}_sclera`)) {
-            clippingId = `eye_${eyeMatch[1].toLowerCase()}_sclera`;
-          }
-        }
-        const pivot = piece.id === 'arm_l' || piece.id === 'arm_r' ? shoulder(piece) : undefined;
-        byId.set(piece.id, manifestParts.length);
-        entries.push({ image, name: `${piece.id}.png` });
-        manifestParts.push({
-          file: `${piece.id}.png`,
-          ...(m.group ? { group: m.group } : {}),
-          id: piece.id,
-          name: m.name,
-          ...(m.nameZh ? { nameZh: m.nameZh } : {}),
-          x: piece.x,
-          y: piece.y,
-          z,
-          ...(depth !== undefined ? { depth } : {}),
-          ...(head !== undefined ? { head } : {}),
-          ...(pivot ? { pivot } : {}),
-          ...(clippingId ? { clippingId } : {}),
-          ...(parentId ? { parentId } : {}),
-          ...(m.blendMode && m.blendMode !== 'normal' ? { blendMode: m.blendMode } : {}),
-        });
-      }
-    }
-  }
-
-  // Harmonize expression overlays against face skin and repair any corrupted hollow/white-eyeball `eye_*_closed` layers
-  const hasFaceVariants = manifestParts.some((p) => /^(?:eye_[lr]_(?:closed|smile|starry)|mouth_(?:open|a|i|o|pout|smile))$/i.test(p.id));
-  if (hasFaceVariants) {
-    const tmpParts: Part[] = manifestParts.map((p, idx) => ({
-      id: p.id,
-      image: entries[idx].image,
-      name: p.name ?? p.id,
-      x: p.x,
-      y: p.y,
-      z: p.z,
-      ...(p.group ? { group: p.group } : {}),
-      ...(p.nameZh ? { nameZh: p.nameZh } : {}),
-      ...(p.depth !== undefined ? { depth: p.depth } : {}),
-      ...(p.head !== undefined ? { head: p.head } : {}),
-      ...(p.clippingId ? { clippingId: p.clippingId } : {}),
-      ...(p.parentId ? { parentId: p.parentId } : {}),
-      ...(p.blendMode ? { blendMode: p.blendMode } : {}),
-    }));
-    const harmonized = harmonizeFaceVariantsToFace(tmpParts).parts;
-    const sanitized = sanitizeClosedEyeVariants(harmonized);
-    const nextById = new Map(sanitized.parts.map((p) => [p.id, p]));
-    for (let i = manifestParts.length - 1; i >= 0; i--) {
-      const updated = nextById.get(manifestParts[i].id);
-      if (!updated) {
-        manifestParts.splice(i, 1);
-        entries.splice(i, 1);
-      } else {
-        entries[i] = { ...entries[i], image: updated.image };
-        manifestParts[i] = { ...manifestParts[i], x: updated.x, y: updated.y };
-      }
-    }
-  }
-
-  let qa = base.qa;
-  if (staticTouched) {
-    const qaInputs = manifestParts.map((p, idx) => ({
-      id: p.id,
-      image: entries[idx].image,
-      x: p.x,
-      y: p.y,
-      z: p.z,
-      ...(p.clippingId ? { clippingId: p.clippingId } : {}),
-      ...(p.blendMode && p.blendMode !== 'normal' ? { blendMode: p.blendMode } : {}),
-    }));
-    qa = evaluateCompositeQA(qaInputs, getScaledSource(), { foreground: fgMask });
-  }
-
-  return {
-    entries,
-    manifest: { ...base.manifest, parts: manifestParts },
-    ...(base.provider ? { provider: base.provider } : {}),
-    ...(qa ? { qa } : {}),
-    stats: { ...base.stats, totalPartCount: manifestParts.length },
-    warnings,
-  };
 }
 
 /**

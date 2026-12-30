@@ -240,13 +240,12 @@ describe('background split hydration loading state', () => {
       onAuthError: () => {},
     });
 
-    const readySnapshots: { doneCount: number; mode: string; started: boolean; tierId: string }[] = [];
+    const readySnapshots: { doneCount: number; started: boolean; tierId: string }[] = [];
     session.subscribe(() => {
       const snap = session.getSnapshot();
       if (snap.phase === 'ready') {
         readySnapshots.push({
           doneCount: snap.layers.filter((l) => l.status === 'done').length,
-          mode: snap.mode,
           started: snap.started,
           tierId: snap.tierId,
         });
@@ -260,14 +259,12 @@ describe('background split hydration loading state', () => {
 
     await session.init({
       assemble: false,
-      probeBackbone: false,
       restore: { assemble: false, layers: layers as never, tierId: 'fine' },
     });
 
     expect(readySnapshots).toHaveLength(1);
     expect(readySnapshots[0]).toEqual({
       doneCount: 2,
-      mode: 'layers',
       started: true,
       tierId: 'fine',
     });

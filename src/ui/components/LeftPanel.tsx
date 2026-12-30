@@ -18,7 +18,7 @@ import { LooksPane } from './LooksPane.tsx';
 import { CharacterCard } from './pack/CharacterCard.tsx';
 import { CharacterPanel } from './pack/CharacterPanel.tsx';
 import { useAccount } from '../account.tsx';
-import { type SplitMode, type SplitSession as SplitSessionType, SplitSession, type SplitSessionOptions, type SplitSourceInput } from '../splitSession.ts';
+import { type SplitSession as SplitSessionType, SplitSession, type SplitSessionOptions, type SplitSourceInput } from '../splitSession.ts';
 import type { TargetedRedrawPlan } from '../../core/qaAutoHeal.ts';
 import type { SplitCustomPlan, Tier } from '../../lib/splitPlan.ts';
 import { useWorkbench } from './workbench/useWorkbench.ts';
@@ -132,7 +132,7 @@ export function LeftPanel() {
   const aiRef = useRef<HTMLInputElement>(null);
   // the split in progress: kept while the page is open, so it can be looked at and changed
   const [session, setSession] = useState<SplitSessionType | null>(null);
-  // pre-editor split wizard: lets the user pick See-through vs Nano Banana and Basic / Standard / Fine before entering the editor
+  // pre-editor split wizard: lets the user pick precision tier and customize parts before entering the editor
   const [wizard, setWizard] = useState<{ name: string; session: SplitSessionType; started: boolean; target: WizardTarget; tokenRef: { current: number | undefined } } | null>(null);
   const wb = useWorkbench(true);
   useEffect(() => () => session?.dispose(), [session]);
@@ -165,7 +165,6 @@ export function LeftPanel() {
     void next.init({
       assemble: false,
       layout: pending.layout,
-      probeBackbone: false,
       restore: { assemble: false, geoms: pending.geoms, layers: pending.layers, tierId: pending.tierId },
     });
     return true;
@@ -257,8 +256,8 @@ export function LeftPanel() {
       if (cur && !cur.started) cur.session.dispose();
       return { name: workName, session: next, started: false, target: nextTarget, tokenRef };
     });
-    // Open Step 1 immediately while full-res download, local preparation, and See-through probe settle in the background
-    void next.init({ assemble: false, eagerConfigure: true, probeBackbone: !!account.user });
+    // Open Step 1 immediately while full-res download and local preparation settle in the background
+    void next.init({ assemble: false, eagerConfigure: true });
   };
 
   const handleWizardCancel = () => {
@@ -268,11 +267,11 @@ export function LeftPanel() {
     });
   };
 
-  const handleWizardStart = (mode: SplitMode, tierId: Tier['id'], plan?: SplitCustomPlan) => {
+  const handleWizardStart = (tierId: Tier['id'], plan?: SplitCustomPlan) => {
     if (!wizard) return;
     const active = wizard;
     if (active.started) {
-      void active.session.start(mode, tierId, { plan });
+      void active.session.start(tierId, { plan });
       return;
     }
     const asLook = active.target === 'look' && !!s.model;
@@ -282,7 +281,7 @@ export function LeftPanel() {
       active.tokenRef.current = studio.expectLook(asLook ? active.name : null, asReplace);
       setSession(active.session);
       setWizard((cur) => (cur && cur.session === active.session ? { ...cur, started: true } : cur));
-      void active.session.start(mode, tierId, { plan, previewFirst: !asReplace });
+      void active.session.start(tierId, { plan, previewFirst: !asReplace });
     });
   };
 

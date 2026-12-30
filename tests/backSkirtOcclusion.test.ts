@@ -7,7 +7,6 @@ import { resolvePsdLayerPartId, toCubismLayerName } from '../src/core/psd.ts';
 import { buildRig } from '../src/core/rig.ts';
 import { isRearBodyGarmentLabel, separateBackSkirt, solveOcclusionDag } from '../src/core/splitRefine.ts';
 import type { Layout, Part, RawImage } from '../src/core/types.ts';
-import { backboneRedrawIdOf } from '../src/lib/splitPlan.ts';
 
 function fillRect(
   img: RawImage,
@@ -339,6 +338,5 @@ describe('back skirt z-order separation and occlusion safety', () => {
     expect(resolvePsdLayerPartId('后裙')).toBe('skirt_back');
     expect(resolvePsdLayerPartId('Skirt_Back')).toBe('skirt_back');
     expect(toCubismLayerName('skirt_back')).toBe('Skirt_Back');
-    expect(backboneRedrawIdOf('skirt_back')).toBe('skirt');
   });
 });

@@ -1,6 +1,6 @@
 import type { CroppedEdge, EdgeCropReport } from '../core/edgeOutpaint.ts';
 import type { ModelPricing } from './imageCost.ts';
-import { CREDITS_PER_DOLLAR, imageCredits } from './imageCost.ts';
+import { imageCredits } from './imageCost.ts';
 
 /** Aspect ratios the image model takes, as width / height. */
 export const RATIOS = { '1:1': 1, '16:9': 16 / 9, '2:3': 2 / 3, '3:4': 3 / 4 } as const;
@@ -172,10 +172,9 @@ export type CloseupId = keyof typeof CLOSEUPS;
 export type CropId = 'eyes' | 'face';
 
 /**
- * Dynamic expression variants that a single static illustration (and therefore See-through V3) does not contain,
- * generated on demand via Nano Banana 3 (1K closeups) and merged directly onto the cached backbone rig.
+ * Core dynamic expression variants (eyes, mouth shapes, blush) generated via Nano Banana 3 (1K closeups).
  */
-export const BACKBONE_EXPRESSION_IDS: readonly CloseupId[] = [
+export const CORE_EXPRESSION_IDS: readonly CloseupId[] = [
   'eyes_closed',
   'eyes_smile',
   'eyes_starry',
@@ -188,88 +187,7 @@ export const BACKBONE_EXPRESSION_IDS: readonly CloseupId[] = [
 ] as const;
 
 /** Full set of dynamic expression add-ons including Ultra+ extra mouth variants (`mouth_pout`). */
-export const ALL_EXPRESSION_IDS: readonly CloseupId[] = [...BACKBONE_EXPRESSION_IDS, 'mouth_pout'] as const;
-
-/** Dynamic expression add-ons automatically chained after See-through backbone for each quality tier. */
-export const BACKBONE_TIER_EXPRESSIONS: Record<Tier['id'], readonly CloseupId[]> = {
-  standard: [],
-  fine: ['eyes_closed', 'eyes_smile', 'mouth_open', 'mouth_smile'],
-  ultra: BACKBONE_EXPRESSION_IDS,
-  ultra_plus: ALL_EXPRESSION_IDS,
-};
-
-export const backboneTierExpressions = (tierId: Tier['id']): readonly CloseupId[] => BACKBONE_TIER_EXPRESSIONS[tierId];
-
-/** Default See-through V3 decomposition resolution requested by the editor. */
-export const BACKBONE_DEFAULT_RESOLUTION = 1024;
-
-/** Resolves the authoritative per-call USD price for a backbone resolution from the host pricing map. */
-export const resolveBackbonePriceUsd = (
-  pricing: Record<string, number> | null | undefined,
-  resolution = BACKBONE_DEFAULT_RESOLUTION,
-): number | null => {
-  if (!pricing) return null;
-  const key = resolution > 1024 ? '1280' : '1024';
-  const direct = pricing[key] ?? pricing[String(resolution)];
-  if (typeof direct === 'number' && Number.isFinite(direct) && direct >= 0) return direct;
-  const values = Object.values(pricing).filter((v) => typeof v === 'number' && Number.isFinite(v) && v >= 0);
-  return values.length > 0 ? Math.min(...values) : null;
-};
-
-/** Converts a per-call backbone USD price into LobeHub credits. */
-export const backboneBaseCredits = (backboneUsd: number | null | undefined): number | undefined => {
-  if (typeof backboneUsd !== 'number' || !Number.isFinite(backboneUsd) || backboneUsd < 0) return undefined;
-  return Math.ceil(backboneUsd * CREDITS_PER_DOLLAR);
-};
-
-/**
- * Estimated total credits for a See-through tier: includes the backbone pass cost when `backboneUsd`
- * is provided by the host (e.g. `$0.15` for 1024px) plus any dynamic Nano Banana expression closeups.
- */
-export const backboneTierCredits = (
-  tierId: Tier['id'],
-  pricing: ModelPricing | null | undefined,
-  backboneUsd?: number | null,
-): number | undefined => {
-  const base = backboneBaseCredits(backboneUsd);
-  const ids = BACKBONE_TIER_EXPRESSIONS[tierId];
-  if (ids.length === 0) {
-    if (base !== undefined) return base;
-    return pricing ? 0 : undefined;
-  }
-  let exprTotal = 0;
-  for (const id of ids) {
-    const each = imageCredits(pricing, { inputImages: 1, resolution: layerResolution(id) });
-    if (each === undefined) return undefined;
-    exprTotal += each;
-  }
-  return (base ?? 0) + exprTotal;
-};
-
-/** Maps a backbone manifest part id to its matching Nano Banana redrawable layer id, or `null` for procedural/residual parts. */
-export function backboneRedrawIdOf(partId: string): string | null {
-  if (partId in LAYERS) return partId;
-  if (partId in CLOSEUPS) return partId;
-  if (/^front_hair_[lcr]$/i.test(partId)) return 'front_hair';
-  if (/^back_hair_low(?:_[lcr])?$/i.test(partId)) return 'back_hair';
-  const sideHair = /^hair_side_([lr])_low$/i.exec(partId);
-  if (sideHair) return `hair_side_${sideHair[1].toLowerCase()}`;
-  const tipHair = /^hair_tip_([lr])_low$/i.exec(partId);
-  if (tipHair) return `hair_tip_${tipHair[1].toLowerCase()}`;
-  if (/^brow_[lr]$/i.test(partId)) return 'brow';
-  if (/^ear_[lr]$/i.test(partId)) return 'ears';
-  if (/^eye_[lr]_eyelid_crease$/i.test(partId)) return 'eye_crease';
-  const arm = /^arm_([lr])_(upper|forearm|hand)$/i.exec(partId);
-  if (arm) return `arm_${arm[1].toLowerCase()}`;
-  const leg = /^leg_([lr])_(thigh|calf|foot)$/i.exec(partId);
-  if (leg) return `leg_${leg[1].toLowerCase()}`;
-  if (/^skirt_(waist|l|c|r|back)$/i.test(partId)) return 'skirt';
-  const eye = /^eye_[lr]_(sclera|iris|lashes(?:_upper|_lower)?|highlight(?:_sub)?)$/i.exec(partId);
-  if (eye) return `eye_${eye[1].toLowerCase().replace(/_(upper|lower|sub)$/, '')}`;
-  if (partId === 'mouth_lip_upper' || partId === 'mouth_lip_lower') return 'mouth';
-  if (partId === 'nose') return 'nose_shadow';
-  return null;
-}
+export const ALL_EXPRESSION_IDS: readonly CloseupId[] = [...CORE_EXPRESSION_IDS, 'mouth_pout'] as const;
 
 /**
  * The resolution a layer is drawn at. Full-canvas layers (hair, body, arms) are the main pieces and keep 2K; a close-up (face,
@@ -1121,7 +1039,7 @@ export interface SplitSubdivisionOptions {
   skirt?: boolean;
   /** Subdivide bangs & long hair tips into independent multi-strand physics locks. */
   fineHair: boolean;
-  /** Recover small dropped ornaments via lossless residual diff (See-through mode). */
+  /** Recover small dropped ornaments via lossless residual diff on Basic/Standard tiers. */
   residual: boolean;
 }
 

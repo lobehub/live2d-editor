@@ -1,23 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const checkBackboneStatusMock = vi.fn();
 const analyzeArtworkMock = vi.fn();
-const runBackboneSplitMock = vi.fn();
 const assembleSplitMock = vi.fn(async (..._args: unknown[]) => ({
   entries: [],
   manifest: { canvas: { height: 100, width: 100 }, format: 'lobehub-live2d-studio/parts@1', parts: [] },
   warnings: {},
 }));
 const drawLayerMock = vi.fn();
-const mergeBackboneOverlaysMock = vi.fn();
-
-vi.mock('../src/platform/index.ts', async (orig) => {
-  const actual = await orig<typeof import('../src/platform/index.ts')>();
-  return {
-    ...actual,
-    checkBackboneStatus: (...args: unknown[]) => checkBackboneStatusMock(...args),
-  };
-});
 
 vi.mock('../src/ui/nbSplit.ts', () => ({
   analyzeArtwork: (...args: unknown[]) => analyzeArtworkMock(...args),
@@ -27,12 +16,9 @@ vi.mock('../src/ui/nbSplit.ts', () => ({
   drawLayer: (...args: unknown[]) => drawLayerMock(...args),
   layerDefaultPrompt: (id: string, tier: string, _extras?: unknown[], activeUltra?: string[]) =>
     `${tier}:${id}:${activeUltra ? activeUltra.join(',') : 'all'}`,
-  mergeBackboneOverlays: (...args: unknown[]) => mergeBackboneOverlaysMock(...args),
   prepareSplit: vi.fn(async () => ({})),
   refineSplitCrops: vi.fn(async () => {}),
-  runBackboneSplit: (...args: unknown[]) => runBackboneSplitMock(...args),
   startVisionFaceLayout: vi.fn(),
-  syncCtxLayout: vi.fn(async () => {}),
 }));
 
 import {
@@ -72,12 +58,9 @@ function makeVisionAnalysis(): SplitArtworkAnalysis {
 }
 
 beforeEach(() => {
-  checkBackboneStatusMock.mockReset();
   analyzeArtworkMock.mockReset();
-  runBackboneSplitMock.mockReset();
   assembleSplitMock.mockClear();
   drawLayerMock.mockReset();
-  mergeBackboneOverlaysMock.mockReset();
   vi.stubGlobal('URL', { createObjectURL: () => 'blob:x', revokeObjectURL: () => {} });
 });
 
@@ -205,26 +188,9 @@ describe('Pre-split artwork analysis and custom skip plan', () => {
     expect(hairSkippedHeadwear).toContain('hair clips');
   });
 
-  it('caches SplitSession.analyze() across repeated calls and honors skipped parts & expressions in backbone mode', async () => {
-    checkBackboneStatusMock.mockResolvedValue({ available: true, provider: 'seethrough-v3' });
+  it('caches SplitSession.analyze() across repeated calls and skips unchecked layers, extras, and expressions in Nano Banana mode', async () => {
     analyzeArtworkMock.mockResolvedValue(makeVisionAnalysis());
-    runBackboneSplitMock.mockResolvedValue({
-      entries: [],
-      manifest: { canvas: { height: 1024, width: 1024 }, format: 'lobehub-live2d-studio/parts@1', name: 'hero', parts: [] },
-      provider: 'seethrough-v3',
-      stats: {
-        backbonePartCount: 18,
-        dagChanged: [],
-        proceduralParts: [],
-        residualAccessoryParts: [],
-        restoredPixels: 0,
-        subdividedHairParts: [],
-        totalPartCount: 18,
-      },
-      warnings: {},
-    });
     drawLayerMock.mockImplementation(async (_ctx, id: string) => ({ name: `${id}.png` }) as unknown as File);
-    mergeBackboneOverlaysMock.mockImplementation(async (_ctx, base) => base);
 
     const session = new SplitSession(new Blob(['x']), 'hero', { onAssemble: () => {}, onAuthError: () => {} });
     await session.init({ assemble: false });
@@ -234,37 +200,7 @@ describe('Pre-split artwork analysis and custom skip plan', () => {
     expect(a1).toBe(a2);
     expect(analyzeArtworkMock).toHaveBeenCalledTimes(1);
 
-    await session.start('backbone', 'ultra', {
-      plan: {
-        enabledExpressions: ['eyes_closed', 'mouth_open'],
-        enabledExtraIds: [],
-        skippedLayerIds: ['skirt', 'leg_l', 'leg_r'],
-        subdivisions: { arms: false, eyes: true, fineHair: true, mouth: true, residual: true },
-      },
-    });
-    await new Promise((r) => setTimeout(r, 20));
-
-    // Backbone received exact skipParts & subdivisions
-    expect(runBackboneSplitMock).toHaveBeenCalledTimes(1);
-    const planArg = runBackboneSplitMock.mock.calls[0][4];
-    expect([...planArg.skipParts]).toEqual(['skirt', 'leg_l', 'leg_r']);
-    expect(planArg.subdivisions.arms).toBe(false);
-
-    // Only the 2 user-checked expression closeups were drawn (not all 9 ultra expressions)
-    const drawnExprs = drawLayerMock.mock.calls.map((c) => c[1]).sort();
-    expect(drawnExprs).toEqual(['eyes_closed', 'mouth_open']);
-  });
-
-  it('skips unchecked layers, extras, and expressions in Nano Banana layer-by-layer mode', async () => {
-    checkBackboneStatusMock.mockResolvedValue({ available: false, provider: null });
-    analyzeArtworkMock.mockResolvedValue(makeVisionAnalysis());
-    drawLayerMock.mockImplementation(async (_ctx, id: string) => ({ name: `${id}.png` }) as unknown as File);
-
-    const session = new SplitSession(new Blob(['x']), 'hero', { onAssemble: () => {}, onAuthError: () => {} });
-    await session.init({ assemble: false });
-    await session.analyze();
-
-    await session.start('layers', 'ultra', {
+    await session.start('ultra', {
       plan: {
         enabledExpressions: ['eyes_closed'],
         enabledExtraIds: [], // skipped detected satchel

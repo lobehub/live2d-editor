@@ -190,11 +190,9 @@ describe('ultra tier', () => {
     expect(TIERS.some((t) => (t.id as string) === 'hair')).toBe(false);
   });
 
-  it('ultra_plus adds 9 high-value occluded layers (7 at 1K, 2 at 2K), coordinates parent prompts, and maps redraw/tier lookups', async () => {
+  it('ultra_plus adds 9 high-value occluded layers (7 at 1K, 2 at 2K), coordinates parent prompts, and maps tier lookups', async () => {
     const {
       ALL_EXPRESSION_IDS,
-      backboneRedrawIdOf,
-      backboneTierExpressions,
       isUltraTier,
       layerResolution,
       tierForLayers,
@@ -249,14 +247,7 @@ describe('ultra tier', () => {
       expect(tierForLayers([id])).toBe('ultra_plus');
     }
 
-    // Backbone expression tiering and part redraw mapping
-    expect(backboneTierExpressions('ultra_plus')).toEqual(ALL_EXPRESSION_IDS);
-    expect(backboneTierExpressions('ultra_plus')).toContain('mouth_pout');
-    expect(backboneRedrawIdOf('ear_l')).toBe('ears');
-    expect(backboneRedrawIdOf('ear_r')).toBe('ears');
-    expect(backboneRedrawIdOf('eye_l_eyelid_crease')).toBe('eye_crease');
-    expect(backboneRedrawIdOf('jacket_torso')).toBe('jacket_torso');
-    expect(backboneRedrawIdOf('mouth_pout')).toBe('mouth_pout');
+    expect(ALL_EXPRESSION_IDS).toContain('mouth_pout');
   });
 });
 
