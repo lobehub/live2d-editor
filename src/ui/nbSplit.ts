@@ -116,7 +116,7 @@ export async function prepareReference(source: Blob): Promise<{ blob: Blob; edge
   if (cleaned.changed) {
     sg.putImageData(new ImageData(new Uint8ClampedArray(cleaned.image.data), cleaned.image.width, cleaned.image.height), 0, 0);
   }
-  g.drawImage(srcCanvas, (canvasW - srcCanvas.width) / 2, (canvasH - srcCanvas.height) / 2);
+  g.drawImage(srcCanvas, Math.round((canvasW - srcCanvas.width) / 2), Math.round((canvasH - srcCanvas.height) / 2));
   let blob = await toBlob(c, 'image/png');
   if (blob.size > MAX_REFERENCE_BYTES) blob = await toBlob(c, 'image/jpeg', 0.92);
   return { blob, edgeCrop, height: canvasH, ratio, width: canvasW };
@@ -1036,8 +1036,8 @@ export async function assembleSplit(
     if (dag.conflicts.length > 0) occlusionConflicts = dag.conflicts;
     for (let i = 0; i < assembledParts.length; i++) assembledParts[i] = { ...assembledParts[i], z: layerInputs[i].z };
 
-    // 4. Restore crisp original source pixels for every visibly exposed pixel while tone-matching occluded AI fill
-    restoreVisibleSourcePixels(layerInputs, scaledSrc);
+    // 4. Restore crisp original source pixels for every visibly exposed pixel while tone-matching occluded/extended AI fill
+    restoreVisibleSourcePixels(layerInputs, scaledSrc, { foreground: fgMask });
 
     // 4.25. Enforce anatomical neck order and recover missing/truncated neck skin from source once face & body are ready
     assembledParts = sanitizeNeckLayerOrder(assembledParts, scaledLayout).parts;

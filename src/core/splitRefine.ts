@@ -98,13 +98,15 @@ export interface OcclusionDagResult {
 }
 
 export interface RestoreSourceOptions {
+  /** Optional source foreground mask (non-zero = character foreground) so opaque white canvas padding never bleaches extended parts. */
+  foreground?: SourceForegroundMask | null;
   /** Minimum layer alpha to participate in source RGB restoration (default 16). */
   minAlpha?: number;
   /** Minimum source alpha to sample RGB from (default 200). */
   sourceAlphaThreshold?: number;
-  /** Mean per-channel RGB diff below which visible opaque pixels get 100% source restoration (default 28). */
+  /** Mean per-channel RGB diff below which visible opaque pixels get 100% source restoration (default 42). */
   fullMatchDiff?: number;
-  /** Mean per-channel RGB diff above which pixels are left untouched to protect against misaligned stamps (default 64). */
+  /** Mean per-channel RGB diff above which pixels are left untouched to protect against misaligned stamps (default 80). */
   maxMatchDiff?: number;
   /** Overall restoration blend strength in [0, 1] (default 1). */
   strength?: number;
@@ -1733,11 +1735,231 @@ export function solveOcclusionDag(
 
 const SKIP_SOURCE_RESTORE_PARTS = new Set(['blush']);
 
+export interface HarmonicDeltaField {
+  sample(x: number, y: number): [number, number, number];
+}
+
+/**
+ * Solves a smooth coarse-grid RGB lighting/colour offset field anchored at seam boundary samples.
+ * Initializes unanchored cells from the nearest seam anchor (preserving vertical/spatial shadow gradients
+ * across long extended sleeves or hair) and applies Dirichlet-pinned harmonic smoothing so transitions are seamless.
+ */
+export function buildHarmonicDeltaField(
+  width: number,
+  height: number,
+  samples: { db: number; dg: number; dr: number; x: number; y: number }[],
+  maxShift = 48,
+): HarmonicDeltaField | null {
+  if (samples.length < 8 || width <= 0 || height <= 0) return null;
+  const cell = Math.max(4, Math.ceil(Math.max(width, height) / 64));
+  const gw = Math.max(1, Math.ceil(width / cell));
+  const gh = Math.max(1, Math.ceil(height / cell));
+  const n = gw * gh;
+
+  const sumR = new Float32Array(n);
+  const sumG = new Float32Array(n);
+  const sumB = new Float32Array(n);
+  const cnt = new Uint32Array(n);
+  const clampS = (v: number) => (v < -maxShift ? -maxShift : v > maxShift ? maxShift : v);
+
+  for (let i = 0; i < samples.length; i++) {
+    const s = samples[i];
+    const cx = Math.max(0, Math.min(gw - 1, Math.floor(s.x / cell)));
+    const cy = Math.max(0, Math.min(gh - 1, Math.floor(s.y / cell)));
+    const idx = cy * gw + cx;
+    sumR[idx] += clampS(s.dr);
+    sumG[idx] += clampS(s.dg);
+    sumB[idx] += clampS(s.db);
+    cnt[idx]++;
+  }
+
+  const fR = new Float32Array(n);
+  const fG = new Float32Array(n);
+  const fB = new Float32Array(n);
+  const fixed = new Uint8Array(n);
+  const seen = new Uint8Array(n);
+  const q = new Int32Array(n);
+  let qh = 0;
+  let qt = 0;
+
+  for (let i = 0; i < n; i++) {
+    if (cnt[i] > 0) {
+      fR[i] = sumR[i] / cnt[i];
+      fG[i] = sumG[i] / cnt[i];
+      fB[i] = sumB[i] / cnt[i];
+      fixed[i] = 1;
+      seen[i] = 1;
+      q[qt++] = i;
+    }
+  }
+  if (qt === 0) return null;
+
+  // Multi-source BFS Voronoi propagation so every extended cell inherits its nearest seam anchor's lighting
+  while (qh < qt) {
+    const cur = q[qh++];
+    const cx = cur % gw;
+    const cy = (cur / gw) | 0;
+    const push = (nx: number, ny: number) => {
+      const ni = ny * gw + nx;
+      if (seen[ni]) return;
+      seen[ni] = 1;
+      fR[ni] = fR[cur];
+      fG[ni] = fG[cur];
+      fB[ni] = fB[cur];
+      q[qt++] = ni;
+    };
+    if (cx > 0) push(cx - 1, cy);
+    if (cx + 1 < gw) push(cx + 1, cy);
+    if (cy > 0) push(cx, cy - 1);
+    if (cy + 1 < gh) push(cx, cy + 1);
+  }
+
+  // Dirichlet-pinned harmonic smoothing removes Voronoi creases while preserving local seam gradients
+  const iters = 16;
+  for (let it = 0; it < iters; it++) {
+    for (let y = 0; y < gh; y++) {
+      const row = y * gw;
+      for (let x = 0; x < gw; x++) {
+        const idx = row + x;
+        if (fixed[idx]) continue;
+        let nr = 0;
+        let ng = 0;
+        let nb = 0;
+        let deg = 0;
+        if (x > 0) { nr += fR[idx - 1]; ng += fG[idx - 1]; nb += fB[idx - 1]; deg++; }
+        if (x + 1 < gw) { nr += fR[idx + 1]; ng += fG[idx + 1]; nb += fB[idx + 1]; deg++; }
+        if (y > 0) { nr += fR[idx - gw]; ng += fG[idx - gw]; nb += fB[idx - gw]; deg++; }
+        if (y + 1 < gh) { nr += fR[idx + gw]; ng += fG[idx + gw]; nb += fB[idx + gw]; deg++; }
+        if (deg > 0) {
+          const inv = 1 / deg;
+          fR[idx] = nr * inv;
+          fG[idx] = ng * inv;
+          fB[idx] = nb * inv;
+        }
+      }
+    }
+  }
+
+  return {
+    sample(x: number, y: number): [number, number, number] {
+      const fx = Math.max(0, Math.min(gw - 1, (x + 0.5) / cell - 0.5));
+      const fy = Math.max(0, Math.min(gh - 1, (y + 0.5) / cell - 0.5));
+      const x0 = Math.floor(fx);
+      const y0 = Math.floor(fy);
+      const x1 = Math.min(gw - 1, x0 + 1);
+      const y1 = Math.min(gh - 1, y0 + 1);
+      const tx = fx - x0;
+      const ty = fy - y0;
+      const w00 = (1 - tx) * (1 - ty);
+      const w10 = tx * (1 - ty);
+      const w01 = (1 - tx) * ty;
+      const w11 = tx * ty;
+      const i00 = y0 * gw + x0;
+      const i10 = y0 * gw + x1;
+      const i01 = y1 * gw + x0;
+      const i11 = y1 * gw + x1;
+      return [
+        fR[i00] * w00 + fR[i10] * w10 + fR[i01] * w01 + fR[i11] * w11,
+        fG[i00] * w00 + fG[i10] * w10 + fG[i01] * w01 + fG[i11] * w11,
+        fB[i00] * w00 + fB[i10] * w10 + fB[i01] * w01 + fB[i11] * w11,
+      ];
+    },
+  };
+}
+
+/** Applies a local lighting/colour shift while protecting crisp dark ink lineart from positive washout. */
+export function applyLightingDelta(
+  r: number,
+  g: number,
+  b: number,
+  dr: number,
+  dg: number,
+  db: number,
+): [number, number, number] {
+  const luma = 0.299 * r + 0.587 * g + 0.114 * b;
+  const posScale = luma < 64 ? luma / 64 : 1;
+  const er = dr > 0 ? dr * posScale : dr;
+  const eg = dg > 0 ? dg * posScale : dg;
+  const eb = db > 0 ? db * posScale : db;
+  const clamp = (v: number) => (v < 0 ? 0 : v > 255 ? 255 : Math.round(v));
+  return [clamp(r + er), clamp(g + eg), clamp(b + eb)];
+}
+
+/**
+ * Builds a binary source-foreground mask in `source` coordinates.
+ * Uses `foreground` when provided; otherwise flood-fills strictly border-connected near-pure-white (`>= 246`)
+ * studio canvas padding so white reference margins never contaminate or bleach extended layers, while leaving
+ * colored/full-bleed canvases intact.
+ */
+function buildRestoreSourceForeground(
+  source: RawImage,
+  foreground: SourceForegroundMask | null | undefined,
+  sourceAlphaThreshold: number,
+): Uint8Array {
+  const { width: sw, height: sh, data: sd } = source;
+  const total = sw * sh;
+  const mask = new Uint8Array(total);
+  if (foreground && foreground.width > 0 && foreground.height > 0) {
+    const fgScaleX = foreground.width / Math.max(1, sw);
+    const fgScaleY = foreground.height / Math.max(1, sh);
+    for (let y = 0; y < sh; y++) {
+      const fy = Math.min(foreground.height - 1, Math.floor(y * fgScaleY));
+      const fRow = fy * foreground.width;
+      const sRow = y * sw;
+      for (let x = 0; x < sw; x++) {
+        const sIdx = sRow + x;
+        if (sd[sIdx * 4 + 3] < sourceAlphaThreshold) continue;
+        const fx = Math.min(foreground.width - 1, Math.floor(x * fgScaleX));
+        if (foreground.data[fRow + fx] > 0) mask[sIdx] = 1;
+      }
+    }
+    return mask;
+  }
+
+  for (let i = 0; i < total; i++) {
+    if (sd[i * 4 + 3] >= sourceAlphaThreshold) mask[i] = 1;
+  }
+
+  const isPureWhiteBg = (idx: number): boolean => {
+    const o = idx * 4;
+    if (sd[o + 3] < sourceAlphaThreshold) return true;
+    return sd[o] >= 246 && sd[o + 1] >= 246 && sd[o + 2] >= 246;
+  };
+  const visited = new Uint8Array(total);
+  const stack = new Int32Array(total);
+  let sp = 0;
+  const seed = (idx: number) => {
+    if (visited[idx] || !isPureWhiteBg(idx)) return;
+    visited[idx] = 1;
+    mask[idx] = 0;
+    stack[sp++] = idx;
+  };
+  for (let x = 0; x < sw; x++) {
+    seed(x);
+    seed((sh - 1) * sw + x);
+  }
+  for (let y = 1; y < sh - 1; y++) {
+    seed(y * sw);
+    seed(y * sw + (sw - 1));
+  }
+  while (sp > 0) {
+    const idx = stack[--sp];
+    const x = idx % sw;
+    const y = (idx / sw) | 0;
+    if (x > 0) seed(idx - 1);
+    if (x + 1 < sw) seed(idx + 1);
+    if (y > 0) seed(idx - sw);
+    if (y + 1 < sh) seed(idx + sw);
+  }
+  return mask;
+}
+
 /**
  * Pixel-Preserving Source Restoration (Phase 1 core upgrade).
  * Walks rest-pose layers top-to-bottom by `z`, restoring 100% crisp original `source` RGB pixels wherever a layer
- * is visibly exposed in the original illustration (guarded by color agreement and smooth anti-aliased edge ramp),
- * while keeping AI-inpainted hidden pixels intact and gently matching their color temperature/exposure to `source`.
+ * is visibly exposed inside the original character foreground (guarded by color agreement, source foreground mask,
+ * and smooth anti-aliased edge ramp), while keeping AI-inpainted hidden and cropped-edge extended pixels intact
+ * and harmonizing their local lighting/exposure seamlessly to `source`.
  * Re-runs WebGL2 alpha-bleed edge padding after restoration.
  */
 export function restoreVisibleSourcePixels(
@@ -1754,7 +1976,11 @@ export function restoreVisibleSourcePixels(
   const maxToneShift = opts.maxToneShift ?? 18;
 
   const { width: sw, height: sh, data: sd } = source;
+  const srcFg = buildRestoreSourceForeground(source, opts.foreground, sourceAlphaThreshold);
   const occludedCov = new Float32Array(sw * sh); // 0 = visible, 1 = completely covered by higher-z layers
+  const borderGuard = Math.max(3, Math.min(6, Math.round(Math.min(sw, sh) * 0.004)));
+  const seamFeather = Math.max(14, Math.min(32, Math.round(Math.min(sw, sh) * 0.02)));
+  const seamSpan = borderGuard + seamFeather;
 
   const topDown = layers
     .map((layer, idx) => ({ layer, idx }))
@@ -1868,7 +2094,139 @@ export function restoreVisibleSourcePixels(
     }
 
     if (shouldRestore) {
-      // Pass 1: estimate per-layer exposure/color-temperature delta from cleanly visible matching pixels
+      // Detect genuine out-of-source extension regions (e.g. regenerated arm/sleeve completing a cropped edge)
+      // so we exclude bilinear white-padding border halos, feather restoration smoothly, and match local seam lighting.
+      let extDist: Uint16Array | null = null;
+      let extDeltaField: HarmonicDeltaField | null = null;
+      if (lw > 0 && lh > 0) {
+        const lTotal = lw * lh;
+        const extMask = new Uint8Array(lTotal);
+        let extCount = 0;
+        let inFgCount = 0;
+        for (let y = 0; y < lh; y++) {
+          const sy = oy + y;
+          const lRow = y * lw;
+          const sRow = sy * sw;
+          for (let x = 0; x < lw; x++) {
+            const idx = lRow + x;
+            if (ld[idx * 4 + 3] < minAlpha) continue;
+            const sx = ox + x;
+            const inBounds = sx >= 0 && sx < sw && sy >= 0 && sy < sh;
+            if (inBounds && srcFg[sRow + sx]) {
+              inFgCount++;
+            } else {
+              extMask[idx] = 1;
+              extCount++;
+            }
+          }
+        }
+        if (extCount >= 24 && inFgCount >= 24) {
+          // Identify interior extension pixels (at least 3px inside the layer silhouette, not 1-2px outer rim wobble)
+          const extSeeds: number[] = [];
+          for (let y = 2; y < lh - 2; y++) {
+            const row = y * lw;
+            for (let x = 2; x < lw - 2; x++) {
+              const idx = row + x;
+              if (!extMask[idx]) continue;
+              if (
+                ld[(idx - 2) * 4 + 3] >= minAlpha &&
+                ld[(idx + 2) * 4 + 3] >= minAlpha &&
+                ld[(idx - 2 * lw) * 4 + 3] >= minAlpha &&
+                ld[(idx + 2 * lw) * 4 + 3] >= minAlpha &&
+                extMask[idx - 1] &&
+                extMask[idx + 1] &&
+                extMask[idx - lw] &&
+                extMask[idx + lw]
+              ) {
+                extSeeds.push(idx);
+              }
+            }
+          }
+          if (extSeeds.length >= 16) {
+            // Flood-fill connected extension components inside `extMask` so the extension's top/bottom edges are included
+            const dist = new Uint16Array(lTotal);
+            dist.fill(0xffff);
+            const q = new Int32Array(lTotal);
+            let qh = 0;
+            let qt = 0;
+            for (let i = 0; i < extSeeds.length; i++) {
+              const s = extSeeds[i];
+              if (dist[s] === 0) continue;
+              dist[s] = 0;
+              q[qt++] = s;
+            }
+            while (qh < qt) {
+              const cur = q[qh++];
+              const cx = cur % lw;
+              const cy = (cur / lw) | 0;
+              const pushExt = (ni: number) => {
+                if (!extMask[ni] || dist[ni] === 0) return;
+                dist[ni] = 0;
+                q[qt++] = ni;
+              };
+              if (cx > 0) pushExt(cur - 1);
+              if (cx + 1 < lw) pushExt(cur + 1);
+              if (cy > 0) pushExt(cur - lw);
+              if (cy + 1 < lh) pushExt(cur + lw);
+            }
+            // Bounded multi-source BFS inward from the extension region into the layer's source-foreground interior
+            const maxBfs = seamSpan + 12;
+            qh = 0;
+            while (qh < qt) {
+              const cur = q[qh++];
+              const d = dist[cur];
+              if (d >= maxBfs) continue;
+              const cx = cur % lw;
+              const cy = (cur / lw) | 0;
+              const nd = d + 1;
+              const pushIn = (ni: number) => {
+                if (dist[ni] <= nd || ld[ni * 4 + 3] < minAlpha) return;
+                dist[ni] = nd;
+                q[qt++] = ni;
+              };
+              if (cx > 0) pushIn(cur - 1);
+              if (cx + 1 < lw) pushIn(cur + 1);
+              if (cy > 0) pushIn(cur - lw);
+              if (cy + 1 < lh) pushIn(cur + lw);
+            }
+            extDist = dist;
+
+            // Sample clean source-vs-AI deltas right inside the uncontaminated anchor band along the cut seam
+            const anchorSamples: { db: number; dg: number; dr: number; x: number; y: number }[] = [];
+            const anchorLo = borderGuard + 1;
+            const anchorHi = borderGuard + 12;
+            for (let y = 0; y < lh; y++) {
+              const sy = oy + y;
+              if (sy < 0 || sy >= sh) continue;
+              const lRow = y * lw;
+              const sRow = sy * sw;
+              for (let x = 0; x < lw; x++) {
+                const lIdx = lRow + x;
+                const d = dist[lIdx];
+                if (d < anchorLo || d > anchorHi) continue;
+                const lo = lIdx * 4;
+                if (ld[lo + 3] < 192) continue;
+                const sx = ox + x;
+                if (sx < 0 || sx >= sw) continue;
+                const sIdx = sRow + sx;
+                if (!srcFg[sIdx] || occludedCov[sIdx] > 0.35) continue;
+                const so = sIdx * 4;
+                if (sd[so + 3] < sourceAlphaThreshold) continue;
+                const dr = sd[so] - ld[lo];
+                const dg = sd[so + 1] - ld[lo + 1];
+                const db = sd[so + 2] - ld[lo + 2];
+                const diff = (Math.abs(dr) + Math.abs(dg) + Math.abs(db)) / 3;
+                if (diff <= maxMatchDiff) {
+                  anchorSamples.push({ db, dg, dr, x, y });
+                }
+              }
+            }
+            extDeltaField = buildHarmonicDeltaField(lw, lh, anchorSamples, 48);
+          }
+        }
+      }
+
+      // Pass 1: estimate per-layer exposure/color-temperature delta strictly from cleanly visible source-foreground pixels
       let sumDR = 0;
       let sumDG = 0;
       let sumDB = 0;
@@ -1882,10 +2240,12 @@ export function restoreVisibleSourcePixels(
           for (let x = 0; x < lw; x++) {
             const sx = ox + x;
             if (sx < 0 || sx >= sw) continue;
-            const lo = (lRow + x) * 4;
+            const lIdx = lRow + x;
+            if (extDist && extDist[lIdx] <= borderGuard) continue;
+            const lo = lIdx * 4;
             if (ld[lo + 3] < 192) continue;
             const sIdx = sRow + sx;
-            if (occludedCov[sIdx] > 0.35) continue;
+            if (!srcFg[sIdx] || occludedCov[sIdx] > 0.35) continue;
             const so = sIdx * 4;
             if (sd[so + 3] < sourceAlphaThreshold) continue;
             const dr = sd[so] - ld[lo];
@@ -1955,7 +2315,7 @@ export function restoreVisibleSourcePixels(
         }
       }
 
-      // Pass 2: restore crisp visible source RGB and tone-match occluded AI-inpainted pixels
+      // Pass 2: restore crisp visible source RGB inside source foreground and harmonize occluded/extended AI pixels
       let touched = false;
       const effFullDiff = isFaceBase ? Math.min(fullMatchDiff, 22) : fullMatchDiff;
       const effMaxDiff = isFaceBase ? Math.min(maxMatchDiff, 38) : maxMatchDiff;
@@ -1966,17 +2326,38 @@ export function restoreVisibleSourcePixels(
         const lRow = y * lw;
         const sRow = sy * sw;
         for (let x = 0; x < lw; x++) {
-          const lo = (lRow + x) * 4;
+          const lIdx = lRow + x;
+          const lo = lIdx * 4;
           const la = ld[lo + 3];
           if (la < minAlpha) continue;
           const sx = ox + x;
           const inBounds = sx >= 0 && sx < sw && sy >= 0 && sy < sh;
           const sIdx = inBounds ? sRow + sx : -1;
-          const vis = inBounds ? Math.max(0, 1 - occludedCov[sIdx]) : 0;
+          const inSrcFg = inBounds && srcFg[sIdx] === 1;
+          const vis = inSrcFg ? Math.max(0, 1 - occludedCov[sIdx]) : 0;
 
-          const baseR = toneSignificant ? clampByte(ld[lo] + dR) : ld[lo];
-          const baseG = toneSignificant ? clampByte(ld[lo + 1] + dG) : ld[lo + 1];
-          const baseB = toneSignificant ? clampByte(ld[lo + 2] + dB) : ld[lo + 2];
+          const dExt = extDist ? extDist[lIdx] : 0xffff;
+          let baseR = ld[lo];
+          let baseG = ld[lo + 1];
+          let baseB = ld[lo + 2];
+          let hasLocalTone = false;
+          if (extDeltaField && dExt < seamSpan) {
+            const [ldr, ldg, ldb] = extDeltaField.sample(x, y);
+            [baseR, baseG, baseB] = applyLightingDelta(ld[lo], ld[lo + 1], ld[lo + 2], ldr, ldg, ldb);
+            hasLocalTone = true;
+          } else if (toneSignificant) {
+            baseR = clampByte(ld[lo] + dR);
+            baseG = clampByte(ld[lo + 1] + dG);
+            baseB = clampByte(ld[lo + 2] + dB);
+          }
+
+          let wSeam = 1;
+          if (dExt <= borderGuard) {
+            wSeam = 0;
+          } else if (dExt < seamSpan) {
+            const u = (dExt - borderGuard) / seamFeather;
+            wSeam = 0.5 - 0.5 * Math.cos(Math.PI * u);
+          }
 
           let restored = false;
           let inFaceFeatureGuard = false;
@@ -1988,14 +2369,14 @@ export function restoreVisibleSourcePixels(
               }
             }
           }
-          if (inBounds && vis > 0.02 && !inFaceFeatureGuard) {
+          if (inSrcFg && vis > 0.02 && wSeam > 0.005 && !inFaceFeatureGuard) {
             const so = sIdx * 4;
             if (sd[so + 3] >= sourceAlphaThreshold) {
               const diff = (Math.abs(ld[lo] - sd[so]) + Math.abs(ld[lo + 1] - sd[so + 1]) + Math.abs(ld[lo + 2] - sd[so + 2])) / 3;
               // Along the 4–5px rim of overlying hair, skirt hem, or sleeves, reject high-contrast dark outlines
               // so overlying layer contours never stamp onto smooth skin or cloth underneath.
-              const onHairRim = !!(hairRimMask && hairRimMask[lRow + x]);
-              const onOccluderRim = !!(occluderRimMask && occluderRimMask[lRow + x]);
+              const onHairRim = !!(hairRimMask && hairRimMask[lIdx]);
+              const onOccluderRim = !!(occluderRimMask && occluderRimMask[lIdx]);
               const localMaxDiff = onHairRim
                 ? Math.min(effMaxDiff, 16)
                 : onOccluderRim
@@ -2006,7 +2387,7 @@ export function restoreVisibleSourcePixels(
                 const wColor = diff <= localFull ? 1 : (localMaxDiff - diff) / Math.max(1, localMaxDiff - localFull);
                 // Ramp alpha weight across anti-aliased edges [minAlpha..192] so edge pixels never pick up background halo
                 const wAlpha = la >= 192 ? 1 : (la - minAlpha) / alphaSpan;
-                const w = vis * wColor * wAlpha * strength;
+                const w = vis * wColor * wAlpha * strength * wSeam;
                 if (w > 0.01) {
                   ld[lo] = clampByte(baseR * (1 - w) + sd[so] * w);
                   ld[lo + 1] = clampByte(baseG * (1 - w) + sd[so + 1] * w);
@@ -2018,7 +2399,7 @@ export function restoreVisibleSourcePixels(
               }
             }
           }
-          if (!restored && toneSignificant) {
+          if (!restored && (hasLocalTone || toneSignificant)) {
             ld[lo] = baseR;
             ld[lo + 1] = baseG;
             ld[lo + 2] = baseB;

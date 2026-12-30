@@ -261,6 +261,55 @@ describe('computeOutpaintLayout, buildEdgeOutpaintPrompt & compositeOutpaintedIm
     expect(res.usedPixelLock).toBe(false);
     expect(res.alignedMae).toBeGreaterThan(34);
   });
+
+  it('harmonizes local exposure/color drift along the clipped seam so outpainted sleeves have no lighting jump', () => {
+    const src = makeWhiteImage(160, 160);
+    // Character torso + cool lavender-shaded white sleeve cut off at right edge
+    fillRect(src, 35, 30, 105, 160, [80, 60, 120, 255]);
+    fillRect(src, 95, 60, 160, 130, [162, 158, 178, 255]);
+
+    const layout = computeOutpaintLayout(160, 160, ['right'], { bottomTouched: true, maxSide: 512 });
+    const { cleanedOriginal } = prepareOutpaintCanvas(src, layout);
+
+    // Model keeps layout aligned (low MAE ~16) but shifts sleeve lighting warmer & +24 brighter across the seam
+    const gen = makeWhiteImage(layout.canvasW, layout.canvasH);
+    const { x: ox, y: oy, w: ow, h: oh } = layout.origRect;
+    for (let y = 0; y < oh; y++) {
+      for (let x = 0; x < ow; x++) {
+        const so = (y * ow + x) * 4;
+        const doff = ((oy + y) * layout.canvasW + (ox + x)) * 4;
+        const r = cleanedOriginal.data[so];
+        const g = cleanedOriginal.data[so + 1];
+        const b = cleanedOriginal.data[so + 2];
+        const isSleeve = r === 162 && g === 158 && b === 178;
+        gen.data[doff] = isSleeve ? 186 : r;
+        gen.data[doff + 1] = isSleeve ? 178 : g;
+        gen.data[doff + 2] = isSleeve ? 190 : b;
+        gen.data[doff + 3] = 255;
+      }
+    }
+    // Extended sleeve in the right outpaint margin inherits the same warmer/brighter model lighting
+    fillRect(gen, ox + ow, oy + 60, ox + ow + 36, oy + 130, [186, 178, 190, 255]);
+
+    const res = compositeOutpaintedImage(cleanedOriginal, gen, layout);
+    expect(res.usedPixelLock).toBe(true);
+
+    // Sample the outpainted right extension of the sleeve (near right end of non-white sleeve row)
+    const midY = Math.round(res.image.height * 0.6);
+    let maxSleeveX = -1;
+    for (let x = 0; x < res.image.width; x++) {
+      const o = (midY * res.image.width + x) * 4;
+      if (res.image.data[o] < 240) maxSleeveX = x;
+    }
+    expect(maxSleeveX).toBeGreaterThan(ow * 0.7);
+    const extO = (midY * res.image.width + (maxSleeveX - 8)) * 4;
+    const [er, eg, eb] = [res.image.data[extO], res.image.data[extO + 1], res.image.data[extO + 2]];
+    // Extended sleeve must match the original cool-lavender shading (~162, 158, 178), NOT jump to (186, 178, 190)
+    expect(Math.abs(er - 162)).toBeLessThanOrEqual(6);
+    expect(Math.abs(eg - 158)).toBeLessThanOrEqual(6);
+    expect(Math.abs(eb - 178)).toBeLessThanOrEqual(6);
+    expect(eb).toBeGreaterThan(er);
+  });
 });
 
 describe('SplitSession automatic pre-split edge outpainting', () => {
