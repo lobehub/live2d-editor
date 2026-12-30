@@ -1605,4 +1605,117 @@ describe('splitRefine (See-through post-processing)', () => {
     ]);
     expect(healthyRes.repairedIds).toEqual([]);
   });
+
+  it('restoreVisibleSourcePixels never bleaches extended cropped sleeves against white canvas padding or leaves a lighting seam at the cut border', () => {
+    const W = 120;
+    const H = 80;
+    const source = createImage(W, H);
+    fillRect(source, 0, 0, W, H, [255, 255, 255, 255]); // pure-white padded canvas margin (x >= 70)
+    // Original sleeve cropped straight off at x = 70 (cool lavender-shaded white fabric)
+    fillRect(source, 20, 20, 50, 20, [196, 194, 212, 255]); // upper lit fold
+    fillRect(source, 20, 40, 50, 20, [156, 152, 172, 255]); // lower shadow fold
+    // Bilinear white-padding border halo on the final crop column x = 69 (as created by reference padding/upscaling)
+    fillRect(source, 69, 20, 1, 20, [225, 224, 234, 255]);
+    fillRect(source, 69, 40, 1, 20, [196, 194, 206, 255]);
+
+    const fgData = new Uint8Array(W * H);
+    for (let y = 20; y < 60; y++) for (let x = 20; x < 70; x++) fgData[y * W + x] = 1;
+    const foreground = { data: fgData, height: H, width: W };
+
+    // Regenerated arm_r extends 30px past x = 70 into the white padding margin with slightly brighter/warmer AI lighting
+    const aiArm = createImage(80, 40);
+    fillRect(aiArm, 0, 0, 80, 20, [212, 206, 218, 255]); // upper lit fold (+16/+12/+6 vs source)
+    fillRect(aiArm, 0, 20, 80, 20, [172, 164, 178, 255]); // lower shadow fold (+16/+12/+6 vs source)
+    fillRect(aiArm, 0, 19, 80, 1, [42, 36, 48, 255]); // crisp dark crease line across seam
+
+    restoreVisibleSourcePixels([{ id: 'arm_r', image: aiArm, x: 20, y: 20, z: 4.5 }], source, { foreground });
+
+    const pxAt = (gx: number, gy: number) => {
+      const o = ((gy - 20) * aiArm.width + (gx - 20)) * 4;
+      return [aiArm.data[o], aiArm.data[o + 1], aiArm.data[o + 2]];
+    };
+
+    // 1. Interior original pixels far from the crop edge stay 100% locked to crisp source RGB
+    expect(pxAt(35, 30)).toEqual([196, 194, 212]);
+    expect(pxAt(35, 50)).toEqual([156, 152, 172]);
+
+    // 2. Extended upper fold over white padding (x = 85) is NOT bleached to pure white and matches cool-lavender original tone
+    const [ur, ug, ub] = pxAt(85, 30);
+    expect(ur).toBeLessThan(210);
+    expect(Math.abs(ur - 196)).toBeLessThanOrEqual(6);
+    expect(Math.abs(ug - 194)).toBeLessThanOrEqual(6);
+    expect(Math.abs(ub - 212)).toBeLessThanOrEqual(6);
+    expect(ub).toBeGreaterThan(ur);
+
+    // 3. Extended lower shadow fold (x = 85) matches original shadow tone without jumping brighter
+    const [lr, lg, lb] = pxAt(85, 50);
+    expect(Math.abs(lr - 156)).toBeLessThanOrEqual(6);
+    expect(Math.abs(lg - 152)).toBeLessThanOrEqual(6);
+    expect(Math.abs(lb - 172)).toBeLessThanOrEqual(6);
+
+    // 4. Crop border column x = 69 has NO bright white-halo vertical ridge (must stay near ~156, not 196!)
+    expect(pxAt(69, 50)[0]).toBeLessThan(170);
+
+    // 5. No sharp 1-pixel horizontal lighting cliff anywhere across the seam zone x = 45..90
+    for (const gy of [30, 50]) {
+      let maxStep = 0;
+      for (let gx = 45; gx < 90; gx++) {
+        const a = pxAt(gx, gy);
+        const b = pxAt(gx + 1, gy);
+        const step = (Math.abs(b[0] - a[0]) + Math.abs(b[1] - a[1]) + Math.abs(b[2] - a[2])) / 3;
+        if (step > maxStep) maxStep = step;
+      }
+      expect(maxStep).toBeLessThanOrEqual(4);
+    }
+
+    // 6. Dark crease lineart in the extended region stays crisp and dark
+    expect(pxAt(85, 39)[0]).toBeLessThan(55);
+  });
+
+  it('restoreVisibleSourcePixels matches spatially varying local lighting across a cropped edge even without an explicit foreground mask', () => {
+    const W = 120;
+    const H = 80;
+    const source = createImage(W, H);
+    fillRect(source, 0, 0, W, H, [255, 255, 255, 255]);
+    // Top of cropped sleeve is bright highlight, bottom is deep cool shadow
+    fillRect(source, 20, 16, 50, 24, [220, 218, 228, 255]);
+    fillRect(source, 20, 40, 50, 24, [145, 140, 165, 255]);
+
+    // AI extension matches top highlight closely (-4 delta) but painted bottom shadow much brighter (-33 delta!)
+    const aiArm = createImage(80, 48);
+    fillRect(aiArm, 0, 0, 80, 24, [224, 222, 230, 255]);
+    fillRect(aiArm, 0, 24, 80, 24, [178, 170, 185, 255]);
+
+    // Intentionally omit `foreground` to verify border-white auto-detection
+    restoreVisibleSourcePixels([{ id: 'arm_r', image: aiArm, x: 20, y: 16, z: 4.5 }], source);
+
+    const pxAt = (gx: number, gy: number) => {
+      const o = ((gy - 16) * aiArm.width + (gx - 20)) * 4;
+      return [aiArm.data[o], aiArm.data[o + 1], aiArm.data[o + 2]];
+    };
+
+    // Extended top stays near bright highlight (neither bleached to 255 nor dragged dark by bottom delta)
+    const [tr, tg, tb] = pxAt(82, 26);
+    expect(Math.abs(tr - 220)).toBeLessThanOrEqual(8);
+    expect(Math.abs(tg - 218)).toBeLessThanOrEqual(8);
+    expect(Math.abs(tb - 228)).toBeLessThanOrEqual(8);
+
+    // Extended bottom adapts locally to deep cool shadow
+    const [br, bg, bb] = pxAt(82, 54);
+    expect(Math.abs(br - 145)).toBeLessThanOrEqual(8);
+    expect(Math.abs(bg - 140)).toBeLessThanOrEqual(8);
+    expect(Math.abs(bb - 165)).toBeLessThanOrEqual(8);
+
+    // Smooth horizontal continuity across both rows
+    for (const gy of [26, 54]) {
+      let maxStep = 0;
+      for (let gx = 45; gx < 90; gx++) {
+        const a = pxAt(gx, gy);
+        const b = pxAt(gx + 1, gy);
+        const step = (Math.abs(b[0] - a[0]) + Math.abs(b[1] - a[1]) + Math.abs(b[2] - a[2])) / 3;
+        if (step > maxStep) maxStep = step;
+      }
+      expect(maxStep).toBeLessThanOrEqual(5);
+    }
+  });
 });

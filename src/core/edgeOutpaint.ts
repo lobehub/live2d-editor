@@ -1,6 +1,7 @@
 import { nearestRatio, RATIOS, type ArtworkSuitability, type Ratio, type Rect } from '../lib/splitPlan.ts';
 import { createImage } from './image.ts';
 import { cleanReferenceBackground, extractForeground } from './segmentation.ts';
+import { applyLightingDelta, buildHarmonicDeltaField } from './splitRefine.ts';
 import type { RawImage } from './types.ts';
 
 /** Frame edges eligible for automatic pre-split outpainting (bottom crop is preserved for half-body framing). */
@@ -620,6 +621,36 @@ function normalizeToWhite(img: RawImage): RawImage {
     return out;
   }
 
+  // If the artwork already sits on a clean white studio backdrop across >= 2 borders, keep it intact so
+  // large cut-off sleeves/hair touching one border are never misclassified as a second background cluster.
+  let whiteBorder = 0;
+  let totalBorder = 0;
+  let whiteEdges = 0;
+  const checkBorder = (x: number, y: number, bit: number) => {
+    totalBorder++;
+    const o = (y * w + x) * 4;
+    if (data[o] >= 242 && data[o + 1] >= 242 && data[o + 2] >= 242) {
+      whiteBorder++;
+      whiteEdges |= bit;
+    }
+  };
+  for (let x = 0; x < w; x++) checkBorder(x, 0, 1);
+  for (let y = 1; y < h - 1; y++) {
+    checkBorder(0, y, 2);
+    checkBorder(w - 1, y, 4);
+  }
+  const bMargin = Math.max(1, Math.round(w * 0.15));
+  for (let x = 0; x < bMargin; x++) checkBorder(x, h - 1, 8);
+  for (let x = w - bMargin; x < w; x++) checkBorder(x, h - 1, 8);
+  const edgeBits =
+    ((whiteEdges & 1) ? 1 : 0) +
+    ((whiteEdges & 2) ? 1 : 0) +
+    ((whiteEdges & 4) ? 1 : 0) +
+    ((whiteEdges & 8) ? 1 : 0);
+  if (totalBorder > 0 && whiteBorder / totalBorder >= 0.42 && edgeBits >= 2) {
+    return { data: new Uint8ClampedArray(data), height: h, width: w };
+  }
+
   const cleaned = cleanReferenceBackground(img);
   if (cleaned.changed) return cleaned.image;
   return { data: new Uint8ClampedArray(data), height: h, width: w };
@@ -875,6 +906,44 @@ export function compositeOutpaintedImage(
   let addedForegroundPixels = 0;
 
   if (usedPixelLock) {
+    // Harmonize local exposure & colour temperature along the clipped border(s) so outpainted extensions
+    // match the original artwork's lighting seamlessly without introducing tint onto pure-white background.
+    const seamBand = Math.max(12, featherPx);
+    const anchorSamples: { db: number; dg: number; dr: number; x: number; y: number }[] = [];
+    for (let ly = 0; ly < oh; ly++) {
+      for (let lx = 0; lx < ow; lx++) {
+        let dEdge = Infinity;
+        if (hasL) dEdge = Math.min(dEdge, lx);
+        if (hasR) dEdge = Math.min(dEdge, ow - 1 - lx);
+        if (hasT) dEdge = Math.min(dEdge, ly);
+        if (dEdge < 2 || dEdge > seamBand) continue;
+        const so = (ly * ow + lx) * 4;
+        const or = origD[so];
+        const og = origD[so + 1];
+        const ob = origD[so + 2];
+        if (!isNonWhite(or, og, ob)) continue;
+        const [gr, gg, gb] = sampleRgbBilinear(genScaled, ox + lx + align.dx, oy + ly + align.dy);
+        if (!isNonWhite(gr, gg, gb)) continue;
+        const dr = or - gr;
+        const dg = og - gg;
+        const db = ob - gb;
+        const diff = (Math.abs(dr) + Math.abs(dg) + Math.abs(db)) / 3;
+        if (diff <= 80) {
+          anchorSamples.push({ db, dg, dr, x: ox + lx, y: oy + ly });
+        }
+      }
+    }
+    const seamDelta = buildHarmonicDeltaField(layout.canvasW, layout.canvasH, anchorSamples, 48);
+    const harmonizeGen = (x: number, y: number, gr: number, gg: number, gb: number): [number, number, number] => {
+      if (!seamDelta) return [gr, gg, gb];
+      // Ramp shift weight smoothly to 0 as pixels approach pure white so the #FFFFFF studio backdrop stays pure white
+      const bgDist = 255 - Math.min(gr, gg, gb);
+      if (bgDist <= 8) return [gr, gg, gb];
+      const fgW = bgDist >= 24 ? 1 : (bgDist - 8) / 16;
+      const [ldr, ldg, ldb] = seamDelta.sample(x, y);
+      return applyLightingDelta(gr, gg, gb, ldr * fgW, ldg * fgW, ldb * fgW);
+    };
+
     for (let y = 0; y < layout.canvasH; y++) {
       const rowOut = y * layout.canvasW;
       for (let x = 0; x < layout.canvasW; x++) {
@@ -899,14 +968,16 @@ export function compositeOutpaintedImage(
             const u = Math.max(0, Math.min(1, dEdge / featherPx));
             const wOrig = 0.5 - 0.5 * Math.cos(Math.PI * u);
             const wGen = 1 - wOrig;
-            const [gr, gg, gb] = sampleRgbBilinear(genScaled, x + align.dx, y + align.dy);
+            const [rawR, rawG, rawB] = sampleRgbBilinear(genScaled, x + align.dx, y + align.dy);
+            const [gr, gg, gb] = harmonizeGen(x, y, rawR, rawG, rawB);
             od[doff] = Math.round(origD[so] * wOrig + gr * wGen);
             od[doff + 1] = Math.round(origD[so + 1] * wOrig + gg * wGen);
             od[doff + 2] = Math.round(origD[so + 2] * wOrig + gb * wGen);
             od[doff + 3] = 255;
           }
         } else if (isInAllowedOutpaintZone(x, y, layout)) {
-          const [gr, gg, gb] = sampleRgbBilinear(genScaled, x + align.dx, y + align.dy);
+          const [rawR, rawG, rawB] = sampleRgbBilinear(genScaled, x + align.dx, y + align.dy);
+          const [gr, gg, gb] = harmonizeGen(x, y, rawR, rawG, rawB);
           const r = Math.round(gr);
           const g = Math.round(gg);
           const b = Math.round(gb);

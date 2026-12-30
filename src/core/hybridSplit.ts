@@ -1961,7 +1961,7 @@ export function assembleHybridBackbone(
       ...(p.clippingId ? { clippingId: p.clippingId } : {}),
       ...(p.blendMode ? { blendMode: p.blendMode } : {}),
     }));
-    const restoreStats = restoreVisibleSourcePixels(restoreInputs, source);
+    const restoreStats = restoreVisibleSourcePixels(restoreInputs, source, { foreground });
     restoredPixels = restoreStats.restoredPixels;
   }
 
