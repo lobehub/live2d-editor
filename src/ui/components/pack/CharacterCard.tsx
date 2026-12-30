@@ -10,7 +10,7 @@ import { PanelBlock } from '../PanelBlock.tsx';
 import { packIdentity } from './PackExport.tsx';
 
 /** the character on the stage, as a small card under the title: her picture, her name, and the button that opens the character panel */
-export function CharacterCard({ onEdit, onSwitch }: { onEdit: () => void; onSwitch: () => void }) {
+export function CharacterCard({ onEdit, onPrefetch, onSwitch }: { onEdit: () => void; onPrefetch?: () => void; onSwitch: () => void }) {
   const studio = useStudio();
   const { model, modelId, looks, lookId } = useSnapshot();
   const p = usePack(studio.pack);
@@ -27,7 +27,7 @@ export function CharacterCard({ onEdit, onSwitch }: { onEdit: () => void; onSwit
   if (!model) return null;
   const who = packIdentity(p, studio.characterName());
   return (
-    <PanelBlock clickable data-testid="character-card" gap={8} onClick={onSwitch} padding={8} style={{ cursor: 'pointer' }} title={t('chars.switch')}>
+    <PanelBlock clickable data-testid="character-card" gap={8} onClick={onSwitch} onFocus={onPrefetch} onMouseEnter={onPrefetch} padding={8} style={{ cursor: 'pointer' }} title={t('chars.switch')}>
       <Flexbox align={'center'} gap={8} horizontal>
         <Repeat2 aria-hidden data-testid="open-character-list" size={16} style={{ flex: 'none', opacity: 0.6 }} />
         <div style={{ background: 'var(--lobe-color-fill-secondary, #8882)', borderRadius: '50%', flex: 'none', height: 40, overflow: 'hidden', width: 40 }}>
