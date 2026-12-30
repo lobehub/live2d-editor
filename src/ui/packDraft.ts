@@ -178,21 +178,25 @@ export class PackDraft {
   /** adds LobePet's bundled recordings of its everyday lines; lines she already has a recording for are kept; returns how many were added */
   applyGeneric = async (id: VoicePresetId, onProgress?: (done: number, total: number) => void, isCurrent = () => true): Promise<number> => {
     const base = presetBase(id);
-    const man = (await (await fetch(`${base}manifest.json`)).json()) as { lines: Record<string, string> };
+    const manRes = await fetch(`${base}manifest.json`);
+    if (!manRes.ok) throw new Error(`manifest.json: HTTP ${manRes.status}`);
+    const man = (await manRes.json()) as { lines: Record<string, string> };
     const have = new Set(this.state.lines.map((l) => l.text));
     const todo = Object.entries(man.lines).filter(([text]) => !have.has(text.trim()));
     const pending: { blob: Blob; text: string }[] = [];
     let done = 0;
+    if (todo.length > 0 && isCurrent()) onProgress?.(0, todo.length);
     for (let i = 0; i < todo.length; i += 8) {
       const got = await Promise.all(todo.slice(i, i + 8).map(async ([text, file]) => {
         const r = await fetch(`${base}${file}`);
         if (!r.ok) throw new Error(`${file}: HTTP ${r.status}`);
-        return { blob: new Blob([await r.arrayBuffer()], { type: 'audio/ogg' }), text };
+        const blob = new Blob([await r.arrayBuffer()], { type: 'audio/ogg' });
+        done += 1;
+        if (isCurrent()) onProgress?.(done, todo.length);
+        return { blob, text };
       }));
       if (!isCurrent()) throw new DOMException('Character changed', 'AbortError');
       pending.push(...got);
-      done += got.length;
-      onProgress?.(done, todo.length);
     }
     // Commit only after every download succeeds, preserving recordings added meanwhile.
     const existing = new Set(this.state.lines.map((line) => line.text.trim()));

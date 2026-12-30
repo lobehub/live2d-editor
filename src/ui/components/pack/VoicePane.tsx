@@ -12,6 +12,7 @@ import { useStudio } from '../../store.tsx';
 import { PanelBlock } from '../PanelBlock.tsx';
 import { CreditNotice } from '../workbench/CreditNotice.tsx';
 import { InlineSignInBar } from '../workbench/Gate.tsx';
+import { VoiceProgressBar } from './VoiceProgressBar.tsx';
 
 const extOf = (name: string): 'mp3' | 'ogg' | 'wav' | null => {
   const e = name.split('.').pop()?.toLowerCase();
@@ -77,11 +78,11 @@ export function VoicePane() {
       setBatch(null);
     }
   };
-  const [applying, setApplying] = useState<{ done: number; total: number } | null>(null);
+  const [applying, setApplying] = useState<{ done: number; id: VoicePresetId; total: number } | null>(null);
   const apply = async (id: VoicePresetId) => {
-    setApplying({ done: 0, total: 0 });
+    setApplying({ done: 0, id, total: 0 });
     try {
-      const n = await pack.applyGeneric(id, (done, total) => setApplying({ done, total }));
+      const n = await pack.applyGeneric(id, (done, total) => setApplying({ done, id, total }));
       studio.say(t('pack.applied').replace('{n}', String(n)));
     } catch (e) {
       studio.say(`${t('failed')}: ${(e as Error).message}`);
@@ -103,10 +104,17 @@ export function VoicePane() {
         <Text fontSize={12} type={'secondary'} weight={600}>{t('pack.genericTitle')}</Text>
         <Text fontSize={12} type={'secondary'}>{t('pack.genericHint')}</Text>
         <Flexbox gap={6} horizontal>
-          <Button data-testid="apply-female" disabled={!!applying} icon={Download} loading={!!applying} onClick={() => void apply('female')} style={{ flex: 1 }}>{t('pack.applyFemale')}</Button>
-          <Button data-testid="apply-male" disabled={!!applying} icon={Download} onClick={() => void apply('male')} style={{ flex: 1 }}>{t('pack.applyMale')}</Button>
+          <Button data-testid="apply-female" disabled={!!applying} icon={Download} loading={applying?.id === 'female'} onClick={() => void apply('female')} style={{ flex: 1 }}>{t('pack.applyFemale')}</Button>
+          <Button data-testid="apply-male" disabled={!!applying} icon={Download} loading={applying?.id === 'male'} onClick={() => void apply('male')} style={{ flex: 1 }}>{t('pack.applyMale')}</Button>
         </Flexbox>
-        {applying && applying.total > 0 && <Text fontSize={12}>{t('pack.recording').replace('{done}', String(applying.done)).replace('{total}', String(applying.total))}</Text>}
+        {applying && (
+          <VoiceProgressBar
+            done={applying.done}
+            label={t(applying.id === 'female' ? 'pack.applyingFemale' : 'pack.applyingMale')}
+            testId="apply-voice-progress"
+            total={applying.total}
+          />
+        )}
         <Flexbox align={'center'} gap={8} horizontal>
           <Text fontSize={12}>{t('pack.genVoice')}</Text>
           <Segmented data-testid="gen-voice" onChange={(v) => pack.setVoicePreset(v === 'default' ? null : (v as VoicePresetId))} options={[{ label: t('pack.genVoice.default'), value: 'default' }, { label: t('pack.genVoice.female'), value: 'female' }, { label: t('pack.genVoice.male'), value: 'male' }]} size={'small'} value={preset ?? 'default'} />
@@ -135,7 +143,14 @@ export function VoicePane() {
           <Button disabled={!todo.touch.length || !!batch || !account.user} onClick={() => void generateMany(todo.touch)} size={'small'}>{t('pack.recordTouch').replace('{n}', String(todo.touch.length))}</Button>
           <Button disabled={!todo.preset.length || !!batch || !account.user} onClick={() => void generateMany(todo.preset)} size={'small'}>{t('pack.recordPreset').replace('{n}', String(todo.preset.length))}</Button>
         </Flexbox>
-        {batch && <Text fontSize={12}>{t('pack.recording').replace('{done}', String(batch.done)).replace('{total}', String(batch.total))}</Text>}
+        {batch && (
+          <VoiceProgressBar
+            done={batch.done}
+            label={t('pack.recordingLabel')}
+            testId="record-voice-progress"
+            total={batch.total}
+          />
+        )}
         {[...todo.touch, ...todo.preset].slice(0, 12).map((l) => (
           <Flexbox align={'center'} gap={6} horizontal key={l}>
             <Text ellipsis={{ rows: 1 }} fontSize={13} style={{ flex: 1, minWidth: 0 }} type={'secondary'}>{l}</Text>

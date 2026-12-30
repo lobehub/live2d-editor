@@ -3,11 +3,13 @@ import { ToggleButton } from './ToggleButton.tsx';
 import { Box, Camera, Check, Crop, Grid3x3, Hand, Volume2, Images, LogIn, Scan, Layers, RotateCcw, Save } from 'lucide-react';
 import { useState } from 'react';
 
+import type { VoicePresetId } from '../../core/voicePresets.ts';
 import { saveSignInIntent } from '../../lib/signInIntent.ts';
 import { signInUrl } from '../../platform/index.ts';
 import { useAccount } from '../account.tsx';
 import { TopBarSkeleton, useBooting } from './LoadingSkeleton.tsx';
 import { NameModal } from './NameModal.tsx';
+import { VoiceProgressBar } from './pack/VoiceProgressBar.tsx';
 import { useSlots } from '../slots.tsx';
 
 import { hasTouchAudio, usePack } from '../packDraft.ts';
@@ -44,11 +46,16 @@ export function TopBar() {
   const booting = useBooting();
   const audioReady = hasTouchAudio(usePack(studio.pack));
   const [setup, setSetup] = useState(false);
-  const [progress, setProgress] = useState('');
-  const applyVoice = async (id: 'female' | 'male') => {
-    setProgress('…');
+  const [applying, setApplying] = useState<{ done: number; id: VoicePresetId; total: number } | null>(null);
+  const applyVoice = async (id: VoicePresetId) => {
+    const modelId = s.modelId;
+    setApplying({ done: 0, id, total: 0 });
     try {
-      await studio.pack.applyGeneric(id, (done, total) => setProgress(`${done} / ${total}`), () => studio.getSnapshot().modelId === s.modelId);
+      await studio.pack.applyGeneric(
+        id,
+        (done, total) => setApplying({ done, id, total }),
+        () => studio.getSnapshot().modelId === modelId,
+      );
       if (hasTouchAudio(studio.pack.get())) {
         studio.setTouchVoice(true);
         studio.say(t('touch.ready'));
@@ -57,7 +64,7 @@ export function TopBar() {
     } catch (error) {
       studio.say(`${t('failed')}: ${(error as Error).message}`);
     } finally {
-      setProgress('');
+      setApplying(null);
     }
   };
   const account = useAccount();
@@ -151,15 +158,22 @@ export function TopBar() {
       </Flexbox>}>
         <Button data-testid="touch-menu" disabled={!s.model} shape={'round'} size={'small'} variant={'outline'}><Hand size={14} /> {t('tab.touch')} ▾</Button>
       </Popover>
-      <Modal footer={null} open={setup} onCancel={() => { if (!progress) setSetup(false); }} closable={!progress} title={t('touch.setup')} width={400}>
+      <Modal footer={null} open={setup} onCancel={() => { if (!applying) setSetup(false); }} closable={!applying} title={t('touch.setup')} width={400}>
         <Flexbox gap={14}>
           <Text>{t('touch.setupHint')}</Text>
           <Flexbox horizontal gap={8}>
-            <Button block disabled={!!progress} onClick={() => void applyVoice('female')}>{t('pack.applyFemale')}</Button>
-            <Button block disabled={!!progress} onClick={() => void applyVoice('male')}>{t('pack.applyMale')}</Button>
+            <Button block disabled={!!applying} loading={applying?.id === 'female'} onClick={() => void applyVoice('female')}>{t('pack.applyFemale')}</Button>
+            <Button block disabled={!!applying} loading={applying?.id === 'male'} onClick={() => void applyVoice('male')}>{t('pack.applyMale')}</Button>
           </Flexbox>
-          <Button disabled={!!progress} onClick={() => { setSetup(false); window.dispatchEvent(new CustomEvent('studio:edit-voice')); }}>{t('touch.editVoice')}</Button>
-          {progress && <Text role="status">{progress}</Text>}
+          <Button disabled={!!applying} onClick={() => { setSetup(false); window.dispatchEvent(new CustomEvent('studio:edit-voice')); }}>{t('touch.editVoice')}</Button>
+          {applying && (
+            <VoiceProgressBar
+              done={applying.done}
+              label={t(applying.id === 'female' ? 'pack.applyingFemale' : 'pack.applyingMale')}
+              testId="touch-voice-progress"
+              total={applying.total}
+            />
+          )}
         </Flexbox>
       </Modal>
 
