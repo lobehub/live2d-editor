@@ -5,6 +5,53 @@ import { useEffect, useState } from 'react';
 import { t } from '../../i18n.ts';
 
 const motionStyles = createStaticStyles(({ css, cssVar }) => ({
+  // ---- Step 1 reactive optical calibration sweep (single-pass ≤ 300ms on tier change) ----
+  calibrationOverlay: css`
+    pointer-events: none;
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    border-radius: 8px;
+  `,
+  calibrationBeam: css`
+    position: absolute;
+    inset-inline: 0;
+    top: 0;
+    height: 28%;
+    background: linear-gradient(
+      180deg,
+      transparent 0%,
+      color-mix(in srgb, ${cssVar.colorPrimary} 14%, transparent) 84%,
+      color-mix(in srgb, ${cssVar.colorPrimary} 42%, transparent) 100%
+    );
+    border-block-end: 1px solid ${cssVar.colorPrimary};
+    transform: translateY(-100%);
+    opacity: 0;
+    animation: l2d-tier-sweep 280ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+
+    @media (prefers-reduced-motion: reduce) {
+      display: none;
+      animation: none;
+    }
+
+    @keyframes l2d-tier-sweep {
+      0% {
+        transform: translateY(-100%);
+        opacity: 0;
+      }
+      18% {
+        opacity: 0.9;
+      }
+      82% {
+        opacity: 0.85;
+      }
+      100% {
+        transform: translateY(380%);
+        opacity: 0;
+      }
+    }
+  `,
+
   // ---- Left artwork optical scan overlay ----
   artworkOverlay: css`
     pointer-events: none;
@@ -173,7 +220,7 @@ const motionStyles = createStaticStyles(({ css, cssVar }) => ({
     flex-direction: column;
     justify-content: center;
     overflow: hidden;
-    padding: 18px 16px;
+    padding: 16px;
     background:
       radial-gradient(
         circle at 28% 50%,
@@ -188,7 +235,7 @@ const motionStyles = createStaticStyles(({ css, cssVar }) => ({
   viewportFill: css`
     flex: 1 0 auto;
     min-height: 196px;
-    padding: 20px 18px;
+    padding: 20px 16px;
   `,
   stackWrap: css`
     position: relative;
@@ -215,8 +262,7 @@ const motionStyles = createStaticStyles(({ css, cssVar }) => ({
     overflow: hidden;
     border-radius: 9px;
     border: 1px solid color-mix(in srgb, ${cssVar.colorBorder} 70%, transparent);
-    background: color-mix(in srgb, ${cssVar.colorBgElevated} 52%, transparent);
-    backdrop-filter: blur(2px);
+    background: color-mix(in srgb, ${cssVar.colorBgElevated} 76%, transparent);
     box-shadow: ${cssVar.boxShadowSecondary};
     transform-origin: center center;
     will-change: transform, opacity;
@@ -530,6 +576,16 @@ const FLOAT_CLASSES = [
   motionStyles.layerFloat3,
 ] as const;
 
+/** Single-pass optical calibration hairline sweep triggered when switching precision tiers in Step 1. */
+export function TierCalibrationOverlay({ pulseKey }: { pulseKey: number }) {
+  if (pulseKey <= 0) return null;
+  return (
+    <div aria-hidden="true" className={motionStyles.calibrationOverlay} data-testid="wizard-tier-sweep">
+      <div className={motionStyles.calibrationBeam} key={pulseKey} />
+    </div>
+  );
+}
+
 /** Optical scanline & region reticle overlay shown directly over the left character preview during analysis / splitting. */
 export function ArtworkScanOverlay({
   active,
@@ -710,7 +766,7 @@ export function SplitDissectionStage({
       </div>
 
       {/* Bottom contextual details */}
-      <Flexbox gap={12} style={{ flex: 'none', padding: '14px 16px' }}>
+      <Flexbox gap={12} style={{ flex: 'none', padding: '12px 16px' }}>
         <div style={{ display: 'grid', gap: '8px 12px', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' }}>
           {ANALYZE_SUBSTEPS.map((s, idx) => {
             const isDone = idx < activeAnalyzeStep;
