@@ -18,7 +18,7 @@ import { styles } from '../styles.ts';
 
 export interface SaveButtonState {
   disabled: boolean;
-  labelKey: 'proj.saving' | 'proj.savedShort' | 'proj.updateShort' | 'proj.saveShort';
+  labelKey: 'proj.autoSaving' | 'proj.saving' | 'proj.savedShort' | 'proj.updateShort' | 'proj.saveShort';
   loading: boolean;
   primary: boolean;
   saved: boolean;
@@ -30,7 +30,7 @@ export function saveButtonState(s: Pick<Snapshot, 'projectId' | 'saving' | 'unsa
   const saved = !loading && !!s.projectId && !s.unsaved;
   return {
     disabled: loading || saved,
-    labelKey: loading ? 'proj.saving' : saved ? 'proj.savedShort' : s.projectId ? 'proj.updateShort' : 'proj.saveShort',
+    labelKey: loading ? (s.saving?.auto ? 'proj.autoSaving' : 'proj.saving') : saved ? 'proj.savedShort' : s.projectId ? 'proj.updateShort' : 'proj.saveShort',
     loading,
     primary: s.unsaved,
     saved,
@@ -110,7 +110,7 @@ export function TopBar() {
             title={t(saveState.titleKey)}
             variant={saveState.primary ? 'primary' : 'outline'}
           >
-            {s.saving ? t('proj.saving').replace('{done}', String(s.saving.done)).replace('{total}', String(s.saving.total)) : t(saveState.labelKey)}
+            {s.saving ? t(saveState.labelKey).replace('{done}', String(s.saving.done)).replace('{total}', String(s.saving.total)) : t(saveState.labelKey)}
           </Button>
           <NameModal busy={!!s.saving} initial={s.model!.name} note onClose={() => setNaming(false)} onOk={(name, note) => { void studio.saveProject(name, note).then((ok) => ok && setNaming(false)); }} open={naming} title={t('proj.save')} />
         </>
