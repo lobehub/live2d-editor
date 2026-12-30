@@ -52,6 +52,21 @@ describe('i18n dictionaries', () => {
     expect(partLabel('arm_l')).toBe('左腕');
     expect(partLabel('brow_l')).toBe('左眉');
   });
+
+  it('distinguishes AI image count from final output layer count across Nano Banana tiers', () => {
+    for (const [lang, expected] of [
+      ['zh', 'AI 生成 43 张 · 成品约 95–110 层'],
+      ['ja', 'AI 生成 43 枚 · 完成 約 95–110 層'],
+      ['en', '43 AI images · ~95–110 layers'],
+    ] as const) {
+      setLang(lang);
+      expect(t('wiz.nbTier.ultra_plus.count').replaceAll('{n}', '43')).toBe(expected);
+      for (const tier of ['standard', 'fine', 'ultra', 'ultra_plus'] as const) {
+        const rendered = t(`wiz.nbTier.${tier}.count`).replaceAll('{n}', '9');
+        expect(rendered).not.toContain('{n}');
+      }
+    }
+  });
 });
 
 describe('language detection and subscription', () => {
