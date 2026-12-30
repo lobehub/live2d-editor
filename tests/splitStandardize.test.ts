@@ -1,6 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const checkBackboneStatusMock = vi.fn();
 const uploadReferenceMock = vi.fn();
 const generateImageMock = vi.fn();
 const fetchGeneratedBlobMock = vi.fn();
@@ -13,7 +12,6 @@ vi.mock('../src/platform/index.ts', async (orig) => {
   return {
     ...actual,
     addToGallery: (...args: unknown[]) => addToGalleryMock(...args),
-    checkBackboneStatus: (...args: unknown[]) => checkBackboneStatusMock(...args),
     fetchGeneratedBlob: (...args: unknown[]) => fetchGeneratedBlobMock(...args),
     generateImage: (...args: unknown[]) => generateImageMock(...args),
     uploadReference: (...args: unknown[]) => uploadReferenceMock(...args),
@@ -35,12 +33,9 @@ vi.mock('../src/ui/nbSplit.ts', () => ({
   detectExtras: vi.fn(async () => []),
   drawLayer: vi.fn(),
   layerDefaultPrompt: (id: string, tier: string) => `${tier}:${id}`,
-  mergeBackboneOverlays: vi.fn(),
   prepareSplit: (...args: unknown[]) => prepareSplitMock(...args),
   refineSplitCrops: vi.fn(async () => {}),
-  runBackboneSplit: vi.fn(),
   startVisionFaceLayout: vi.fn(),
-  syncCtxLayout: vi.fn(async () => {}),
 }));
 
 import { SplitSession } from '../src/ui/splitSession.ts';
@@ -51,7 +46,6 @@ const revoked: string[] = [];
 beforeEach(() => {
   urlSeq = 0;
   revoked.length = 0;
-  checkBackboneStatusMock.mockReset().mockResolvedValue({ available: true, provider: 'seethrough-v3' });
   uploadReferenceMock.mockReset().mockResolvedValue('https://cdn.example/ref-orig.png');
   generateImageMock.mockReset().mockResolvedValue({ generationId: 'gen_std_1', url: 'https://cdn.example/std.png' });
   fetchGeneratedBlobMock.mockReset().mockResolvedValue(new Blob(['std-png'], { type: 'image/png' }));

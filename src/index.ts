@@ -256,6 +256,5 @@ export {
   type EyeIrisRecoveryResult,
   type EyeScleraAlignResult,
 } from './core/splitRefine.ts';
-export { checkBackboneStatus, decomposeBackbone, hasBackboneDecomposer } from './platform/index.ts';
 export { createLocalPlatform, type LocalPlatformOptions } from './platform/local.ts';
 export { indexedDb, type LocalDb, memoryDb } from './platform/localDb.ts';

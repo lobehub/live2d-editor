@@ -71,17 +71,9 @@ describe('gallery & wizard instant split responsiveness', () => {
     vi.unstubAllGlobals();
   });
 
-  it('opens immediately in ready phase with thumbnail preview while full gallery image and backbone status load in background', async () => {
+  it('opens immediately in ready phase with thumbnail preview while full gallery image loads in background', async () => {
     const blobGate = deferred<Blob>();
-    const bbGate = deferred<{ available: boolean; pricing: Record<string, number> | null; provider: string | null }>();
-    const base = createLocalPlatform();
-    setPlatform({
-      ...base,
-      ai: {
-        ...base.ai,
-        checkBackboneStatus: () => bbGate.promise,
-      },
-    });
+    setPlatform(createLocalPlatform());
 
     const session = new SplitSession(() => blobGate.promise, 'Santa Girl', {
       onAssemble: () => {},
@@ -91,25 +83,14 @@ describe('gallery & wizard instant split responsiveness', () => {
       previewUrl: '/api/gallery-file?id=gal_testitem0001&kind=thumb',
     });
 
-    const initPromise = session.init({ assemble: false, eagerConfigure: true, probeBackbone: true });
+    const initPromise = session.init({ assemble: false, eagerConfigure: true });
 
     // Immediately interactive on frame 1 — NEVER blocked in preparing waiting on multi-MB full download
     const immediate = session.getSnapshot();
     expect(immediate.phase).toBe('ready');
     expect(immediate.sourceUrl).toBe('/api/gallery-file?id=gal_testitem0001&kind=thumb');
     expect(immediate.sourceDim).toEqual({ height: 1536, width: 1024 });
-    expect(immediate.backbone.probing).toBe(true);
-    expect(immediate.backbone.status).toBe('idle');
     expect(immediate.sourceLoading).toBe(true);
-
-    // Backbone probe resolves before full image finishes downloading
-    bbGate.resolve({ available: true, pricing: { '1024': 0.15 }, provider: 'seethrough-v3' });
-    await new Promise((r) => setTimeout(r, 10));
-    const afterBb = session.getSnapshot();
-    expect(afterBb.backbone.probing).toBe(false);
-    expect(afterBb.backbone.available).toBe(true);
-    expect(afterBb.backbone.unitPriceUsd).toBe(0.15);
-    expect(afterBb.mode).toBe('backbone');
 
     // Full-res blob arrives and seamlessly upgrades sourceUrl
     blobGate.resolve(new Blob(['full-png'], { type: 'image/png' }));
@@ -135,7 +116,7 @@ describe('gallery & wizard instant split responsiveness', () => {
       previewUrl: '/api/gallery-file?id=gal_testitem0001&kind=thumb',
     });
 
-    void session.init({ assemble: false, eagerConfigure: true, probeBackbone: false });
+    void session.init({ assemble: false, eagerConfigure: true });
 
     // User clicks "Analyze" before full image finishes downloading
     const analyzePromise = session.analyze();
@@ -161,12 +142,12 @@ describe('gallery & wizard instant split responsiveness', () => {
       { previewUrl: '/api/gallery-file?id=gal_testitem0001&kind=thumb' },
     );
 
-    await session.init({ assemble: false, eagerConfigure: true, probeBackbone: false });
+    await session.init({ assemble: false, eagerConfigure: true });
     await new Promise((r) => setTimeout(r, 20));
     expect(session.getSnapshot().phase).toBe('error');
     expect(session.getSnapshot().error).toContain('picture: 503');
 
-    await session.init({ assemble: false, eagerConfigure: true, probeBackbone: false });
+    await session.init({ assemble: false, eagerConfigure: true });
     await new Promise((r) => setTimeout(r, 20));
     expect(session.getSnapshot().phase).toBe('ready');
     expect(session.getSnapshot().error).toBe('');
@@ -184,7 +165,7 @@ describe('gallery & wizard instant split responsiveness', () => {
       previewUrl: '/api/gallery-file?id=gal_testitem0001&kind=thumb',
     });
 
-    void session.init({ assemble: false, eagerConfigure: true, probeBackbone: false });
+    void session.init({ assemble: false, eagerConfigure: true });
     session.dispose();
 
     blobGate.resolve(new Blob(['late'], { type: 'image/png' }));
@@ -195,15 +176,9 @@ describe('gallery & wizard instant split responsiveness', () => {
     expect(revokedUrls).toHaveLength(0);
   });
 
-  it('allows start() to be triggered before deferred full image finishes and runs backbone once prepared', async () => {
+  it('allows start() to be triggered before deferred full image finishes and runs Nano Banana once prepared', async () => {
     const blobGate = deferred<Blob>();
-    const runBackboneSpy = vi.spyOn(nbSplit, 'runBackboneSplit').mockResolvedValue({
-      entries: [],
-      manifest: { canvas: { height: 2, width: 2 }, format: 'lobehub-live2d-studio/parts@1', name: 'Santa Girl', parts: [] },
-      provider: 'seethrough-v3',
-      stats: { hairParts: 2, residualParts: 0, totalPartCount: 8 },
-      warnings: {},
-    } as never);
+    const drawSpy = vi.spyOn(nbSplit, 'drawLayer').mockImplementation(async (_ctx, id) => ({ name: `${id}.png` }) as unknown as File);
     const onAssemble = vi.fn();
 
     const session = new SplitSession(() => blobGate.promise, 'Santa Girl', {
@@ -213,13 +188,14 @@ describe('gallery & wizard instant split responsiveness', () => {
       previewUrl: '/api/gallery-file?id=gal_testitem0001&kind=thumb',
     });
 
-    void session.init({ assemble: false, eagerConfigure: true, probeBackbone: false });
-    const startPromise = session.start('backbone', 'standard');
+    void session.init({ assemble: false, eagerConfigure: true });
+    const startPromise = session.start('standard');
     expect(session.getSnapshot().started).toBe(true);
 
     blobGate.resolve(new Blob(['full-png'], { type: 'image/png' }));
     expect(await startPromise).toBe(true);
-    expect(runBackboneSpy).toHaveBeenCalledTimes(1);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(drawSpy).toHaveBeenCalled();
     expect(onAssemble).toHaveBeenCalled();
   });
 });

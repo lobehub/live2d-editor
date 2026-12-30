@@ -3,7 +3,6 @@ import { Check, Layers } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
 import { t } from '../../i18n.ts';
-import type { BackboneStage } from '../../splitSession.ts';
 
 const motionStyles = createStaticStyles(({ css, cssVar }) => ({
   // ---- Left artwork optical scan overlay ----
@@ -314,22 +313,6 @@ const motionStyles = createStaticStyles(({ css, cssVar }) => ({
       }
     }
   `,
-  layerAssemble0: css`
-    transform: translate3d(-10px, 3px, -10px) rotateX(8deg) rotateY(-12deg) scale(0.96);
-    transition: transform 600ms ease;
-  `,
-  layerAssemble1: css`
-    transform: translate3d(-3px, 1px, -3px) rotateX(8deg) rotateY(-12deg) scale(0.98);
-    transition: transform 600ms ease;
-  `,
-  layerAssemble2: css`
-    transform: translate3d(4px, -1px, 4px) rotateX(8deg) rotateY(-12deg) scale(0.99);
-    transition: transform 600ms ease;
-  `,
-  layerAssemble3: css`
-    transform: translate3d(11px, -3px, 11px) rotateX(8deg) rotateY(-12deg) scale(1);
-    transition: transform 600ms ease;
-  `,
   layerBadge: css`
     position: absolute;
     inset-block-end: 4px;
@@ -547,13 +530,6 @@ const FLOAT_CLASSES = [
   motionStyles.layerFloat3,
 ] as const;
 
-const ASSEMBLE_CLASSES = [
-  motionStyles.layerAssemble0,
-  motionStyles.layerAssemble1,
-  motionStyles.layerAssemble2,
-  motionStyles.layerAssemble3,
-] as const;
-
 /** Optical scanline & region reticle overlay shown directly over the left character preview during analysis / splitting. */
 export function ArtworkScanOverlay({
   active,
@@ -618,70 +594,6 @@ export function ShimmerProgressBar({ done, percent }: { done: boolean; percent: 
   );
 }
 
-const BACKBONE_PIPELINE_STEPS: { key: BackboneStage; labelKey: string }[] = [
-  { key: 'uploading', labelKey: 'wiz.pipe.upload' },
-  { key: 'queued', labelKey: 'wiz.pipe.queue' },
-  { key: 'running', labelKey: 'wiz.pipe.split' },
-  { key: 'downloading', labelKey: 'wiz.pipe.download' },
-  { key: 'assembling', labelKey: 'wiz.pipe.assemble' },
-];
-
-const BACKBONE_STAGE_ORDER: Record<BackboneStage, number> = {
-  assembling: 4,
-  done: 5,
-  downloading: 3,
-  error: -1,
-  idle: 0,
-  queued: 1,
-  running: 2,
-  uploading: 0,
-};
-
-/** Compact 5-step horizontal pipeline strip showing where the See-through backbone run currently is. */
-export function BackbonePipelineStrip({ stage }: { stage: BackboneStage }) {
-  const activeIdx = BACKBONE_STAGE_ORDER[stage] ?? 0;
-  return (
-    <Flexbox gap={6} horizontal style={{ marginTop: 2 }} wrap={'wrap'}>
-      {BACKBONE_PIPELINE_STEPS.map((step, idx) => {
-        const isDone = activeIdx > idx;
-        const isCurrent = activeIdx === idx;
-        return (
-          <Flexbox align={'center'} gap={5} horizontal key={step.key}>
-            <span
-              className={
-                isDone
-                  ? motionStyles.stepDotDone
-                  : isCurrent
-                    ? motionStyles.stepDotActive
-                    : motionStyles.stepDotIdle
-              }
-            >
-              {isDone ? (
-                <Check size={10} />
-              ) : isCurrent ? (
-                <span className={motionStyles.pulseDot} />
-              ) : null}
-            </span>
-            <Text
-              fontSize={11}
-              style={{
-                color: isCurrent
-                  ? 'var(--lobe-color-text)'
-                  : isDone
-                    ? 'var(--lobe-color-text-secondary)'
-                    : 'var(--lobe-color-text-quaternary)',
-                fontWeight: isCurrent ? 600 : 400,
-              }}
-            >
-              {t(step.labelKey)}
-            </Text>
-          </Flexbox>
-        );
-      })}
-    </Flexbox>
-  );
-}
-
 const ANALYZE_SUBSTEPS = [
   { atSec: 0, key: 'wiz.analyzeStep.upload' },
   { atSec: 2, key: 'wiz.analyzeStep.head' },
@@ -690,25 +602,21 @@ const ANALYZE_SUBSTEPS = [
 ] as const;
 
 /**
- * Animated 3D exploded Live2D layer dissection stage shown while analyzing artwork (Step 2)
- * and while See-through backbone is decomposing layers (Step 3), eliminating dead empty space.
+ * Animated 3D exploded Live2D layer dissection stage shown while analyzing artwork (Step 2),
+ * eliminating dead empty space while the vision model inspects visible parts.
  */
 export function SplitDissectionStage({
   compact = false,
   elapsedSec,
   fill = false,
-  mode,
   plannedChips = [],
   sourceUrl,
-  stage = 'running',
 }: {
   compact?: boolean;
   elapsedSec: number;
   fill?: boolean;
-  mode: 'analyze' | 'backbone';
   plannedChips?: string[];
   sourceUrl: string;
-  stage?: BackboneStage;
 }) {
   const [focusIdx, setFocusIdx] = useState(0);
 
@@ -719,13 +627,12 @@ export function SplitDissectionStage({
     return () => window.clearInterval(id);
   }, []);
 
-  const isAssembling = mode === 'backbone' && stage === 'assembling';
   const activeAnalyzeStep = ANALYZE_SUBSTEPS.reduce((acc, s, idx) => (elapsedSec >= s.atSec ? idx : acc), 0);
 
   return (
     <div
       className={`${motionStyles.stageCard} ${fill ? motionStyles.stageCardFill : ''}`}
-      data-testid={`wiz-motion-stage-${mode}`}
+      data-testid="wiz-motion-stage-analyze"
     >
       {/* Visual 3D Exploded Layer Dissection Viewport */}
       <div className={`${motionStyles.viewport} ${fill ? motionStyles.viewportFill : ''}`}>
@@ -737,9 +644,7 @@ export function SplitDissectionStage({
                 const isActive = focusIdx === idx;
                 return (
                   <div
-                    className={`${motionStyles.layerCard} ${compact ? motionStyles.layerCardCompact : ''} ${
-                      isAssembling ? ASSEMBLE_CLASSES[idx] : FLOAT_CLASSES[idx]
-                    }`}
+                    className={`${motionStyles.layerCard} ${compact ? motionStyles.layerCardCompact : ''} ${FLOAT_CLASSES[idx]}`}
                     data-active={isActive}
                     key={layer.key}
                     style={{ zIndex: idx + 1 }}
@@ -774,14 +679,12 @@ export function SplitDissectionStage({
               <Flexbox align={'center'} gap={5} horizontal>
                 <Layers size={13} style={{ color: 'var(--lobe-color-primary)' }} />
                 <Text fontSize={12} weight={600}>
-                  {mode === 'analyze' ? t('wiz.motion.analyzeTitle') : t('wiz.motion.backboneTitle')}
+                  {t('wiz.motion.analyzeTitle')}
                 </Text>
               </Flexbox>
-              {mode === 'analyze' && (
-                <Text fontSize={11} style={{ fontVariantNumeric: 'tabular-nums' }} type={'secondary'}>
-                  {t('sp.backbone.elapsed').replace('{s}', String(elapsedSec))}
-                </Text>
-              )}
+              <Text fontSize={11} style={{ fontVariantNumeric: 'tabular-nums' }} type={'secondary'}>
+                {t('wiz.elapsed').replace('{s}', String(elapsedSec))}
+              </Text>
             </Flexbox>
 
             <Flexbox gap={4}>
@@ -808,102 +711,83 @@ export function SplitDissectionStage({
 
       {/* Bottom contextual details */}
       <Flexbox gap={12} style={{ flex: 'none', padding: '14px 16px' }}>
-        {mode === 'analyze' ? (
-          <>
-            <div style={{ display: 'grid', gap: '8px 12px', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' }}>
-              {ANALYZE_SUBSTEPS.map((s, idx) => {
-                const isDone = idx < activeAnalyzeStep;
-                const isCurrent = idx === activeAnalyzeStep;
-                return (
-                  <Flexbox align={'center'} gap={7} horizontal key={s.key}>
-                    <span
-                      className={
-                        isDone
-                          ? motionStyles.stepDotDone
-                          : isCurrent
-                            ? motionStyles.stepDotActive
-                            : motionStyles.stepDotIdle
-                      }
-                    >
-                      {isDone ? <Check size={10} /> : isCurrent ? <span className={motionStyles.pulseDot} /> : null}
-                    </span>
-                    <Text
-                      fontSize={12}
-                      style={{
-                        color: isCurrent
-                          ? 'var(--lobe-color-text)'
-                          : isDone
-                            ? 'var(--lobe-color-text-secondary)'
-                            : 'var(--lobe-color-text-quaternary)',
-                        fontWeight: isCurrent ? 500 : 400,
-                      }}
-                    >
-                      {t(s.key)}
-                    </Text>
-                  </Flexbox>
-                );
-              })}
-            </div>
-
-            {/* Structured preview of the upcoming grouped checklist so the card feels complete & jump-free */}
-            <Flexbox
-              gap={8}
-              style={{
-                borderBlockStart: '1px solid var(--lobe-color-border-secondary)',
-                paddingBlockStart: 10,
-              }}
-            >
-              <Text fontSize={11} type={'secondary'}>
-                {t('wiz.analyzeStage.previewLabel')}
-              </Text>
-              <Flexbox gap={7}>
-                <div style={{ alignItems: 'center', display: 'grid', gap: 8, gridTemplateColumns: '64px minmax(0, 1fr)' }}>
-                  <Text fontSize={11} type={'secondary'}>{t('wiz.subGroup.headHair')}</Text>
-                  <Flexbox gap={6} horizontal style={{ opacity: 0.72 }} wrap={'wrap'}>
-                    {[52, 68, 72, 60].map((w, i) => (
-                      <div className={motionStyles.skeletonPill} key={i} style={{ width: w }} />
-                    ))}
-                  </Flexbox>
-                </div>
-                <div style={{ alignItems: 'center', display: 'grid', gap: 8, gridTemplateColumns: '64px minmax(0, 1fr)' }}>
-                  <Text fontSize={11} type={'secondary'}>{t('wiz.subGroup.bodyOutfit')}</Text>
-                  <Flexbox gap={6} horizontal style={{ opacity: 0.72 }} wrap={'wrap'}>
-                    {[48, 56, 68, 50].map((w, i) => (
-                      <div className={motionStyles.skeletonPill} key={i} style={{ width: w }} />
-                    ))}
-                  </Flexbox>
-                </div>
-                {plannedChips.length > 0 && (
-                  <div style={{ alignItems: 'center', display: 'grid', gap: 8, gridTemplateColumns: '64px minmax(0, 1fr)' }}>
-                    <Text fontSize={11} type={'secondary'}>{t('wiz.preview.motionLabel')}</Text>
-                    <Flexbox gap={5} horizontal wrap={'wrap'}>
-                      {plannedChips.map((label) => (
-                        <Tag key={label} size={'small'}>
-                          {label}
-                        </Tag>
-                      ))}
-                    </Flexbox>
-                  </div>
-                )}
+        <div style={{ display: 'grid', gap: '8px 12px', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' }}>
+          {ANALYZE_SUBSTEPS.map((s, idx) => {
+            const isDone = idx < activeAnalyzeStep;
+            const isCurrent = idx === activeAnalyzeStep;
+            return (
+              <Flexbox align={'center'} gap={7} horizontal key={s.key}>
+                <span
+                  className={
+                    isDone
+                      ? motionStyles.stepDotDone
+                      : isCurrent
+                        ? motionStyles.stepDotActive
+                        : motionStyles.stepDotIdle
+                  }
+                >
+                  {isDone ? <Check size={10} /> : isCurrent ? <span className={motionStyles.pulseDot} /> : null}
+                </span>
+                <Text
+                  fontSize={12}
+                  style={{
+                    color: isCurrent
+                      ? 'var(--lobe-color-text)'
+                      : isDone
+                        ? 'var(--lobe-color-text-secondary)'
+                        : 'var(--lobe-color-text-quaternary)',
+                    fontWeight: isCurrent ? 500 : 400,
+                  }}
+                >
+                  {t(s.key)}
+                </Text>
               </Flexbox>
-            </Flexbox>
-          </>
-        ) : (
-          <Flexbox gap={8}>
-            <Text fontSize={12} style={{ lineHeight: 1.5 }} type={'secondary'}>
-              {t(`wiz.motion.stageNote.${stage === 'idle' ? 'uploading' : stage}`)}
-            </Text>
-            {plannedChips.length > 0 && (
-              <Flexbox gap={5} horizontal wrap={'wrap'}>
-                {plannedChips.map((label) => (
-                  <Tag key={label} size={'small'}>
-                    {label}
-                  </Tag>
+            );
+          })}
+        </div>
+
+        {/* Structured preview of the upcoming grouped checklist so the card feels complete & jump-free */}
+        <Flexbox
+          gap={8}
+          style={{
+            borderBlockStart: '1px solid var(--lobe-color-border-secondary)',
+            paddingBlockStart: 10,
+          }}
+        >
+          <Text fontSize={11} type={'secondary'}>
+            {t('wiz.analyzeStage.previewLabel')}
+          </Text>
+          <Flexbox gap={7}>
+            <div style={{ alignItems: 'center', display: 'grid', gap: 8, gridTemplateColumns: '64px minmax(0, 1fr)' }}>
+              <Text fontSize={11} type={'secondary'}>{t('wiz.subGroup.headHair')}</Text>
+              <Flexbox gap={6} horizontal style={{ opacity: 0.72 }} wrap={'wrap'}>
+                {[52, 68, 72, 60].map((w, i) => (
+                  <div className={motionStyles.skeletonPill} key={i} style={{ width: w }} />
                 ))}
               </Flexbox>
+            </div>
+            <div style={{ alignItems: 'center', display: 'grid', gap: 8, gridTemplateColumns: '64px minmax(0, 1fr)' }}>
+              <Text fontSize={11} type={'secondary'}>{t('wiz.subGroup.bodyOutfit')}</Text>
+              <Flexbox gap={6} horizontal style={{ opacity: 0.72 }} wrap={'wrap'}>
+                {[48, 56, 68, 50].map((w, i) => (
+                  <div className={motionStyles.skeletonPill} key={i} style={{ width: w }} />
+                ))}
+              </Flexbox>
+            </div>
+            {plannedChips.length > 0 && (
+              <div style={{ alignItems: 'center', display: 'grid', gap: 8, gridTemplateColumns: '64px minmax(0, 1fr)' }}>
+                <Text fontSize={11} type={'secondary'}>{t('wiz.preview.motionLabel')}</Text>
+                <Flexbox gap={5} horizontal wrap={'wrap'}>
+                  {plannedChips.map((label) => (
+                    <Tag key={label} size={'small'}>
+                      {label}
+                    </Tag>
+                  ))}
+                </Flexbox>
+              </div>
             )}
           </Flexbox>
-        )}
+        </Flexbox>
       </Flexbox>
     </div>
   );

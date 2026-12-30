@@ -2,7 +2,7 @@ import { Button, DropdownMenu, Flexbox, Segmented, Text } from '@lobehub/ui';
 import { Download, ImagePlus, Loader2, MoreHorizontal, ScanFace, Trash2, Wand2 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { addToGallery, checkBackboneStatus, deleteGalleryItem, fetchGalleryBlob, type GalleryItem, galleryFileUrl, listGallery } from '../../../platform/index.ts';
+import { addToGallery, deleteGalleryItem, fetchGalleryBlob, type GalleryItem, galleryFileUrl, listGallery } from '../../../platform/index.ts';
 import { t } from '../../i18n.ts';
 import { useStudio } from '../../store.tsx';
 import { Gate } from './Gate.tsx';
@@ -52,8 +52,6 @@ function Gallery({ onAiSplit, onClose, refreshKey }: { onAiSplit: (item: Gallery
     listGallery().then(setItems, (e: Error) => { setError(e.message); setItems([]); });
   }, []);
   useEffect(() => { load(); }, [load, refreshKey]);
-  // Pre-warm backbone status while browsing the gallery so opening the split wizard resolves availability in 0ms
-  useEffect(() => { void checkBackboneStatus().catch(() => {}); }, []);
 
   const upload = async (file: File) => {
     setUploading(true);

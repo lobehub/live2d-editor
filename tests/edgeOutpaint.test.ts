@@ -1,24 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const checkBackboneStatusMock = vi.fn();
 const outpaintCroppedEdgesMock = vi.fn();
 const prepareSplitMock = vi.fn();
-const runBackboneSplitMock = vi.fn();
 const assembleSplitMock = vi.fn(async (..._args: unknown[]) => ({
   entries: [],
   manifest: { canvas: { height: 100, width: 100 }, format: 'lobehub-live2d-studio/parts@1', parts: [] },
   warnings: {},
 }));
 const drawLayerMock = vi.fn();
-const mergeBackboneOverlaysMock = vi.fn();
-
-vi.mock('../src/platform/index.ts', async (orig) => {
-  const actual = await orig<typeof import('../src/platform/index.ts')>();
-  return {
-    ...actual,
-    checkBackboneStatus: (...args: unknown[]) => checkBackboneStatusMock(...args),
-  };
-});
 
 vi.mock('../src/ui/nbSplit.ts', () => ({
   analyzeArtwork: vi.fn(async () => null),
@@ -27,13 +16,10 @@ vi.mock('../src/ui/nbSplit.ts', () => ({
   detectExtras: vi.fn(async () => []),
   drawLayer: (...args: unknown[]) => drawLayerMock(...args),
   layerDefaultPrompt: (id: string, tier: string) => `${tier}:${id}`,
-  mergeBackboneOverlays: (...args: unknown[]) => mergeBackboneOverlaysMock(...args),
   outpaintCroppedEdges: (...args: unknown[]) => outpaintCroppedEdgesMock(...args),
   prepareSplit: (...args: unknown[]) => prepareSplitMock(...args),
   refineSplitCrops: vi.fn(async () => {}),
-  runBackboneSplit: (...args: unknown[]) => runBackboneSplitMock(...args),
   startVisionFaceLayout: vi.fn(),
-  syncCtxLayout: vi.fn(async () => {}),
 }));
 
 import {
@@ -314,17 +300,14 @@ describe('computeOutpaintLayout, buildEdgeOutpaintPrompt & compositeOutpaintedIm
 
 describe('SplitSession automatic pre-split edge outpainting', () => {
   beforeEach(() => {
-    checkBackboneStatusMock.mockReset();
     outpaintCroppedEdgesMock.mockReset();
     prepareSplitMock.mockReset();
-    runBackboneSplitMock.mockReset();
     assembleSplitMock.mockClear();
     drawLayerMock.mockReset();
-    mergeBackboneOverlaysMock.mockReset();
     vi.stubGlobal('URL', { createObjectURL: () => 'blob:mock', revokeObjectURL: () => {} });
   });
 
-  it('outpaints cropped edges before running backbone split, upgrades ctx/source, and never re-bills on retry', async () => {
+  it('outpaints cropped edges before running Nano Banana split, upgrades ctx/source, and never re-bills on retry', async () => {
     const origBlob = new Blob(['orig'], { type: 'image/png' });
     const outpaintedBlob = new Blob(['outpainted'], { type: 'image/png' });
     const origCtx = {
@@ -336,7 +319,6 @@ describe('SplitSession automatic pre-split edge outpainting', () => {
       tag: 'outpainted-ctx',
     };
 
-    checkBackboneStatusMock.mockResolvedValue({ available: true, provider: 'seethrough-v3' });
     prepareSplitMock
       .mockResolvedValueOnce(origCtx)
       .mockResolvedValueOnce(outpaintedCtx);
@@ -347,13 +329,7 @@ describe('SplitSession automatic pre-split edge outpainting', () => {
       onStatus?.('compositing');
       return { addedForegroundPixels: 4200, alignedMae: 8.2, blob: outpaintedBlob, usedPixelLock: true };
     });
-    runBackboneSplitMock.mockResolvedValue({
-      entries: [],
-      manifest: { canvas: { height: 100, width: 120 }, format: 'lobehub-live2d-studio/parts@1', parts: [] },
-      provider: 'seethrough-v3',
-      stats: { backbonePartCount: 18, dagChanged: [], proceduralParts: [], residualAccessoryParts: [], restoredPixels: 0, subdividedHairParts: [], totalPartCount: 18 },
-      warnings: {},
-    });
+    drawLayerMock.mockImplementation(async (_ctx, id: string) => ({ name: `${id}.png` }) as unknown as File);
 
     const session = new SplitSession(origBlob, 'cropped-girl', { onAssemble: () => {}, onAuthError: () => {} });
     await session.init({ assemble: false });
@@ -363,7 +339,7 @@ describe('SplitSession automatic pre-split edge outpainting', () => {
     const stages: string[] = [];
     session.subscribe(() => stages.push(session.getSnapshot().outpaint.stage));
 
-    const ok = await session.start('backbone', 'standard', {
+    const ok = await session.start('standard', {
       plan: {
         enabledExpressions: [],
         enabledExtraIds: [],
@@ -372,6 +348,7 @@ describe('SplitSession automatic pre-split edge outpainting', () => {
         subdivisions: { arms: false, eyes: false, fineHair: false, legs: false, mouth: false, residual: true, skirt: false },
       },
     });
+    await new Promise((r) => setTimeout(r, 20));
 
     expect(ok).toBe(true);
     expect(outpaintCroppedEdgesMock).toHaveBeenCalledTimes(1);
@@ -381,15 +358,15 @@ describe('SplitSession automatic pre-split edge outpainting', () => {
     expect(stages).toContain('running');
     expect(stages).toContain('compositing');
     expect(stages).toContain('done');
-    // Backbone split MUST receive the upgraded outpainted ctx, never the cropped origCtx
-    expect(runBackboneSplitMock).toHaveBeenCalledTimes(1);
-    expect(runBackboneSplitMock.mock.calls[0][0]).toBe(outpaintedCtx);
+    // Nano Banana layer draws MUST receive the upgraded outpainted ctx, never the cropped origCtx
+    expect(drawLayerMock).toHaveBeenCalled();
+    expect(drawLayerMock.mock.calls[0][0]).toBe(outpaintedCtx);
     expect(session.getSnapshot().outpaint.applied).toBe(true);
     expect(session.getSnapshot().outpaint.status).toBe('done');
     expect(session.exportState().source).toBe(outpaintedBlob);
 
     // Calling start again (e.g. re-run/retry) must NOT re-bill outpaint
-    await session.start('backbone', 'standard', {
+    await session.start('standard', {
       plan: {
         enabledExpressions: [],
         enabledExtraIds: [],
@@ -402,21 +379,15 @@ describe('SplitSession automatic pre-split edge outpainting', () => {
   });
 
   it('skips outpainting completely when outpaintEdges is omitted or empty', async () => {
-    checkBackboneStatusMock.mockResolvedValue({ available: true, provider: 'seethrough-v3' });
     prepareSplitMock.mockResolvedValue({
       edgeCrop: { bottomTouched: false, boxes: [], clipped: true, edges: ['right'], fullBleed: false, spans: {} },
     });
-    runBackboneSplitMock.mockResolvedValue({
-      entries: [],
-      manifest: { canvas: { height: 100, width: 100 }, format: 'lobehub-live2d-studio/parts@1', parts: [] },
-      stats: { backbonePartCount: 15, dagChanged: [], proceduralParts: [], residualAccessoryParts: [], restoredPixels: 0, subdividedHairParts: [], totalPartCount: 15 },
-      warnings: {},
-    });
+    drawLayerMock.mockImplementation(async (_ctx, id: string) => ({ name: `${id}.png` }) as unknown as File);
 
     const session = new SplitSession(new Blob(['orig']), 'girl', { onAssemble: () => {}, onAuthError: () => {} });
     await session.init({ assemble: false });
 
-    const ok = await session.start('backbone', 'standard', {
+    const ok = await session.start('standard', {
       plan: {
         enabledExpressions: [],
         enabledExtraIds: [],
@@ -424,13 +395,13 @@ describe('SplitSession automatic pre-split edge outpainting', () => {
         subdivisions: { arms: false, eyes: false, fineHair: false, legs: false, mouth: false, residual: true, skirt: false },
       },
     });
+    await new Promise((r) => setTimeout(r, 20));
     expect(ok).toBe(true);
     expect(outpaintCroppedEdgesMock).not.toHaveBeenCalled();
-    expect(runBackboneSplitMock).toHaveBeenCalledTimes(1);
+    expect(drawLayerMock).toHaveBeenCalled();
   });
 
-  it('surfaces billing error cleanly and aborts before backbone if outpainting hits insufficient balance', async () => {
-    checkBackboneStatusMock.mockResolvedValue({ available: true, provider: 'seethrough-v3' });
+  it('surfaces billing error cleanly and aborts before splitting if outpainting hits insufficient balance', async () => {
     prepareSplitMock.mockResolvedValue({
       edgeCrop: { bottomTouched: false, boxes: [], clipped: true, edges: ['right'], fullBleed: false, spans: {} },
     });
@@ -445,7 +416,7 @@ describe('SplitSession automatic pre-split edge outpainting', () => {
     });
     await session.init({ assemble: false });
 
-    const ok = await session.start('backbone', 'standard', {
+    const ok = await session.start('standard', {
       plan: {
         enabledExpressions: [],
         enabledExtraIds: [],
@@ -458,6 +429,6 @@ describe('SplitSession automatic pre-split edge outpainting', () => {
     expect(onBillingError).toHaveBeenCalledWith(billingErr);
     expect(session.getSnapshot().billingError).toBe(billingErr);
     expect(session.getSnapshot().outpaint.status).toBe('error');
-    expect(runBackboneSplitMock).not.toHaveBeenCalled();
+    expect(drawLayerMock).not.toHaveBeenCalled();
   });
 });
