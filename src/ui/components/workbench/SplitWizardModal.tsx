@@ -120,11 +120,16 @@ const wizardStyles = createStaticStyles(({ css, cssVar }) => ({
     flex: 0 0 236px;
     flex-direction: column;
     gap: 10px;
+    width: 236px;
     max-width: 100%;
+    min-width: 0;
     min-height: 0;
+    overflow: hidden;
 
     @media (max-width: 720px) {
       flex: none;
+      width: 100%;
+      overflow: visible;
     }
   `,
   planPreviewCard: css`
@@ -1404,15 +1409,15 @@ function WizardBody({
             </div>
           </div>
 
-          <Flexbox gap={5} style={{ flex: 'none' }}>
-            <Flexbox align={'center'} gap={6} horizontal justify={'space-between'}>
-              <Text ellipsis fontSize={13} weight={600}>
+          <Flexbox gap={5} style={{ flex: 'none', minWidth: 0, width: '100%' }}>
+            <Flexbox align={'center'} gap={6} horizontal justify={'space-between'} style={{ minWidth: 0, width: '100%' }}>
+              <Text ellipsis fontSize={13} style={{ flex: '1 1 0', minWidth: 0 }} title={snap.name} weight={600}>
                 {snap.name}
               </Text>
               {(snap.sourceDim || sourceDim) && (
                 <Text
                   fontSize={11}
-                  style={{ flex: 'none', fontVariantNumeric: 'tabular-nums' }}
+                  style={{ flex: 'none', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}
                   type={'secondary'}
                 >
                   {snap.sourceDim ? `${snap.sourceDim.width}×${snap.sourceDim.height}` : `${sourceDim!.w}×${sourceDim!.h}`}
@@ -1480,13 +1485,13 @@ function WizardBody({
                       style={cardStyle(selectedMode === 'backbone', !snap.backbone.probing && !snap.backbone.available)}
                       type="button"
                     >
-                      <Flexbox gap={6}>
-                        <Flexbox align={'center'} gap={6} horizontal justify={'space-between'}>
-                          <Flexbox align={'center'} gap={6} horizontal>
-                            <Cpu size={15} />
-                            <Text fontSize={14} weight={600}>{t('wiz.mode.seethrough')}</Text>
+                      <Flexbox gap={6} style={{ minWidth: 0, width: '100%' }}>
+                        <Flexbox align={'center'} gap={6} horizontal justify={'space-between'} style={{ minWidth: 0 }} wrap={'wrap'}>
+                          <Flexbox align={'center'} gap={6} horizontal style={{ minWidth: 0 }}>
+                            <Cpu size={15} style={{ flexShrink: 0 }} />
+                            <Text fontSize={14} style={{ whiteSpace: 'nowrap' }} weight={600}>{t('wiz.mode.seethrough')}</Text>
                           </Flexbox>
-                          <Tag color={snap.backbone.available || snap.backbone.probing ? 'blue' : undefined} size={'small'}>
+                          <Tag color={snap.backbone.available || snap.backbone.probing ? 'blue' : undefined} size={'small'} style={{ flexShrink: 0 }}>
                             {snap.backbone.available || snap.backbone.probing ? t('wiz.mode.seethroughTag') : t('wiz.mode.unavailable')}
                           </Tag>
                         </Flexbox>
@@ -1503,13 +1508,13 @@ function WizardBody({
                       style={cardStyle(selectedMode === 'layers')}
                       type="button"
                     >
-                      <Flexbox gap={6}>
-                        <Flexbox align={'center'} gap={6} horizontal justify={'space-between'}>
-                          <Flexbox align={'center'} gap={6} horizontal>
-                            <Sparkles size={15} />
-                            <Text fontSize={14} weight={600}>{t('wiz.mode.banana')}</Text>
+                      <Flexbox gap={6} style={{ minWidth: 0, width: '100%' }}>
+                        <Flexbox align={'center'} gap={6} horizontal justify={'space-between'} style={{ minWidth: 0 }} wrap={'wrap'}>
+                          <Flexbox align={'center'} gap={6} horizontal style={{ minWidth: 0 }}>
+                            <Sparkles size={15} style={{ flexShrink: 0 }} />
+                            <Text fontSize={14} style={{ whiteSpace: 'nowrap' }} weight={600}>{t('wiz.mode.banana')}</Text>
                           </Flexbox>
-                          <Tag size={'small'}>{t('wiz.mode.bananaTag')}</Tag>
+                          <Tag size={'small'} style={{ flexShrink: 0 }}>{t('wiz.mode.bananaTag')}</Tag>
                         </Flexbox>
                         <Text fontSize={12} style={{ lineHeight: 1.5 }} type={'secondary'}>
                           {t('wiz.mode.bananaDesc')}
@@ -1568,11 +1573,11 @@ function WizardBody({
                           style={cardStyle(selected, !tier.available)}
                           type="button"
                         >
-                          <Flexbox gap={5}>
-                            <Flexbox align={'center'} gap={4} horizontal justify={'space-between'}>
-                              <Text fontSize={13} weight={600}>{name}</Text>
-                              {tier.id === 'fine' && <Tag size={'small'}>{t('sw.tagRec')}</Tag>}
-                              {tier.id === 'ultra_plus' && <Tag color={'purple'} size={'small'}>{t('wiz.tagUltraPlus')}</Tag>}
+                          <Flexbox gap={5} style={{ minWidth: 0, width: '100%' }}>
+                            <Flexbox align={'center'} gap={4} horizontal justify={'space-between'} style={{ minWidth: 0 }} wrap={'wrap'}>
+                              <Text fontSize={13} style={{ whiteSpace: 'nowrap' }} weight={600}>{name}</Text>
+                              {tier.id === 'fine' && <Tag size={'small'} style={{ flexShrink: 0 }}>{t('sw.tagRec')}</Tag>}
+                              {tier.id === 'ultra_plus' && <Tag color={'purple'} size={'small'} style={{ flexShrink: 0 }}>{t('wiz.tagUltraPlus')}</Tag>}
                             </Flexbox>
                             <Text fontSize={12} style={{ fontWeight: 500 }}>
                               {countBadge}
