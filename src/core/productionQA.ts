@@ -1,5 +1,5 @@
 import type { Box, Layout, Part, RawImage } from './types.ts';
-import { isDynamicVariantId, padAlphaEdges, type CompositeQAReport } from './splitRefine.ts';
+import { analyzeArmChestSeam, isDynamicVariantId, padAlphaEdges, type CompositeQAReport } from './splitRefine.ts';
 
 export interface EdgeDecontaminateOptions {
   /** Minimum alpha (inclusive) treated as opaque interior foreground color (default 235). */
@@ -576,7 +576,7 @@ export function evaluateProductionQA(
     }
   }
 
-  // 2c. Shoulder / arm pixel overlap against torso
+  // 2c. Shoulder / arm pixel overlap against torso (checks both global overlap and per-row open chest slits)
   const torsoParts = restParts.filter((p) => /^(?:body|jacket_torso|collar)$/i.test(p.id) && !!boxes.get(p.id));
   const armParts = restParts.filter((p) => /^arm_[lr](?:_upper)?$/i.test(p.id));
   if (torsoParts.length > 0 && armParts.length > 0) {
@@ -587,7 +587,9 @@ export function evaluateProductionQA(
       seamChecks++;
       const ov = measurePixelOverlap(arm, torsoParts);
       const minPx = Math.max(8, Math.min(Math.round(am.opaquePixels * 0.008), 36));
-      if (ov.overlapPixels >= minPx) seamPasses++;
+      const side: 'l' | 'r' = /^arm_l/i.test(arm.id) ? 'l' : 'r';
+      const seam = analyzeArmChestSeam(arm, side, restParts, layout);
+      if (ov.overlapPixels >= minPx && seam.bridgeRows < 6) seamPasses++;
       else gappedArms.push(arm.id);
     }
     if (gappedArms.length > 0) {

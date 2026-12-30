@@ -3,7 +3,7 @@ import { alignMouthVariantsToLips } from '../core/commercialSplit.ts';
 import { assemblePsdLayers, buildPartsPsd, readPsd, type BuildPartsPsdOptions, type SeeThroughSidecar } from '../core/psd.ts';
 import { buildRig } from '../core/rig.ts';
 import { buildParts, detectLayout, extractForeground, PART_IDS } from '../core/segmentation.ts';
-import { carveDuplicateLimbsFromBody, cleanFaceFeatureResidue, extendArmUnderBody, extendHairRootsUnderParent, extendNeckUnderFace, facialFeatureBoxesOf, harmonizeFaceVariantsToFace, healSkirtHemCreaseOnLegs, isDynamicVariantId, pruneBogusResidualLimbAccessories, restoreTuckedFrontHands, sanitizeClosedEyeVariants, sanitizeEyeHighlightsInSclera, sanitizeNeckLayerOrder, separateBackSkirt } from '../core/splitRefine.ts';
+import { anchorArmShoulderPivots, carveDuplicateLimbsFromBody, cleanFaceFeatureResidue, extendArmUnderBody, extendHairRootsUnderParent, extendNeckUnderFace, extendShoulderCapUnderTorso, facialFeatureBoxesOf, harmonizeFaceVariantsToFace, healSkirtHemCreaseOnLegs, isDynamicVariantId, pruneBogusResidualLimbAccessories, restoreTuckedFrontHands, sanitizeClosedEyeVariants, sanitizeEyeHighlightsInSclera, sanitizeNeckLayerOrder, separateBackSkirt } from '../core/splitRefine.ts';
 import type { Box, Layout, Part, RawImage, Rig } from '../core/types.ts';
 import { assembleLayered, buildPartsZip, layoutFromParts, makeManifest, type PartManifest, readZip, rigToJson } from '../core/zip.ts';
 import { createImage } from '../core/image.ts';
@@ -131,7 +131,8 @@ export async function importLayered(files: File[]): Promise<Model> {
     const res = assemblePsdLayers(doc, sidecar);
     const closedParts = sanitizeClosedEyeVariants(res.parts).parts;
     const neckParts = sanitizeNeckLayerOrder(closedParts, res.layout).parts;
-    const cleanedParts = separateBackSkirt(neckParts, res.layout, { source: res.referenceGuide ?? null }).parts;
+    const skirtParts = separateBackSkirt(neckParts, res.layout, { source: res.referenceGuide ?? null }).parts;
+    const cleanedParts = extendShoulderCapUnderTorso(skirtParts, res.layout, { source: res.referenceGuide ?? null }).parts;
     const textures = buildPartTextures(cleanedParts);
     const source =
       res.referenceGuide && res.referenceGuide.width === res.canvas.width && res.referenceGuide.height === res.canvas.height
@@ -179,17 +180,19 @@ export function layeredModel(
   let layout: Layout;
   let invalidatedIds: string[] = [];
   if (opts?.refine === false) {
-    // Always run lightweight closed-eye, neck-order/seam & back-skirt guards so already-saved rigs
-    // heal immediately upon reopening without re-splitting.
+    // Always run lightweight closed-eye, neck-order/seam, back-skirt & arm-chest seam guards so
+    // already-saved rigs heal immediately upon reopening without re-splitting.
     const closedSan = sanitizeClosedEyeVariants(res.parts);
     layout = res.layout ?? layoutFromParts(closedSan.parts, res.canvas);
     const neckSan = sanitizeNeckLayerOrder(closedSan.parts, layout);
     const backSkirt = separateBackSkirt(neckSan.parts, layout);
-    parts = backSkirt.parts;
+    const shoulderCap = extendShoulderCapUnderTorso(backSkirt.parts, layout);
+    parts = shoulderCap.parts;
     invalidatedIds = [
       ...closedSan.repairedIds,
       ...(neckSan.extended ? ['neck'] : []),
       ...backSkirt.touchedIds,
+      ...shoulderCap.extendedIds,
     ];
   } else {
     const prunedAcc = pruneBogusResidualLimbAccessories(res.parts).parts;
@@ -202,7 +205,9 @@ export function layeredModel(
     const neckOrdered = sanitizeNeckLayerOrder(backSkirtFixed, layout).parts;
     const neckHealed = extendNeckUnderFace(neckOrdered, layout).parts;
     const armHealed = extendArmUnderBody(neckHealed, layout).parts;
-    const handsRestored = restoreTuckedFrontHands(armHealed).parts;
+    const shoulderHealed = extendShoulderCapUnderTorso(armHealed, layout).parts;
+    const pivotAnchored = anchorArmShoulderPivots(shoulderHealed, layout).parts;
+    const handsRestored = restoreTuckedFrontHands(pivotAnchored).parts;
     const hairHealed = extendHairRootsUnderParent(handsRestored, layout).parts;
     const facePart = hairHealed.find((p) => p.id === 'face' || p.id === 'face_base');
     if (facePart) {

@@ -15,6 +15,7 @@ import { autoHealProductionQA } from '../core/qaAutoHeal.ts';
 import { cleanReferenceBackground, isFaceLayoutCorrupted, resolveFaceLayoutFromLayers, sanitizeLayout, type FullLayerSample } from '../core/segmentation.ts';
 import {
   alignEyeScleraToPeers,
+  anchorArmShoulderPivots,
   carveDuplicateLimbsFromBody,
   cleanFaceBrowResidue,
   cleanFaceFeatureResidue,
@@ -785,7 +786,11 @@ export async function assembleSplit(
     assembledParts = separateBackSkirt(assembledParts, scaledLayout, { source: scaledSrc }).parts;
     assembledParts = extendNeckUnderFace(assembledParts, scaledLayout).parts;
     assembledParts = extendArmUnderBody(assembledParts, scaledLayout).parts;
-    assembledParts = extendShoulderCapUnderTorso(assembledParts, scaledLayout).parts;
+    assembledParts = extendShoulderCapUnderTorso(assembledParts, scaledLayout, {
+      foreground: fgMask,
+      source: scaledSrc,
+    }).parts;
+    assembledParts = anchorArmShoulderPivots(assembledParts, scaledLayout).parts;
     assembledParts = extendHairRootsUnderParent(assembledParts, scaledLayout).parts;
 
     // 5. Clean any residual eyebrow, eye, or mouth ghosts on `face` after source restoration so skin stays clean under motion
