@@ -127,8 +127,10 @@ function applyDeformer(ctx: FrameCtx, d: Deformer, part: RigPart, x: number, y: 
       let ly = -dx * st + dy * ct;
       const ew = d.eyeW ?? b.w;
       if (d.lidRole === 'lower') {
-        // lower lashes stay mostly anchored along the lower eyelid, lifting subtly on smile and closing gently on blink
-        ly *= 0.75 + 0.25 * o;
+        // lower lashes stay mostly anchored along the lower eyelid when open/half-open, lifting subtly on smile,
+        // and tuck smoothly upward into the closed lash seam when o approaches 0 (for rigs without `eye_*_closed`)
+        const closeT = Math.min(1, o / 0.35);
+        ly *= (0.14 + 0.61 * closeT) + 0.25 * o;
         ly -= smile * ew * 0.04;
       } else {
         ly *= o;
@@ -400,7 +402,8 @@ function applyDeformerBatch(ctx: FrameCtx, d: Deformer, part: RigPart, out: Floa
       const ew = d.eyeW ?? b.w;
       const isLower = d.lidRole === 'lower';
       const hasPivotBend = !isLower && !!d.pivot;
-      const lowerScale = 0.75 + 0.25 * o;
+      const closeT = Math.min(1, o / 0.35);
+      const lowerScale = (0.14 + 0.61 * closeT) + 0.25 * o;
       const lowerShift = smile * ew * 0.04;
       const halfEwInv = 1 / Math.max(1, ew / 2);
       const bendAmp = (1 - o) * ew * 0.025;

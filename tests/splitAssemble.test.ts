@@ -715,4 +715,103 @@ describe('assembleSplit mixed 1K/2K full-canvas layers and drift warnings', () =
     expect(byId.get('eye_l_closed')!.head).toBe(true);
     expect(byId.get('eye_l_closed')!.depth).toBeCloseTo(0.94, 2);
   });
+
+  it('mergeBackboneOverlays repairs a corrupted blank-white-eyeball eyes_closed overlay into clean closed lashes', async () => {
+    const W = 240;
+    const H = 240;
+    const raw = makeSurface(W, H);
+    paintRect(raw, 80, 40, 80, 90, [242, 232, 236, 255]);
+    const local = {
+      layout: {
+        axisX: 120,
+        bounds: { h: 180, w: 120, x: 60, y: 30 },
+        eyeL: { h: 20, w: 28, x: 86, y: 66 },
+        eyeR: { h: 20, w: 28, x: 126, y: 66 },
+        face: { h: 90, w: 80, x: 80, y: 40 },
+        mouth: { h: 8, w: 18, x: 111, y: 102 },
+        neckY: 130,
+      },
+      owner: null,
+      parts: [],
+    };
+    const fullGeom = { canvasH: H, canvasW: W, ch: H, cw: W, cx: 0, cy: 0, ox: 0, oy: 0, ratio: '1:1' as const, u: 1 };
+    const ctx = {
+      crops: new Map([
+        ['eyes', { blob: new Blob(), geom: fullGeom }],
+        ['face', { blob: new Blob(), geom: fullGeom }],
+      ]),
+      local,
+      raw,
+      ref: { file: new File([], 'ref.png'), height: H, ratio: '1:1' as const, width: W },
+      uploads: new Map(),
+    } as unknown as SplitCtx;
+
+    const faceSurf = makeSurface(80, 90);
+    paintRect(faceSurf, 0, 0, 80, 90, [242, 232, 236, 255]);
+    const scleraSurf = makeSurface(26, 20);
+    paintRect(scleraSurf, 0, 0, 26, 20, [252, 252, 254, 255]);
+    const lashesSurf = makeSurface(28, 22);
+    paintRect(lashesSurf, 0, 0, 28, 4, [32, 22, 28, 255]);
+    paintRect(lashesSurf, 4, 19, 20, 2, [48, 36, 44, 255]);
+
+    const base: BackboneAssembled = {
+      entries: [
+        { image: faceSurf, name: 'face.png' },
+        { image: scleraSurf, name: 'eye_l_sclera.png' },
+        { image: scleraSurf, name: 'eye_r_sclera.png' },
+        { image: lashesSurf, name: 'eye_l_lashes.png' },
+        { image: lashesSurf, name: 'eye_r_lashes.png' },
+      ],
+      manifest: {
+        canvas: { height: H, width: W },
+        format: 'lobehub-live2d-studio/parts@1',
+        layout: local.layout,
+        name: 'hollow-closed-test',
+        parts: [
+          { depth: 0.5, file: 'face.png', group: 'head', head: true, id: 'face', name: 'Face', x: 80, y: 40, z: 12 },
+          { depth: 0.92, file: 'eye_l_sclera.png', group: 'face', head: true, id: 'eye_l_sclera', name: 'Left Eyeball', x: 87, y: 67, z: 18 },
+          { depth: 0.92, file: 'eye_r_sclera.png', group: 'face', head: true, id: 'eye_r_sclera', name: 'Right Eyeball', x: 127, y: 67, z: 18.01 },
+          { depth: 0.94, file: 'eye_l_lashes.png', group: 'face', head: true, id: 'eye_l_lashes', name: 'Left Lashes', x: 86, y: 66, z: 22 },
+          { depth: 0.94, file: 'eye_r_lashes.png', group: 'face', head: true, id: 'eye_r_lashes', name: 'Right Lashes', x: 126, y: 66, z: 22.01 },
+        ],
+      },
+      provider: 'seethrough-v3',
+      stats: {
+        backbonePartCount: 5,
+        dagChanged: [],
+        proceduralParts: [],
+        residualAccessoryParts: [],
+        restoredPixels: 0,
+        subdividedHairParts: [],
+        totalPartCount: 5,
+      },
+      warnings: {},
+    };
+
+    // Corrupted eyes_closed: open upper & lower lashes with pure white eyeballs and NO irises
+    const badClosed = makeSurface(W, H);
+    for (const ex of [86, 126]) {
+      paintRect(badClosed, ex + 1, 67, 26, 20, [252, 252, 254, 255]);
+      paintRect(badClosed, ex, 66, 28, 4, [32, 22, 28, 255]);
+      paintRect(badClosed, ex + 4, 85, 20, 2, [48, 36, 44, 255]);
+    }
+    const overlays = new Map<string, DoneLayer>([
+      ['eyes_closed', { file: makeLayerFile('eyes_closed.png', badClosed), version: 1 }],
+    ]);
+    const merged = await mergeBackboneOverlays(ctx, base, overlays, new Map());
+    const idxL = merged.manifest.parts.findIndex((p) => p.id === 'eye_l_closed');
+    const idxR = merged.manifest.parts.findIndex((p) => p.id === 'eye_r_closed');
+    expect(idxL).toBeGreaterThanOrEqual(0);
+    expect(idxR).toBeGreaterThanOrEqual(0);
+    // Repaired closed eyes must be compact lash arcs with zero trapped white sclera
+    for (const idx of [idxL, idxR]) {
+      const img = merged.entries[idx].image;
+      expect(img.height).toBeLessThan(16);
+      let brightWhite = 0;
+      for (let i = 0; i < img.data.length; i += 4) {
+        if (img.data[i + 3] >= 96 && img.data[i] >= 220 && img.data[i + 1] >= 220 && img.data[i + 2] >= 220) brightWhite++;
+      }
+      expect(brightWhite).toBe(0);
+    }
+  });
 });

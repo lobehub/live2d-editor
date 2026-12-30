@@ -24,6 +24,7 @@ import {
   promoteOccludingArmSegments,
   refinePlacedLayer,
   restoreVisibleSourcePixels,
+  sanitizeClosedEyeVariants,
   sanitizeEyeHighlightsInSclera,
   solveOcclusionDag,
   splitLeftRightCC,
@@ -513,7 +514,7 @@ async function placeDrawnLayer(id: SplitLayerId, entry: DoneLayer, pctx: PlaceCo
     const spec: CloseupSpec = CLOSEUPS[id as CloseupId];
     // Strip accidental solid-white / fake PNG checkerboard backdrops on close-up overlays (keep `face` & `eye_sclera` untouched).
     const stripBackdrop = id !== 'face' && id !== 'eye_sclera';
-    const stripEnclosedHoles = id === 'mouth_lip' || id === 'nose_shadow' || id === 'eye_lashes' || id === 'brow';
+    const stripEnclosedHoles = id === 'mouth_lip' || id === 'nose_shadow' || id === 'eye_lashes' || id === 'brow' || id === 'eyes_closed' || id === 'eyes_smile';
     const placed = placeCloseup(bmp, cropGeom!, k, stripBackdrop, stripEnclosedHoles);
     if (placed && spec.split) {
       const [left, right] = splitLeftRightCC(canvasToRaw(placed.canvas), placed.x, placed.y, axisX);
@@ -676,6 +677,39 @@ export async function mergeBackboneOverlays(
           ...(parentId ? { parentId } : {}),
           ...(m.blendMode && m.blendMode !== 'normal' ? { blendMode: m.blendMode } : {}),
         });
+      }
+    }
+  }
+
+  // Harmonize expression overlays against face skin and repair any corrupted hollow/white-eyeball `eye_*_closed` layers
+  const hasFaceVariants = manifestParts.some((p) => /^(?:eye_[lr]_(?:closed|smile|starry)|mouth_(?:open|a|i|o|pout|smile))$/i.test(p.id));
+  if (hasFaceVariants) {
+    const tmpParts: Part[] = manifestParts.map((p, idx) => ({
+      id: p.id,
+      image: entries[idx].image,
+      name: p.name ?? p.id,
+      x: p.x,
+      y: p.y,
+      z: p.z,
+      ...(p.group ? { group: p.group } : {}),
+      ...(p.nameZh ? { nameZh: p.nameZh } : {}),
+      ...(p.depth !== undefined ? { depth: p.depth } : {}),
+      ...(p.head !== undefined ? { head: p.head } : {}),
+      ...(p.clippingId ? { clippingId: p.clippingId } : {}),
+      ...(p.parentId ? { parentId: p.parentId } : {}),
+      ...(p.blendMode ? { blendMode: p.blendMode } : {}),
+    }));
+    const harmonized = harmonizeFaceVariantsToFace(tmpParts).parts;
+    const sanitized = sanitizeClosedEyeVariants(harmonized);
+    const nextById = new Map(sanitized.parts.map((p) => [p.id, p]));
+    for (let i = manifestParts.length - 1; i >= 0; i--) {
+      const updated = nextById.get(manifestParts[i].id);
+      if (!updated) {
+        manifestParts.splice(i, 1);
+        entries.splice(i, 1);
+      } else {
+        entries[i] = { ...entries[i], image: updated.image };
+        manifestParts[i] = { ...manifestParts[i], x: updated.x, y: updated.y };
       }
     }
   }
@@ -975,8 +1009,9 @@ export async function assembleSplit(
     // 7.25. Ensure articulated forearms/hands that visibly occlude body/skirt in source sit above them
     assembledParts = promoteOccludingArmSegments(assembledParts, scaledSrc).parts;
 
-    // 7.5. Harmonize closed/smile/starry eyes and open mouth rims against exact local face skin tone
-    assembledParts = harmonizeFaceVariantsToFace(assembledParts).parts;
+    // 7.5. Harmonize closed/smile/starry eyes and open mouth rims against exact local face skin tone,
+    // and repair any corrupted hollow/white-eyeball `eye_*_closed` layers
+    assembledParts = sanitizeClosedEyeVariants(harmonizeFaceVariantsToFace(assembledParts).parts).parts;
 
     // 7.75. Closed-loop QA auto-heal pass (verifies edge purity, joint seam overlap & iris containment)
     assembledParts = autoHealProductionQA(assembledParts, scaledLayout, { height: aiH, width: aiW }, { maxPasses: 1, source: scaledSrc }).parts;

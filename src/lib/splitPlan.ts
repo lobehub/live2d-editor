@@ -132,7 +132,7 @@ export const CLOSEUPS = {
   },
   eyes_closed: {
     crop: 'eyes',
-    prompt: same('ONLY the dark curved closed eyelashes and delicate eyelid crease line of BOTH eyes on a completely transparent background — no iris, no white sclera, and NO opaque peach/skin eyelid block painted around the lashes. Keep the exact lash colour, thickness, position and lighting of the input.'),
+    prompt: same('BOTH eyes COMPLETELY SHUT / SLEEPING: ONLY a single thin, gentle downward-curved closed eyelash line (like ︶ ︶) for each eye — lowered to the middle/lower half of each eye socket with at most a faint eyelid crease above — on a completely transparent background. NEVER keep an open eye oval, NEVER draw lower lashes enclosing an open eye gap, NEVER draw white sclera or hollow blank eyes, and NEVER paint an opaque skin/peach eyelid patch. Match the input lash colour, brush style, stroke weight and head tilt.'),
     split: { role: 'closed', z: 10 },
   },
   eyes_smile: {
@@ -764,6 +764,7 @@ const LEGACY_PROMPTS: [string, string][] = [
   ['leg_r', 'only the leg on the RIGHT side of the image, keeping its exact position, scale and pose from the input: whatever part of the thigh, knee, sock or stocking and shoe is visible in the input, plus naturally completing the upper thigh hidden behind the skirt. Do NOT move, shrink or compress the leg, and do NOT invent a foot or shoe if the leg is cropped off or absent in the input (output fully transparent if no right leg is visible). No skirt, no other leg, no body.'],
   ['body', 'the body and clothes below the head only, WITHOUT the arms and sleeves: collar, upper body, any bow or tie, belt, skirt or trousers, neck, legs, stockings and shoes. No head, no hair, no hat, no arms or sleeves; paint naturally and completely what the sleeves and hair covered.'],
   ['mouth_smile', same('only the mouth, a gentle closed-lip smile, corners turned up.')],
+  ['eyes_closed', same('ONLY the dark curved closed eyelashes and delicate eyelid crease line of BOTH eyes on a completely transparent background — no iris, no white sclera, and NO opaque peach/skin eyelid block painted around the lashes. Keep the exact lash colour, thickness, position and lighting of the input.')],
   ['eyes_closed', same('both eyes gently CLOSED: relaxed closed eyelids showing a curved dark lash line, no iris visible, one closed eye in the place of each open eye.')],
   ['eyes_smile', same('both eyes closed in a happy smiling arc (like ^ ^), joyful, curved upward lash lines, one in the place of each open eye.')],
   ['eyes_starry', same('both eyes wide open and sparkling, with big bright star-shaped highlights and extra small sparkles inside the irises, shiny excited eyes, each complete with eyeball, iris and lashes.')],
