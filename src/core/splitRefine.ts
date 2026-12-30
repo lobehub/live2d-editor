@@ -586,10 +586,10 @@ const SINGLE_MASS_PARTS = new Set(['face', 'body', 'arm_l', 'arm_r', 'leg_l', 'l
 const TINY_PARTS = new Set(['eye_highlight', 'eye_l_highlight', 'eye_r_highlight', 'nose_shadow', 'blush', 'mouth', 'mouth_lip', 'mouth_cavity', 'hair_ornament', 'waist_ornament']);
 const SOURCE_RGB_PARTS = new Set(['nose_shadow']);
 const SKIP_ALIGN_PARTS = new Set(['eye_sclera', 'eye_l_sclera', 'eye_r_sclera', 'eye_highlight', 'eye_l_highlight', 'eye_r_highlight', 'blush']);
-// Featureless porcelain face bases surrounded by dark hair/bangs must never be isotropically shrunk,
-// or their chin & jawline retract inward and expose dark back_hair notches.
-const SKIP_SCALE_ALIGN_PARTS = new Set(['face', 'face_base']);
-const SKIP_DRIFT_WARN_PARTS = new Set(['back_hair', 'body', 'face', 'blush', 'eye_sclera', 'eye_l_sclera', 'eye_r_sclera', 'hair_tip_l', 'hair_tip_r', 'tail']);
+// Featureless porcelain face bases and largely occluded neck segments surrounded by hair/chin/collar
+// must never be isotropically shrunk, or they retract inward and expose dark back_hair gaps.
+const SKIP_SCALE_ALIGN_PARTS = new Set(['face', 'face_base', 'neck']);
+const SKIP_DRIFT_WARN_PARTS = new Set(['back_hair', 'body', 'face', 'neck', 'blush', 'eye_sclera', 'eye_l_sclera', 'eye_r_sclera', 'hair_tip_l', 'hair_tip_r', 'tail']);
 const WIDE_ALIGN_PARTS = new Set([
   'skirt',
   'headwear',
@@ -1451,7 +1451,11 @@ export function inferOcclusionZOrder(
 }
 
 const ANATOMICAL_HARD_PAIRS: [RegExp, RegExp][] = [
-  [/^back_hair$/i, /^(face|face_base|front_hair|body|skirt|arm_[lr]|leg_[lr]|hair_side_[lr]|headwear|chest_bow|waist_ornament|ahoge)$/i],
+  [
+    /^back_hair(?:_low(?:_[lcr])?)?$/i,
+    /^(neck|face|face_base|ear_[lr]|front_hair(?:_[lcr])?|hair_bangs|body|body_inner|collar|jacket_torso|skirt(?:_(?:waist|[lcr]))?|arm_[lr](?:_(?:upper|forearm|hand))?|leg_[lr](?:_(?:thigh|calf|foot))?|hair_side_[lr](?:_low)?|headwear|hair_ornament|chest_bow|waist_ornament|ahoge)$/i,
+  ],
+  [/^neck$/i, /^(face|face_base|front_hair(?:_[lcr])?|hair_bangs|mouth|mouth_cavity|mouth_lip|nose_shadow|blush|brow_[lr]|eye_[lr](?:_\w+)?|headwear)$/i],
   [/^(face|face_base)$/i, /^(front_hair|hair_bangs|mouth|mouth_cavity|mouth_lip|nose_shadow|blush|brow_[lr]|eye_[lr](?:_\w+)?)$/i],
   [/^eye_l_sclera$/i, /^eye_l_(iris|highlight\w*|lashes\w*)$/i],
   [/^eye_r_sclera$/i, /^eye_r_(iris|highlight\w*|lashes\w*)$/i],
@@ -3789,8 +3793,12 @@ export function extendNeckUnderFace(parts: Part[], layout: Layout): NeckExtendRe
   const bandX1 = Math.min(tox + tw - 1, fox + Math.round(fw * 0.95));
   if (bandX1 <= bandX0) return { parts, extended: false };
 
+  const isDedicatedNeck = target.id === 'neck';
   const chinBandTop = Math.floor(faceBottom - fh * 0.58);
-  const chinBandBottom = Math.ceil(faceBottom + fh * 0.18);
+  const chinBandBottom = Math.ceil(faceBottom + fh * (isDedicatedNeck ? 0.28 : 0.18));
+  const maxGapBridge = isDedicatedNeck
+    ? Math.max(14, Math.min(56, Math.round(Math.max(layout.face.h, fh) * 0.18)))
+    : 14;
 
   // Per column in [bandX0..bandX1], locate the topmost existing opaque pixel of `target` near the chin-neck seam
   const colCount = bandX1 - bandX0 + 1;
@@ -3816,9 +3824,9 @@ export function extendNeckUnderFace(parts: Part[], layout: Layout): NeckExtendRe
     }
     if (topLocal < 0) continue;
     const topGlobalY = toy + topLocal;
-    // Only extend columns that abut face's chin interior (allowing up to 14px bridge for anti-aliased rest-pose neck cracks)
+    // Only extend columns that abut face's chin interior (bridging rest-pose chin-neck gaps proportionally on high-res dedicated neck layers)
     let entryDy = -1;
-    for (let probe = 0; probe <= 14; probe++) {
+    for (let probe = 0; probe <= maxGapBridge; probe++) {
       if (inFaceInterior(gx, topGlobalY - probe)) {
         entryDy = probe;
         break;
@@ -3930,6 +3938,546 @@ export function extendNeckUnderFace(parts: Part[], layout: Layout): NeckExtendRe
     y: newY,
   };
   return { parts: nextParts, extended: true };
+}
+
+export interface NeckSanitizeResult {
+  parts: Part[];
+  reordered: boolean;
+  extended: boolean;
+  touchedIds: string[];
+}
+
+/**
+ * Lightweight (<2ms) anatomical guard for `neck`:
+ * 1. Guarantees `max(back_hair*.z) < neck.z < face.z` so `back_hair` never buries the neck and `neck` never
+ *    covers the lower face (keeps `chin_shadow_on_neck` anchored right above `neck`).
+ * 2. When a dedicated `neck` layer sits detached below `face` with zero pixel overlap (leaving a visible
+ *    chin-to-neck crack), bridges the gap and tucks the upper neck cleanly behind `face` via `extendNeckUnderFace`.
+ * Safe to run both after splitting and when reopening already-saved models (`refine: false`).
+ */
+export function sanitizeNeckLayerOrder(parts: Part[], layout: Layout): NeckSanitizeResult {
+  const neckIdx = parts.findIndex((p) => p.id === 'neck');
+  const face = parts.find((p) => p.id === 'face' || p.id === 'face_base');
+  if (neckIdx < 0 || !face) {
+    return { parts, reordered: false, extended: false, touchedIds: [] };
+  }
+
+  let nextParts = parts;
+  let reordered = false;
+  const touched = new Set<string>();
+
+  let maxBackHairZ = -Infinity;
+  for (const p of nextParts) {
+    if (/^back_hair(?:_low(?:_[lcr])?)?$/i.test(p.id) && p.z > maxBackHairZ) {
+      maxBackHairZ = p.z;
+    }
+  }
+  const faceZ = face.z;
+  const neck = nextParts[neckIdx];
+
+  const belowBackHair = maxBackHairZ > -Infinity && neck.z <= maxBackHairZ;
+  const aboveFace = neck.z >= faceZ;
+  if (belowBackHair || aboveFace) {
+    const floorZ = maxBackHairZ > -Infinity ? maxBackHairZ : Math.min(faceZ - 2, 1);
+    const body = nextParts.find((p) => p.id === 'body' && p.z > floorZ && p.z < faceZ);
+    const upperCap = body ? body.z : faceZ;
+    let targetZ: number;
+    if (upperCap > floorZ + 0.04) {
+      targetZ = Number((floorZ + (upperCap - floorZ) * 0.85).toFixed(2));
+      if (targetZ <= floorZ) targetZ = Number((floorZ + (upperCap - floorZ) * 0.5).toFixed(2));
+      if (targetZ >= upperCap) targetZ = Number((floorZ + (upperCap - floorZ) * 0.5).toFixed(2));
+    } else if (faceZ > floorZ + 0.02) {
+      targetZ = Number((floorZ + (faceZ - floorZ) * 0.5).toFixed(2));
+    } else {
+      targetZ = Number((faceZ - 0.1).toFixed(2));
+    }
+    nextParts = [...nextParts];
+    nextParts[neckIdx] = { ...neck, z: targetZ };
+    reordered = true;
+    touched.add('neck');
+
+    const chinShIdx = nextParts.findIndex((p) => p.id === 'chin_shadow_on_neck' && p.clippingId === 'neck');
+    if (chinShIdx >= 0) {
+      const shUpper = Math.min(faceZ, body && body.z > targetZ ? body.z : faceZ);
+      const shZ = shUpper > targetZ + 0.02 ? Number(Math.min(targetZ + 0.05, (targetZ + shUpper) * 0.5).toFixed(2)) : targetZ;
+      nextParts[chinShIdx] = { ...nextParts[chinShIdx], z: shZ };
+      touched.add('chin_shadow_on_neck');
+    }
+  }
+
+  // Check if `neck` has zero opaque pixel overlap with `face` (detached chin-neck crack)
+  const curNeck = nextParts[neckIdx];
+  const nx0 = Math.round(curNeck.x);
+  const ny0 = Math.round(curNeck.y);
+  const nw = curNeck.image.width;
+  const nh = curNeck.image.height;
+  const fx0 = Math.round(face.x);
+  const fy0 = Math.round(face.y);
+  const fw = face.image.width;
+  const fh = face.image.height;
+  const ox0 = Math.max(nx0, fx0);
+  const oy0 = Math.max(ny0, fy0);
+  const ox1 = Math.min(nx0 + nw, fx0 + fw);
+  const oy1 = Math.min(ny0 + nh, fy0 + fh);
+
+  let overlapPx = 0;
+  if (ox1 > ox0 && oy1 > oy0) {
+    const nd = curNeck.image.data;
+    const fd = face.image.data;
+    outer: for (let gy = oy0; gy < oy1; gy++) {
+      const nRow = (gy - ny0) * nw;
+      const fRow = (gy - fy0) * fw;
+      for (let gx = ox0; gx < ox1; gx++) {
+        if (nd[(nRow + (gx - nx0)) * 4 + 3] >= 180 && fd[(fRow + (gx - fx0)) * 4 + 3] >= 180) {
+          overlapPx++;
+          if (overlapPx >= 24) break outer;
+        }
+      }
+    }
+  }
+
+  let extended = false;
+  if (overlapPx < 24) {
+    const ext = extendNeckUnderFace(nextParts, layout);
+    if (ext.extended) {
+      nextParts = ext.parts;
+      extended = true;
+      touched.add('neck');
+    }
+  }
+
+  return { parts: nextParts, reordered, extended, touchedIds: [...touched] };
+}
+
+export interface NeckRecoveryOptions {
+  foreground?: SourceForegroundMask | null;
+}
+
+export interface NeckRecoveryResult {
+  parts: Part[];
+  recoveredPixels: number;
+  createdNeck: boolean;
+}
+
+/**
+ * Deterministic, lossless recovery of missing or partially dropped neck skin directly from `source`
+ * (for example when See-through V3 drops the `neck` layer on a tilted/high-collar portrait while `topwear`
+ * stops at the collar, or when a per-layer AI `neck` is truncated and leaves `back_hair` showing under the chin).
+ *
+ * Strictly scans the anatomical neck corridor directly below `face`'s opaque jawline and above `body`/`collar`:
+ * - Only recovers foreground `source` pixels that are uncovered by non-back-hair layers AND (when covered by
+ *   `back_hair*`) strongly disagree with `back_hair*` RGB while matching `face`'s skin chroma envelope (allowing
+ *   darkened/cool chin cast shadows while rejecting hair and vivid collars).
+ * - Merges recovered pixels into transparent zones of an existing `neck` layer, or creates a new `neck` layer
+ *   strictly ordered in `(maxBackHairZ, min(face.z, body.z, collar.z, chest_bow.z))` with a small bottom tuck
+ *   behind the collar so breathing never opens a gap.
+ */
+export function recoverMissingNeckFromSource(
+  parts: Part[],
+  layout: Layout,
+  source: RawImage,
+  opts: NeckRecoveryOptions = {},
+): NeckRecoveryResult {
+  const face = parts.find((p) => p.id === 'face' || p.id === 'face_base');
+  if (!face) return { parts, recoveredPixels: 0, createdNeck: false };
+
+  const { width: sw, height: sh, data: sd } = source;
+  const fw = face.image.width;
+  const fh = face.image.height;
+  const fd = face.image.data;
+  const fox = Math.round(face.x);
+  const foy = Math.round(face.y);
+  if (fw < 12 || fh < 12 || sw < 16 || sh < 16) return { parts, recoveredPixels: 0, createdNeck: false };
+
+  // 1. Sample median reference face skin RGB from lower-middle opaque interior of `face`
+  const skinRs: number[] = [];
+  const skinGs: number[] = [];
+  const skinBs: number[] = [];
+  const fySample0 = Math.floor(fh * 0.45);
+  const fySample1 = Math.max(fySample0 + 1, Math.floor(fh * 0.92));
+  const fxSample0 = Math.floor(fw * 0.18);
+  const fxSample1 = Math.max(fxSample0 + 1, Math.floor(fw * 0.82));
+  for (let y = fySample0; y < fySample1; y += 2) {
+    const row = y * fw;
+    for (let x = fxSample0; x < fxSample1; x += 2) {
+      const o = (row + x) * 4;
+      if (fd[o + 3] < 220) continue;
+      const r = fd[o];
+      const g = fd[o + 1];
+      const b = fd[o + 2];
+      const luma = 0.299 * r + 0.587 * g + 0.114 * b;
+      if (luma < 80) continue; // skip dark outline/mouth residue
+      skinRs.push(r);
+      skinGs.push(g);
+      skinBs.push(b);
+    }
+  }
+  if (skinRs.length < 12) return { parts, recoveredPixels: 0, createdNeck: false };
+  skinRs.sort((a, b) => a - b);
+  skinGs.sort((a, b) => a - b);
+  skinBs.sort((a, b) => a - b);
+  const midSkin = skinRs.length >> 1;
+  const skinR = skinRs[midSkin];
+  const skinG = skinGs[midSkin];
+  const skinB = skinBs[midSkin];
+  const skinSum = skinR + skinG + skinB + 1;
+  const skinNr = skinR / skinSum;
+  const skinNg = skinG / skinSum;
+  const skinNb = skinB / skinSum;
+  const skinLuma = 0.299 * skinR + 0.587 * skinG + 0.114 * skinB;
+  const skinMax = Math.max(skinR, skinG, skinB);
+  const skinMin = Math.min(skinR, skinG, skinB);
+  const skinSat = skinMax > 0 ? (skinMax - skinMin) / skinMax : 0;
+  const faceIsNearWhite = skinMin >= 242 && skinMax - skinMin <= 8;
+
+  // 2. Compute `face` opaque bottom jawline Y per column within the central neck corridor
+  const corrX0 = Math.max(0, fox + Math.round(fw * 0.12));
+  const corrX1 = Math.min(sw - 1, fox + Math.round(fw * 0.88));
+  if (corrX1 <= corrX0 + 4) return { parts, recoveredPixels: 0, createdNeck: false };
+  const cw = corrX1 - corrX0 + 1;
+
+  const faceBotY = new Int32Array(cw).fill(-1);
+  let minFaceBot = sh;
+  let maxFaceBot = -1;
+  for (let i = 0; i < cw; i++) {
+    const gx = corrX0 + i;
+    const fx = gx - fox;
+    if (fx < 0 || fx >= fw) continue;
+    for (let fy = fh - 1; fy >= Math.floor(fh * 0.25); fy--) {
+      if (fd[(fy * fw + fx) * 4 + 3] >= 180) {
+        const gy = foy + fy;
+        faceBotY[i] = gy;
+        if (gy < minFaceBot) minFaceBot = gy;
+        if (gy > maxFaceBot) maxFaceBot = gy;
+        break;
+      }
+    }
+  }
+  if (maxFaceBot < 0 || minFaceBot >= sh - 2) return { parts, recoveredPixels: 0, createdNeck: false };
+
+  const corrY0 = Math.max(0, minFaceBot - 4);
+  const corrY1 = Math.min(sh - 1, Math.round(maxFaceBot + Math.max(layout.face.h, fh) * 0.48));
+  if (corrY1 <= corrY0 + 4) return { parts, recoveredPixels: 0, createdNeck: false };
+  const ch = corrY1 - corrY0 + 1;
+  const total = cw * ch;
+
+  // 3. Rasterize non-back-hair coverage, back_hair composite, and topmost torso/collar Y inside the corridor
+  const nonBackCov = new Float32Array(total);
+  const backAlpha = new Float32Array(total);
+  const backR = new Float32Array(total);
+  const backG = new Float32Array(total);
+  const backB = new Float32Array(total);
+  const bodyTopY = new Int32Array(cw).fill(corrY1 + 1);
+
+  const restSorted = parts
+    .filter((p) => !isDynamicVariantId(p.id) && !p.clippingId && (!p.blendMode || p.blendMode === 'normal'))
+    .sort((a, b) => a.z - b.z);
+
+  for (const p of restSorted) {
+    const ox = Math.round(p.x);
+    const oy = Math.round(p.y);
+    const pw = p.image.width;
+    const ph = p.image.height;
+    const pd = p.image.data;
+    const x0 = Math.max(corrX0, ox);
+    const y0 = Math.max(corrY0, oy);
+    const x1 = Math.min(corrX1 + 1, ox + pw);
+    const y1 = Math.min(corrY1 + 1, oy + ph);
+    if (x1 <= x0 || y1 <= y0) continue;
+
+    const isBackHair = /^back_hair(?:_low(?:_[lcr])?)?$/i.test(p.id);
+    const isTorsoStop = /^(?:body|body_inner|collar|jacket_torso|chest_bow)$/i.test(p.id);
+
+    for (let gy = y0; gy < y1; gy++) {
+      const pRow = (gy - oy) * pw;
+      const cRow = (gy - corrY0) * cw;
+      for (let gx = x0; gx < x1; gx++) {
+        const po = (pRow + (gx - ox)) * 4;
+        const a = pd[po + 3];
+        if (a < 16) continue;
+        const af = a / 255;
+        const ci = cRow + (gx - corrX0);
+        if (isBackHair) {
+          const prevA = backAlpha[ci];
+          const outA = af + prevA * (1 - af);
+          if (outA > 0) {
+            backR[ci] = (pd[po] * af + backR[ci] * prevA * (1 - af)) / outA;
+            backG[ci] = (pd[po + 1] * af + backG[ci] * prevA * (1 - af)) / outA;
+            backB[ci] = (pd[po + 2] * af + backB[ci] * prevA * (1 - af)) / outA;
+            backAlpha[ci] = outA;
+          }
+        } else {
+          nonBackCov[ci] = af + nonBackCov[ci] * (1 - af);
+          if (isTorsoStop && a >= 180) {
+            const col = gx - corrX0;
+            if (faceBotY[col] >= 0 && gy >= faceBotY[col] && gy < bodyTopY[col]) {
+              bodyTopY[col] = gy;
+            }
+          }
+        }
+      }
+    }
+  }
+
+  const fg = opts.foreground ?? null;
+  const fgScaleX = fg ? fg.width / Math.max(1, sw) : 1;
+  const fgScaleY = fg ? fg.height / Math.max(1, sh) : 1;
+  const isFg = (x: number, y: number): boolean => {
+    if (!fg) return sd[(y * sw + x) * 4 + 3] >= 180;
+    const fx = Math.min(fg.width - 1, Math.max(0, Math.floor(x * fgScaleX)));
+    const fy = Math.min(fg.height - 1, Math.max(0, Math.floor(y * fgScaleY)));
+    return fg.data[fy * fg.width + fx] > 0;
+  };
+
+  // 4. Identify candidate missing neck skin pixels in `source`
+  const cand = new Uint8Array(total);
+  let candCount = 0;
+  for (let ly = 0; ly < ch; ly++) {
+    const gy = corrY0 + ly;
+    const cRow = ly * cw;
+    const sRow = gy * sw;
+    for (let lx = 0; lx < cw; lx++) {
+      const fBot = faceBotY[lx];
+      if (fBot < 0) continue;
+      if (gy < fBot - 1 || gy > bodyTopY[lx] + 1) continue;
+      const ci = cRow + lx;
+      if (nonBackCov[ci] >= 0.35) continue;
+      const gx = corrX0 + lx;
+      const so = (sRow + gx) * 4;
+      if (sd[so + 3] < 180 || !isFg(gx, gy)) continue;
+
+      const sr = sd[so];
+      const sg = sd[so + 1];
+      const sb = sd[so + 2];
+
+      // If `back_hair*` covers this pixel, `source` must strongly disagree with `back_hair*`
+      if (backAlpha[ci] >= 0.35) {
+        const diffBack = (Math.abs(sr - backR[ci]) + Math.abs(sg - backG[ci]) + Math.abs(sb - backB[ci])) / 3;
+        if (diffBack < 26) continue;
+      }
+
+      const maxC = Math.max(sr, sg, sb);
+      const minC = Math.min(sr, sg, sb);
+      const sat = maxC > 0 ? (maxC - minC) / maxC : 0;
+      const luma = 0.299 * sr + 0.587 * sg + 0.114 * sb;
+      if (!faceIsNearWhite && minC >= 246 && maxC - minC <= 6) continue;
+      if (luma < Math.max(40, skinLuma * 0.38) || luma > Math.min(255, skinLuma + 22)) continue;
+      if (sat > Math.max(0.42, skinSat + 0.18)) continue;
+
+      const sum = sr + sg + sb + 1;
+      const chromaDist =
+        Math.abs(sr / sum - skinNr) +
+        Math.abs(sg / sum - skinNg) +
+        Math.abs(sb / sum - skinNb);
+      if (chromaDist > 0.14) continue;
+
+      cand[ci] = 1;
+      candCount++;
+    }
+  }
+
+  const minNeckArea = Math.max(48, Math.round(fw * fh * 0.004));
+  if (candCount < minNeckArea) return { parts, recoveredPixels: 0, createdNeck: false };
+
+  // 5. Keep only connected components that sit close below `face`'s jawline (reject unrelated lower chest shards)
+  const labels = new Int32Array(total);
+  const stack = new Int32Array(total);
+  const keptMask = new Uint8Array(total);
+  const maxChinAttachGap = Math.max(12, Math.round(fh * 0.22));
+  let nextLabel = 0;
+  let keptPixels = 0;
+
+  for (let start = 0; start < total; start++) {
+    if (!cand[start] || labels[start] !== 0) continue;
+    const lbl = ++nextLabel;
+    let sp = 0;
+    stack[sp++] = start;
+    labels[start] = lbl;
+    const pixels: number[] = [];
+    let minGapToChin = Infinity;
+
+    while (sp > 0) {
+      const p = stack[--sp];
+      pixels.push(p);
+      const lx = p % cw;
+      const ly = (p / cw) | 0;
+      const gap = corrY0 + ly - faceBotY[lx];
+      if (gap < minGapToChin) minGapToChin = gap;
+
+      const x0 = lx > 0 ? lx - 1 : 0;
+      const x1 = lx < cw - 1 ? lx + 1 : cw - 1;
+      const y0 = ly > 0 ? ly - 1 : 0;
+      const y1 = ly < ch - 1 ? ly + 1 : ch - 1;
+      for (let yy = y0; yy <= y1; yy++) {
+        const r = yy * cw;
+        for (let xx = x0; xx <= x1; xx++) {
+          const q = r + xx;
+          if (cand[q] && labels[q] === 0) {
+            labels[q] = lbl;
+            stack[sp++] = q;
+          }
+        }
+      }
+    }
+
+    if (pixels.length >= minNeckArea && minGapToChin <= maxChinAttachGap) {
+      for (const p of pixels) {
+        keptMask[p] = 1;
+        keptPixels++;
+      }
+    }
+  }
+
+  if (keptPixels < minNeckArea) return { parts, recoveredPixels: 0, createdNeck: false };
+
+  // 6. Build recovered neck RGBA patch with a small downward underlap tuck behind the collar/body below
+  const tuckPx = Math.max(4, Math.min(12, Math.round(fh * 0.05)));
+  const patchH = Math.min(sh - corrY0, ch + tuckPx);
+  const patch = createImage(cw, patchH);
+  const pd = patch.data;
+
+  for (let ly = 0; ly < ch; ly++) {
+    const gy = corrY0 + ly;
+    const cRow = ly * cw;
+    const sRow = gy * sw;
+    for (let lx = 0; lx < cw; lx++) {
+      if (!keptMask[cRow + lx]) continue;
+      const gx = corrX0 + lx;
+      const so = (sRow + gx) * 4;
+      const doff = (cRow + lx) * 4;
+      pd[doff] = sd[so];
+      pd[doff + 1] = sd[so + 1];
+      pd[doff + 2] = sd[so + 2];
+      pd[doff + 3] = 255;
+    }
+  }
+
+  // Tuck each active column smoothly behind the collar/torso below so breathing never exposes a seam
+  for (let lx = 0; lx < cw; lx++) {
+    let botLy = -1;
+    for (let ly = ch - 1; ly >= 0; ly--) {
+      if (keptMask[ly * cw + lx]) {
+        botLy = ly;
+        break;
+      }
+    }
+    if (botLy < 0) continue;
+    const botGy = corrY0 + botLy;
+    if (bodyTopY[lx] > corrY1 || bodyTopY[lx] - botGy > 6) continue;
+    const sampleOff = (botLy * cw + lx) * 4;
+    const br = pd[sampleOff];
+    const bg = pd[sampleOff + 1];
+    const bb = pd[sampleOff + 2];
+    for (let dy = 1; dy <= tuckPx; dy++) {
+      const ny = botLy + dy;
+      if (ny >= patchH) break;
+      const doff = (ny * cw + lx) * 4;
+      if (pd[doff + 3] >= 240) continue;
+      const fade = dy > tuckPx - 2 ? Math.max(0.25, (tuckPx - dy + 1) / 3) : 1;
+      pd[doff] = br;
+      pd[doff + 1] = bg;
+      pd[doff + 2] = bb;
+      pd[doff + 3] = Math.round(255 * fade);
+    }
+  }
+
+  const trimmed = trimTransparent(patch);
+  if (!trimmed) return { parts, recoveredPixels: 0, createdNeck: false };
+  padAlphaEdges(trimmed.image, 4, 16);
+  const recX = corrX0 + trimmed.dx;
+  const recY = corrY0 + trimmed.dy;
+
+  const neckIdx = parts.findIndex((p) => p.id === 'neck');
+  const nextParts = [...parts];
+  if (neckIdx >= 0) {
+    // Merge recovered pixels strictly into transparent areas of existing `neck`
+    const existing = nextParts[neckIdx];
+    const ex0 = Math.round(existing.x);
+    const ey0 = Math.round(existing.y);
+    const x0 = Math.min(ex0, recX);
+    const y0 = Math.min(ey0, recY);
+    const x1 = Math.max(ex0 + existing.image.width, recX + trimmed.image.width);
+    const y1 = Math.max(ey0 + existing.image.height, recY + trimmed.image.height);
+    const mw = x1 - x0;
+    const mh = y1 - y0;
+    const merged = createImage(mw, mh);
+    // Paint recovered pixels first (underneath), then existing `neck` on top so existing opaque pixels stay untouched
+    for (let y = 0; y < trimmed.image.height; y++) {
+      const sRow = y * trimmed.image.width;
+      const dRow = (recY - y0 + y) * mw;
+      for (let x = 0; x < trimmed.image.width; x++) {
+        const si = (sRow + x) * 4;
+        if (trimmed.image.data[si + 3] === 0) continue;
+        const di = (dRow + (recX - x0 + x)) * 4;
+        merged.data[di] = trimmed.image.data[si];
+        merged.data[di + 1] = trimmed.image.data[si + 1];
+        merged.data[di + 2] = trimmed.image.data[si + 2];
+        merged.data[di + 3] = trimmed.image.data[si + 3];
+      }
+    }
+    for (let y = 0; y < existing.image.height; y++) {
+      const sRow = y * existing.image.width;
+      const dRow = (ey0 - y0 + y) * mw;
+      for (let x = 0; x < existing.image.width; x++) {
+        const si = (sRow + x) * 4;
+        const sa = existing.image.data[si + 3] / 255;
+        if (sa <= 0) continue;
+        const di = (dRow + (ex0 - x0 + x)) * 4;
+        const da = merged.data[di + 3] / 255;
+        const oa = sa + da * (1 - sa);
+        if (oa <= 0) continue;
+        merged.data[di] = Math.round((existing.image.data[si] * sa + merged.data[di] * da * (1 - sa)) / oa);
+        merged.data[di + 1] = Math.round((existing.image.data[si + 1] * sa + merged.data[di + 1] * da * (1 - sa)) / oa);
+        merged.data[di + 2] = Math.round((existing.image.data[si + 2] * sa + merged.data[di + 2] * da * (1 - sa)) / oa);
+        merged.data[di + 3] = Math.round(oa * 255);
+      }
+    }
+    const finalTrim = trimTransparent(merged);
+    if (finalTrim) {
+      padAlphaEdges(finalTrim.image, 4, 16);
+      nextParts[neckIdx] = {
+        ...existing,
+        image: finalTrim.image,
+        x: x0 + finalTrim.dx,
+        y: y0 + finalTrim.dy,
+      };
+    }
+    const san = sanitizeNeckLayerOrder(nextParts, layout);
+    return { parts: san.parts, recoveredPixels: keptPixels, createdNeck: false };
+  }
+
+  // Create a brand-new dedicated `neck` part strictly ordered in (maxBackHairZ, minUpperZ)
+  let maxBackHairZ = -Infinity;
+  let minUpperZ = face.z;
+  for (const p of parts) {
+    if (/^back_hair(?:_low(?:_[lcr])?)?$/i.test(p.id) && p.z > maxBackHairZ) {
+      maxBackHairZ = p.z;
+    }
+    if (/^(?:body|body_inner|collar|jacket_torso|chest_bow|face|face_base)$/i.test(p.id) && p.z < minUpperZ) {
+      minUpperZ = p.z;
+    }
+  }
+  const floorZ = maxBackHairZ > -Infinity ? maxBackHairZ : Math.min(minUpperZ - 1, 1);
+  const neckZ =
+    minUpperZ > floorZ + 0.02
+      ? Number((floorZ + (minUpperZ - floorZ) * 0.85).toFixed(2))
+      : Number((face.z - 0.1).toFixed(2));
+
+  nextParts.push({
+    id: 'neck',
+    name: 'Neck',
+    nameZh: '颈部',
+    group: 'body',
+    head: false,
+    depth: 0,
+    image: trimmed.image,
+    x: recX,
+    y: recY,
+    z: neckZ,
+  });
+
+  const san = sanitizeNeckLayerOrder(nextParts, layout);
+  return { parts: san.parts, recoveredPixels: keptPixels, createdNeck: true };
 }
 
 export interface ArmExtendResult {

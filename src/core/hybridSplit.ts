@@ -18,9 +18,11 @@ import {
   isDynamicVariantId,
   padAlphaEdges,
   promoteOccludingArmSegments,
+  recoverMissingNeckFromSource,
   type RestoreLayerInput,
   restoreVisibleSourcePixels,
   sanitizeEyeHighlightsInSclera,
+  sanitizeNeckLayerOrder,
   solveOcclusionDag,
   type SourceForegroundMask,
 } from './splitRefine.ts';
@@ -1340,7 +1342,7 @@ function skippedPartParentId(id: string, kept: ReadonlySet<string>): string | nu
     if (kept.has('skirt')) return 'skirt';
     if (kept.has('body')) return 'body';
   }
-  if (/^(arm_[lr]|skirt|leg_[lr]|chest_bow|tail)$/i.test(k)) {
+  if (/^(neck|collar|jacket_torso|arm_[lr]|skirt|leg_[lr]|chest_bow|tail)$/i.test(k)) {
     if (kept.has('body')) return 'body';
   }
   return null;
@@ -1930,6 +1932,10 @@ export function assembleHybridBackbone(
     dagChanged = Object.keys(dag.changed);
     for (let i = 0; i < parts.length; i++) parts[i] = { ...parts[i], z: layerInputs[i].z };
   }
+
+  // 4.25. Enforce anatomical neck order (back_hair* < neck < face) and recover missing/dropped neck skin from source
+  parts = sanitizeNeckLayerOrder(parts, layout).parts;
+  parts = recoverMissingNeckFromSource(parts, layout, source, { foreground }).parts;
 
   // 4.5. Seal 0-overlap internal seams & hairline cracks (e.g. thigh cut between body/legwear) before source restoration
   let seamsHealedPixels = 0;

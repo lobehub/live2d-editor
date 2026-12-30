@@ -3,7 +3,7 @@ import { alignMouthVariantsToLips } from '../core/commercialSplit.ts';
 import { assemblePsdLayers, buildPartsPsd, readPsd, type BuildPartsPsdOptions, type SeeThroughSidecar } from '../core/psd.ts';
 import { buildRig } from '../core/rig.ts';
 import { buildParts, detectLayout, extractForeground, PART_IDS } from '../core/segmentation.ts';
-import { carveDuplicateLimbsFromBody, cleanFaceFeatureResidue, extendArmUnderBody, extendHairRootsUnderParent, extendNeckUnderFace, facialFeatureBoxesOf, harmonizeFaceVariantsToFace, healSkirtHemCreaseOnLegs, isDynamicVariantId, pruneBogusResidualLimbAccessories, restoreTuckedFrontHands, sanitizeClosedEyeVariants, sanitizeEyeHighlightsInSclera } from '../core/splitRefine.ts';
+import { carveDuplicateLimbsFromBody, cleanFaceFeatureResidue, extendArmUnderBody, extendHairRootsUnderParent, extendNeckUnderFace, facialFeatureBoxesOf, harmonizeFaceVariantsToFace, healSkirtHemCreaseOnLegs, isDynamicVariantId, pruneBogusResidualLimbAccessories, restoreTuckedFrontHands, sanitizeClosedEyeVariants, sanitizeEyeHighlightsInSclera, sanitizeNeckLayerOrder } from '../core/splitRefine.ts';
 import type { Box, Layout, Part, RawImage, Rig } from '../core/types.ts';
 import { assembleLayered, buildPartsZip, layoutFromParts, makeManifest, type PartManifest, readZip, rigToJson } from '../core/zip.ts';
 import { createImage } from '../core/image.ts';
@@ -129,7 +129,8 @@ export async function importLayered(files: File[]): Promise<Model> {
     }
     const doc = readPsd(new Uint8Array(await psdFile.arrayBuffer()));
     const res = assemblePsdLayers(doc, sidecar);
-    const cleanedParts = sanitizeClosedEyeVariants(res.parts).parts;
+    const closedParts = sanitizeClosedEyeVariants(res.parts).parts;
+    const cleanedParts = sanitizeNeckLayerOrder(closedParts, res.layout).parts;
     const textures = buildPartTextures(cleanedParts);
     const source =
       res.referenceGuide && res.referenceGuide.width === res.canvas.width && res.referenceGuide.height === res.canvas.height
@@ -176,13 +177,16 @@ export function layeredModel(
   let parts: Part[];
   let layout: Layout;
   let repairedClosedIds: string[] = [];
+  let neckImageUpdated = false;
   if (opts?.refine === false) {
-    // Always run the lightweight (<2ms) closed-eye guard so already-saved rigs with corrupted
-    // hollow/white-eyeball `eye_*_closed` layers heal immediately upon reopening.
+    // Always run lightweight (<2ms) closed-eye & neck-order/seam guards so already-saved rigs with
+    // corrupted closed-eye layers or buried/detached necks heal immediately upon reopening.
     const closedSan = sanitizeClosedEyeVariants(res.parts);
-    parts = closedSan.parts;
     repairedClosedIds = closedSan.repairedIds;
-    layout = res.layout ?? layoutFromParts(parts, res.canvas);
+    layout = res.layout ?? layoutFromParts(closedSan.parts, res.canvas);
+    const neckSan = sanitizeNeckLayerOrder(closedSan.parts, layout);
+    parts = neckSan.parts;
+    neckImageUpdated = neckSan.extended;
   } else {
     const prunedAcc = pruneBogusResidualLimbAccessories(res.parts).parts;
     const sanitized = sanitizeEyeHighlightsInSclera(prunedAcc).parts;
@@ -190,7 +194,8 @@ export function layeredModel(
     const mouthAligned = alignMouthVariantsToLips(sanitized, layout).parts;
     const limbsCarved = carveDuplicateLimbsFromBody(mouthAligned, layout).parts;
     const legsHealed = healSkirtHemCreaseOnLegs(limbsCarved).parts;
-    const neckHealed = extendNeckUnderFace(legsHealed, layout).parts;
+    const neckOrdered = sanitizeNeckLayerOrder(legsHealed, layout).parts;
+    const neckHealed = extendNeckUnderFace(neckOrdered, layout).parts;
     const armHealed = extendArmUnderBody(neckHealed, layout).parts;
     const handsRestored = restoreTuckedFrontHands(armHealed).parts;
     const hairHealed = extendHairRootsUnderParent(handsRestored, layout).parts;
@@ -205,9 +210,10 @@ export function layeredModel(
     repairedClosedIds = closedSan.repairedIds;
   }
   let reuseTextures = opts?.refine === false ? opts.textures : undefined;
-  if (reuseTextures && repairedClosedIds.length > 0) {
+  if (reuseTextures && (repairedClosedIds.length > 0 || neckImageUpdated)) {
     reuseTextures = new Map(reuseTextures);
     for (const id of repairedClosedIds) reuseTextures.delete(id);
+    if (neckImageUpdated) reuseTextures.delete('neck');
   }
   const textures = buildPartTextures(parts, reuseTextures);
   const source = composite(parts, res.canvas, textures);
