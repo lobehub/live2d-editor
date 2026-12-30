@@ -62,6 +62,7 @@ import type { Workbench } from './useWorkbench.ts';
 export type WizardTarget = 'character' | 'look' | 'replace';
 
 const PREF_TIER_KEY = 'l2d.split.tier';
+const WIZARD_TIERS = TIERS.filter((tier) => tier.id !== 'standard');
 const TIER_RANK: Record<Tier['id'], number> = { standard: 0, fine: 1, ultra: 2, ultra_plus: 3 };
 const EXPRESSION_SET = new Set<string>(ALL_EXPRESSION_IDS);
 const HEAD_HAIR_GROUP_KEYS = new Set<AnalyzablePartKey>([
@@ -250,19 +251,19 @@ const wizardStyles = createStaticStyles(({ css, cssVar }) => ({
     inset-block: 0;
     inset-inline-start: 0;
     z-index: 0;
-    width: calc((100% - 12px) / 4);
+    width: calc((100% - 8px) / 3);
     background: ${cssVar.colorBgContainer};
     border: 1px solid ${cssVar.colorPrimary};
     border-radius: 8px;
     box-shadow: ${cssVar.boxShadowTertiary};
-    transform: translateX(calc(var(--tier-idx, 1) * (100% + 4px)));
+    transform: translateX(calc(var(--tier-idx, 0) * (100% + 4px)));
     transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
 
     @media (prefers-reduced-motion: reduce) {
       transition: none;
     }
 
-    @media (max-width: 600px) {
+    @media (max-width: 520px) {
       display: none;
     }
   `,
@@ -270,11 +271,11 @@ const wizardStyles = createStaticStyles(({ css, cssVar }) => ({
     position: relative;
     z-index: 1;
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 4px;
 
-    @media (max-width: 600px) {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
+    @media (max-width: 520px) {
+      grid-template-columns: 1fr;
     }
   `,
   tierTile: css`
@@ -284,7 +285,7 @@ const wizardStyles = createStaticStyles(({ css, cssVar }) => ({
     gap: 8px;
     width: 100%;
     min-width: 0;
-    padding: 8px;
+    padding: 8px 12px;
     text-align: start;
     cursor: pointer;
     background: transparent;
@@ -300,7 +301,7 @@ const wizardStyles = createStaticStyles(({ css, cssVar }) => ({
       transform: scale(0.985);
     }
 
-    @media (max-width: 600px) {
+    @media (max-width: 520px) {
       &[data-selected='true'] {
         background: ${cssVar.colorBgContainer};
         border-color: ${cssVar.colorPrimary};
@@ -742,7 +743,7 @@ function formatCroppedEdges(edges: readonly CroppedEdge[]): string {
 function readPrefTier(): Tier['id'] {
   try {
     const v = window.localStorage.getItem(PREF_TIER_KEY);
-    if (v === 'standard' || v === 'fine' || v === 'ultra' || v === 'ultra_plus') return v;
+    if (v === 'fine' || v === 'ultra' || v === 'ultra_plus') return v;
   } catch {
     // ignore storage errors
   }
@@ -1382,6 +1383,10 @@ function WizardBody({
   const bodyExtras = useMemo(() => customExtras.filter((e) => !e.onHead), [customExtras]);
   const eyeFaceExprChoices = useMemo(() => exprChoices.filter((id) => !MOUTH_EXPR_KEYS.has(id)), [exprChoices]);
   const mouthExprChoices = useMemo(() => exprChoices.filter((id) => MOUTH_EXPR_KEYS.has(id)), [exprChoices]);
+  const selectedWizardTierIdx = Math.max(
+    0,
+    WIZARD_TIERS.findIndex((tier) => tier.id === selectedTier),
+  );
   const ratioDim = snap.sourceDim ? { h: snap.sourceDim.height, w: snap.sourceDim.width } : sourceDim;
   const sourceRatio = ratioDim && ratioDim.h > 0 ? ratioDim.w / ratioDim.h : 2 / 3;
 
@@ -1638,7 +1643,7 @@ function WizardBody({
                   style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}
                   weight={600}
                 >
-                  L{TIER_RANK[selectedTier] + 1} · {tierShortLabel(selectedTier)}
+                  L{selectedWizardTierIdx + 1} · {tierShortLabel(selectedTier)}
                 </Text>
               </div>
             )}
@@ -1739,13 +1744,12 @@ function WizardBody({
                   <div className={wizardStyles.tierRail}>
                     <div
                       className={wizardStyles.tierTrack}
-                      style={{ '--tier-idx': TIER_RANK[selectedTier] } as React.CSSProperties}
+                      style={{ '--tier-idx': selectedWizardTierIdx } as React.CSSProperties}
                     >
                       <div aria-hidden="true" className={wizardStyles.tierSlider} />
                       <div className={wizardStyles.tierGrid}>
-                        {TIERS.map((tier) => {
+                        {WIZARD_TIERS.map((tier, idx) => {
                           const selected = selectedTier === tier.id;
-                          const rank = TIER_RANK[tier.id];
                           const name = tierShortLabel(tier.id);
                           const nbCount = tierImages(tier);
                           const credits = tierCredits(tier, wb.pricing);
@@ -1783,10 +1787,10 @@ function WizardBody({
                                   )}
                                 </Flexbox>
                                 <div aria-hidden="true" className={wizardStyles.tierMeter}>
-                                  {[0, 1, 2, 3].map((seg) => (
+                                  {[0, 1, 2].map((seg) => (
                                     <span
                                       className={wizardStyles.tierMeterBar}
-                                      data-lit={seg <= rank}
+                                      data-lit={seg <= idx}
                                       data-selected={selected}
                                       key={seg}
                                     />
