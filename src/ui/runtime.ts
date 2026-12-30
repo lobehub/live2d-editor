@@ -104,8 +104,8 @@ export interface Snapshot {
   /** the id the model's autosaved draft is stored under (the project id once it is saved), and when it was last stored */
   draftId: string | null;
   draftAt: number | null;
-  /** a save is running (`done / total` pictures stored) */
-  saving: { done: number; total: number } | null;
+  /** a save is running (`done / total` pictures stored; `auto` when triggered by background autosave) */
+  saving: { auto?: boolean; done: number; total: number } | null;
   /** bumps whenever the saved list changes, so lists reload */
   projectsRev: number;
   /** a load is waiting for the user to decide what happens to the unsaved model */
@@ -815,7 +815,17 @@ export class Studio {
   /** Stores the model on the account (its part pictures and a record), as a new project or over the one it already is. */
   saveProject = async (name: string, note = ''): Promise<boolean> => {
     const m = this.snap.model;
-    if (!m || this.snap.saving) return false;
+    if (!m || this.activeSave) return false;
+    // Coalesce with an in-flight autosave so manual clicks never launch duplicate parallel uploads of the same model.
+    if (this.activeDraft) {
+      await this.activeDraft;
+      if (this.snap.model !== m || this.activeSave) return false;
+      if (this.snap.projectId && !this.snap.unsaved && !note && (!name || name === this.snap.projectName)) {
+        this.say(`${t('projectSaved')}: ${this.snap.projectName}`);
+        return true;
+      }
+    }
+    if (this.snap.saving) return false;
     const editRev = this.editRev;
     const targetId = this.snap.projectId ?? this.snap.draftId ?? undefined;
     if (targetId && this.deletedIds.has(targetId)) return false;
@@ -835,6 +845,7 @@ export class Studio {
           onProgress: (done, total) => this.set({ saving: { done, total } }),
         });
         this.clearDraftTimer();
+        this.draftRetryCount = 0;
         // If the work was deleted while this save was in flight (even if another work has since opened on stage), clean it up so it does not resurrect.
         if (this.deletedIds.has(row.id) || (targetId && this.deletedIds.has(targetId)) || !this.snap.model) {
           await deleteProject(row.id).catch(() => undefined);
@@ -993,9 +1004,11 @@ export class Studio {
   }
 
   // ---- autosaved drafts ------------------------------------------------------------------------------------------------
+  private static readonly MAX_DRAFT_RETRIES = 3;
   private draftTimer: ReturnType<typeof setTimeout> | null = null;
   private draftsOn = false;
   private drafting = false;
+  private draftRetryCount = 0;
   private activeSave: Promise<unknown> | null = null;
   private activeDraft: Promise<void> | null = null;
   private flushAfterSave = false;
@@ -1103,36 +1116,43 @@ export class Studio {
   }
 
   /** A little after the model last changed (the pictures of a model being split change in bursts), its draft is stored. */
-  private scheduleDraft(): void {
+  private scheduleDraft(delayMs?: number): void {
     this.clearDraftTimer();
     if (!this.draftsOn || !this.snap.model || !this.snap.unsaved || this.snap.model.parts.length === 0) return;
-    // a saved work is stored as a version, which is heavier than a draft, so it waits a little longer
-    this.draftTimer = setTimeout(() => void this.flushDraft(), this.snap.projectId ? 30_000 : 10_000);
+    if (delayMs === undefined) this.draftRetryCount = 0;
+    this.draftTimer = setTimeout(() => void this.flushDraft(), delayMs ?? (this.snap.projectId ? 8_000 : 5_000));
   }
 
   /** Stores the draft now (also when the tab is hidden, so closing it right after a change loses nothing). */
   flushDraft = async (): Promise<void> => {
     this.clearDraftTimer();
     const m = this.snap.model;
-    if (!this.draftsOn || !m || !this.snap.unsaved || this.snap.saving || m.parts.length === 0) return;
+    if (!this.draftsOn || !m || !this.snap.unsaved || m.parts.length === 0) return;
     if (this.drafting) {
       this.flushAfterSave = true;
       if (this.activeDraft) await this.activeDraft;
       return;
     }
+    if (this.snap.saving) return;
     this.drafting = true;
     const editRev = this.editRev;
     const id = this.snap.projectId ?? this.snap.draftId ?? newProjectId();
     const isProject = !!this.snap.projectId;
     const name = this.snap.projectName || m.name;
+    const initialTotal = this.looksWithModels().reduce((n, l) => n + l.model.parts.length + 1, 0);
+    this.set({ saving: { auto: true, done: 0, total: initialTotal } });
+    const onProgress = (done: number, total: number) => {
+      if (this.drafting && this.snap.model === m) this.set({ saving: { auto: true, done, total } });
+    };
     const job = (async () => {
+      let failed = false;
       try {
         if (this.deletedIds.has(id)) return;
         const c = await this.compose(name);
         if (this.deletedIds.has(id)) return;
         // a work that is already saved is kept up to date in the work itself: the autosave replaces the autosave before it, never an explicit version
         if (isProject) {
-          const row = await saveProject({ ...c, auto: true, id, name });
+          const row = await saveProject({ ...c, auto: true, id, name, onProgress });
           // the work was deleted while this was saving: the autosave must not bring it back
           if (!this.snap.model || this.deletedIds.has(id)) {
             await deleteProject(id).catch(() => undefined);
@@ -1146,12 +1166,13 @@ export class Studio {
           }
           // changed again while this ran: it stays unsaved and the next autosave follows
           const changed = this.editRev !== editRev;
+          this.draftRetryCount = 0;
           this.set({ projectId: row.id, projectName: row.name, projectsRev: this.snap.projectsRev + 1, ...(changed ? {} : { draftAt: null, draftId: null, unsaved: false }) });
           this.loadedSampleId = null;
           this.rememberCurrentWork();
           return;
         }
-        await saveDraft({ ...c, id, name });
+        await saveDraft({ ...c, id, name, onProgress });
         // the work was deleted while this was saving: the draft just stored must not bring it back
         if (!this.snap.model || this.deletedIds.has(id)) {
           await deleteDraft(id).catch(() => undefined);
@@ -1162,6 +1183,7 @@ export class Studio {
           this.set({ projectsRev: this.snap.projectsRev + 1 });
           return;
         }
+        this.draftRetryCount = 0;
         // saved explicitly while this ran: the draft was just deleted by that save, so it must not be marked as stored
         if (this.snap.unsaved) {
           this.set({ draftAt: this.editRev === editRev ? Date.now() : null, draftId: this.snap.projectId ?? id, projectsRev: this.snap.projectsRev + 1 });
@@ -1169,16 +1191,24 @@ export class Studio {
           this.rememberCurrentWork();
         }
       } catch (e) {
+        failed = true;
         console.warn('[live2d-studio] autosave failed', e);
       } finally {
+        if (this.snap.saving?.auto) this.set({ saving: null });
         this.drafting = false;
         if ((this.editRev !== editRev || this.snap.model !== m) && this.snap.unsaved) {
+          this.draftRetryCount = 0;
           if (this.flushAfterSave) {
             this.flushAfterSave = false;
             void this.flushDraft();
           } else {
             this.scheduleDraft();
           }
+        } else if (failed && this.snap.model === m && this.snap.unsaved && this.draftsOn && this.draftRetryCount < Studio.MAX_DRAFT_RETRIES) {
+          this.flushAfterSave = false;
+          const delay = 10_000 * 2 ** this.draftRetryCount;
+          this.draftRetryCount++;
+          this.scheduleDraft(delay);
         } else {
           this.flushAfterSave = false;
         }
@@ -1269,6 +1299,7 @@ export class Studio {
     this.hasSplitMeta = false;
     this.blank = true;
     this.loadedSampleId = null;
+    this.draftRetryCount = 0;
     this.clearDraftTimer();
     this.renderer?.setRig(null, new Map());
     this.pendingSplit = null;
@@ -1280,7 +1311,7 @@ export class Studio {
     this.solo = null;
     this.undoStack = [];
     this.redoStack = [];
-    this.set({ canRedo: false, canUndo: false, draftAt: null, draftId: null, hidden: this.hidden, model: null, modelId: ++this.modelId, opacity: this.opacity, projectId: null, projectName: '', solo: null, splitCancelRev: this.snap.splitCancelRev + 1, splitLoading: null, unsaved: false });
+    this.set({ canRedo: false, canUndo: false, draftAt: null, draftId: null, hidden: this.hidden, model: null, modelId: ++this.modelId, opacity: this.opacity, projectId: null, projectName: '', ...(this.snap.saving?.auto ? { saving: null } : {}), solo: null, splitCancelRev: this.snap.splitCancelRev + 1, splitLoading: null, unsaved: false });
   }
 
   /** Opens a saved project: its pictures come back from the account and the model is rebuilt from them. */

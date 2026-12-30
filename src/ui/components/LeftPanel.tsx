@@ -473,7 +473,7 @@ export function LeftPanel() {
           {s.unsaved && (
             <Flexbox align={'center'} data-testid="unsaved-note" gap={6} horizontal>
               <Tag color={'warning'}>{t('unsaved.tag')}</Tag>
-              <Text data-testid="draft-status" fontSize={12} type={s.draftAt ? 'success' : 'secondary'}>{s.draftAt ? t('draft.saved') : account.user ? t(s.projectId ? 'draft.pendingWork' : 'draft.pending') : t('unsaved.note')}</Text>
+              <Text data-testid="draft-status" fontSize={12} type={s.draftAt ? 'success' : 'secondary'}>{s.saving?.auto ? t('draft.saving') : s.draftAt ? t('draft.saved') : account.user ? t(s.projectId ? 'draft.pendingWork' : 'draft.pending') : t('unsaved.note')}</Text>
             </Flexbox>
           )}
         </PanelBlock>

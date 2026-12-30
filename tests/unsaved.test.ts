@@ -261,4 +261,128 @@ describe('autosave on split settle and before switching works', () => {
     expect(out.meta?.tier).toBe('ultra');
     expect(out.meta?.layers.map((l) => l.id)).toEqual(['body']);
   });
+
+  it('exposes live autosave progress on snapshot.saving with auto=true and labels TopBar as proj.autoSaving', async () => {
+    let release!: () => void;
+    let capturedOnProgress: ((done: number, total: number) => void) | undefined;
+    const base = createLocalPlatform();
+    setPlatform({
+      ...base,
+      projects: {
+        ...base.projects,
+        saveProject: vi.fn(async (input) => {
+          capturedOnProgress = input.onProgress;
+          await new Promise<void>((r) => { release = r; });
+          return {
+            createdAt: '2026-01-01T00:00:00Z',
+            id: input.id ?? 'prj_goth000001',
+            name: input.name,
+            parts: 1,
+            thumb: '',
+            updatedAt: '2026-01-01T00:00:00Z',
+            version: 2,
+          };
+        }),
+      },
+    });
+    const studio = new Studio();
+    studio.setDraftsEnabled(true);
+    studio.setModel(nonEmptyModel, false, true);
+    (studio as unknown as { set: (p: object) => void }).set({ projectId: 'prj_goth000001', projectName: 'goth' });
+    vi.spyOn(studio as unknown as { compose: () => Promise<object> }, 'compose').mockResolvedValue({ files: [], manifest: { parts: [] }, thumb: new Blob() });
+
+    const flushing = studio.flushDraft();
+    await new Promise((r) => setTimeout(r, 10));
+
+    expect(studio.getSnapshot().saving).toEqual({ auto: true, done: 0, total: 2 });
+    expect(saveButtonState(studio.getSnapshot())).toMatchObject({ disabled: true, labelKey: 'proj.autoSaving', loading: true });
+
+    capturedOnProgress?.(1, 2);
+    expect(studio.getSnapshot().saving).toEqual({ auto: true, done: 1, total: 2 });
+
+    release();
+    await flushing;
+
+    expect(studio.getSnapshot().saving).toBeNull();
+    expect(studio.getSnapshot().unsaved).toBe(false);
+  });
+
+  it('coalesces manual saveProject with an in-flight autosave instead of firing duplicate parallel uploads', async () => {
+    let release!: () => void;
+    const saveProjectMock = vi.fn(async (input) => {
+      await new Promise<void>((r) => { release = r; });
+      return {
+        createdAt: '2026-01-01T00:00:00Z',
+        id: input.id ?? 'prj_goth000001',
+        name: input.name,
+        parts: 1,
+        thumb: '',
+        updatedAt: '2026-01-01T00:00:00Z',
+        version: 2,
+      };
+    });
+    const base = createLocalPlatform();
+    setPlatform({ ...base, projects: { ...base.projects, saveProject: saveProjectMock } });
+
+    const studio = new Studio();
+    studio.setDraftsEnabled(true);
+    studio.setModel(nonEmptyModel, false, true);
+    (studio as unknown as { set: (p: object) => void }).set({ projectId: 'prj_goth000001', projectName: 'goth' });
+    vi.spyOn(studio as unknown as { compose: () => Promise<object> }, 'compose').mockResolvedValue({ files: [], manifest: { parts: [] }, thumb: new Blob() });
+
+    const flushing = studio.flushDraft();
+    await new Promise((r) => setTimeout(r, 10));
+    expect(saveProjectMock).toHaveBeenCalledTimes(1);
+
+    // User clicks Save while autosave is already uploading the exact same state
+    const manual = studio.saveProject('goth');
+    await Promise.resolve();
+    expect(saveProjectMock).toHaveBeenCalledTimes(1);
+
+    release();
+    await flushing;
+    await expect(manual).resolves.toBe(true);
+    expect(saveProjectMock).toHaveBeenCalledTimes(1);
+    expect(studio.getSnapshot().unsaved).toBe(false);
+  });
+
+  it('retries autosave with backoff after a transient failure instead of giving up permanently', async () => {
+    vi.useFakeTimers();
+    try {
+      let attempts = 0;
+      const saveProjectMock = vi.fn(async (input) => {
+        attempts++;
+        if (attempts === 1) throw new DOMException('signal timed out', 'TimeoutError');
+        return {
+          createdAt: '2026-01-01T00:00:00Z',
+          id: input.id ?? 'prj_goth000001',
+          name: input.name,
+          parts: 1,
+          thumb: '',
+          updatedAt: '2026-01-01T00:00:00Z',
+          version: 2,
+        };
+      });
+      const base = createLocalPlatform();
+      setPlatform({ ...base, projects: { ...base.projects, saveProject: saveProjectMock } });
+
+      const studio = new Studio();
+      studio.setDraftsEnabled(true);
+      studio.setModel(nonEmptyModel, false, true);
+      (studio as unknown as { set: (p: object) => void }).set({ projectId: 'prj_goth000001', projectName: 'goth' });
+      vi.spyOn(studio as unknown as { compose: () => Promise<object> }, 'compose').mockResolvedValue({ files: [], manifest: { parts: [] }, thumb: new Blob() });
+
+      await studio.flushDraft();
+      expect(attempts).toBe(1);
+      expect(studio.getSnapshot().saving).toBeNull();
+      expect(studio.getSnapshot().unsaved).toBe(true);
+
+      // Without any further user edits, backoff timer automatically retries and succeeds
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(attempts).toBe(2);
+      expect(studio.getSnapshot().unsaved).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
