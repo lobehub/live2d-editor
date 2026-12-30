@@ -3435,6 +3435,7 @@ const PART_LABELS: Record<string, { zh: string; ja: string; en: string }> = {
   leg_r_calf: { zh: '右小腿', ja: '右ふくらはぎ', en: 'Right calf' },
   leg_r_foot: { zh: '右脚', ja: '右足', en: 'Right foot' },
   skirt_waist: { zh: '裙腰', ja: 'スカート腰', en: 'Skirt waist' },
+  skirt_back: { zh: '后裙', ja: '後ろスカート', en: 'Back skirt' },
   skirt_l: { zh: '左裙摆', ja: '左スカート', en: 'Left skirt panel' },
   skirt_c: { zh: '中裙摆', ja: '中央スカート', en: 'Center skirt panel' },
   skirt_r: { zh: '右裙摆', ja: '右スカート', en: 'Right skirt panel' },

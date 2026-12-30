@@ -1,6 +1,6 @@
 import { createImage } from './image.ts';
 import { headRollFromEyes } from './rig.ts';
-import { applyScaleToLayer, padAlphaEdges } from './splitRefine.ts';
+import { applyScaleToLayer, padAlphaEdges, separateBackSkirt } from './splitRefine.ts';
 import type { Layout, Part, RawImage } from './types.ts';
 import type { FxKind } from './variants.ts';
 import { trimTransparent } from './zip.ts';
@@ -2185,6 +2185,9 @@ export function applyCommercialStage2(
     stats.legParts.push(...res.addedIds);
   }
   if (opts.skirt !== false) {
+    const backRes = separateBackSkirt(cur, layout, { source });
+    cur = backRes.parts;
+    if (backRes.addedBackSkirt) stats.skirtParts.push('skirt_back');
     const res = subdivideLayeredSkirt(cur, layout, opts.skirt ?? {});
     cur = res.parts;
     stats.skirtParts.push(...res.addedIds);

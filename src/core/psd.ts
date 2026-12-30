@@ -530,6 +530,7 @@ const DISPLAY_LABEL_TO_ID: Record<string, string> = {
   '颈部': 'neck', '脖子': 'neck', '首': 'neck', '衣领': 'collar', '襟': 'collar', '外套': 'jacket_torso',
   '左臂': 'arm_l', '右臂': 'arm_r', '左手臂': 'arm_l', '右手臂': 'arm_r', '左腕': 'arm_l', '右腕': 'arm_r',
   '裙子': 'skirt', '下装': 'skirt', 'スカート': 'skirt',
+  '后裙': 'skirt_back', '后裙摆': 'skirt_back', '裙子后': 'skirt_back', '内裙': 'skirt_back', '衬裙': 'skirt_back', '後ろスカート': 'skirt_back',
   '左腿': 'leg_l', '右腿': 'leg_r', '左脚': 'leg_l', '右脚': 'leg_r', '鞋袜': 'footwear',
   // Accessories
   '头饰': 'headwear', '帽子': 'headwear', '发饰挂件': 'hair_ornament', '发饰': 'hair_ornament', '耳饰': 'hair_ornament',
@@ -1360,6 +1361,7 @@ const CUBISM_EXPORT_NAMES: Record<string, string> = {
   nose: 'Face_Nose',
   nose_shadow: 'Face_Nose_Shadow',
   skirt: 'Skirt',
+  skirt_back: 'Skirt_Back',
   skirt_c: 'Skirt_Center',
   skirt_l: 'Skirt_L',
   skirt_r: 'Skirt_R',

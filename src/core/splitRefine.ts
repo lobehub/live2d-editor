@@ -1453,8 +1453,9 @@ export function inferOcclusionZOrder(
 const ANATOMICAL_HARD_PAIRS: [RegExp, RegExp][] = [
   [
     /^back_hair(?:_low(?:_[lcr])?)?$/i,
-    /^(neck|face|face_base|ear_[lr]|front_hair(?:_[lcr])?|hair_bangs|body|body_inner|collar|jacket_torso|skirt(?:_(?:waist|[lcr]))?|arm_[lr](?:_(?:upper|forearm|hand))?|leg_[lr](?:_(?:thigh|calf|foot))?|hair_side_[lr](?:_low)?|headwear|hair_ornament|chest_bow|waist_ornament|ahoge)$/i,
+    /^(neck|face|face_base|ear_[lr]|front_hair(?:_[lcr])?|hair_bangs|body|body_inner|collar|jacket_torso|skirt(?:_(?:waist|[lcr]|back))?|arm_[lr](?:_(?:upper|forearm|hand))?|leg_[lr](?:_(?:thigh|calf|foot))?|hair_side_[lr](?:_low)?|headwear|hair_ornament|chest_bow|waist_ornament|ahoge)$/i,
   ],
+  [/^skirt_back$/i, /^(leg_[lr](?:_(?:thigh|calf|foot))?|skirt(?:_(?:waist|[lcr]))?)$/i],
   [/^neck$/i, /^(face|face_base|front_hair(?:_[lcr])?|hair_bangs|mouth|mouth_cavity|mouth_lip|nose_shadow|blush|brow_[lr]|eye_[lr](?:_\w+)?|headwear)$/i],
   [/^(face|face_base)$/i, /^(front_hair|hair_bangs|mouth|mouth_cavity|mouth_lip|nose_shadow|blush|brow_[lr]|eye_[lr](?:_\w+)?)$/i],
   [/^eye_l_sclera$/i, /^eye_l_(iris|highlight\w*|lashes\w*)$/i],
@@ -8115,4 +8116,689 @@ export function sanitizeClosedEyeVariants(parts: Part[]): ClosedEyeSanitizeResul
   }
 
   return { parts: nextParts, reasons, repairedIds };
+}
+
+const REAR_BODY_GARMENT_RE =
+  /(?:^|[^a-z])(?:back[_\s-]?skirt|skirt[_\s-]?back|rear[_\s-]?skirt|inner[_\s-]?skirt|under[_\s-]?skirt|petticoat|dress[_\s-]?train|skirt[_\s-]?train|coat[_\s-]?tail|coattail|wings?)(?:$|[^a-z])|backskirt|skirtback|rearskirt|innerskirt|underskirt|petticoat|dresstrain|skirttrain|coattail|后裙|内裙|衬裙|裙尾|后摆|燕尾|翅膀/i;
+
+/** Returns true when a layer id or display label explicitly describes a rear lower-body/back garment (back skirt, petticoat, train, coat-tail, wings). */
+export function isRearBodyGarmentLabel(text: string): boolean {
+  return REAR_BODY_GARMENT_RE.test(text);
+}
+
+export interface SeparateBackSkirtResult {
+  parts: Part[];
+  addedBackSkirt: boolean;
+  /** IDs of parts whose pixels or z-order were modified (including newly added `skirt_back`). */
+  touchedIds: string[];
+}
+
+/**
+ * Separates rear-skirt / inner-petticoat / rear coat-tail fabric hanging behind or between exposed legs
+ * off front `skirt` / `skirt_{l,c,r}` layers onto a dedicated `skirt_back` layer positioned strictly behind
+ * `leg_l*` / `leg_r*` (`z < minLegZ`), and ensures any existing `skirt_back` or rear-garment body accessory
+ * stays behind the legs so Live2D skirt sway never swings back-skirt fabric in front of the thighs.
+ *
+ * Works both with `source` (fresh Nano Banana / See-through splits, catching continuous back-skirt fill painted
+ * across visible legs) and without `source` (reopening saved models, using leg-emergence cutout geometry).
+ * Plain short front-only skirts with no significant drop below leg emergence are left untouched.
+ */
+export function separateBackSkirt(
+  parts: Part[],
+  _layout?: Layout,
+  opts: { source?: RawImage | null } = {},
+): SeparateBackSkirtResult {
+  const legParts = parts.filter((p) => /^leg_[lr](?:_(?:thigh|calf|foot))?$/i.test(p.id));
+  if (legParts.length === 0) return { addedBackSkirt: false, parts, touchedIds: [] };
+
+  const minLegZ = Math.min(...legParts.map((p) => p.z));
+  const rearFloorZ = parts.reduce(
+    (m, p) => (/^(?:back_hair(?:_low(?:_[lcr])?)?|tail)$/i.test(p.id) && p.z < minLegZ ? Math.max(m, p.z) : m),
+    -Infinity,
+  );
+  const backSkirtZ =
+    rearFloorZ > -Infinity
+      ? Number(Math.max(rearFloorZ + 0.05, Math.min(minLegZ - 0.15, (rearFloorZ + minLegZ) / 2)).toFixed(2))
+      : Number((minLegZ - 0.4).toFixed(2));
+
+  let nextParts = parts;
+  const touchedIds: string[] = [];
+  const ensureMutable = () => {
+    if (nextParts === parts) nextParts = [...parts];
+  };
+
+  // 1. Always enforce rear Z-order on an existing `skirt_back` or explicitly rear-named body accessory
+  let hasSkirtBack = false;
+  for (let i = 0; i < nextParts.length; i++) {
+    const p = nextParts[i];
+    const isExplicitBackSkirt = /^skirt_back$/i.test(p.id);
+    if (isExplicitBackSkirt) hasSkirtBack = true;
+    const isExplicitRearAcc =
+      /^acc_soft_body_/i.test(p.id) &&
+      (isRearBodyGarmentLabel(p.id) || (p.name ? isRearBodyGarmentLabel(p.name) : false) || (p.nameZh ? isRearBodyGarmentLabel(p.nameZh) : false));
+    if ((isExplicitBackSkirt || isExplicitRearAcc) && p.z >= minLegZ) {
+      ensureMutable();
+      nextParts[i] = { ...p, z: backSkirtZ };
+      touchedIds.push(p.id);
+    }
+  }
+
+  // 2. Locate front skirt part(s) sitting above the legs (never slice `skirt_waist`)
+  const skirtIndices: number[] = [];
+  for (let i = 0; i < nextParts.length; i++) {
+    const p = nextParts[i];
+    if (/^skirt(?:_[lcr])?$/i.test(p.id) && p.z > minLegZ) {
+      skirtIndices.push(i);
+    }
+  }
+  if (hasSkirtBack || skirtIndices.length === 0) {
+    return { addedBackSkirt: false, parts: nextParts, touchedIds };
+  }
+
+  skirtIndices.sort((a, b) => nextParts[a].z - nextParts[b].z);
+  const skirtParts = skirtIndices.map((i) => nextParts[i]);
+
+  // 3. Build tight union bounding box over skirts (extending downward by at most 64px for leg-emergence run confirmation)
+  let skirtX0 = Infinity;
+  let skirtY0 = Infinity;
+  let skirtX1 = -Infinity;
+  let skirtY1 = -Infinity;
+  for (const p of skirtParts) {
+    skirtX0 = Math.min(skirtX0, Math.floor(p.x));
+    skirtY0 = Math.min(skirtY0, Math.floor(p.y));
+    skirtX1 = Math.max(skirtX1, Math.ceil(p.x + p.image.width));
+    skirtY1 = Math.max(skirtY1, Math.ceil(p.y + p.image.height));
+  }
+  let legMinY = Infinity;
+  let legMaxY = -Infinity;
+  for (const p of legParts) {
+    legMinY = Math.min(legMinY, Math.floor(p.y));
+    legMaxY = Math.max(legMaxY, Math.ceil(p.y + p.image.height));
+  }
+  const bx0 = skirtX0;
+  const bx1 = skirtX1;
+  const by0 = Math.min(skirtY0, legMinY);
+  const by1 = Math.min(legMaxY, skirtY1 + 64);
+  const skirtLocalY1 = skirtY1 - by0;
+  const bw = bx1 - bx0;
+  const bh = by1 - by0;
+  if (bw < 16 || bh < 24 || bw * bh > 16_000_000) {
+    return { addedBackSkirt: false, parts: nextParts, touchedIds };
+  }
+
+  const total = bw * bh;
+  const source = opts.source ?? null;
+  const legLMask = new Uint8Array(total);
+  const legRMask = new Uint8Array(total);
+  const legRGB = source ? new Uint8Array(total * 3) : null;
+  const skirtAlpha = new Uint8Array(total);
+  const skirtRGB = source ? new Uint8Array(total * 3) : null;
+
+  let legLTop = bh;
+  let legLBot = -1;
+  let legRTop = bh;
+  let legRBot = -1;
+  for (const lp of legParts) {
+    const isL = /^leg_l/i.test(lp.id);
+    const targetMask = isL ? legLMask : legRMask;
+    const ox = Math.round(lp.x) - bx0;
+    const oy = Math.round(lp.y) - by0;
+    const { width: lw, height: lh, data: ld } = lp.image;
+    for (let y = 0; y < lh; y++) {
+      const ly = oy + y;
+      if (ly < 0 || ly >= bh) continue;
+      const lRow = y * lw;
+      const bRow = ly * bw;
+      for (let x = 0; x < lw; x++) {
+        const o = (lRow + x) * 4;
+        if (ld[o + 3] < 128) continue;
+        const lx = ox + x;
+        if (lx < 0 || lx >= bw) continue;
+        const bi = bRow + lx;
+        targetMask[bi] = 1;
+        if (isL) {
+          if (ly < legLTop) legLTop = ly;
+          if (ly > legLBot) legLBot = ly;
+        } else {
+          if (ly < legRTop) legRTop = ly;
+          if (ly > legRBot) legRBot = ly;
+        }
+        if (legRGB) {
+          const o3 = bi * 3;
+          legRGB[o3] = ld[o];
+          legRGB[o3 + 1] = ld[o + 1];
+          legRGB[o3 + 2] = ld[o + 2];
+        }
+      }
+    }
+  }
+
+  let totalSkirtPx = 0;
+  for (const sp of skirtParts) {
+    const ox = Math.round(sp.x) - bx0;
+    const oy = Math.round(sp.y) - by0;
+    const { width: sw, height: sh, data: sd } = sp.image;
+    for (let y = 0; y < sh; y++) {
+      const ly = oy + y;
+      if (ly < 0 || ly >= bh) continue;
+      const sRow = y * sw;
+      const bRow = ly * bw;
+      for (let x = 0; x < sw; x++) {
+        const o = (sRow + x) * 4;
+        const a = sd[o + 3];
+        if (a < 16) continue;
+        const lx = ox + x;
+        if (lx < 0 || lx >= bw) continue;
+        const bi = bRow + lx;
+        if (a >= 128 && skirtAlpha[bi] < 128) totalSkirtPx++;
+        if (a > skirtAlpha[bi]) skirtAlpha[bi] = a;
+        if (skirtRGB && a >= 128) {
+          const o3 = bi * 3;
+          skirtRGB[o3] = sd[o];
+          skirtRGB[o3 + 1] = sd[o + 1];
+          skirtRGB[o3 + 2] = sd[o + 2];
+        }
+      }
+    }
+  }
+  if (totalSkirtPx < 200) {
+    return { addedBackSkirt: false, parts: nextParts, touchedIds };
+  }
+
+  // 4. Mark exposed leg pixels (uncovered by skirt, or visibly beating skirt in `source`)
+  const legExposed = new Uint8Array(total);
+  const srcW = source?.width ?? 0;
+  const srcH = source?.height ?? 0;
+  const srcD = source?.data ?? null;
+
+  const isPixelExposed = (bi: number, lx: number, ly: number): boolean => {
+    const sa = skirtAlpha[bi];
+    if (sa < 96) return true;
+    if (srcD && legRGB && skirtRGB) {
+      const gx = bx0 + lx;
+      const gy = by0 + ly;
+      if (gx >= 0 && gx < srcW && gy >= 0 && gy < srcH) {
+        const so = (gy * srcW + gx) * 4;
+        if (srcD[so + 3] >= 180) {
+          const o3 = bi * 3;
+          const lr = legRGB[o3];
+          const lg = legRGB[o3 + 1];
+          const lb = legRGB[o3 + 2];
+          const kr = skirtRGB[o3];
+          const kg = skirtRGB[o3 + 1];
+          const kb = skirtRGB[o3 + 2];
+          const abDiff = (Math.abs(lr - kr) + Math.abs(lg - kg) + Math.abs(lb - kb)) / 3;
+          if (abDiff >= 20) {
+            const errL = (Math.abs(lr - srcD[so]) + Math.abs(lg - srcD[so + 1]) + Math.abs(lb - srcD[so + 2])) / 3;
+            const errS = (Math.abs(kr - srcD[so]) + Math.abs(kg - srcD[so + 1]) + Math.abs(kb - srcD[so + 2])) / 3;
+            if (errL + 10 < errS) return true;
+          }
+        }
+      }
+    }
+    return false;
+  };
+
+  for (let ly = 0; ly < bh; ly++) {
+    const row = ly * bw;
+    for (let lx = 0; lx < bw; lx++) {
+      const bi = row + lx;
+      if ((legLMask[bi] || legRMask[bi]) && isPixelExposed(bi, lx, ly)) {
+        legExposed[bi] = 1;
+      }
+    }
+  }
+
+  // 5. Extract per-column leg emergence curve `emergeY` along each leg
+  const medianOf = (arr: number[]): number => {
+    if (arr.length === 0) return -1;
+    const s = [...arr].sort((a, b) => a - b);
+    return s[Math.floor(s.length / 2)];
+  };
+
+  interface LegHemCurve {
+    x0: number;
+    x1: number;
+    hem: Float32Array; // local Y in [0..bh], -1 if unset
+    outerAnchor: number;
+    innerAnchor: number;
+    height: number;
+  }
+
+  const extractLegCurve = (mask: Uint8Array, topY: number, botY: number, side: 'l' | 'r'): LegHemCurve | null => {
+    const legH = botY - topY + 1;
+    if (legH < 24) return null;
+    const minRun = Math.max(10, Math.min(24, Math.round(legH * 0.08)));
+    const minExpInRun = Math.ceil(minRun * 0.8);
+    const raw = new Float32Array(bw).fill(-1);
+    const ysBuf: number[] = [];
+    const expBuf: number[] = [];
+    const pref = new Int32Array(bh + 1);
+    let validCols = 0;
+    let x0 = bw;
+    let x1 = -1;
+
+    for (let lx = 0; lx < bw; lx++) {
+      ysBuf.length = 0;
+      expBuf.length = 0;
+      for (let ly = topY; ly <= botY; ly++) {
+        const bi = ly * bw + lx;
+        if (!mask[bi]) continue;
+        ysBuf.push(ly);
+        expBuf.push(legExposed[bi]);
+      }
+      const n = ysBuf.length;
+      if (n < minRun) continue;
+      // Ignore distal shoe/boot-only columns whose top leg pixel starts completely below the skirt
+      if (ysBuf[0] > skirtLocalY1 + 8) continue;
+
+      // Prefix sum of exposed leg pixels in this column
+      pref[0] = 0;
+      for (let i = 0; i < n; i++) pref[i + 1] = pref[i] + expBuf[i];
+      const totalExp = pref[n];
+      if (totalExp < minExpInRun) continue;
+
+      for (let i = 0; i <= n - minRun; i++) {
+        // Start strictly on an actually exposed leg pixel, and require the exposed run to be spatially contiguous
+        // (never bridge across a vertical gap between an upper-hip cover pixel and a lower boot/shoe cuff).
+        if (!expBuf[i]) continue;
+        if (ysBuf[i + minRun - 1] - ysBuf[i] > minRun * 2) continue;
+        const runExp = pref[i + minRun] - pref[i];
+        if (runExp >= minExpInRun) {
+          const remExp = totalExp - pref[i];
+          const remLen = n - i;
+          if (remExp / remLen >= 0.45) {
+            raw[lx] = ysBuf[i];
+            validCols++;
+            if (lx < x0) x0 = lx;
+            if (lx > x1) x1 = lx;
+            break;
+          }
+        }
+      }
+    }
+    if (validCols < 6 || x1 < x0) return null;
+
+    const legW = x1 - x0 + 1;
+    const medR = Math.max(2, Math.min(6, Math.round(legW * 0.04)));
+    const smoothed = new Float32Array(bw).fill(-1);
+    const win: number[] = [];
+    for (let lx = x0; lx <= x1; lx++) {
+      win.length = 0;
+      for (let dx = -medR; dx <= medR; dx++) {
+        const nx = lx + dx;
+        if (nx >= x0 && nx <= x1 && raw[nx] >= 0) win.push(raw[nx]);
+      }
+      if (win.length > 0) smoothed[lx] = medianOf(win);
+    }
+
+    // Fill any tiny internal missing columns linearly
+    let lastX = -1;
+    for (let lx = x0; lx <= x1; lx++) {
+      if (smoothed[lx] >= 0) {
+        if (lastX >= 0 && lx > lastX + 1) {
+          const yA = smoothed[lastX];
+          const yB = smoothed[lx];
+          for (let ix = lastX + 1; ix < lx; ix++) {
+            const t = (ix - lastX) / (lx - lastX);
+            smoothed[ix] = yA + (yB - yA) * t;
+          }
+        }
+        lastX = lx;
+      }
+    }
+
+    // Preserve genuine downward front lace scallops over each leg column without letting outlier specks spike hemY
+    const hem = new Float32Array(smoothed);
+    for (let lx = x0; lx <= x1; lx++) {
+      if (raw[lx] >= 0 && smoothed[lx] >= 0 && raw[lx] > smoothed[lx]) {
+        hem[lx] = Math.min(smoothed[lx] + 16, raw[lx]);
+      }
+    }
+
+    const edgeSpan = Math.max(3, Math.round(legW * 0.15));
+    const leftEdgeVals: number[] = [];
+    const rightEdgeVals: number[] = [];
+    for (let lx = x0; lx < Math.min(x1 + 1, x0 + edgeSpan); lx++) {
+      if (smoothed[lx] >= 0) leftEdgeVals.push(smoothed[lx]);
+    }
+    for (let lx = Math.max(x0, x1 - edgeSpan + 1); lx <= x1; lx++) {
+      if (smoothed[lx] >= 0) rightEdgeVals.push(smoothed[lx]);
+    }
+    const leftAnc = medianOf(leftEdgeVals);
+    const rightAnc = medianOf(rightEdgeVals);
+    return {
+      height: legH,
+      hem,
+      innerAnchor: side === 'l' ? rightAnc : leftAnc,
+      outerAnchor: side === 'l' ? leftAnc : rightAnc,
+      x0,
+      x1,
+    };
+  };
+
+  const curveL = extractLegCurve(legLMask, legLTop, legLBot, 'l');
+  const curveR = extractLegCurve(legRMask, legRTop, legRBot, 'r');
+  if (!curveL && !curveR) {
+    return { addedBackSkirt: false, parts: nextParts, touchedIds };
+  }
+
+  // 6. Construct continuous full-width front hem curve `hemY[0..bw-1]` (in local bbox Y)
+  const hemY = new Float32Array(bw);
+  if (curveL && curveR && curveL.x1 < curveR.x0) {
+    for (let lx = 0; lx < curveL.x0; lx++) hemY[lx] = curveL.outerAnchor;
+    for (let lx = curveL.x0; lx <= curveL.x1; lx++) hemY[lx] = curveL.hem[lx];
+    const gap = Math.max(1, curveR.x0 - curveL.x1);
+    for (let lx = curveL.x1 + 1; lx < curveR.x0; lx++) {
+      const t = (lx - curveL.x1) / gap;
+      hemY[lx] = curveL.innerAnchor + (curveR.innerAnchor - curveL.innerAnchor) * t;
+    }
+    for (let lx = curveR.x0; lx <= curveR.x1; lx++) hemY[lx] = curveR.hem[lx];
+    for (let lx = curveR.x1 + 1; lx < bw; lx++) hemY[lx] = curveR.outerAnchor;
+  } else if (curveL && curveR) {
+    // Overlapping/crossed legs: take per-column max (conservative lower hem) where both exist
+    const xMin = Math.min(curveL.x0, curveR.x0);
+    const xMax = Math.max(curveL.x1, curveR.x1);
+    const leftAnc = curveL.x0 <= curveR.x0 ? curveL.outerAnchor : curveR.outerAnchor;
+    const rightAnc = curveR.x1 >= curveL.x1 ? curveR.outerAnchor : curveL.outerAnchor;
+    for (let lx = 0; lx < xMin; lx++) hemY[lx] = leftAnc;
+    for (let lx = xMin; lx <= xMax; lx++) {
+      const a = lx >= curveL.x0 && lx <= curveL.x1 ? curveL.hem[lx] : -1;
+      const b = lx >= curveR.x0 && lx <= curveR.x1 ? curveR.hem[lx] : -1;
+      hemY[lx] = a >= 0 && b >= 0 ? Math.max(a, b) : a >= 0 ? a : b >= 0 ? b : (leftAnc + rightAnc) / 2;
+    }
+    for (let lx = xMax + 1; lx < bw; lx++) hemY[lx] = rightAnc;
+  } else {
+    const c = (curveL ?? curveR)!;
+    const leftAnc = curveL ? c.outerAnchor : c.innerAnchor;
+    const rightAnc = curveL ? c.innerAnchor : c.outerAnchor;
+    for (let lx = 0; lx < c.x0; lx++) hemY[lx] = leftAnc;
+    for (let lx = c.x0; lx <= c.x1; lx++) hemY[lx] = c.hem[lx];
+    for (let lx = c.x1 + 1; lx < bw; lx++) hemY[lx] = rightAnc;
+  }
+
+  // 7. Also demote any generically-named `acc_soft_body_*` hanging almost entirely below `hemY` behind/between legs
+  for (let i = 0; i < nextParts.length; i++) {
+    const p = nextParts[i];
+    if (!/^acc_soft_body_/i.test(p.id) || p.z <= minLegZ) continue;
+    const ox = Math.round(p.x) - bx0;
+    const oy = Math.round(p.y) - by0;
+    const { width: aw, height: ah, data: ad } = p.image;
+    let opaque = 0;
+    let belowHem = 0;
+    let onExpLeg = 0;
+    for (let y = 0; y < ah; y++) {
+      const ly = oy + y;
+      const row = y * aw;
+      for (let x = 0; x < aw; x++) {
+        if (ad[(row + x) * 4 + 3] < 128) continue;
+        opaque++;
+        const lx = ox + x;
+        const clampedX = Math.max(0, Math.min(bw - 1, lx));
+        if (ly >= hemY[clampedX]) belowHem++;
+        if (lx >= 0 && lx < bw && ly >= 0 && ly < bh && legExposed[ly * bw + lx]) onExpLeg++;
+      }
+    }
+    if (opaque >= 120 && belowHem / opaque >= 0.85 && onExpLeg / opaque < 0.12) {
+      ensureMutable();
+      nextParts[i] = { ...p, z: backSkirtZ };
+      if (!touchedIds.includes(p.id)) touchedIds.push(p.id);
+    }
+  }
+
+  // 8. Measure genuine back-skirt evidence below `hemY` using per-row inter-leg bounds
+  // (works even when hips or shoes touch/overlap horizontally on other rows!)
+  const refLegH = Math.max(curveL?.height ?? 0, curveR?.height ?? 0);
+  const rowLMax = new Int32Array(bh).fill(-1);
+  const rowRMin = new Int32Array(bh).fill(bw);
+  for (let ly = 0; ly < bh; ly++) {
+    const row = ly * bw;
+    for (let lx = bw - 1; lx >= 0; lx--) {
+      if (legLMask[row + lx]) {
+        rowLMax[ly] = lx;
+        break;
+      }
+    }
+    for (let lx = 0; lx < bw; lx++) {
+      if (legRMask[row + lx]) {
+        rowRMin[ly] = lx;
+        break;
+      }
+    }
+  }
+
+  const dropHist = new Int32Array(bh + 1);
+  const betweenHist = new Int32Array(bh + 1);
+  let backPxTotal = 0;
+  let backPxBetween = 0;
+  let backPxOnExposedLeg = 0;
+
+  for (let ly = 0; ly < bh; ly++) {
+    const row = ly * bw;
+    const rL = rowLMax[ly];
+    const rR = rowRMin[ly];
+    const hasRowGap = rL >= 0 && rR < bw && rL < rR;
+    for (let lx = 0; lx < bw; lx++) {
+      const bi = row + lx;
+      if (skirtAlpha[bi] < 128) continue;
+      const drop = Math.floor(ly - hemY[lx]);
+      if (drop <= 0) continue;
+      const dClamped = Math.min(bh, drop);
+      backPxTotal++;
+      dropHist[dClamped]++;
+      if (legExposed[bi]) backPxOnExposedLeg++;
+      if (hasRowGap && lx > rL && lx < rR) {
+        backPxBetween++;
+        betweenHist[dClamped]++;
+      }
+    }
+  }
+
+  const percentileFromHist = (hist: Int32Array, count: number, q: number): number => {
+    if (count <= 0) return 0;
+    const target = Math.max(1, Math.ceil(count * q));
+    let acc = 0;
+    for (let d = 0; d < hist.length; d++) {
+      acc += hist[d];
+      if (acc >= target) return d;
+    }
+    return hist.length - 1;
+  };
+
+  const p95Drop = percentileFromHist(dropHist, backPxTotal, 0.95);
+  const p95Between = percentileFromHist(betweenHist, backPxBetween, 0.95);
+  const minDrop = Math.max(18, Math.round(refLegH * 0.045));
+  const hasGenuineBackSkirt =
+    (p95Drop >= minDrop && backPxTotal >= Math.max(240, Math.round(totalSkirtPx * 0.008))) ||
+    (p95Between >= 18 && backPxBetween >= 180) ||
+    (p95Drop >= 14 && backPxOnExposedLeg >= 220);
+
+  if (!hasGenuineBackSkirt) {
+    return { addedBackSkirt: false, parts: nextParts, touchedIds };
+  }
+
+  // 9. Split front skirt vs `skirt_back` with zero-gap upward underlap behind front skirt
+  const underlap = Math.max(16, Math.min(32, Math.round(refLegH * 0.04)));
+  const feather = Math.max(3, Math.min(8, Math.round(refLegH * 0.01)));
+  const backCanvas = createImage(bw, bh);
+  const bd = backCanvas.data;
+  const dropFrontIndices = new Set<number>();
+  const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
+
+  for (const sIdx of skirtIndices) {
+    const sp = nextParts[sIdx];
+    const ox = Math.round(sp.x) - bx0;
+    const oy = Math.round(sp.y) - by0;
+    const { width: sw, height: sh, data: sd } = sp.image;
+    const frontImg = createImage(sw, sh);
+    const fd = frontImg.data;
+    let partTouched = false;
+
+    for (let y = 0; y < sh; y++) {
+      const ly = oy + y;
+      const sRow = y * sw;
+      const bRow = ly * bw;
+      for (let x = 0; x < sw; x++) {
+        const so = (sRow + x) * 4;
+        const a = sd[so + 3];
+        if (a === 0) continue;
+        const lx = ox + x;
+        const bi = bRow + lx;
+        const dy = ly - hemY[lx];
+        const onExp = legExposed[bi] === 1;
+
+        const backW = dy >= 0 ? 1 : dy > -underlap ? clamp01((dy + underlap) / underlap) : 0;
+        const frontW = onExp && dy >= 0 ? 0 : dy <= 0 ? 1 : dy < feather ? 1 - dy / feather : 0;
+
+        if (frontW > 0.004) {
+          fd[so] = sd[so];
+          fd[so + 1] = sd[so + 1];
+          fd[so + 2] = sd[so + 2];
+          fd[so + 3] = Math.round(a * frontW);
+        }
+        if (frontW < 0.999) partTouched = true;
+
+        if (backW > 0.004) {
+          const sa = (a * backW) / 255;
+          const bo = bi * 4;
+          const da = bd[bo + 3] / 255;
+          const outA = sa + da * (1 - sa);
+          if (outA > 0) {
+            bd[bo] = Math.round((sd[so] * sa + bd[bo] * da * (1 - sa)) / outA);
+            bd[bo + 1] = Math.round((sd[so + 1] * sa + bd[bo + 1] * da * (1 - sa)) / outA);
+            bd[bo + 2] = Math.round((sd[so + 2] * sa + bd[bo + 2] * da * (1 - sa)) / outA);
+            bd[bo + 3] = Math.min(255, Math.round(outA * 255));
+          }
+        }
+      }
+    }
+
+    if (partTouched) {
+      ensureMutable();
+      const trimmedFront = trimTransparent(frontImg);
+      if (trimmedFront) {
+        padAlphaEdges(trimmedFront.image, 4, 16);
+        nextParts[sIdx] = {
+          ...sp,
+          image: trimmedFront.image,
+          x: sp.x + trimmedFront.dx,
+          y: sp.y + trimmedFront.dy,
+        };
+      } else {
+        dropFrontIndices.add(sIdx);
+      }
+      if (!touchedIds.includes(sp.id)) touchedIds.push(sp.id);
+    }
+  }
+
+  // 10. Horizontal behind-leg underlap bleed on `skirt_back` strictly 2px inset inside opaque legs
+  // so lateral sway behind legs never tears a dark gap along the thigh edge while keeping rest pose 100% identical.
+  const legSafeInterior = new Uint8Array(total);
+  for (let ly = 1; ly < bh - 1; ly++) {
+    const row = ly * bw;
+    for (let lx = 2; lx < bw - 2; lx++) {
+      const bi = row + lx;
+      const inL =
+        legLMask[bi] &&
+        legLMask[bi - 2] &&
+        legLMask[bi + 2] &&
+        legLMask[bi - bw] &&
+        legLMask[bi + bw];
+      const inR =
+        legRMask[bi] &&
+        legRMask[bi - 2] &&
+        legRMask[bi + 2] &&
+        legRMask[bi - bw] &&
+        legRMask[bi + bw];
+      if (inL || inR) legSafeInterior[bi] = 1;
+    }
+  }
+
+  const bleedPx = Math.max(12, Math.min(28, Math.round(refLegH * 0.04)));
+  const bleedBuf = new Uint8ClampedArray(bd);
+  for (let ly = 0; ly < bh; ly++) {
+    const row = ly * bw;
+    // Left-to-right bleed into leg interior
+    let dist = bleedPx + 1;
+    let sr = 0;
+    let sg = 0;
+    let sb = 0;
+    for (let lx = 0; lx < bw; lx++) {
+      const bi = row + lx;
+      const bo = bi * 4;
+      if (bd[bo + 3] >= 180 && ly >= hemY[lx] - 2) {
+        dist = 0;
+        sr = bd[bo];
+        sg = bd[bo + 1];
+        sb = bd[bo + 2];
+      } else if (dist < bleedPx && legSafeInterior[bi] && ly >= hemY[lx] - 2) {
+        dist++;
+        const targetA = Math.round(255 * (1 - dist / (bleedPx + 2)));
+        if (targetA > bleedBuf[bo + 3]) {
+          bleedBuf[bo] = sr;
+          bleedBuf[bo + 1] = sg;
+          bleedBuf[bo + 2] = sb;
+          bleedBuf[bo + 3] = targetA;
+        }
+      } else {
+        dist = bleedPx + 1;
+      }
+    }
+    // Right-to-left bleed into leg interior
+    dist = bleedPx + 1;
+    for (let lx = bw - 1; lx >= 0; lx--) {
+      const bi = row + lx;
+      const bo = bi * 4;
+      if (bd[bo + 3] >= 180 && ly >= hemY[lx] - 2) {
+        dist = 0;
+        sr = bd[bo];
+        sg = bd[bo + 1];
+        sb = bd[bo + 2];
+      } else if (dist < bleedPx && legSafeInterior[bi] && ly >= hemY[lx] - 2) {
+        dist++;
+        const targetA = Math.round(255 * (1 - dist / (bleedPx + 2)));
+        if (targetA > bleedBuf[bo + 3]) {
+          bleedBuf[bo] = sr;
+          bleedBuf[bo + 1] = sg;
+          bleedBuf[bo + 2] = sb;
+          bleedBuf[bo + 3] = targetA;
+        }
+      } else {
+        dist = bleedPx + 1;
+      }
+    }
+  }
+  bd.set(bleedBuf);
+
+  const trimmedBack = trimTransparent(backCanvas);
+  if (!trimmedBack) {
+    return { addedBackSkirt: false, parts: nextParts, touchedIds };
+  }
+  padAlphaEdges(trimmedBack.image, 4, 16);
+
+  if (dropFrontIndices.size > 0) {
+    nextParts = nextParts.filter((_, idx) => !dropFrontIndices.has(idx));
+  }
+  const hasSkirtWaist = nextParts.some((p) => /^skirt_waist$/i.test(p.id));
+  const backPart: Part = {
+    group: 'body',
+    head: false,
+    id: 'skirt_back',
+    image: trimmedBack.image,
+    name: 'Back Skirt',
+    nameZh: '后裙',
+    ...(hasSkirtWaist ? { parentId: 'skirt_waist' } : {}),
+    pivot: {
+      x: Math.round((skirtX0 + skirtX1) / 2),
+      y: Math.max(skirtY0, by0 + trimmedBack.dy),
+    },
+    x: bx0 + trimmedBack.dx,
+    y: by0 + trimmedBack.dy,
+    z: backSkirtZ,
+  };
+  ensureMutable();
+  nextParts.push(backPart);
+  touchedIds.push('skirt_back');
+
+  return { addedBackSkirt: true, parts: nextParts, touchedIds };
 }

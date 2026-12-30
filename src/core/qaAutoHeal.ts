@@ -89,7 +89,7 @@ export function modelPartToRedrawLayerId(partId: string): string | null {
   }
   if (/^arm_([lr])_(?:upper|forearm|hand)$/.test(id)) return id.slice(0, 5);
   if (/^leg_([lr])_(?:thigh|calf|foot)$/.test(id)) return id.slice(0, 5);
-  if (/^skirt_(?:waist|[lcr])$/.test(id)) return 'skirt';
+  if (/^skirt_(?:waist|[lcr]|back)$/.test(id)) return 'skirt';
   if (id === 'face_base') return 'face';
   if (/^(?:hair_shadow_on_face|chin_shadow_on_neck|fx_)/.test(id)) return null;
   return id;
