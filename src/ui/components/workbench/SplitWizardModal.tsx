@@ -1538,7 +1538,7 @@ function WizardBody({
                           ? exprCount === 0
                             ? t('wiz.bbTier.standardCount')
                             : t('wiz.bbTier.exprCount').replace('{n}', String(exprCount))
-                          : t('wiz.nbTier.count').replace('{n}', String(nbCount));
+                          : t(`wiz.nbTier.${tier.id}.count`).replaceAll('{n}', String(nbCount));
 
                       const priceLine =
                         selectedMode === 'backbone'
