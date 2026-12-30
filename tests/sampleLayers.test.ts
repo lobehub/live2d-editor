@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { PNG } from 'pngjs';
 import { describe, expect, it } from 'vitest';
 import { buildPhysics, buildRig, depthOf } from '../src/core/rig.ts';
+import { sanitizeClosedEyeVariants } from '../src/core/splitRefine.ts';
 import { partAlpha, visibility } from '../src/core/variants.ts';
 import { CLOSEUPS, TIERS } from '../src/lib/splitPlan.ts';
 import { assembleLayered, type PartManifest } from '../src/core/zip.ts';
@@ -118,6 +119,7 @@ describe('built-in sample: the Claude character (26 transparent layers)', () => 
     expect(l.eyeL.x).toBeLessThan(l.eyeR.x);
     expect(l.mouth.y).toBeGreaterThan(l.eyeL.y);
     expect(l.face.w).toBeLessThan(manifest.canvas.width * 0.5);
+    expect(sanitizeClosedEyeVariants(res.parts).repairedIds).toEqual([]);
   });
 
   it('builds a rig whose hair, arms and bust have their own physics and whose head parts turn with the head', () => {

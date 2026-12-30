@@ -28,6 +28,7 @@ import {
   refinePlacedLayer,
   restoreTuckedFrontHands,
   restoreVisibleSourcePixels,
+  sanitizeClosedEyeVariants,
   sanitizeEyeHighlightsInSclera,
   shrinkBackHairCrown,
   solveOcclusionDag,
@@ -1483,5 +1484,125 @@ describe('splitRefine (See-through post-processing)', () => {
       { id: 'skirt_r', name: 'Right Skirt', image: skirt, x: 20, y: 0, z: 4 },
     ]);
     expect(stockingRes.healedIds).not.toContain('leg_r_thigh');
+  });
+
+  it('sanitizeClosedEyeVariants detects and repairs blank white-sclera, hollow open-ring (straight & tilted), and empty eye_*_closed while leaving healthy closed eyes untouched', () => {
+    const paintEllipse = (img: ReturnType<typeof createImage>, cx: number, cy: number, rx: number, ry: number, rgba: [number, number, number, number], angle = 0) => {
+      const ca = Math.cos(angle);
+      const sa = Math.sin(angle);
+      for (let y = 0; y < img.height; y++) {
+        for (let x = 0; x < img.width; x++) {
+          const dx = x - cx;
+          const dy = y - cy;
+          const u = dx * ca + dy * sa;
+          const v = -dx * sa + dy * ca;
+          if ((u * u) / (rx * rx) + (v * v) / (ry * ry) <= 1) {
+            const o = (y * img.width + x) * 4;
+            img.data[o] = rgba[0];
+            img.data[o + 1] = rgba[1];
+            img.data[o + 2] = rgba[2];
+            img.data[o + 3] = rgba[3];
+          }
+        }
+      }
+    };
+    const paintOpenEyeParts = (side: 'l' | 'r', ox: number, oy: number, angle = 0) => {
+      const w = 70;
+      const h = 56;
+      const cx = w / 2;
+      const cy = h / 2;
+      const ca = Math.cos(angle);
+      const sa = Math.sin(angle);
+      const sclera = createImage(w, h);
+      paintEllipse(sclera, cx, cy, 24, 18, [250, 248, 250, 255], angle);
+      const upper = createImage(w, h);
+      const lower = createImage(w, h);
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const u = (x - cx) * ca + (y - cy) * sa;
+          const v = -(x - cx) * sa + (y - cy) * ca;
+          if (Math.abs(u) > 26) continue;
+          const t = u / 26;
+          const topArc = -16 + t * t * 7;
+          const botArc = 16 - t * t * 4;
+          const o = (y * w + x) * 4;
+          if (Math.abs(v - topArc) <= 2.6) {
+            upper.data[o] = 35; upper.data[o + 1] = 24; upper.data[o + 2] = 32; upper.data[o + 3] = 255;
+          } else if (Math.abs(v - botArc) <= 1.6 && Math.abs(u) <= 20) {
+            lower.data[o] = 55; lower.data[o + 1] = 40; lower.data[o + 2] = 48; lower.data[o + 3] = 255;
+          }
+        }
+      }
+      return [
+        { id: `eye_${side}_sclera`, name: 'Sclera', image: sclera, x: ox, y: oy, z: 9 },
+        { id: `eye_${side}_lashes_upper`, name: 'Upper Lashes', image: upper, x: ox, y: oy, z: 9.3 },
+        { id: `eye_${side}_lashes_lower`, name: 'Lower Lashes', image: lower, x: ox, y: oy, z: 9.25 },
+      ];
+    };
+
+    const face = createImage(220, 180);
+    fillRect(face, 0, 0, 220, 180, [238, 226, 232, 255]);
+
+    // 1. Corrupted tilted eyes (~22 deg tilt like goodnight/cry): left = white eyeball without iris, right = hollow open lash ring
+    const tilt = -0.38;
+    const baseTiltParts = [
+      { id: 'face', name: 'Face', image: face, x: 10, y: 10, z: 7 },
+      ...paintOpenEyeParts('l', 30, 82, tilt),
+      ...paintOpenEyeParts('r', 124, 46, tilt),
+    ];
+    const sclL = baseTiltParts.find((p) => p.id === 'eye_l_sclera')!;
+    const upL = baseTiltParts.find((p) => p.id === 'eye_l_lashes_upper')!;
+    const loL = baseTiltParts.find((p) => p.id === 'eye_l_lashes_lower')!;
+    const whiteClosedL = createImage(sclL.image.width, sclL.image.height);
+    for (let i = 0; i < whiteClosedL.data.length; i += 4) {
+      if (upL.image.data[i + 3] > 0) whiteClosedL.data.set(upL.image.data.subarray(i, i + 4), i);
+      else if (loL.image.data[i + 3] > 0) whiteClosedL.data.set(loL.image.data.subarray(i, i + 4), i);
+      else if (sclL.image.data[i + 3] > 0) whiteClosedL.data.set(sclL.image.data.subarray(i, i + 4), i);
+    }
+    const upR = baseTiltParts.find((p) => p.id === 'eye_r_lashes_upper')!;
+    const loR = baseTiltParts.find((p) => p.id === 'eye_r_lashes_lower')!;
+    const hollowClosedR = createImage(upR.image.width, upR.image.height);
+    for (let i = 0; i < hollowClosedR.data.length; i += 4) {
+      if (upR.image.data[i + 3] > 0) hollowClosedR.data.set(upR.image.data.subarray(i, i + 4), i);
+      else if (loR.image.data[i + 3] > 0) hollowClosedR.data.set(loR.image.data.subarray(i, i + 4), i);
+    }
+
+    const tiltRes = sanitizeClosedEyeVariants([
+      ...baseTiltParts,
+      { id: 'eye_l_closed', name: 'L Closed', image: whiteClosedL, x: sclL.x, y: sclL.y, z: 10 },
+      { id: 'eye_r_closed', name: 'R Closed', image: hollowClosedR, x: upR.x, y: upR.y, z: 10 },
+    ]);
+    expect(tiltRes.repairedIds).toEqual(['eye_l_closed', 'eye_r_closed']);
+    expect(tiltRes.reasons.eye_l_closed).toBe('sclera_fill');
+    expect(tiltRes.reasons.eye_r_closed).toBe('open_ring');
+    // Repaired closed eyes must be idempotent (clean closed lashes, no white sclera or open ring)
+    const idempotent = sanitizeClosedEyeVariants(tiltRes.parts);
+    expect(idempotent.repairedIds).toEqual([]);
+
+    // 2. Empty/blank eye_l_closed is repaired from open upper lashes instead of hiding the eye
+    const emptyClosed = createImage(20, 12);
+    const emptyRes = sanitizeClosedEyeVariants([
+      ...baseTiltParts,
+      { id: 'eye_l_closed', name: 'L Closed', image: emptyClosed, x: sclL.x, y: sclL.y, z: 10 },
+    ]);
+    expect(emptyRes.repairedIds).toEqual(['eye_l_closed']);
+    expect(emptyRes.reasons.eye_l_closed).toBe('empty');
+    const healedEmpty = emptyRes.parts.find((p) => p.id === 'eye_l_closed')!;
+    expect(healedEmpty.image.width).toBeGreaterThan(20);
+
+    // 3. Healthy closed eye with a faint double-eyelid crease above a thick centered lash arc is untouched
+    const healthyBase = [
+      { id: 'face', name: 'Face', image: face, x: 10, y: 10, z: 7 },
+      ...paintOpenEyeParts('l', 30, 60, 0),
+      ...paintOpenEyeParts('r', 120, 60, 0),
+    ];
+    const healthyClosed = createImage(70, 56);
+    fillRect(healthyClosed, 10, 26, 50, 6, [32, 22, 28, 255]); // thick dark closed lash across center
+    fillRect(healthyClosed, 22, 12, 28, 2, [175, 130, 132, 200]); // faint thin crease above
+    const healthyRes = sanitizeClosedEyeVariants([
+      ...healthyBase,
+      { id: 'eye_l_closed', name: 'L Closed', image: healthyClosed, x: 30, y: 60, z: 10 },
+    ]);
+    expect(healthyRes.repairedIds).toEqual([]);
   });
 });

@@ -3,7 +3,7 @@ import { alignMouthVariantsToLips } from '../core/commercialSplit.ts';
 import { assemblePsdLayers, buildPartsPsd, readPsd, type BuildPartsPsdOptions, type SeeThroughSidecar } from '../core/psd.ts';
 import { buildRig } from '../core/rig.ts';
 import { buildParts, detectLayout, extractForeground, PART_IDS } from '../core/segmentation.ts';
-import { carveDuplicateLimbsFromBody, cleanFaceFeatureResidue, extendArmUnderBody, extendHairRootsUnderParent, extendNeckUnderFace, facialFeatureBoxesOf, harmonizeFaceVariantsToFace, healSkirtHemCreaseOnLegs, isDynamicVariantId, pruneBogusResidualLimbAccessories, restoreTuckedFrontHands, sanitizeEyeHighlightsInSclera } from '../core/splitRefine.ts';
+import { carveDuplicateLimbsFromBody, cleanFaceFeatureResidue, extendArmUnderBody, extendHairRootsUnderParent, extendNeckUnderFace, facialFeatureBoxesOf, harmonizeFaceVariantsToFace, healSkirtHemCreaseOnLegs, isDynamicVariantId, pruneBogusResidualLimbAccessories, restoreTuckedFrontHands, sanitizeClosedEyeVariants, sanitizeEyeHighlightsInSclera } from '../core/splitRefine.ts';
 import type { Box, Layout, Part, RawImage, Rig } from '../core/types.ts';
 import { assembleLayered, buildPartsZip, layoutFromParts, makeManifest, type PartManifest, readZip, rigToJson } from '../core/zip.ts';
 import { createImage } from '../core/image.ts';
@@ -129,13 +129,14 @@ export async function importLayered(files: File[]): Promise<Model> {
     }
     const doc = readPsd(new Uint8Array(await psdFile.arrayBuffer()));
     const res = assemblePsdLayers(doc, sidecar);
-    const textures = buildPartTextures(res.parts);
+    const cleanedParts = sanitizeClosedEyeVariants(res.parts).parts;
+    const textures = buildPartTextures(cleanedParts);
     const source =
       res.referenceGuide && res.referenceGuide.width === res.canvas.width && res.referenceGuide.height === res.canvas.height
         ? res.referenceGuide
-        : composite(res.parts, res.canvas, textures);
+        : composite(cleanedParts, res.canvas, textures);
     const name = psdFile.name.replace(/(?:\.cubism)?\.psd$/i, '') || 'psd';
-    return makeModel(name, source, res.parts, res.layout, null, 'layered', res.warnings, textures);
+    return makeModel(name, source, cleanedParts, res.layout, null, 'layered', res.warnings, textures);
   }
   const entries: { name: string; image: RawImage }[] = [];
   let manifest = null;
@@ -174,8 +175,13 @@ export function layeredModel(
   const res = assembleLayered(entries, manifest);
   let parts: Part[];
   let layout: Layout;
+  let repairedClosedIds: string[] = [];
   if (opts?.refine === false) {
-    parts = res.parts;
+    // Always run the lightweight (<2ms) closed-eye guard so already-saved rigs with corrupted
+    // hollow/white-eyeball `eye_*_closed` layers heal immediately upon reopening.
+    const closedSan = sanitizeClosedEyeVariants(res.parts);
+    parts = closedSan.parts;
+    repairedClosedIds = closedSan.repairedIds;
     layout = res.layout ?? layoutFromParts(parts, res.canvas);
   } else {
     const prunedAcc = pruneBogusResidualLimbAccessories(res.parts).parts;
@@ -193,9 +199,17 @@ export function layeredModel(
       const boxes = facialFeatureBoxesOf(hairHealed);
       if (boxes.length > 0) cleanFaceFeatureResidue(facePart.image, facePart.x, facePart.y, boxes);
     }
-    parts = harmonizeFaceVariantsToFace(hairHealed).parts;
+    const harmonized = harmonizeFaceVariantsToFace(hairHealed).parts;
+    const closedSan = sanitizeClosedEyeVariants(harmonized);
+    parts = closedSan.parts;
+    repairedClosedIds = closedSan.repairedIds;
   }
-  const textures = buildPartTextures(parts, opts?.refine === false ? opts.textures : undefined);
+  let reuseTextures = opts?.refine === false ? opts.textures : undefined;
+  if (reuseTextures && repairedClosedIds.length > 0) {
+    reuseTextures = new Map(reuseTextures);
+    for (const id of repairedClosedIds) reuseTextures.delete(id);
+  }
+  const textures = buildPartTextures(parts, reuseTextures);
   const source = composite(parts, res.canvas, textures);
   void PART_IDS;
   return makeModel(name, source, parts, layout, null, 'layered', res.warnings, textures);

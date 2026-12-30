@@ -6997,3 +6997,574 @@ export function ensureEyeIrisContainedFallback(parts: Part[]): IrisContainmentFa
 
   return { healedSides, parts: nextParts };
 }
+
+export type ClosedEyeRepairReason = 'empty' | 'open_ring' | 'sclera_fill';
+
+export interface ClosedEyeSanitizeResult {
+  parts: Part[];
+  reasons: Record<string, ClosedEyeRepairReason>;
+  repairedIds: string[];
+}
+
+/**
+ * Validates and repairs corrupted `eye_{l,r}_closed` expression variants.
+ *
+ * When an image model receives an open-eyed reference crop for `eyes_closed`, it can leave the
+ * open upper & lower eyelashes in place and simply erase the iris — producing creepy blank white
+ * eyeballs or hollow open eye rings during `sleep` (晚安) and `cry` (大哭) expressions, or output
+ * an empty layer that hides the eyes completely.
+ *
+ * Works in the character's rest-pose eye-line coordinate frame (`headRoll`) so tilted heads are
+ * analysed and repaired accurately, while leaving healthy closed-eye arcs (including those with a
+ * faint eyelid crease above the main lash) untouched.
+ */
+export function sanitizeClosedEyeVariants(parts: Part[]): ClosedEyeSanitizeResult {
+  const closedIndices: { idx: number; side: 'l' | 'r' }[] = [];
+  for (let i = 0; i < parts.length; i++) {
+    const m = /^eye_([lr])_closed$/i.exec(parts[i].id);
+    if (m) closedIndices.push({ idx: i, side: m[1].toLowerCase() as 'l' | 'r' });
+  }
+  if (closedIndices.length === 0) return { parts, reasons: {}, repairedIds: [] };
+
+  const byId = new Map(parts.map((p) => [p.id.toLowerCase(), p]));
+
+  // Estimate face median luminance so lash / sclera thresholds adapt to skin tone
+  let faceMedLuma = 225;
+  const facePart = byId.get('face') ?? byId.get('face_base');
+  if (facePart && facePart.image.width >= 8 && facePart.image.height >= 8) {
+    const { width: fw, height: fh, data: fd } = facePart.image;
+    const fx0 = Math.floor(fw * 0.2);
+    const fx1 = Math.ceil(fw * 0.8);
+    const fy0 = Math.floor(fh * 0.25);
+    const fy1 = Math.ceil(fh * 0.82);
+    const step = Math.max(1, Math.floor(Math.sqrt(((fx1 - fx0) * (fy1 - fy0)) / 600)));
+    const lumas: number[] = [];
+    for (let y = fy0; y < fy1; y += step) {
+      const row = y * fw;
+      for (let x = fx0; x < fx1; x += step) {
+        const o = (row + x) * 4;
+        if (fd[o + 3] < 200) continue;
+        lumas.push(0.299 * fd[o] + 0.587 * fd[o + 1] + 0.114 * fd[o + 2]);
+      }
+    }
+    if (lumas.length >= 16) {
+      lumas.sort((a, b) => a - b);
+      faceMedLuma = lumas[lumas.length >> 1];
+    }
+  }
+
+  // Compute rest-pose head roll from open-eye centers (L -> R) so tilted characters work cleanly
+  const openCenterOf = (side: 'l' | 'r'): { x: number; y: number } | null => {
+    const peers = [
+      byId.get(`eye_${side}_sclera`),
+      byId.get(`eye_${side}_lashes_upper`),
+      byId.get(`eye_${side}_lashes`),
+      byId.get(`eye_${side}_lashes_lower`),
+      byId.get(`eye_${side}_iris`),
+      byId.get(`eye_${side}`),
+    ].filter((p): p is Part => !!p);
+    if (peers.length === 0) return null;
+    let x0 = Infinity;
+    let y0 = Infinity;
+    let x1 = -Infinity;
+    let y1 = -Infinity;
+    for (const p of peers) {
+      x0 = Math.min(x0, p.x);
+      y0 = Math.min(y0, p.y);
+      x1 = Math.max(x1, p.x + p.image.width);
+      y1 = Math.max(y1, p.y + p.image.height);
+    }
+    return { x: (x0 + x1) / 2, y: (y0 + y1) / 2 };
+  };
+  const centerL = openCenterOf('l');
+  const centerR = openCenterOf('r');
+  let headRoll = 0;
+  if (centerL && centerR && centerR.x - centerL.x > 1) {
+    const a = Math.atan2(centerR.y - centerL.y, centerR.x - centerL.x);
+    if (Math.abs(a) >= 0.008) headRoll = Math.max(-Math.PI / 4, Math.min(Math.PI / 4, a));
+  }
+  const cosR = Math.cos(headRoll);
+  const sinR = Math.sin(headRoll);
+
+  let nextParts = parts;
+  const repairedIds: string[] = [];
+  const reasons: Record<string, ClosedEyeRepairReason> = {};
+  const dropIndices = new Set<number>();
+
+  for (const { idx: closedIdx, side } of closedIndices) {
+    const closedPart = parts[closedIdx];
+    const sclera = byId.get(`eye_${side}_sclera`) ?? null;
+    const upperLash = byId.get(`eye_${side}_lashes_upper`) ?? null;
+    const allLash = byId.get(`eye_${side}_lashes`) ?? null;
+    const lowerLash = byId.get(`eye_${side}_lashes_lower`) ?? null;
+    const wholeEye = byId.get(`eye_${side}`) ?? null;
+    const iris = byId.get(`eye_${side}_iris`) ?? null;
+    const openPeers = [sclera, upperLash, allLash, lowerLash, wholeEye, iris].filter((p): p is Part => !!p);
+    if (openPeers.length === 0) continue;
+
+    // Anchor local (u, v) frame on open-eye bounding center
+    let ox0 = Infinity;
+    let oy0 = Infinity;
+    let ox1 = -Infinity;
+    let oy1 = -Infinity;
+    for (const p of openPeers) {
+      ox0 = Math.min(ox0, p.x);
+      oy0 = Math.min(oy0, p.y);
+      ox1 = Math.max(ox1, p.x + p.image.width);
+      oy1 = Math.max(oy1, p.y + p.image.height);
+    }
+    const cx = (ox0 + ox1) / 2;
+    const cy = (oy0 + oy1) / 2;
+    const toU = (gx: number, gy: number) => (gx - cx) * cosR + (gy - cy) * sinR;
+    const toV = (gx: number, gy: number) => -(gx - cx) * sinR + (gy - cy) * cosR;
+
+    // Measure tight opaque local bounds of the open eye (and sclera specifically when present)
+    let openMinU = Infinity;
+    let openMaxU = -Infinity;
+    let openMinV = Infinity;
+    let openMaxV = -Infinity;
+    const measureBounds = (p: Part) => {
+      const { width: pw, height: ph, data: pd } = p.image;
+      const step = Math.max(1, Math.floor(Math.max(pw, ph) / 96));
+      let minU = Infinity;
+      let maxU = -Infinity;
+      let minV = Infinity;
+      let maxV = -Infinity;
+      for (let y = 0; y < ph; y += step) {
+        const gy = p.y + y;
+        const row = y * pw;
+        for (let x = 0; x < pw; x += step) {
+          if (pd[(row + x) * 4 + 3] < 32) continue;
+          const gx = p.x + x;
+          const u = toU(gx, gy);
+          const v = toV(gx, gy);
+          if (u < minU) minU = u;
+          if (u > maxU) maxU = u;
+          if (v < minV) minV = v;
+          if (v > maxV) maxV = v;
+        }
+      }
+      return { maxU, maxV, minU, minV };
+    };
+    for (const p of openPeers) {
+      const b = measureBounds(p);
+      if (b.minU < openMinU) openMinU = b.minU;
+      if (b.maxU > openMaxU) openMaxU = b.maxU;
+      if (b.minV < openMinV) openMinV = b.minV;
+      if (b.maxV > openMaxV) openMaxV = b.maxV;
+    }
+    const openW = openMaxU - openMinU;
+    const openH = openMaxV - openMinV;
+    if (!Number.isFinite(openW) || !Number.isFinite(openH) || openW < 8 || openH < 6) continue;
+    const openMidV = (openMinV + openMaxV) / 2;
+
+    const sclBounds = sclera ? measureBounds(sclera) : { maxU: openMaxU, maxV: openMaxV, minU: openMinU, minV: openMinV };
+    const sclW = Math.max(1, sclBounds.maxU - sclBounds.minU);
+    const sclH = Math.max(1, sclBounds.maxV - sclBounds.minV);
+    const sclMidU = (sclBounds.minU + sclBounds.maxU) / 2;
+    const sclMidV = (sclBounds.minV + sclBounds.maxV) / 2;
+
+    const darkLumaCut = faceMedLuma - 34;
+    const brightLumaCut = Math.max(198, faceMedLuma - 12);
+    const isDarkPx = (r: number, g: number, b: number, a: number): boolean => {
+      if (a < 64) return false;
+      const luma = 0.299 * r + 0.587 * g + 0.114 * b;
+      return luma < darkLumaCut || Math.max(r, g, b) < 145;
+    };
+    const isBrightWhitePx = (r: number, g: number, b: number, a: number): boolean => {
+      if (a < 96) return false;
+      const maxC = Math.max(r, g, b);
+      const minC = Math.min(r, g, b);
+      const luma = 0.299 * r + 0.587 * g + 0.114 * b;
+      const sat = maxC > 0 ? (maxC - minC) / maxC : 0;
+      return luma >= brightLumaCut && sat <= 0.24;
+    };
+
+    const { width: cw, height: ch, data: cd } = closedPart.image;
+    const cox = Math.round(closedPart.x);
+    const coy = Math.round(closedPart.y);
+
+    // Column profile along central 70% of the open eye width
+    const colStartU = openMinU + openW * 0.15;
+    const colSpanU = Math.max(1, openW * 0.7);
+    const nCols = Math.max(12, Math.min(48, Math.round(colSpanU)));
+    const upperCount = new Int32Array(nCols);
+    const centerCount = new Int32Array(nCols);
+    const lowerCount = new Int32Array(nCols);
+    const upperMaxV = new Float32Array(nCols).fill(-Infinity);
+    const lowerMinV = new Float32Array(nCols).fill(Infinity);
+    const upperMinLuma = new Float32Array(nCols).fill(255);
+    const lowerMinLuma = new Float32Array(nCols).fill(255);
+
+    let darkCount = 0;
+    let darkMinU = Infinity;
+    let darkMaxU = -Infinity;
+
+    for (let y = 0; y < ch; y++) {
+      const gy = coy + y;
+      const row = y * cw;
+      for (let x = 0; x < cw; x++) {
+        const o = (row + x) * 4;
+        const a = cd[o + 3];
+        if (a < 64) continue;
+        const r = cd[o];
+        const g = cd[o + 1];
+        const b = cd[o + 2];
+        if (!isDarkPx(r, g, b, a)) continue;
+        const gx = cox + x;
+        const u = toU(gx, gy);
+        const v = toV(gx, gy);
+        darkCount++;
+        if (u < darkMinU) darkMinU = u;
+        if (u > darkMaxU) darkMaxU = u;
+
+        const cf = ((u - colStartU) / colSpanU) * nCols;
+        const col = Math.floor(cf);
+        if (col < 0 || col >= nCols) continue;
+        const luma = 0.299 * r + 0.587 * g + 0.114 * b;
+        if (v <= openMidV - openH * 0.1) {
+          upperCount[col]++;
+          if (v > upperMaxV[col]) upperMaxV[col] = v;
+          if (luma < upperMinLuma[col]) upperMinLuma[col] = luma;
+        } else if (v >= openMidV + openH * 0.15) {
+          lowerCount[col]++;
+          if (v < lowerMinV[col]) lowerMinV[col] = v;
+          if (luma < lowerMinLuma[col]) lowerMinLuma[col] = luma;
+        } else {
+          centerCount[col]++;
+        }
+      }
+    }
+
+    // Check 1: Bright white sclera fill inside the open eye's inner aperture
+    let scleraInnerTotal = 0;
+    let closedBrightInSclera = 0;
+    let closedDarkInCenter = 0;
+    if (sclera) {
+      const { width: sw, height: sh, data: sd } = sclera.image;
+      const sox = Math.round(sclera.x);
+      const soy = Math.round(sclera.y);
+      const sStep = Math.max(1, Math.floor(Math.max(sw, sh) / 64));
+      for (let y = 0; y < sh; y += sStep) {
+        const gy = soy + y;
+        const sRow = y * sw;
+        for (let x = 0; x < sw; x += sStep) {
+          if (sd[(sRow + x) * 4 + 3] < 128) continue;
+          const gx = sox + x;
+          const u = toU(gx, gy);
+          const v = toV(gx, gy);
+          if (Math.abs(u - sclMidU) > sclW * 0.42 || Math.abs(v - sclMidV) > sclH * 0.38) continue;
+          scleraInnerTotal++;
+          const lx = gx - cox;
+          const ly = gy - coy;
+          if (lx < 0 || lx >= cw || ly < 0 || ly >= ch) continue;
+          const co = (ly * cw + lx) * 4;
+          const ca = cd[co + 3];
+          if (ca < 64) continue;
+          const cr = cd[co];
+          const cg = cd[co + 1];
+          const cb = cd[co + 2];
+          if (isDarkPx(cr, cg, cb, ca)) {
+            if (Math.abs(v - sclMidV) <= sclH * 0.24) closedDarkInCenter++;
+          } else if (isBrightWhitePx(cr, cg, cb, ca)) {
+            closedBrightInSclera++;
+          }
+        }
+      }
+    }
+
+    // Check 2: Hollow open-eye ring (substantial dark upper lash + lower lash straddling an empty/white center)
+    let openRingCols = 0;
+    for (let c = 0; c < nCols; c++) {
+      if (upperCount[c] <= 0 || lowerCount[c] <= 0 || centerCount[c] > 0) continue;
+      const gap = lowerMinV[c] - upperMaxV[c];
+      if (gap < openH * 0.34) continue;
+      if (upperMaxV[c] > openMidV - openH * 0.08 || lowerMinV[c] < openMidV + openH * 0.16) continue;
+      // Distinguish open upper+lower lashes from a faint thin eyelid crease above a thick centered main lash
+      if (upperCount[c] < Math.max(1, lowerCount[c] * 0.45)) continue;
+      if (upperMinLuma[c] > lowerMinLuma[c] + 45) continue;
+      openRingCols++;
+    }
+
+    let reason: ClosedEyeRepairReason | null = null;
+    if (darkCount < 12 || darkMaxU - darkMinU < openW * 0.36) {
+      reason = 'empty';
+    } else if (
+      scleraInnerTotal >= 20 &&
+      closedBrightInSclera / scleraInnerTotal >= 0.28 &&
+      closedDarkInCenter / scleraInnerTotal < 0.18
+    ) {
+      reason = 'sclera_fill';
+    } else if (openRingCols / nCols >= 0.28) {
+      reason = 'open_ring';
+    }
+
+    if (!reason) continue;
+
+    // Repair: synthesize a clean downward-curved closed lash arc directly from the character's own upper eyelash
+    const lashSource = upperLash ?? allLash ?? closedPart;
+    const filterUpperOnly = lashSource === allLash || lashSource === closedPart;
+    const filterDarkOnly = lashSource === closedPart;
+    const { width: lw, height: lh, data: ld } = lashSource.image;
+    const lox = Math.round(lashSource.x);
+    const loy = Math.round(lashSource.y);
+
+    // Measure source upper-lash local (u, v) profile in 1px u-bins
+    let srcMinU = Infinity;
+    let srcMaxU = -Infinity;
+    let srcMinV = Infinity;
+    let srcMaxV = -Infinity;
+    let srcValidPx = 0;
+    const maxAllowedV = lashSource === closedPart ? openMidV : openMidV + openH * 0.18;
+
+    for (let y = 0; y < lh; y++) {
+      const gy = loy + y;
+      const row = y * lw;
+      for (let x = 0; x < lw; x++) {
+        const o = (row + x) * 4;
+        const a = ld[o + 3];
+        if (a < 24) continue;
+        if (filterDarkOnly && !isDarkPx(ld[o], ld[o + 1], ld[o + 2], a)) continue;
+        const gx = lox + x;
+        const v = toV(gx, gy);
+        if (filterUpperOnly && v > maxAllowedV) continue;
+        const u = toU(gx, gy);
+        if (u < srcMinU) srcMinU = u;
+        if (u > srcMaxU) srcMaxU = u;
+        if (v < srcMinV) srcMinV = v;
+        if (v > srcMaxV) srcMaxV = v;
+        srcValidPx++;
+      }
+    }
+
+    if (srcValidPx < 10 || srcMaxU - srcMinU < 4) {
+      // No usable lash source to synthesize from: drop broken closed-eye variant so eyeOpen squash takes over
+      dropIndices.add(closedIdx);
+      repairedIds.push(closedPart.id);
+      reasons[closedPart.id] = reason;
+      continue;
+    }
+
+    const u0Bin = Math.floor(srcMinU);
+    const uBins = Math.max(1, Math.ceil(srcMaxU) - u0Bin + 1);
+    const sumV = new Float64Array(uBins);
+    const sumW = new Float64Array(uBins);
+    for (let y = 0; y < lh; y++) {
+      const gy = loy + y;
+      const row = y * lw;
+      for (let x = 0; x < lw; x++) {
+        const o = (row + x) * 4;
+        const a = ld[o + 3];
+        if (a < 24) continue;
+        if (filterDarkOnly && !isDarkPx(ld[o], ld[o + 1], ld[o + 2], a)) continue;
+        const gx = lox + x;
+        const v = toV(gx, gy);
+        if (filterUpperOnly && v > maxAllowedV) continue;
+        const u = toU(gx, gy);
+        const bi = Math.max(0, Math.min(uBins - 1, Math.round(u - u0Bin)));
+        const luma = 0.299 * ld[o] + 0.587 * ld[o + 1] + 0.114 * ld[o + 2];
+        const w = (a / 255) * (1.2 - 0.7 * (luma / 255));
+        sumV[bi] += v * w;
+        sumW[bi] += w;
+      }
+    }
+
+    // Fill sparse bins by linear interpolation & box-smooth centerline
+    const rawCenter = new Float32Array(uBins);
+    let lastValid = -1;
+    for (let i = 0; i < uBins; i++) {
+      if (sumW[i] > 0) {
+        const cur = sumV[i] / sumW[i];
+        rawCenter[i] = cur;
+        if (lastValid >= 0 && i > lastValid + 1) {
+          const prev = rawCenter[lastValid];
+          const span = i - lastValid;
+          for (let j = lastValid + 1; j < i; j++) {
+            rawCenter[j] = prev + ((cur - prev) * (j - lastValid)) / span;
+          }
+        } else if (lastValid < 0) {
+          for (let j = 0; j < i; j++) rawCenter[j] = cur;
+        }
+        lastValid = i;
+      }
+    }
+    if (lastValid >= 0 && lastValid < uBins - 1) {
+      for (let j = lastValid + 1; j < uBins; j++) rawCenter[j] = rawCenter[lastValid];
+    }
+
+    const smoothR = Math.max(2, Math.min(10, Math.round(openW * 0.04)));
+    const centerV = new Float32Array(uBins);
+    for (let i = 0; i < uBins; i++) {
+      let acc = 0;
+      let cnt = 0;
+      const lo = Math.max(0, i - smoothR);
+      const hi = Math.min(uBins - 1, i + smoothR);
+      for (let j = lo; j <= hi; j++) {
+        acc += rawCenter[j];
+        cnt++;
+      }
+      centerV[i] = cnt > 0 ? acc / cnt : openMidV;
+    }
+
+    // Measure median stroke thickness across the central 60% of the lash so vertical outer-corner
+    // eye-rim walls don't hang down like spikes once the upper lid closes into a curved arc.
+    const colMinV = new Float32Array(uBins).fill(Infinity);
+    const colMaxV = new Float32Array(uBins).fill(-Infinity);
+    for (let y = 0; y < lh; y++) {
+      const gy = loy + y;
+      const row = y * lw;
+      for (let x = 0; x < lw; x++) {
+        const o = (row + x) * 4;
+        const a = ld[o + 3];
+        if (a < 48) continue;
+        if (filterDarkOnly && !isDarkPx(ld[o], ld[o + 1], ld[o + 2], a)) continue;
+        const gx = lox + x;
+        const v = toV(gx, gy);
+        if (filterUpperOnly && v > maxAllowedV) continue;
+        const u = toU(gx, gy);
+        const bi = Math.max(0, Math.min(uBins - 1, Math.round(u - u0Bin)));
+        if (v < colMinV[bi]) colMinV[bi] = v;
+        if (v > colMaxV[bi]) colMaxV[bi] = v;
+      }
+    }
+    const centralThicknesses: number[] = [];
+    const cLo = Math.floor(uBins * 0.2);
+    const cHi = Math.ceil(uBins * 0.8);
+    for (let i = cLo; i < cHi; i++) {
+      if (colMaxV[i] > colMinV[i]) centralThicknesses.push(colMaxV[i] - colMinV[i]);
+    }
+    centralThicknesses.sort((a, b) => a - b);
+    const medianStrokeH = centralThicknesses.length > 0 ? centralThicknesses[centralThicknesses.length >> 1] : openH * 0.2;
+
+    // Target relaxed closed-eye lash arc (`‿` / gentle downward curve sitting at lower-middle eye line)
+    const uMid = (srcMinU + srcMaxU) / 2;
+    const uHalf = Math.max(4, (srcMaxU - srcMinU) / 2);
+    const targetBaseV = openMidV + openH * 0.04;
+    const sag = Math.max(2, Math.min(openH * 0.16, openW * 0.085));
+    const maxHalfThick = Math.max(6, Math.min(openH * 0.34, medianStrokeH * 0.95 + 4));
+
+    const destMinU = srcMinU - 4;
+    const destMaxU = srcMaxU + 4;
+    const destMinV = targetBaseV - maxHalfThick;
+    const destMaxV = targetBaseV + sag + maxHalfThick;
+
+    // Project destination local rectangle corners back to global canvas space
+    const corners: [number, number][] = [
+      [destMinU, destMinV],
+      [destMaxU, destMinV],
+      [destMinU, destMaxV],
+      [destMaxU, destMaxV],
+    ];
+    let outMinX = Infinity;
+    let outMinY = Infinity;
+    let outMaxX = -Infinity;
+    let outMaxY = -Infinity;
+    for (const [u, v] of corners) {
+      const gx = cx + u * cosR - v * sinR;
+      const gy = cy + u * sinR + v * cosR;
+      if (gx < outMinX) outMinX = gx;
+      if (gx > outMaxX) outMaxX = gx;
+      if (gy < outMinY) outMinY = gy;
+      if (gy > outMaxY) outMaxY = gy;
+    }
+    const outX = Math.floor(outMinX) - 2;
+    const outY = Math.floor(outMinY) - 2;
+    const outW = Math.max(1, Math.ceil(outMaxX) - outX + 2);
+    const outH = Math.max(1, Math.ceil(outMaxY) - outY + 2);
+    const outImg = createImage(outW, outH);
+    const od = outImg.data;
+
+    const sampleLash = (fx: number, fy: number, outRgba: [number, number, number, number]): void => {
+      const x0 = Math.floor(fx);
+      const y0 = Math.floor(fy);
+      const tx = fx - x0;
+      const ty = fy - y0;
+      let r = 0;
+      let g = 0;
+      let b = 0;
+      let a = 0;
+      for (let dy = 0; dy <= 1; dy++) {
+        const sy = y0 + dy;
+        if (sy < 0 || sy >= lh) continue;
+        const wy = dy === 0 ? 1 - ty : ty;
+        const sRow = sy * lw;
+        for (let dx = 0; dx <= 1; dx++) {
+          const sx = x0 + dx;
+          if (sx < 0 || sx >= lw) continue;
+          const o = (sRow + sx) * 4;
+          const pa = ld[o + 3];
+          if (pa === 0) continue;
+          if (filterDarkOnly && !isDarkPx(ld[o], ld[o + 1], ld[o + 2], pa)) continue;
+          if (filterUpperOnly && toV(lox + sx, loy + sy) > maxAllowedV) continue;
+          const w = (dx === 0 ? 1 - tx : tx) * wy;
+          const aw = w * (pa / 255);
+          r += ld[o] * aw;
+          g += ld[o + 1] * aw;
+          b += ld[o + 2] * aw;
+          a += aw;
+        }
+      }
+      if (a > 1e-4) {
+        outRgba[0] = Math.round(r / a);
+        outRgba[1] = Math.round(g / a);
+        outRgba[2] = Math.round(b / a);
+        outRgba[3] = Math.min(255, Math.round(a * 255));
+      } else {
+        outRgba[3] = 0;
+      }
+    };
+
+    const pxRgba: [number, number, number, number] = [0, 0, 0, 0];
+    for (let y = 0; y < outH; y++) {
+      const gy = outY + y;
+      const dRow = y * outW;
+      for (let x = 0; x < outW; x++) {
+        const gx = outX + x;
+        const u = toU(gx, gy);
+        if (u < srcMinU - 2 || u > srcMaxU + 2) continue;
+        const v = toV(gx, gy);
+        const t = Math.max(-1, Math.min(1, (u - uMid) / uHalf));
+        const destCenter = targetBaseV + (1 - t * t) * sag;
+        const dvDest = v - destCenter;
+        if (Math.abs(dvDest) > maxHalfThick) continue;
+        const bi = Math.max(0, Math.min(uBins - 1, Math.round(u - u0Bin)));
+        // Taper stroke height smoothly near eye corners where open lashes wrap vertically down the eye rim
+        const localThick = colMaxV[bi] > colMinV[bi] ? colMaxV[bi] - colMinV[bi] : medianStrokeH;
+        const cornerSquash = localThick > medianStrokeH * 1.15 ? Math.max(0.32, (medianStrokeH * 1.05) / localThick) : 1;
+        const thickScale = 0.82 * (1 - 0.28 * t * t) * cornerSquash;
+        const srcV = centerV[bi] + dvDest / thickScale;
+        const srcGx = cx + u * cosR - srcV * sinR;
+        const srcGy = cy + u * sinR + srcV * cosR;
+        sampleLash(srcGx - lox, srcGy - loy, pxRgba);
+        if (pxRgba[3] < 8) continue;
+        const o = (dRow + x) * 4;
+        od[o] = pxRgba[0];
+        od[o + 1] = pxRgba[1];
+        od[o + 2] = pxRgba[2];
+        od[o + 3] = pxRgba[3];
+      }
+    }
+
+    const trimmed = trimTransparent(outImg);
+    if (trimmed) {
+      padAlphaEdges(trimmed.image, 4, 16);
+      if (nextParts === parts) nextParts = [...parts];
+      nextParts[closedIdx] = {
+        ...closedPart,
+        image: trimmed.image,
+        x: outX + trimmed.dx,
+        y: outY + trimmed.dy,
+      };
+    } else {
+      dropIndices.add(closedIdx);
+    }
+    repairedIds.push(closedPart.id);
+    reasons[closedPart.id] = reason;
+  }
+
+  if (dropIndices.size > 0) {
+    nextParts = nextParts.filter((_, i) => !dropIndices.has(i));
+  }
+
+  return { parts: nextParts, reasons, repairedIds };
+}
