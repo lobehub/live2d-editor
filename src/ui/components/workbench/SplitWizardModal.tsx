@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   Clock,
   Cpu,
+  Expand,
   Layers,
   Loader2,
   Lock,
@@ -19,6 +20,7 @@ import {
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 
 import { creditsUrl, formatBalanceUsd, isInsufficientCredits, plansUrl } from '../../../lib/billing.ts';
+import type { CroppedEdge } from '../../../core/edgeOutpaint.ts';
 import { CREDITS_PER_DOLLAR, formatCredits, formatUsd, imageCredits } from '../../../lib/imageCost.ts';
 import {
   ALL_EXPRESSION_IDS,
@@ -48,7 +50,7 @@ import previewHairImg from '../../assets/wizard-preview/preview-hair.webp?inline
 import previewPropsImg from '../../assets/wizard-preview/preview-props.webp?inline';
 import { useAccount } from '../../account.tsx';
 import { partLabel, t } from '../../i18n.ts';
-import type { BackboneLayerItem, BackboneStage, SplitLayerState, SplitMode, SplitSession } from '../../splitSession.ts';
+import type { BackboneLayerItem, BackboneStage, OutpaintStage, SplitLayerState, SplitMode, SplitSession } from '../../splitSession.ts';
 import { useSnapshot } from '../../store.tsx';
 import { styles } from '../../styles.ts';
 import { LayerPreviewModal, type PreviewLayerItem, PreviewThumbButton } from '../LayerPreviewModal.tsx';
@@ -301,6 +303,47 @@ const wizardStyles = createStaticStyles(({ css, cssVar }) => ({
       min-height: auto;
     }
   `,
+  outpaintCard: css`
+    display: flex;
+    align-items: flex-start;
+    gap: 9px;
+    width: 100%;
+    padding: 8px 10px;
+    text-align: start;
+    cursor: pointer;
+    border-radius: 9px;
+    background: ${cssVar.colorFillQuaternary};
+    border: 1px solid ${cssVar.colorBorderSecondary};
+    transition: border-color 140ms ease, background-color 140ms ease;
+
+    &[data-enabled='true'] {
+      background: ${cssVar.colorPrimaryBg};
+      border-color: ${cssVar.colorPrimaryBorder};
+    }
+
+    &:hover {
+      border-color: ${cssVar.colorPrimary};
+    }
+  `,
+  outpaintCheck: css`
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 16px;
+    height: 16px;
+    margin-block-start: 1px;
+    border-radius: 5px;
+    border: 1.5px solid ${cssVar.colorBorder};
+    background: ${cssVar.colorBgContainer};
+    color: ${cssVar.colorTextLightSolid};
+    transition: border-color 120ms ease, background-color 120ms ease;
+
+    &[data-checked='true'] {
+      border-color: ${cssVar.colorPrimary};
+      background: ${cssVar.colorPrimary};
+    }
+  `,
   suitabilityGood: css`
     display: flex;
     align-items: center;
@@ -354,6 +397,21 @@ const STAGE_PROGRESS: Record<BackboneStage, number> = {
   running: 62,
   uploading: 12,
 };
+
+const OUTPAINT_STAGE_PROGRESS: Record<OutpaintStage, number> = {
+  compositing: 92,
+  done: 100,
+  downloading: 78,
+  error: 0,
+  idle: 8,
+  preparing: 14,
+  running: 54,
+  uploading: 26,
+};
+
+function formatCroppedEdges(edges: readonly CroppedEdge[]): string {
+  return edges.map((e) => t(`wiz.outpaint.edge.${e}`)).join(t('wiz.outpaint.edgeSep'));
+}
 
 function readPrefMode(): SplitMode {
   try {
@@ -527,6 +585,7 @@ function WizardBody({
   const [configSubstep, setConfigSubstep] = useState<'config' | 'analyze'>('config');
   const [reconfiguring, setReconfiguring] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
+  const [outpaintElapsedSec, setOutpaintElapsedSec] = useState(0);
   const [analyzeElapsedSec, setAnalyzeElapsedSec] = useState(0);
   const [previewId, setPreviewId] = useState<string | null>(null);
   const [sourceDim, setSourceDim] = useState<{ h: number; w: number } | null>(null);
@@ -536,6 +595,8 @@ function WizardBody({
   const [enabledExtras, setEnabledExtras] = useState<Set<string>>(() => new Set());
   const [subdivisions, setSubdivisions] = useState<SplitSubdivisionOptions>(() => defaultSubdivisionForTier(selectedTier));
   const [enabledExprs, setEnabledExprs] = useState<Set<CloseupId>>(() => defaultExpressionsFor(selectedMode, selectedTier));
+  const [autoOutpaintEdges, setAutoOutpaintEdges] = useState(true);
+  const [hoverOutpaint, setHoverOutpaint] = useState(false);
   const [hoveredKey, setHoveredKey] = useState<string | null>(null);
   const [hoveredIssueCode, setHoveredIssueCode] = useState<string | null>(null);
   const [seededPlanSig, setSeededPlanSig] = useState<string | null>(null);
@@ -568,6 +629,24 @@ function WizardBody({
     },
     [selectedMode, snap.analysis],
   );
+
+  // Reset auto-outpaint toggle to default-on whenever a fresh artwork source is loaded
+  useEffect(() => {
+    setAutoOutpaintEdges(true);
+  }, [snap.sourceUrl]);
+
+  // Live timer during pre-split edge outpainting
+  useEffect(() => {
+    const startedAt = snap.outpaint.status === 'running' ? snap.outpaint.startedAt : null;
+    if (!startedAt) {
+      setOutpaintElapsedSec(0);
+      return;
+    }
+    const tick = () => setOutpaintElapsedSec(Math.max(0, Math.floor((Date.now() - startedAt) / 1000)));
+    tick();
+    const timer = window.setInterval(tick, 1000);
+    return () => window.clearInterval(timer);
+  }, [snap.outpaint.startedAt, snap.outpaint.status]);
 
   // Live timer during See-through backbone inference
   useEffect(() => {
@@ -622,9 +701,10 @@ function WizardBody({
   const isRunning =
     started &&
     !reconfiguring &&
-    (snap.mode === 'backbone'
-      ? snap.backbone.status === 'running' || exprRunning
-      : nbRunning || (snap.detecting && isUltraTier(snap.tierId)));
+    (snap.outpaint.status === 'running' ||
+      (snap.mode === 'backbone'
+        ? snap.backbone.status === 'running' || exprRunning
+        : nbRunning || (snap.detecting && isUltraTier(snap.tierId))));
 
   const stage: 'preparing' | 'initError' | 'configure' | 'analyze' | 'running' | 'done' =
     snap.phase === 'preparing'
@@ -639,6 +719,17 @@ function WizardBody({
             ? 'running'
             : 'done';
 
+  const activeEdgeCrop = snap.analysis?.edgeCrop ?? snap.edgeCrop ?? null;
+  const detectedCroppedEdges = useMemo<readonly CroppedEdge[]>(
+    () => (activeEdgeCrop?.clipped && !snap.outpaint.applied ? activeEdgeCrop.edges : []),
+    [activeEdgeCrop, snap.outpaint.applied],
+  );
+  const outpaintEnabled = autoOutpaintEdges && detectedCroppedEdges.length > 0;
+  const outpaintExtraCredits = useMemo(
+    () => (detectedCroppedEdges.length > 0 ? imageCredits(wb.pricing, { inputImages: 1, resolution: '2K' }) : 0),
+    [detectedCroppedEdges.length, wb.pricing],
+  );
+
   // Compute skipped layer IDs & current custom plan from checklist state
   const customPlan = useMemo<SplitCustomPlan>(() => {
     const skipped: string[] = [];
@@ -651,10 +742,11 @@ function WizardBody({
     return {
       enabledExpressions: [...enabledExprs],
       enabledExtraIds: [...enabledExtras],
+      ...(outpaintEnabled ? { outpaintEdges: [...detectedCroppedEdges] } : {}),
       skippedLayerIds: skipped,
       subdivisions,
     };
-  }, [enabledExprs, enabledExtras, enabledGroups, snap.analysis, subdivisions]);
+  }, [detectedCroppedEdges, enabledExprs, enabledExtras, enabledGroups, outpaintEnabled, snap.analysis, subdivisions]);
 
   // Live planned layer count for Nano Banana mode (used both for cost & footer summary)
   const plannedNbLayerIds = useMemo(() => {
@@ -668,9 +760,10 @@ function WizardBody({
     ];
   }, [customPlan, selectedTier]);
 
-  // Live cost estimate reflecting the user's exact checked/skipped selections (including backbone GPU pass)
+  // Live cost estimate reflecting the user's exact checked/skipped selections (including backbone GPU pass & optional edge outpaint)
   const selectedCredits = useMemo(() => {
     const bbUsd = snap.backbone.unitPriceUsd;
+    const outpaintAddon = outpaintEnabled ? (outpaintExtraCredits ?? 0) : 0;
     if (stage === 'configure') {
       if (selectedMode === 'backbone') return backboneTierCredits(selectedTier, wb.pricing, bbUsd);
       if (!wb.pricing) return undefined;
@@ -680,11 +773,12 @@ function WizardBody({
     if (selectedMode === 'backbone') {
       const base = backboneBaseCredits(bbUsd);
       if (customPlan.enabledExpressions.length === 0) {
-        if (base !== undefined) return base;
-        return wb.pricing ? 0 : undefined;
+        if (outpaintEnabled && wb.pricing && outpaintExtraCredits === undefined) return undefined;
+        if (base !== undefined) return base + outpaintAddon;
+        return wb.pricing ? outpaintAddon : undefined;
       }
       if (!wb.pricing) return undefined;
-      let total = base ?? 0;
+      let total = (base ?? 0) + outpaintAddon;
       for (const id of customPlan.enabledExpressions) {
         const each = imageCredits(wb.pricing, { inputImages: 1, resolution: layerResolution(id) });
         if (each === undefined) return undefined;
@@ -693,14 +787,24 @@ function WizardBody({
       return total;
     }
     if (!wb.pricing) return undefined;
-    let total = 0;
+    let total = outpaintAddon;
     for (const id of plannedNbLayerIds) {
       const each = imageCredits(wb.pricing, { inputImages: 1, resolution: layerResolution(id) });
       if (each === undefined) return undefined;
       total += each;
     }
     return total;
-  }, [customPlan.enabledExpressions, plannedNbLayerIds, selectedMode, selectedTier, snap.backbone.unitPriceUsd, stage, wb.pricing]);
+  }, [
+    customPlan.enabledExpressions,
+    outpaintEnabled,
+    outpaintExtraCredits,
+    plannedNbLayerIds,
+    selectedMode,
+    selectedTier,
+    snap.backbone.unitPriceUsd,
+    stage,
+    wb.pricing,
+  ]);
 
   const requiredUsd = selectedCredits !== undefined && selectedCredits > 0 ? selectedCredits / CREDITS_PER_DOLLAR : undefined;
   const billing = account.billing;
@@ -765,9 +869,18 @@ function WizardBody({
     [lang],
   );
 
-  // Highlight a specific risk bounding box on the left artwork only while hovering its hint pill
+  // Highlight a specific risk bounding box (or clipped edge strips while hovering the outpaint toggle)
   const riskOverlayBoxes = useMemo(() => {
-    if (stage !== 'analyze' || !suitability || snap.analyzing || !hoveredIssueCode) return [];
+    if (stage !== 'analyze' || snap.analyzing) return [];
+    if (hoverOutpaint && activeEdgeCrop?.boxes.length) {
+      return activeEdgeCrop.boxes.map((item) => ({
+        box: item.box,
+        code: `edge_${item.edge}`,
+        label: t(`wiz.outpaint.edge.${item.edge}`),
+        severity: 'high' as const,
+      }));
+    }
+    if (!suitability || !hoveredIssueCode) return [];
     return suitability.issues
       .filter((i): i is SuitabilityIssue & { box: Rect } => !!i.box && hoveredIssueCode === i.code)
       .map((i) => ({
@@ -776,7 +889,7 @@ function WizardBody({
         label: issueLabelOf(i),
         severity: i.severity,
       }));
-  }, [hoveredIssueCode, issueLabelOf, snap.analyzing, stage, suitability]);
+  }, [activeEdgeCrop, hoverOutpaint, hoveredIssueCode, issueLabelOf, snap.analyzing, stage, suitability]);
 
   // Interactive bounding boxes rendered over the artwork preview in Step 2
   const overlayBoxes = useMemo(() => {
@@ -862,6 +975,10 @@ function WizardBody({
   };
 
   const handleRetryFailed = () => {
+    if (snap.outpaint.status === 'error') {
+      void session.start(snap.mode, activeTier, { plan: snap.customPlan ?? customPlan });
+      return;
+    }
     if (snap.mode === 'backbone') {
       if (snap.backbone.status !== 'done') {
         void session.start('backbone', snap.backbone.tierId, { plan: snap.customPlan ?? customPlan });
@@ -916,9 +1033,10 @@ function WizardBody({
       ? (snap.backbone.stats?.totalPartCount ?? snap.backbone.layers.length)
       : nbDoneCount;
   const hasFailures =
-    snap.mode === 'backbone'
+    snap.outpaint.status === 'error' ||
+    (snap.mode === 'backbone'
       ? snap.backbone.status === 'error' || exprFailedIds.length > 0
-      : nbFailedIds.length > 0;
+      : nbFailedIds.length > 0);
   const hasAnyResult = snap.mode === 'backbone' ? snap.backbone.status === 'done' : nbDoneCount > 0;
 
   // Scope of analyzable standard part groups relevant to current mode & tier
@@ -942,6 +1060,7 @@ function WizardBody({
     const plan = snap.customPlan;
     const subs = plan?.subdivisions ?? defaultSubdivisionForTier(activeTier);
     const chips: string[] = [];
+    if (plan?.outpaintEdges?.length || snap.outpaint.applied) chips.push(t('wiz.outpaint.chip'));
     if (subs.eyes) chips.push(t('wiz.sub.eyes'));
     if (subs.mouth) chips.push(t('wiz.sub.mouth'));
     if (subs.fineHair) chips.push(t('wiz.sub.fineHair'));
@@ -1234,8 +1353,12 @@ function WizardBody({
                 >
                   {riskOverlayBoxes.map((item) => {
                     const isHigh = item.severity === 'high';
-                    const isHovered = hoveredIssueCode === item.code;
-                    const stroke = isHigh ? 'var(--lobe-color-error)' : 'var(--lobe-color-warning)';
+                    const isHovered = hoverOutpaint || hoveredIssueCode === item.code;
+                    const stroke = hoverOutpaint
+                      ? 'var(--lobe-color-primary)'
+                      : isHigh
+                        ? 'var(--lobe-color-error)'
+                        : 'var(--lobe-color-warning)';
                     return (
                       <div
                         data-risk-box={item.code}
@@ -1663,6 +1786,42 @@ function WizardBody({
                       )
                     )}
 
+                    {/* Automatic cropped-edge outpaint toggle (only shown when left/right/top clipping is detected) */}
+                    {detectedCroppedEdges.length > 0 && (
+                      <button
+                        aria-pressed={outpaintEnabled}
+                        className={wizardStyles.outpaintCard}
+                        data-enabled={outpaintEnabled ? 'true' : 'false'}
+                        data-testid="wiz-outpaint-toggle"
+                        onClick={() => setAutoOutpaintEdges((v) => !v)}
+                        onMouseEnter={() => setHoverOutpaint(true)}
+                        onMouseLeave={() => setHoverOutpaint(false)}
+                        type="button"
+                      >
+                        <span className={wizardStyles.outpaintCheck} data-checked={outpaintEnabled ? 'true' : 'false'}>
+                          {outpaintEnabled ? <Check size={11} strokeWidth={2.75} /> : null}
+                        </span>
+                        <Flexbox gap={3} style={{ flex: 1, minWidth: 0 }}>
+                          <Flexbox align={'center'} gap={6} horizontal justify={'space-between'} wrap={'wrap'}>
+                            <Flexbox align={'center'} gap={5} horizontal>
+                              <Expand size={12} style={{ color: 'var(--lobe-color-primary)', flex: 'none' }} />
+                              <Text fontSize={12} weight={600}>
+                                {t('wiz.outpaint.title')}
+                              </Text>
+                            </Flexbox>
+                            <Tag color={outpaintEnabled ? 'info' : 'default'} size={'small'}>
+                              {outpaintExtraCredits !== undefined && outpaintExtraCredits > 0
+                                ? t('wiz.outpaint.price').replace('{usd}', formatUsd(outpaintExtraCredits))
+                                : t('wiz.outpaint.extraImage')}
+                            </Tag>
+                          </Flexbox>
+                          <Text fontSize={11} style={{ lineHeight: 1.45 }} type={'secondary'}>
+                            {t('wiz.outpaint.desc').replace('{edges}', formatCroppedEdges(detectedCroppedEdges))}
+                          </Text>
+                        </Flexbox>
+                      </button>
+                    )}
+
                     {/* Top summary bar (tier is chosen in Step 1; user can go Back to change tier) */}
                     <Flexbox align={'center'} gap={8} horizontal justify={'space-between'} wrap={'wrap'}>
                       <Text fontSize={12} type={'secondary'}>
@@ -2010,6 +2169,59 @@ function WizardBody({
                 <CreditNotice error={billingError} onRetry={handleRetryFailed} requiredUsd={requiredUsd} wb={wb} />
               )}
 
+              {snap.outpaint.status === 'running' && (
+                <Flexbox
+                  data-testid="wiz-outpaint-running"
+                  gap={8}
+                  style={{
+                    border: '1px solid var(--lobe-color-primary-border)',
+                    borderRadius: 10,
+                    flex: 'none',
+                    padding: 12,
+                  }}
+                >
+                  <Flexbox align={'center'} gap={8} horizontal justify={'space-between'}>
+                    <Flexbox align={'center'} gap={6} horizontal>
+                      <Loader2 className="spin" size={15} />
+                      <Text fontSize={13} weight={600}>
+                        {t('wiz.outpaint.progressTitle').replace('{edges}', formatCroppedEdges(snap.outpaint.edges))}
+                      </Text>
+                    </Flexbox>
+                    <Text fontSize={12} style={{ fontVariantNumeric: 'tabular-nums' }} type={'secondary'}>
+                      {t('sp.backbone.elapsed').replace('{s}', String(outpaintElapsedSec))}
+                    </Text>
+                  </Flexbox>
+                  <Text fontSize={12} type={'secondary'}>
+                    {t(`wiz.outpaint.stage.${snap.outpaint.stage}`)}
+                  </Text>
+                  <ShimmerProgressBar
+                    done={false}
+                    percent={OUTPAINT_STAGE_PROGRESS[snap.outpaint.stage] ?? 14}
+                  />
+                </Flexbox>
+              )}
+
+              {snap.outpaint.status === 'done' && snap.outpaint.applied && (
+                <Flexbox
+                  align={'center'}
+                  data-testid="wiz-outpaint-done"
+                  gap={6}
+                  horizontal
+                  style={{
+                    background: 'var(--lobe-color-success-bg)',
+                    border: '1px solid var(--lobe-color-success-border)',
+                    borderRadius: 8,
+                    flex: 'none',
+                    padding: '6px 10px',
+                  }}
+                >
+                  <CheckCircle2 size={14} style={{ color: 'var(--lobe-color-success)', flex: 'none' }} />
+                  <Text fontSize={12} style={{ color: 'var(--lobe-color-success-text)' }} weight={500}>
+                    {t('wiz.outpaint.doneBadge').replace('{edges}', formatCroppedEdges(snap.outpaint.edges))}
+                  </Text>
+                </Flexbox>
+              )}
+
               {snap.mode === 'backbone' ? (
                 <div className={wizardStyles.stageScroll}>
                   <Flexbox
@@ -2024,12 +2236,18 @@ function WizardBody({
                       <Flexbox align={'center'} gap={6} horizontal>
                         {snap.backbone.status === 'done' ? (
                           <CheckCircle2 size={15} style={{ color: 'var(--lobe-color-success)' }} />
+                        ) : snap.outpaint.status === 'running' ? (
+                          <Clock size={15} style={{ opacity: 0.55 }} />
                         ) : (
                           <Loader2 className="spin" size={15} />
                         )}
                         <Text fontSize={13} weight={600}>{t('wiz.progress.backbone')}</Text>
                       </Flexbox>
-                      {snap.backbone.status === 'running' ? (
+                      {snap.outpaint.status === 'running' ? (
+                        <Text fontSize={12} type={'secondary'}>
+                          {t('wiz.outpaint.waitingSplit')}
+                        </Text>
+                      ) : snap.backbone.status === 'running' ? (
                         <Text fontSize={12} style={{ fontVariantNumeric: 'tabular-nums' }} type={'secondary'}>
                           {t('sp.backbone.elapsed').replace('{s}', String(elapsedSec))}
                         </Text>
@@ -2042,18 +2260,24 @@ function WizardBody({
                       )}
                     </Flexbox>
                     <Text fontSize={12} type={'secondary'}>
-                      {snap.backbone.status === 'done'
-                        ? t('sp.backbone.stage.done')
-                        : t(`sp.backbone.stage.${snap.backbone.stage}`)}
+                      {snap.outpaint.status === 'running'
+                        ? t('wiz.outpaint.waitingSplit')
+                        : snap.backbone.status === 'done'
+                          ? t('sp.backbone.stage.done')
+                          : t(`sp.backbone.stage.${snap.backbone.stage}`)}
                     </Text>
-                    <ShimmerProgressBar
-                      done={snap.backbone.status === 'done'}
-                      percent={snap.backbone.status === 'done' ? 100 : backboneProgress}
-                    />
-                    <BackbonePipelineStrip stage={snap.backbone.status === 'done' ? 'done' : snap.backbone.stage} />
+                    {snap.outpaint.status !== 'running' && (
+                      <>
+                        <ShimmerProgressBar
+                          done={snap.backbone.status === 'done'}
+                          percent={snap.backbone.status === 'done' ? 100 : backboneProgress}
+                        />
+                        <BackbonePipelineStrip stage={snap.backbone.status === 'done' ? 'done' : snap.backbone.stage} />
+                      </>
+                    )}
                   </Flexbox>
 
-                  {snap.backbone.status !== 'done' && (
+                  {snap.outpaint.status !== 'running' && snap.backbone.status !== 'done' && (
                     <SplitDissectionStage
                       compact={targetExprLayers.length > 0}
                       elapsedSec={elapsedSec}
@@ -2169,6 +2393,9 @@ function WizardBody({
                     </Tooltip>
                   )}
                 </Flexbox>
+                {snap.outpaint.status === 'error' && snap.outpaint.error && (
+                  <Text fontSize={12} type={'danger'}>{snap.outpaint.error}</Text>
+                )}
                 {snap.mode === 'backbone' && snap.backbone.status === 'error' && snap.backbone.error && (
                   <Text fontSize={12} type={'danger'}>{snap.backbone.error}</Text>
                 )}

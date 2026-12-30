@@ -22,6 +22,21 @@ export { CREDITS_PER_DOLLAR, type ModelPricing } from './lib/imageCost.ts';
 export * from './lib/billing.ts';
 export * from './lib/splitPlan.ts';
 export {
+  buildEdgeOutpaintPrompt,
+  compositeOutpaintedImage,
+  computeOutpaintLayout,
+  CROPPED_EDGES,
+  detectCroppedEdges,
+  mergeEdgeCropWithSuitability,
+  prepareOutpaintCanvas,
+  type CroppedEdge,
+  type CroppedEdgeBox,
+  type EdgeContactSpan,
+  type EdgeCropReport,
+  type OutpaintCompositeResult,
+  type OutpaintLayout,
+} from './core/edgeOutpaint.ts';
+export {
   assemblePsdLayers,
   buildPartsPsd,
   buildSeeThroughSidecar,

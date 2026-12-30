@@ -1,3 +1,4 @@
+import type { CroppedEdge, EdgeCropReport } from '../core/edgeOutpaint.ts';
 import type { HybridBackboneStats } from '../core/hybridSplit.ts';
 import { appendRepairAddendum, type TargetedRedrawPlan } from '../core/qaAutoHeal.ts';
 import type { CompositeQAReport } from '../core/splitRefine.ts';
@@ -52,6 +53,8 @@ import {
   drawLayer,
   layerDefaultPrompt,
   mergeBackboneOverlays,
+  outpaintCroppedEdges,
+  type OutpaintTransportStage,
   type PlacedCache,
   prepareSplit,
   refineSplitCrops,
@@ -67,6 +70,16 @@ import { rawToCanvas } from './imageio.ts';
 export type LayerStatus = 'idle' | 'queued' | 'running' | 'done' | 'error';
 export type SplitMode = 'backbone' | 'layers';
 export type BackboneStage = 'idle' | 'uploading' | 'queued' | 'running' | 'downloading' | 'assembling' | 'done' | 'error';
+export type OutpaintStage = 'idle' | OutpaintTransportStage | 'done' | 'error';
+
+export interface OutpaintState {
+  applied: boolean;
+  edges: CroppedEdge[];
+  error: string;
+  stage: OutpaintStage;
+  startedAt: number | null;
+  status: 'idle' | 'running' | 'done' | 'error';
+}
 
 export interface SplitLayerState {
   edited: boolean;
@@ -166,6 +179,8 @@ export interface SplitSnapshot {
   customPlan: SplitCustomPlan | null;
   /** Transparent RGBA foreground cutout object URL of the active artwork (null if original already has alpha or full-bleed backdrop). */
   cutoutUrl: string | null;
+  /** Deterministic cropped-edge report measured on the unpadded original artwork (available as soon as prepare finishes). */
+  edgeCrop: EdgeCropReport | null;
   /** a vision model is looking for accessories */
   detecting: boolean;
   /** Zero-GPU Phase 2 automatic enhancements added during the latest Nano Banana assembly. */
@@ -181,6 +196,8 @@ export interface SplitSnapshot {
   /** Active split workflow mode: fused GPU backbone (with Nano Banana expression add-ons) vs legacy layer-by-layer. */
   mode: SplitMode;
   name: string;
+  /** Automatic pre-split cropped-edge outpainting state (only active when clipped edges are enabled in plan). */
+  outpaint: OutpaintState;
   phase: 'preparing' | 'ready' | 'error';
   /** Latest static composite Auto-QA report across assembled rest-pose layers. */
   qa: CompositeQAReport | null;
@@ -257,6 +274,8 @@ const BACKBONE_EXPRESSION_SET = new Set<string>(ALL_EXPRESSION_IDS);
 export class SplitSession {
   private abort = new AbortController();
   private backboneAbort: AbortController | null = null;
+  private outpaintAbort: AbortController | null = null;
+  private outpaintApplied = false;
   /** Cached GPU backbone assembly so switching modes/tiers or adding Nano Banana overlays never loses or re-bills the backbone. */
   private backboneBase: BackboneAssembled | null = null;
   private backboneTier: Tier['id'] = 'standard';
@@ -339,6 +358,7 @@ export class SplitSession {
       customPlan: null,
       cutoutUrl: null,
       detecting: false,
+      edgeCrop: null,
       enhancement: null,
       error: '',
       expressionLayers: [],
@@ -347,6 +367,14 @@ export class SplitSession {
       layers: [],
       mode: 'layers',
       name,
+      outpaint: {
+        applied: false,
+        edges: [],
+        error: '',
+        stage: 'idle',
+        startedAt: null,
+        status: 'idle',
+      },
       phase: 'preparing',
       qa: null,
       sourceDim: opts.initialDim ?? null,
@@ -434,8 +462,9 @@ export class SplitSession {
         const ctx = await prepareSplit(blob, opts.layout && dim ? scaleLayoutHint(opts.layout, dim.width) : undefined);
         if (this.disposed) throw new Error('disposed');
         this.ctx = ctx;
-        if (dim && !this.snap.sourceDim) {
-          this.snap = { ...this.snap, sourceDim: dim };
+        const nextEdgeCrop = ctx.edgeCrop ?? this.snap.edgeCrop;
+        if ((dim && !this.snap.sourceDim) || nextEdgeCrop !== this.snap.edgeCrop) {
+          this.snap = { ...this.snap, edgeCrop: nextEdgeCrop, ...(dim && !this.snap.sourceDim ? { sourceDim: dim } : {}) };
           this.refresh();
         }
         if (opts.withCutout) {
@@ -572,6 +601,7 @@ export class SplitSession {
           unitPriceUsd: resolveBackbonePriceUsd(bbPricing),
         },
         cutoutUrl,
+        edgeCrop: ctx.edgeCrop ?? null,
         error: '',
         mode: this.mode,
         phase: 'ready',
@@ -643,6 +673,8 @@ export class SplitSession {
   dispose(): void {
     this.disposed = true;
     this.abort.abort();
+    this.outpaintAbort?.abort();
+    this.outpaintAbort = null;
     this.backboneAbort?.abort();
     this.backboneAbort = null;
     this.standardizeAbort?.abort();
@@ -939,6 +971,7 @@ export class SplitSession {
 
     this.source = nextBlob;
     this.sourceUrlOwned = true;
+    this.outpaintApplied = false;
     const nextSourceUrl = URL.createObjectURL(nextBlob);
     const nextDim = await sourceSize(nextBlob).catch(() => null);
     this.analysis = null;
@@ -953,6 +986,8 @@ export class SplitSession {
       analysis: null,
       analyzing: true,
       cutoutUrl: reusedCutoutUrl,
+      edgeCrop: null,
+      outpaint: { applied: false, edges: [], error: '', stage: 'idle', startedAt: null, status: 'idle' },
       sourceDim: nextDim,
       sourceUrl: nextSourceUrl,
       standardize: {
@@ -981,6 +1016,10 @@ export class SplitSession {
       ]);
       if (this.disposed) return false;
       this.ctx = ctx;
+      if (ctx.edgeCrop) {
+        this.snap = { ...this.snap, edgeCrop: ctx.edgeCrop };
+        this.refresh();
+      }
       if (cutoutBlob) {
         this.snap = { ...this.snap, cutoutUrl: URL.createObjectURL(cutoutBlob) };
         this.refresh();
@@ -1013,6 +1052,7 @@ export class SplitSession {
     }
 
     this.source = this.originalSource;
+    this.outpaintApplied = false;
     const origDim = await sourceSize(this.source).catch(() => null);
     this.analysis = this.originalAnalysis;
     this.analysisPromise = null;
@@ -1027,6 +1067,8 @@ export class SplitSession {
       analysis: this.analysis,
       analyzing: false,
       cutoutUrl: this.originalCutoutUrl,
+      edgeCrop: this.analysis?.edgeCrop ?? null,
+      outpaint: { applied: false, edges: [], error: '', stage: 'idle', startedAt: null, status: 'idle' },
       sourceDim: origDim,
       sourceUrl: originalUrl,
       standardize: {
@@ -1146,6 +1188,11 @@ export class SplitSession {
       }
       if (this.disposed) return false;
     }
+    const wantOutpaint = plan?.outpaintEdges?.length ? [...plan.outpaintEdges] : [];
+    if (wantOutpaint.length > 0 && !this.outpaintApplied && typeof outpaintCroppedEdges === 'function') {
+      const ok = await this.runOutpaint(wantOutpaint);
+      if (!ok || this.disposed) return false;
+    }
     if (mode === 'backbone') {
       if (previewFirst && !this.assembledOnce) {
         await this.assemble();
@@ -1219,14 +1266,154 @@ export class SplitSession {
     this.refresh();
   }
 
+  /**
+   * Automatically expands & outpaints clipped frame edge(s) (`left`, `right`, `top`) before decomposition,
+   * upgrading `this.source` and `this.ctx` seamlessly so all downstream backbone/layer splits receive the
+   * complete character silhouette. Never runs twice for the same source.
+   */
+  private async runOutpaint(edges: readonly CroppedEdge[]): Promise<boolean> {
+    if (this.disposed || !this.source || edges.length === 0 || this.outpaintApplied) return true;
+    this.outpaintAbort?.abort();
+    const ctl = new AbortController();
+    this.outpaintAbort = ctl;
+
+    const patchOutpaint = (patch: Partial<OutpaintState>) => {
+      this.snap = { ...this.snap, outpaint: { ...this.snap.outpaint, ...patch } };
+      this.refresh();
+    };
+    this.snap = { ...this.snap, billingError: null };
+    patchOutpaint({
+      applied: false,
+      edges: [...edges],
+      error: '',
+      stage: 'preparing',
+      startedAt: Date.now(),
+      status: 'running',
+    });
+
+    try {
+      let result: Awaited<ReturnType<typeof outpaintCroppedEdges>>;
+      for (let attempt = 0; ; attempt++) {
+        try {
+          result = await outpaintCroppedEdges(this.source, edges, ctl.signal, (stage) => {
+            if (!ctl.signal.aborted && !this.disposed && this.snap.outpaint.status === 'running') {
+              patchOutpaint({ stage });
+            }
+          });
+          break;
+        } catch (e) {
+          if (ctl.signal.aborted || (e as Error).name === 'AbortError' || e instanceof NotSignedInError || isInsufficientCredits(e)) throw e;
+          if (attempt >= RETRIES) throw e;
+        }
+      }
+      if (ctl.signal.aborted || this.disposed) return false;
+
+      if (!this.originalSource) {
+        this.originalSource = this.source;
+        this.originalCutoutUrl = this.snap.cutoutUrl;
+        this.originalAnalysis = this.analysis;
+      }
+
+      const nextBlob = result.blob;
+      const prevSourceUrl = this.snap.sourceUrl;
+      const nextSourceUrl = URL.createObjectURL(nextBlob);
+      const nextDim = await sourceSize(nextBlob).catch(() => null);
+      const [nextCtx, cutoutBlob] = await Promise.all([
+        prepareSplit(nextBlob),
+        typeof buildForegroundCutout === 'function' ? buildForegroundCutout(nextBlob).catch(() => null) : Promise.resolve(null),
+      ]);
+      if (ctl.signal.aborted || this.disposed) {
+        URL.revokeObjectURL(nextSourceUrl);
+        return false;
+      }
+
+      if (this.sourceUrlOwned && prevSourceUrl && prevSourceUrl !== this.snap.standardize.originalSourceUrl) {
+        URL.revokeObjectURL(prevSourceUrl);
+      }
+
+      if (this.snap.cutoutUrl && this.snap.cutoutUrl !== this.originalCutoutUrl) {
+        URL.revokeObjectURL(this.snap.cutoutUrl);
+      }
+      const nextCutoutUrl = cutoutBlob ? URL.createObjectURL(cutoutBlob) : null;
+
+      this.source = nextBlob;
+      this.sourceUrlOwned = true;
+      this.ctx = nextCtx;
+      this.outpaintApplied = true;
+      this.cache.clear();
+      this.backboneBase = null;
+
+      this.snap = {
+        ...this.snap,
+        cutoutUrl: nextCutoutUrl,
+        edgeCrop: nextCtx.edgeCrop ?? null,
+        outpaint: {
+          applied: true,
+          edges: [...edges],
+          error: '',
+          stage: 'done',
+          startedAt: null,
+          status: 'done',
+        },
+        sourceDim: nextDim ?? this.snap.sourceDim,
+        sourceUrl: nextSourceUrl,
+      };
+      this.refresh();
+      return true;
+    } catch (e) {
+      if ((e as Error).name === 'AbortError' || this.disposed) {
+        if (!this.disposed) {
+          patchOutpaint({ error: '', stage: 'idle', startedAt: null, status: 'idle' });
+        }
+        return false;
+      }
+      if (e instanceof NotSignedInError) {
+        this.hooks.onAuthError();
+      } else if (isInsufficientCredits(e)) {
+        this.snap = { ...this.snap, billingError: e };
+        this.hooks.onBillingError?.(e);
+      }
+      patchOutpaint({
+        error: (e as Error).message,
+        stage: 'error',
+        startedAt: null,
+        status: 'error',
+      });
+      return false;
+    } finally {
+      if (this.outpaintAbort === ctl) this.outpaintAbort = null;
+    }
+  }
+
   /** Stops what is being drawn: layers not finished go back to waiting. Images already requested from LobeHub may still be billed. */
   stop(): void {
     this.abort.abort();
     this.abort = new AbortController();
+    this.stopOutpaint();
     this.stopBackbone();
     this.queue.length = 0;
     for (const [id, st] of [...this.states]) {
       if (st.status === 'running' || st.status === 'queued') this.patch(id, { status: this.done.has(id) ? 'done' : 'idle' });
+    }
+  }
+
+  /** Cancels an in-flight pre-split edge outpainting step. */
+  stopOutpaint(): void {
+    if (!this.outpaintAbort) return;
+    this.outpaintAbort.abort();
+    this.outpaintAbort = null;
+    if (this.snap.outpaint.status === 'running') {
+      this.snap = {
+        ...this.snap,
+        outpaint: {
+          ...this.snap.outpaint,
+          error: '',
+          stage: this.outpaintApplied ? 'done' : 'idle',
+          startedAt: null,
+          status: this.outpaintApplied ? 'done' : 'idle',
+        },
+      };
+      this.refresh();
     }
   }
 
