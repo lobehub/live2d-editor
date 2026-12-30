@@ -314,7 +314,7 @@ function Body({ onClose, onOpenWizard, session, wb }: { onClose: () => void; onO
                       block
                       data-testid="split-tier"
                       onChange={(v) => session.setTier(v as Tier['id'])}
-                      options={TIERS.map((x) => {
+                      options={(snap.tierId === 'standard' ? TIERS : TIERS.filter((x) => x.id !== 'standard')).map((x) => {
                         const locked = TIERS.indexOf(x) < TIERS.findIndex((y) => y.id === snap.floorTierId);
                         const label = `${t(`split.tier.${x.id}`).replace(/\s*[（(].*[）)]/, '')} · ${tierImages(x)}`;
                         return { disabled: !x.available || locked, label: locked ? <Tooltip title={t('sp.tierLocked')}><span>{label}</span></Tooltip> : label, value: x.id };
