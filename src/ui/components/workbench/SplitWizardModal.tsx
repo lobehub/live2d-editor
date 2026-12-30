@@ -570,7 +570,7 @@ const wizardStyles = createStaticStyles(({ css, cssVar }) => ({
     border-radius: 5px;
     border: 1.5px solid ${cssVar.colorBorder};
     background: ${cssVar.colorBgContainer};
-    color: ${cssVar.colorTextLightSolid};
+    color: ${cssVar.colorBgLayout};
     transition: border-color 120ms ease, background-color 120ms ease;
 
     &[data-checked='true'] {
@@ -1572,7 +1572,7 @@ function WizardBody({
                             style={{
                               background: 'var(--lobe-color-primary)',
                               borderRadius: 4,
-                              color: 'var(--lobe-color-text-light-solid)',
+                              color: 'var(--lobe-color-bg-layout)',
                               fontSize: 10,
                               fontWeight: 600,
                               left: 2,
@@ -1604,6 +1604,11 @@ function WizardBody({
                       : isHigh
                         ? 'var(--lobe-color-error)'
                         : 'var(--lobe-color-warning)';
+                    const pillTextColor = hoverOutpaint
+                      ? 'var(--lobe-color-bg-layout)'
+                      : isHigh
+                        ? 'var(--lobe-color-text-light-solid)'
+                        : '#141414';
                     return (
                       <div
                         data-risk-box={item.code}
@@ -1626,7 +1631,7 @@ function WizardBody({
                             style={{
                               background: stroke,
                               borderRadius: 4,
-                              color: 'var(--lobe-color-text-light-solid)',
+                              color: pillTextColor,
                               fontSize: 10,
                               fontWeight: 600,
                               left: 2,
@@ -2111,8 +2116,12 @@ function WizardBody({
                         onMouseLeave={() => setHoverOutpaint(false)}
                         type="button"
                       >
-                        <span className={wizardStyles.outpaintCheck} data-checked={outpaintEnabled ? 'true' : 'false'}>
-                          {outpaintEnabled ? <Check size={11} strokeWidth={2.75} /> : null}
+                        <span
+                          aria-hidden="true"
+                          className={wizardStyles.outpaintCheck}
+                          data-checked={outpaintEnabled ? 'true' : 'false'}
+                        >
+                          {outpaintEnabled ? <Check size={12} strokeWidth={3} /> : null}
                         </span>
                         <Flexbox gap={3} style={{ flex: 1, minWidth: 0 }}>
                           <Flexbox align={'center'} gap={6} horizontal justify={'space-between'} wrap={'wrap'}>
