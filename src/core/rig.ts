@@ -80,7 +80,8 @@ const SWAY: SwayRule[] = [
   { re: /^skirt_l$/i, physics: 'skirt_l', name: 'Skirt L', gain: 'ParamSkirtSway', stiffness: 52, damping: 3.4, inertia: 9, idle: 0.34, weightPower: 1.15, manual: '' },
   { re: /^skirt_c$/i, physics: 'skirt_c', name: 'Skirt C', gain: 'ParamSkirtSway', stiffness: 62, damping: 4.0, inertia: 7, idle: 0.26, weightPower: 1.1, manual: '' },
   { re: /^skirt_r$/i, physics: 'skirt_r', name: 'Skirt R', gain: 'ParamSkirtSway', stiffness: 54, damping: 3.5, inertia: 9, idle: 0.34, weightPower: 1.15, manual: '' },
-  { re: /^skirt(?!_(?:waist|l|c|r)$)/i, physics: 'skirt', name: 'Skirt', gain: 'ParamSkirtSway', stiffness: 60, damping: 4, inertia: 7, idle: 0.25, weightPower: 1.0, manual: '' },
+  { re: /^skirt_back$/i, physics: 'skirt_back', name: 'Back skirt', gain: 'ParamSkirtSway', stiffness: 48, damping: 3.6, inertia: 10, idle: 0.3, weightPower: 1.15, manual: '' },
+  { re: /^skirt(?!_(?:waist|l|c|r|back)$)/i, physics: 'skirt', name: 'Skirt', gain: 'ParamSkirtSway', stiffness: 60, damping: 4, inertia: 7, idle: 0.25, weightPower: 1.0, manual: '' },
   { re: /^(hip_pouch_ribbon_[lr]|ribbon_[lr]|ribbon_bow|strap_[lr])$/i, physics: 'ribbon', name: 'Ribbon / pouch', gain: 'ParamSkirtSway', stiffness: 55, damping: 3, inertia: 12, idle: 0.5, weightPower: 1.2, manual: '' },
 ];
 
@@ -212,7 +213,7 @@ export function buildPhysics(ids: Iterable<string>): PhysicsDef[] {
           ? r.physics.replace(/_low$/, '')
           : /^hair_back_low_[lcr]$/.test(r.physics)
             ? 'hair_back'
-            : /^skirt_[lcr]$/.test(r.physics) && hasSkirtWaist
+            : /^skirt_(?:[lcr]|back)$/.test(r.physics) && hasSkirtWaist
               ? 'skirt_waist'
               : r.physics.startsWith('hair_tip_')
                 ? r.physics.replace('hair_tip_', 'hair_side_')

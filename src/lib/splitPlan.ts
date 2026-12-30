@@ -263,7 +263,7 @@ export function backboneRedrawIdOf(partId: string): string | null {
   if (arm) return `arm_${arm[1].toLowerCase()}`;
   const leg = /^leg_([lr])_(thigh|calf|foot)$/i.exec(partId);
   if (leg) return `leg_${leg[1].toLowerCase()}`;
-  if (/^skirt_(waist|l|c|r)$/i.test(partId)) return 'skirt';
+  if (/^skirt_(waist|l|c|r|back)$/i.test(partId)) return 'skirt';
   const eye = /^eye_[lr]_(sclera|iris|lashes(?:_upper|_lower)?|highlight(?:_sub)?)$/i.exec(partId);
   if (eye) return `eye_${eye[1].toLowerCase().replace(/_(upper|lower|sub)$/, '')}`;
   if (partId === 'mouth_lip_upper' || partId === 'mouth_lip_lower') return 'mouth';

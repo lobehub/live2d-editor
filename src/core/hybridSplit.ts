@@ -23,6 +23,7 @@ import {
   restoreVisibleSourcePixels,
   sanitizeEyeHighlightsInSclera,
   sanitizeNeckLayerOrder,
+  separateBackSkirt,
   solveOcclusionDag,
   type SourceForegroundMask,
 } from './splitRefine.ts';
@@ -1970,6 +1971,7 @@ export function assembleHybridBackbone(
   parts = extendArmUnderBody(parts, layout).parts;
   parts = extendShoulderCapUnderTorso(parts, layout).parts;
   parts = extendLegUnderSkirt(parts, layout).parts;
+  parts = separateBackSkirt(parts, layout, { source }).parts;
   parts = extendHairRootsUnderParent(parts, layout).parts;
 
   // 6. Procedural commercial lighting & clipping layers (derived AFTER lossless restoration so eye highlights are crisp)

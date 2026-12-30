@@ -30,6 +30,7 @@ import {
   harmonizeFaceVariantsToFace,
   healSkirtHemCreaseOnLegs,
   isLayerMisplaced,
+  isRearBodyGarmentLabel,
   type OcclusionConflict,
   promoteOccludingArmSegments,
   recoverMissingNeckFromSource,
@@ -38,6 +39,7 @@ import {
   sanitizeClosedEyeVariants,
   sanitizeEyeHighlightsInSclera,
   sanitizeNeckLayerOrder,
+  separateBackSkirt,
   solveOcclusionDag,
   splitLeftRightCC,
   stripOpaqueFlatBackdrop,
@@ -1047,6 +1049,7 @@ export async function assembleSplit(
     assembledParts = carveDuplicateLimbsFromBody(assembledParts, scaledLayout).parts;
     assembledParts = extendLegUnderSkirt(assembledParts, scaledLayout).parts;
     assembledParts = healSkirtHemCreaseOnLegs(assembledParts).parts;
+    assembledParts = separateBackSkirt(assembledParts, scaledLayout, { source: scaledSrc }).parts;
     assembledParts = extendNeckUnderFace(assembledParts, scaledLayout).parts;
     assembledParts = extendArmUnderBody(assembledParts, scaledLayout).parts;
     assembledParts = extendShoulderCapUnderTorso(assembledParts, scaledLayout).parts;
@@ -1268,6 +1271,7 @@ const BASE_META: Record<string, Meta> = {
   jacket_torso: { group: 'body', name: 'Outer Jacket', nameZh: '外套', z: 3.6 },
   mouth: { group: 'face', name: 'Mouth', nameZh: '嘴', z: 9 },
   tail: { group: 'body', name: 'Tail', nameZh: '尾巴', z: 2.5 },
+  skirt_back: { group: 'body', name: 'Back Skirt', nameZh: '后裙', z: 2.4 },
   skirt: { group: 'body', name: 'Skirt', nameZh: '裙子', z: 4 },
   leg_l: { group: 'body', name: 'Left Leg', nameZh: '左腿', z: 2.8 },
   leg_r: { group: 'body', name: 'Right Leg', nameZh: '右腿', z: 2.8 },
@@ -1327,7 +1331,10 @@ const metaOf = (id: string): Meta => {
   if (known) return known;
   if (isCustomLayer(id)) {
     const n = customNames.get(id);
-    return { group: 'accessory', name: n?.name ?? id, nameZh: n?.nameZh ?? n?.name ?? id, z: id.includes('_head_') ? 11.4 : 5.1 };
+    const isRearBody =
+      !id.includes('_head_') &&
+      (isRearBodyGarmentLabel(id) || (n?.name ? isRearBodyGarmentLabel(n.name) : false) || (n?.nameZh ? isRearBodyGarmentLabel(n.nameZh) : false));
+    return { group: 'accessory', name: n?.name ?? id, nameZh: n?.nameZh ?? n?.name ?? id, z: id.includes('_head_') ? 11.4 : isRearBody ? 2.3 : 5.1 };
   }
   const eye = /^eye_([lr])_(\w+)$/.exec(id);
   if (eye) {
