@@ -1,5 +1,15 @@
 import { analyzeSplitParts, createImageTopic, decomposeBackbone, detectFaceLayout, detectParts, fetchGeneratedBlob, generateImage, uploadReference } from '../platform/index.ts';
 import { applyCommercialStage2, type CommercialStage2Stats } from '../core/commercialSplit.ts';
+import {
+  buildEdgeOutpaintPrompt,
+  compositeOutpaintedImage,
+  computeOutpaintLayout,
+  type CroppedEdge,
+  detectCroppedEdges,
+  type EdgeCropReport,
+  mergeEdgeCropWithSuitability,
+  prepareOutpaintCanvas,
+} from '../core/edgeOutpaint.ts';
 import { assembleHybridBackbone, deriveProceduralLayers, extractResidualAccessories, type HybridBackboneStats, subdivideHairLayers } from '../core/hybridSplit.ts';
 import { autoHealProductionQA } from '../core/qaAutoHeal.ts';
 import { cleanReferenceBackground, isFaceLayoutCorrupted, resolveFaceLayoutFromLayers, sanitizeLayout, type FullLayerSample } from '../core/segmentation.ts';
@@ -74,8 +84,8 @@ const MAX_REFERENCE_BYTES = 3.8 * 1024 * 1024;
 const toBlob = (c: HTMLCanvasElement, type: string, quality?: number): Promise<Blob> =>
   new Promise((ok, bad) => c.toBlob((b) => (b ? ok(b) : bad(new Error('encode failed'))), type, quality));
 
-/** The picture on a white canvas of exactly a ratio the model takes, small enough to upload. */
-export async function prepareReference(source: Blob): Promise<{ blob: Blob; height: number; ratio: ReturnType<typeof nearestRatio>; width: number }> {
+/** The picture on a white canvas of exactly a ratio the model takes, small enough to upload, plus unpadded edge-crop detection. */
+export async function prepareReference(source: Blob): Promise<{ blob: Blob; edgeCrop: EdgeCropReport; height: number; ratio: ReturnType<typeof nearestRatio>; width: number }> {
   const bmp = await createImageBitmap(source);
   const ratio = nearestRatio(bmp.width, bmp.height);
   const { canvasH, canvasW, scale } = paddedSize(bmp.width, bmp.height, ratio);
@@ -96,14 +106,95 @@ export async function prepareReference(source: Blob): Promise<{ blob: Blob; heig
   sg.drawImage(bmp, 0, 0, srcCanvas.width, srcCanvas.height);
   bmp.close();
   const srcImg = sg.getImageData(0, 0, srcCanvas.width, srcCanvas.height);
-  const cleaned = cleanReferenceBackground({ data: srcImg.data, height: srcCanvas.height, width: srcCanvas.width });
+  const srcRaw: RawImage = { data: srcImg.data, height: srcCanvas.height, width: srcCanvas.width };
+  const edgeCrop = detectCroppedEdges(srcRaw);
+  const cleaned = cleanReferenceBackground(srcRaw);
   if (cleaned.changed) {
     sg.putImageData(new ImageData(new Uint8ClampedArray(cleaned.image.data), cleaned.image.width, cleaned.image.height), 0, 0);
   }
   g.drawImage(srcCanvas, (canvasW - srcCanvas.width) / 2, (canvasH - srcCanvas.height) / 2);
   let blob = await toBlob(c, 'image/png');
   if (blob.size > MAX_REFERENCE_BYTES) blob = await toBlob(c, 'image/jpeg', 0.92);
-  return { blob, height: canvasH, ratio, width: canvasW };
+  return { blob, edgeCrop, height: canvasH, ratio, width: canvasW };
+}
+
+export type OutpaintTransportStage = 'preparing' | 'uploading' | 'running' | 'downloading' | 'compositing';
+
+export interface OutpaintEdgesResult {
+  addedForegroundPixels: number;
+  alignedMae: number;
+  blob: Blob;
+  usedPixelLock: boolean;
+}
+
+/**
+ * Expands the canvas along the detected clipped frame edge(s) (`left`, `right`, `top`), calls Nano Banana 3 (2K)
+ * once to seamlessly complete the cropped silhouette (e.g. cut-off arm/sleeve/hair/hat), and pixel-lock composites
+ * the untouched original interior so facial features and art style stay 100% faithful.
+ */
+export async function outpaintCroppedEdges(
+  source: Blob,
+  edges: readonly CroppedEdge[],
+  signal: AbortSignal,
+  onStatus?: (stage: OutpaintTransportStage) => void,
+): Promise<OutpaintEdgesResult> {
+  onStatus?.('preparing');
+  const raw = await blobToRaw(source, 2048);
+  if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
+
+  const detected = detectCroppedEdges(raw);
+  const layout = computeOutpaintLayout(raw.width, raw.height, edges, {
+    bottomTouched: detected.bottomTouched,
+    maxSide: 2048,
+  });
+  const { canvas, cleanedOriginal } = prepareOutpaintCanvas(raw, layout);
+  const paddedCanvasEl = rawToCanvas(canvas);
+  let paddedBlob = await toBlob(paddedCanvasEl, 'image/png');
+  if (paddedBlob.size > MAX_REFERENCE_BYTES) paddedBlob = await toBlob(paddedCanvasEl, 'image/jpeg', 0.92);
+  if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
+
+  onStatus?.('uploading');
+  const ext = paddedBlob.type === 'image/png' ? 'png' : 'jpg';
+  const refUrl = await uploadReference(paddedBlob, `live2d-outpaint-source.${ext}`);
+  if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
+
+  onStatus?.('running');
+  const prompt = buildEdgeOutpaintPrompt(layout.edges, { bottomFlush: layout.bottomFlush });
+  const img = await generateImage(
+    {
+      aspectRatio: layout.ratio,
+      imageUrls: [refUrl],
+      prompt,
+      resolution: '2K',
+    },
+    {
+      onStatus: () => {
+        if (!signal.aborted) onStatus?.('running');
+      },
+      signal,
+    },
+  );
+  if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
+
+  onStatus?.('downloading');
+  const genBlob = await fetchGeneratedBlob(img.url);
+  if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
+
+  onStatus?.('compositing');
+  const genRaw = await blobToRaw(genBlob, 2048);
+  if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
+
+  const composited = compositeOutpaintedImage(cleanedOriginal, genRaw, layout);
+  const outCanvas = rawToCanvas(composited.image);
+  let outBlob = await toBlob(outCanvas, 'image/png');
+  if (outBlob.size > MAX_REFERENCE_BYTES) outBlob = await toBlob(outCanvas, 'image/jpeg', 0.92);
+
+  return {
+    addedForegroundPixels: composited.addedForegroundPixels,
+    alignedMae: composited.alignedMae,
+    blob: outBlob,
+    usedPixelLock: composited.usedPixelLock,
+  };
 }
 
 /** A close-up of `rect` on a white canvas of `ratio`, enlarged to fit, ready to upload as a reference picture. */
@@ -127,6 +218,8 @@ export type SplitLayerId = string;
 /** What is known about the picture before anything is drawn: its reference canvas, the local split and the close-up crops. */
 export interface SplitCtx {
   crops: Map<CropId, { blob: Blob; geom: CloseupGeom }>;
+  /** Deterministic pixel-level cropped frame edge report measured on the unpadded original source. */
+  edgeCrop?: EdgeCropReport;
   local: Model;
   /** True when the caller supplied a tuned layout (e.g. a saved work/sample), so auto-refinement must not override it. */
   lockedLayout: boolean;
@@ -172,7 +265,7 @@ export async function prepareSplit(source: Blob, layout?: Partial<Layout>): Prom
     l.neckY = layout.neckY !== undefined ? layout.neckY * k : l.face.y + l.face.h;
   }
   const crops = await buildCrops(raw, local.layout);
-  return { crops, local, lockedLayout: !!layout, raw, ref, uploads: new Map() };
+  return { crops, edgeCrop: ref.edgeCrop, local, lockedLayout: !!layout, raw, ref, uploads: new Map() };
 }
 
 /** Returns the close-up geometry that will be used to draw `id`, or undefined for full-canvas layers. */
@@ -1206,13 +1299,18 @@ export async function analyzeArtwork(ctx: SplitCtx): Promise<SplitArtworkAnalysi
     const vision = await analyzeSplitParts(url);
     if (vision) {
       setCustomNames(vision.extras);
-      return vision;
+      const edgeCrop = mergeEdgeCropWithSuitability(ctx.edgeCrop, vision.suitability);
+      return { ...vision, edgeCrop };
     }
     const extras = await detectParts(url).catch(() => [] as DetectedPart[]);
     setCustomNames(extras);
-    return fallbackSplitAnalysis(ctx.local.layout, ctx.raw.width, ctx.raw.height, extras);
+    const fb = fallbackSplitAnalysis(ctx.local.layout, ctx.raw.width, ctx.raw.height, extras);
+    const edgeCrop = mergeEdgeCropWithSuitability(ctx.edgeCrop, fb.suitability);
+    return { ...fb, edgeCrop };
   } catch {
-    return fallbackSplitAnalysis(ctx.local.layout, ctx.raw.width, ctx.raw.height, []);
+    const fb = fallbackSplitAnalysis(ctx.local.layout, ctx.raw.width, ctx.raw.height, []);
+    const edgeCrop = mergeEdgeCropWithSuitability(ctx.edgeCrop, fb.suitability);
+    return { ...fb, edgeCrop };
   }
 }
 

@@ -1,3 +1,4 @@
+import type { CroppedEdge, EdgeCropReport } from '../core/edgeOutpaint.ts';
 import type { ModelPricing } from './imageCost.ts';
 import { CREDITS_PER_DOLLAR, imageCredits } from './imageCost.ts';
 
@@ -1097,6 +1098,8 @@ export function recommendedStandardizeFraming(framing: ArtworkFraming): Standard
 
 /** Result of one pre-split artwork analysis pass (cached per artwork across tier switches). */
 export interface SplitArtworkAnalysis {
+  /** Cropped frame edge report (left/right/top) combining pixel border detection and suitability analysis. */
+  edgeCrop?: EdgeCropReport;
   groups: Record<AnalyzablePartKey, AnalyzedPartPresence>;
   extras: DetectedPartWithBox[];
   source: 'vision' | 'heuristic';
@@ -1143,6 +1146,8 @@ export interface SplitCustomPlan {
   enabledExpressions: readonly CloseupId[];
   /** Enabled custom detected accessory IDs. */
   enabledExtraIds: readonly string[];
+  /** Frame edges (`left`, `right`, `top`) to automatically expand & outpaint before splitting. */
+  outpaintEdges?: readonly CroppedEdge[];
 }
 
 export const ANALYZE_SPLIT_PROMPT =
