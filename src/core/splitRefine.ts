@@ -5097,6 +5097,7 @@ export function extendArmUnderBody(parts: Part[], layout: Layout): ArmExtendResu
     }
 
     const startRow = Math.max(firstValidRow, Math.floor(armH * 0.04));
+    const maxArmProbe = Math.max(12, Math.min(36, Math.round(Math.max(24, layout.face.w) * 0.12)));
     for (let ri = startRow; ri <= upperEnd; ri++) {
       if (rowInnerX[ri] < 0) continue;
       const curW = rowWidthArr[ri];
@@ -5104,7 +5105,7 @@ export function extendArmUnderBody(parts: Part[], layout: Layout): ArmExtendResu
       const gy = armTopY + ri;
       const ix = rowInnerX[ri];
       let entryDx = -1;
-      for (let probe = 0; probe <= 10; probe++) {
+      for (let probe = 0; probe <= maxArmProbe; probe++) {
         if (inBodyInterior(ix + inwardDir * probe, gy, 2)) {
           entryDx = probe;
           break;
@@ -5228,8 +5229,7 @@ export function extendArmUnderBody(parts: Part[], layout: Layout): ArmExtendResu
         if (entryDx < 0 || deficit <= 0 || rowR[ri] < 0) continue;
         const gy = armTopY + ri;
         const ix = rowInnerX[ri];
-        const startStep = entryDx <= 3 ? 1 : entryDx;
-        for (let step = startStep; step <= entryDx + deficit; step++) {
+        for (let step = 1; step <= entryDx + deficit; step++) {
           const gx = ix + inwardDir * step;
           if (step > entryDx && !inBodyInterior(gx, gy, 2)) break;
           if (gx < minWriteX) minWriteX = gx;
@@ -5275,8 +5275,7 @@ export function extendArmUnderBody(parts: Part[], layout: Layout): ArmExtendResu
         const baseB = sb / Math.max(1, cnt);
 
         const ix = rowInnerX[ri];
-        const startStep = entryDx <= 3 ? 1 : entryDx;
-        for (let step = startStep; step <= entryDx + deficit; step++) {
+        for (let step = 1; step <= entryDx + deficit; step++) {
           const gx = ix + inwardDir * step;
           if (step > entryDx && !inBodyInterior(gx, gy, 2)) break;
           const nx = gx - newX;
@@ -6363,8 +6362,10 @@ export function carveDuplicateLimbsFromBody(parts: Part[], layout: Layout): Dupl
 
   // 3. Carve outer-protruding duplicate shoulder caps / off-shoulder sleeves left on `body` when a front arm
   // (`arm_{l,r}_upper` or `arm_{l,r}` with `z > body.z`) already owns the outer shoulder & sleeve.
+  // Uses each row's own medial arm edge minus a generous tucked underlap so curved puff sleeves never carve
+  // outside the sleeve silhouette or strip away chest-arm overlap.
   if (bodyIdx >= 0) {
-    const underlap = Math.max(8, Math.min(18, Math.round(layout.face.w * 0.08)));
+    const underlap = Math.max(10, Math.min(24, Math.round(layout.face.w * 0.1)));
     for (const side of ['l', 'r'] as const) {
       const body = nextParts[bodyIdx];
       const upperArm =
@@ -6380,35 +6381,33 @@ export function carveDuplicateLimbsFromBody(parts: Part[], layout: Layout): Dupl
       const uOy = Math.round(upperArm.y);
       const upperSpanRows = isWholeArm ? Math.max(16, Math.ceil(uH * 0.45)) : uH;
 
-      // Estimate arm's medial (inner) shoulder edge in global X from the upper-arm band
-      const innerXs: number[] = [];
+      // Measure per-row medial (inner) edge of `upperArm` so curved/sloped shoulders keep full underlap everywhere
+      const rowMedialX = new Int32Array(upperSpanRows).fill(-1);
+      let validRows = 0;
       for (let y = 0; y < upperSpanRows; y++) {
         const row = y * uW;
         if (side === 'l') {
           for (let x = uW - 1; x >= 0; x--) {
             if (uD[(row + x) * 4 + 3] >= 140) {
-              innerXs.push(uOx + x);
+              rowMedialX[y] = uOx + x;
+              validRows++;
               break;
             }
           }
         } else {
           for (let x = 0; x < uW; x++) {
             if (uD[(row + x) * 4 + 3] >= 140) {
-              innerXs.push(uOx + x);
+              rowMedialX[y] = uOx + x;
+              validRows++;
               break;
             }
           }
         }
       }
-      if (innerXs.length < 10) continue;
-      innerXs.sort((a, b) => a - b);
-      // Use upper-quartile medial edge so the torso/collarbone/armpit keeps a generous tucked underlap
-      const medialX =
-        side === 'l'
-          ? innerXs[Math.min(innerXs.length - 1, Math.floor(innerXs.length * 0.78))]
-          : innerXs[Math.max(0, Math.floor(innerXs.length * 0.22))];
+      if (validRows < 10) continue;
 
-      const shoulderField = buildLimbField([{ part: upperArm }], 6);
+      // Keep dilation strictly smaller than `underlap` so carving can never reach outside the arm's medial edge
+      const shoulderField = buildLimbField([{ part: upperArm }], 4);
       if (!shoulderField) continue;
 
       const bw = body.image.width;
@@ -6416,23 +6415,25 @@ export function carveDuplicateLimbsFromBody(parts: Part[], layout: Layout): Dupl
       const bd = body.image.data;
       const box = Math.round(body.x);
       const boy = Math.round(body.y);
-      const upperMaxGy = uOy + upperSpanRows + 8;
+      const upperMaxGy = uOy + upperSpanRows - 1;
 
       const cand = new Uint8Array(bw * bh);
       let candCount = 0;
       let totalBodyOpaque = 0;
       for (let y = 0; y < bh; y++) {
         const gy = boy + y;
+        const armY = gy - uOy;
         const fy = gy - shoulderField.y0;
         const row = y * bw;
+        const medialHere = armY >= 0 && armY < upperSpanRows ? rowMedialX[armY] : -1;
         for (let x = 0; x < bw; x++) {
           const bo = (row + x) * 4;
           if (bd[bo + 3] < 24) continue;
           totalBodyOpaque++;
-          if (gy > upperMaxGy || fy < 0 || fy >= shoulderField.h) continue;
+          if (gy > upperMaxGy || medialHere < 0 || fy < 0 || fy >= shoulderField.h) continue;
           const gx = box + x;
-          // Strictly lateral to medial shoulder edge minus tucked underlap (never touches collarbone/chest/neck)
-          const isLateralOverhang = side === 'l' ? gx < medialX - underlap : gx > medialX + underlap;
+          // Strictly lateral to THIS row's medial shoulder edge minus tucked underlap (never opens a seam crack)
+          const isLateralOverhang = side === 'l' ? gx < medialHere - underlap : gx > medialHere + underlap;
           if (!isLateralOverhang) continue;
           const fx = gx - shoulderField.x0;
           if (fx < 0 || fx >= shoulderField.w) continue;
@@ -7557,231 +7558,860 @@ export function extendLegUnderSkirt(parts: Part[], layout: Layout): LegExtendRes
   return { extendedIds, parts: nextParts };
 }
 
+export interface ShoulderCapExtendOptions {
+  foreground?: SourceForegroundMask | null;
+  source?: RawImage | null;
+}
+
 export interface ShoulderCapExtendResult {
   parts: Part[];
   extendedIds: string[];
 }
 
-/**
- * Complements `extendArmUnderBody` for clean, non-pinched flush-cut shoulder joints (`arm_l` / `arm_r` /
- * `arm_{l,r}_upper`) whose upper inner edge meets `body`/`jacket_torso`/`collar` with zero or minimal
- * overlap. Extends a rounded 12–28px shoulder cap strictly inside the torso's opaque interior (2px inset)
- * while strictly skipping front-crossing / hand-on-hip arms so akimbo poses are never buried behind the body.
- */
-export function extendShoulderCapUnderTorso(parts: Part[], layout: Layout): ShoulderCapExtendResult {
-  const torsos = parts.filter((p) => /^(?:body|body_inner|jacket_torso|collar)$/i.test(p.id));
-  if (torsos.length === 0) return { extendedIds: [], parts };
-  const primaryBody = parts.find((p) => /^(?:body|body_inner|jacket_torso)$/i.test(p.id)) ?? torsos[0];
-  const backHairZ = parts.reduce((m, p) => (/^back_hair/i.test(p.id) ? Math.max(m, p.z) : m), 1);
+export interface ArmChestSeamRow {
+  armInnerX: number;
+  armR: number;
+  armG: number;
+  armB: number;
+  armWidth: number;
+  bodyOuterX: number;
+  bodyR: number;
+  bodyG: number;
+  bodyB: number;
+  gy: number;
+  kind: 'bridge' | 'underlap';
+  ly: number;
+  signedGap: number;
+}
 
-  const inTorsoInterior = (gx: number, gy: number, inset = 2): boolean => {
+export interface ArmChestSeamAnalysis {
+  bridgeRows: number;
+  contactRows: number;
+  extWidth: number;
+  maxGapProbe: number;
+  minSafeRowOverlap: number;
+  rows: ArmChestSeamRow[];
+  thinOverlapRows: number;
+  totalOverlapPx: number;
+}
+
+function sampleInteriorEdgeRgb(
+  img: RawImage,
+  edgeLocalX: number,
+  ly: number,
+  stepDir: 1 | -1,
+  outlinePad = 2,
+): [number, number, number] | null {
+  const { width: w, height: h, data } = img;
+  if (ly < 0 || ly >= h) return null;
+  const row = ly * w;
+  let br = 0;
+  let bg = 0;
+  let bb = 0;
+  let bCnt = 0;
+  let ar = 0;
+  let ag = 0;
+  let ab = 0;
+  let aCnt = 0;
+  const maxStep = outlinePad + 8;
+  // Step past dark anime lineart outlines (scaled by resolution) so contrasting white/dark garments are distinguished accurately
+  for (let s = 0; s <= maxStep; s++) {
+    const lx = edgeLocalX + stepDir * s;
+    if (lx < 0 || lx >= w) break;
+    const o = (row + lx) * 4;
+    if (data[o + 3] < 180) continue;
+    const r = data[o];
+    const g = data[o + 1];
+    const b = data[o + 2];
+    if (s <= outlinePad + 4) {
+      ar += r;
+      ag += g;
+      ab += b;
+      aCnt++;
+    }
+    if (s >= outlinePad) {
+      const luma = 0.299 * r + 0.587 * g + 0.114 * b;
+      if (luma >= 55) {
+        br += r;
+        bg += g;
+        bb += b;
+        bCnt++;
+      }
+    }
+  }
+  if (bCnt > 0) return [Math.round(br / bCnt), Math.round(bg / bCnt), Math.round(bb / bCnt)];
+  if (aCnt > 0) return [Math.round(ar / aCnt), Math.round(ag / aCnt), Math.round(ab / aCnt)];
+  return null;
+}
+
+/**
+ * Analyses per-row arm-chest seam contact, open split slits, and thin-overlap rows along the upper-arm
+ * junction against torso layers (`body` / `body_inner` / `jacket_torso` / `collar`).
+ * Shared by `extendShoulderCapUnderTorso` and `evaluateProductionQA` so detection and healing never drift.
+ */
+export function analyzeArmChestSeam(
+  arm: Part,
+  side: 'l' | 'r',
+  parts: readonly Part[],
+  layout: Layout,
+  opts: ShoulderCapExtendOptions = {},
+): ArmChestSeamAnalysis {
+  const faceW = Math.max(24, layout.face.w);
+  const aw = arm.image.width;
+  const ah = arm.image.height;
+  const ad = arm.image.data;
+  const aox = Math.round(arm.x);
+  const aoy = Math.round(arm.y);
+
+  const maxGapProbe = Math.max(14, Math.min(44, Math.round(faceW * 0.16)));
+  const noSourceMaxGap = Math.max(16, Math.min(36, Math.round(faceW * 0.14)));
+  const hairlineGap = Math.max(6, Math.min(10, Math.round(faceW * 0.03)));
+  const extWidth = Math.max(14, Math.min(48, Math.round(Math.max(faceW * 0.2, aw * 0.26))));
+  const minSafeRowOverlap = Math.max(8, Math.min(20, Math.round(faceW * 0.08)));
+  const outlinePad = Math.max(2, Math.min(10, Math.round(faceW * 0.015)));
+
+  const empty: ArmChestSeamAnalysis = {
+    bridgeRows: 0,
+    contactRows: 0,
+    extWidth,
+    maxGapProbe,
+    minSafeRowOverlap,
+    rows: [],
+    thinOverlapRows: 0,
+    totalOverlapPx: 0,
+  };
+
+  if (aw < 8 || ah < 16) return empty;
+
+  const torsos = parts.filter((p) => /^(?:body|body_inner|jacket_torso|collar)$/i.test(p.id) && p.id !== arm.id);
+  if (torsos.length === 0) return empty;
+  const primaryBody = parts.find((p) => /^(?:body|body_inner|jacket_torso)$/i.test(p.id)) ?? torsos[0];
+  const frontHairs = parts.filter(
+    (p) =>
+      p.z > primaryBody.z &&
+      /^(?:front_hair(?:_[lcr])?|hair_bangs|hair_side_[lr](?:_low)?|hair_tip_[lr](?:_low)?)$/i.test(p.id),
+  );
+  const coveringGarments = parts.filter(
+    (p) =>
+      p.id !== arm.id &&
+      !torsos.includes(p) &&
+      !isDynamicVariantId(p.id) &&
+      p.z > primaryBody.z &&
+      /^(?:skirt(?:_(?:waist|[lcr]))?|chest_bow|waist_ornament|acc_)/i.test(p.id),
+  );
+  const backHairs = parts.filter((p) => /^back_hair/i.test(p.id));
+
+  const isSubdivided = /^arm_[lr]_upper$/i.test(arm.id);
+  const upperEnd = Math.min(ah - 1, Math.round(ah * (isSubdivided ? 0.88 : 0.58)));
+  const inwardDir: 1 | -1 = side === 'l' ? 1 : -1;
+
+  const src = opts.source ?? null;
+  const fg = opts.foreground ?? null;
+  const fgScaleX = fg && src ? fg.width / Math.max(1, src.width) : 1;
+  const fgScaleY = fg && src ? fg.height / Math.max(1, src.height) : 1;
+  const isSourceFg = (gx: number, gy: number): boolean => {
+    if (!src || gx < 0 || gx >= src.width || gy < 0 || gy >= src.height) return false;
+    if (src.data[(gy * src.width + gx) * 4 + 3] < 180) return false;
+    if (!fg) return true;
+    const fx = Math.min(fg.width - 1, Math.max(0, Math.floor(gx * fgScaleX)));
+    const fy = Math.min(fg.height - 1, Math.max(0, Math.floor(gy * fgScaleY)));
+    return fg.data[fy * fg.width + fx] > 0;
+  };
+
+  const hasLayerAt = (list: readonly Part[], gx: number, gy: number, minAlpha = 100): boolean => {
+    for (const p of list) {
+      const lx = gx - Math.round(p.x);
+      const ly = gy - Math.round(p.y);
+      if (lx < 0 || lx >= p.image.width || ly < 0 || ly >= p.image.height) continue;
+      if (p.image.data[(ly * p.image.width + lx) * 4 + 3] >= minAlpha) return true;
+    }
+    return false;
+  };
+
+  const sampleBackHairAt = (gx: number, gy: number): [number, number, number, number] | null => {
+    for (const bh of backHairs) {
+      const lx = gx - Math.round(bh.x);
+      const ly = gy - Math.round(bh.y);
+      if (lx < 0 || lx >= bh.image.width || ly < 0 || ly >= bh.image.height) continue;
+      const o = (ly * bh.image.width + lx) * 4;
+      if (bh.image.data[o + 3] >= 96) {
+        return [bh.image.data[o], bh.image.data[o + 1], bh.image.data[o + 2], bh.image.data[o + 3]];
+      }
+    }
+    return null;
+  };
+
+  interface RawGapCandidate {
+    armB: number;
+    armG: number;
+    armInnerX: number;
+    armR: number;
+    armWidth: number;
+    bodyB: number;
+    bodyG: number;
+    bodyOuterX: number;
+    bodyR: number;
+    coveredByGarment: boolean;
+    frontHairFrac: number;
+    gy: number;
+    interiorDiff: number;
+    ly: number;
+    signedGap: number;
+    sourceBridge: boolean;
+  }
+
+  const rows: ArmChestSeamRow[] = [];
+  const rawGaps: RawGapCandidate[] = [];
+  const rowGapByLy = new Int32Array(upperEnd + 1).fill(-9999);
+  let bridgeRows = 0;
+  let thinOverlapRows = 0;
+  let contactRows = 0;
+  let totalOverlapPx = 0;
+
+  for (let ly = 0; ly <= upperEnd; ly++) {
+    const row = ly * aw;
+    let armMinLocal = aw;
+    let armMaxLocal = -1;
+    for (let lx = 0; lx < aw; lx++) {
+      if (ad[(row + lx) * 4 + 3] >= 140) {
+        if (lx < armMinLocal) armMinLocal = lx;
+        if (lx > armMaxLocal) armMaxLocal = lx;
+      }
+    }
+    if (armMaxLocal < armMinLocal) continue;
+    const armInnerLocal = side === 'l' ? armMaxLocal : armMinLocal;
+    const armInnerX = aox + armInnerLocal;
+    const armWidth = armMaxLocal - armMinLocal + 1;
+    const gy = aoy + ly;
+
+    // Find torso outer boundary facing this arm on global row `gy`
+    let torsoOuterX = side === 'l' ? 1e9 : -1e9;
+    let torsoPart: Part | null = null;
     for (const tp of torsos) {
+      const toy = Math.round(tp.y);
+      const ty = gy - toy;
+      if (ty < 0 || ty >= tp.image.height) continue;
+      const tw = tp.image.width;
+      const td = tp.image.data;
+      const tox = Math.round(tp.x);
+      const tRow = ty * tw;
+      if (side === 'l') {
+        for (let tx = 0; tx < tw; tx++) {
+          if (td[(tRow + tx) * 4 + 3] >= 140) {
+            const gx = tox + tx;
+            if (gx < torsoOuterX) {
+              torsoOuterX = gx;
+              torsoPart = tp;
+            }
+            break;
+          }
+        }
+      } else {
+        for (let tx = tw - 1; tx >= 0; tx--) {
+          if (td[(tRow + tx) * 4 + 3] >= 140) {
+            const gx = tox + tx;
+            if (gx > torsoOuterX) {
+              torsoOuterX = gx;
+              torsoPart = tp;
+            }
+            break;
+          }
+        }
+      }
+    }
+    if (!torsoPart) continue;
+
+    const signedGap = inwardDir * (torsoOuterX - armInnerX);
+    rowGapByLy[ly] = signedGap;
+    if (signedGap <= 0) {
+      const ov = -signedGap + 1;
+      contactRows++;
+      totalOverlapPx += ov;
+      if (ov < minSafeRowOverlap) {
+        const armRgb = sampleInteriorEdgeRgb(arm.image, armInnerLocal, ly, -inwardDir as 1 | -1, outlinePad);
+        const bodyRgb = sampleInteriorEdgeRgb(
+          torsoPart.image,
+          torsoOuterX - Math.round(torsoPart.x),
+          gy - Math.round(torsoPart.y),
+          inwardDir,
+          outlinePad,
+        );
+        if (armRgb && bodyRgb) {
+          rows.push({
+            armB: armRgb[2],
+            armG: armRgb[1],
+            armInnerX,
+            armR: armRgb[0],
+            armWidth,
+            bodyB: bodyRgb[2],
+            bodyG: bodyRgb[1],
+            bodyOuterX: torsoOuterX,
+            bodyR: bodyRgb[0],
+            gy,
+            kind: 'underlap',
+            ly,
+            signedGap,
+          });
+          thinOverlapRows++;
+        }
+      }
+      continue;
+    }
+
+    if (signedGap > maxGapProbe) continue;
+
+    const armRgb = sampleInteriorEdgeRgb(arm.image, armInnerLocal, ly, -inwardDir as 1 | -1, outlinePad);
+    const bodyRgb = sampleInteriorEdgeRgb(
+      torsoPart.image,
+      torsoOuterX - Math.round(torsoPart.x),
+      gy - Math.round(torsoPart.y),
+      inwardDir,
+      outlinePad,
+    );
+    if (!armRgb || !bodyRgb) continue;
+
+    const gapLen = Math.max(1, signedGap - 1);
+    let frontHairPx = 0;
+    let garmentCoverPx = 0;
+    let sourceValidPx = 0;
+    const seamR = (armRgb[0] + bodyRgb[0]) * 0.5;
+    const seamG = (armRgb[1] + bodyRgb[1]) * 0.5;
+    const seamB = (armRgb[2] + bodyRgb[2]) * 0.5;
+
+    for (let step = 1; step < signedGap; step++) {
+      const gx = armInnerX + inwardDir * step;
+      const inFrontHair = hasLayerAt(frontHairs, gx, gy, 100);
+      if (inFrontHair) frontHairPx++;
+      if (hasLayerAt(coveringGarments, gx, gy, 120)) garmentCoverPx++;
+      if (src && isSourceFg(gx, gy)) {
+        if (inFrontHair) {
+          sourceValidPx++;
+        } else {
+          const so = (gy * src.width + gx) * 4;
+          const sr = src.data[so];
+          const sg = src.data[so + 1];
+          const sb = src.data[so + 2];
+          const bh = sampleBackHairAt(gx, gy);
+          if (!bh) {
+            sourceValidPx++;
+          } else {
+            const diffBack = (Math.abs(sr - bh[0]) + Math.abs(sg - bh[1]) + Math.abs(sb - bh[2])) / 3;
+            const diffSeam = (Math.abs(sr - seamR) + Math.abs(sg - seamG) + Math.abs(sb - seamB)) / 3;
+            if (diffBack >= 22 || diffSeam <= 52) sourceValidPx++;
+          }
+        }
+      }
+    }
+
+    const interiorDiff =
+      (Math.abs(armRgb[0] - bodyRgb[0]) +
+        Math.abs(armRgb[1] - bodyRgb[1]) +
+        Math.abs(armRgb[2] - bodyRgb[2])) /
+      3;
+
+    rawGaps.push({
+      armB: armRgb[2],
+      armG: armRgb[1],
+      armInnerX,
+      armR: armRgb[0],
+      armWidth,
+      bodyB: bodyRgb[2],
+      bodyG: bodyRgb[1],
+      bodyOuterX: torsoOuterX,
+      bodyR: bodyRgb[0],
+      coveredByGarment: garmentCoverPx / gapLen >= 0.7,
+      frontHairFrac: frontHairPx / gapLen,
+      gy,
+      interiorDiff,
+      ly,
+      signedGap,
+      sourceBridge: src ? sourceValidPx / gapLen >= 0.6 : false,
+    });
+  }
+
+  // Classify raw gap rows into confirmed bridge rows while rejecting open V-armpits / contrasting armpit pockets
+  if (src) {
+    for (const g of rawGaps) {
+      if (g.coveredByGarment || !g.sourceBridge) continue;
+      rows.push({
+        armB: g.armB,
+        armG: g.armG,
+        armInnerX: g.armInnerX,
+        armR: g.armR,
+        armWidth: g.armWidth,
+        bodyB: g.bodyB,
+        bodyG: g.bodyG,
+        bodyOuterX: g.bodyOuterX,
+        bodyR: g.bodyR,
+        gy: g.gy,
+        kind: 'bridge',
+        ly: g.ly,
+        signedGap: g.signedGap,
+      });
+      bridgeRows++;
+    }
+  } else if (rawGaps.length > 0) {
+    // Group contiguous gap rows into vertical runs so narrow top tips of a wide open V-armpit are never misclassified
+    let i = 0;
+    while (i < rawGaps.length) {
+      let j = i;
+      while (j + 1 < rawGaps.length && rawGaps[j + 1].ly <= rawGaps[j].ly + 3) j++;
+      const run = rawGaps.slice(i, j + 1);
+      const runStartLy = run[0].ly;
+      const runEndLy = run[run.length - 1].ly;
+      let runMaxGap = 0;
+      for (const g of run) if (g.signedGap > runMaxGap) runMaxGap = g.signedGap;
+
+      // Check whether the gap widens beyond `noSourceMaxGap` right below this run (signature of a diverging open armpit V)
+      let opensIntoWideVoid = false;
+      for (let ly = runEndLy + 1; ly <= Math.min(upperEnd, runEndLy + 8); ly++) {
+        if (rowGapByLy[ly] > noSourceMaxGap) {
+          opensIntoWideVoid = true;
+          break;
+        }
+      }
+      // Count healthy overlapping rows strictly above this run
+      let overlapAbove = 0;
+      for (let ly = 0; ly < runStartLy; ly++) {
+        if (rowGapByLy[ly] !== -9999 && rowGapByLy[ly] <= 0) overlapAbove++;
+      }
+
+      const isTightHairlineRun = runMaxGap <= hairlineGap && !opensIntoWideVoid;
+      const isDivergingLowerArmpit =
+        opensIntoWideVoid && overlapAbove >= Math.max(24, Math.round(upperEnd * 0.28)) && runStartLy >= Math.round(upperEnd * 0.35);
+
+      for (const g of run) {
+        if (g.coveredByGarment || g.signedGap > noSourceMaxGap) continue;
+        const shouldBridge =
+          g.frontHairFrac >= 0.3 ||
+          isTightHairlineRun ||
+          (!isDivergingLowerArmpit && g.interiorDiff <= 45);
+        if (shouldBridge) {
+          rows.push({
+            armB: g.armB,
+            armG: g.armG,
+            armInnerX: g.armInnerX,
+            armR: g.armR,
+            armWidth: g.armWidth,
+            bodyB: g.bodyB,
+            bodyG: g.bodyG,
+            bodyOuterX: g.bodyOuterX,
+            bodyR: g.bodyR,
+            gy: g.gy,
+            kind: 'bridge',
+            ly: g.ly,
+            signedGap: g.signedGap,
+          });
+          bridgeRows++;
+        }
+      }
+      i = j + 1;
+    }
+  }
+
+  rows.sort((a, b) => a.ly - b.ly);
+
+  return {
+    bridgeRows,
+    contactRows,
+    extWidth,
+    maxGapProbe,
+    minSafeRowOverlap,
+    rows,
+    thinOverlapRows,
+    totalOverlapPx,
+  };
+}
+
+/**
+ * Heals arm-chest shoulder seams for both rear-tucked arms (`arm.z < body.z`) and foreground sleeves/arms
+ * (`arm.z >= body.z`), sealing split slits along the chest and ensuring generous hidden underlap behind the
+ * higher-Z layer so breathing and arm swing never expose `back_hair` or transparent voids.
+ *
+ * - When `arm.z < primaryBody.z`: bridges any confirmed seam slit continuously into `arm` and extends `arm`
+ *   inward strictly inside the torso's opaque interior (2px inset).
+ * - When `arm.z >= primaryBody.z`: preserves `arm`'s foreground Z-order over the chest, bridges any confirmed
+ *   seam slit continuously into `primaryBody`, and extends `primaryBody` outward strictly behind `arm`'s
+ *   opaque interior (2px inset), so rest-pose occlusion stays lossless and akimbo/3/4 sleeves never crack.
+ * - When `opts.source` is provided, exposed gap pixels are restored directly from the crisp original artwork.
+ */
+export function extendShoulderCapUnderTorso(
+  parts: Part[],
+  layout: Layout,
+  opts: ShoulderCapExtendOptions = {},
+): ShoulderCapExtendResult {
+  const primaryBodyIdx = parts.findIndex((p) => /^(?:body|body_inner|jacket_torso)$/i.test(p.id));
+  const fallbackTorsoIdx = primaryBodyIdx >= 0 ? primaryBodyIdx : parts.findIndex((p) => /^collar$/i.test(p.id));
+  if (fallbackTorsoIdx < 0) return { extendedIds: [], parts };
+
+  const inPartInterior = (part: Part, gx: number, gy: number, inset = 2): boolean => {
+    const w = part.image.width;
+    const h = part.image.height;
+    const d = part.image.data;
+    const lx = gx - Math.round(part.x);
+    const ly = gy - Math.round(part.y);
+    if (lx < inset || lx >= w - inset || ly < inset || ly >= h - inset) return false;
+    if (d[(ly * w + lx) * 4 + 3] < (inset === 0 ? 140 : 200)) return false;
+    if (inset <= 0) return true;
+    return (
+      d[(ly * w + (lx - inset)) * 4 + 3] >= 170 &&
+      d[(ly * w + (lx + inset)) * 4 + 3] >= 170 &&
+      d[((ly - inset) * w + lx) * 4 + 3] >= 170 &&
+      d[((ly + inset) * w + lx) * 4 + 3] >= 170
+    );
+  };
+
+  let nextParts = parts;
+  const extendedIds: string[] = [];
+  const src = opts.source ?? null;
+
+  for (const side of ['l', 'r'] as const) {
+    const armIdx = nextParts.findIndex(
+      (p) => p.id.toLowerCase() === `arm_${side}_upper` || p.id.toLowerCase() === `arm_${side}`,
+    );
+    if (armIdx < 0) continue;
+    const arm = nextParts[armIdx];
+    const primaryBody = nextParts[fallbackTorsoIdx];
+    const aw = arm.image.width;
+    const ah = arm.image.height;
+    if (aw < 8 || ah < 16) continue;
+
+    // Never alter an arm promoted above face/head overlays
+    if (arm.z > Math.max(primaryBody.z + 2.5, 6)) continue;
+
+    const analysis = analyzeArmChestSeam(arm, side, nextParts, layout, opts);
+    if (analysis.rows.length === 0) continue;
+
+    // Skip already-healthy seams: require either real bridgeable gap rows OR substantial thin-overlap exposure
+    const needsBridge = analysis.bridgeRows >= 2;
+    const minHealthyGlobalOverlap = Math.max(24, Math.min(Math.round(aw * ah * 0.015), 80));
+    const needsUnderlap =
+      analysis.thinOverlapRows >= 4 &&
+      (analysis.totalOverlapPx < minHealthyGlobalOverlap ||
+        analysis.thinOverlapRows >= Math.max(12, Math.round((analysis.contactRows + analysis.bridgeRows) * 0.35)));
+    if (!needsBridge && !needsUnderlap) continue;
+
+    const activeRows = needsBridge
+      ? analysis.rows
+      : analysis.rows.filter((r) => r.kind === 'underlap');
+    if (activeRows.length < 2) continue;
+
+    const inwardDir: 1 | -1 = side === 'l' ? 1 : -1;
+    const frontHairs = nextParts.filter(
+      (p) =>
+        p.z > primaryBody.z &&
+        /^(?:front_hair(?:_[lcr])?|hair_bangs|hair_side_[lr](?:_low)?|hair_tip_[lr](?:_low)?)$/i.test(p.id),
+    );
+    const hasFrontHairAt = (gx: number, gy: number): boolean => {
+      for (const fh of frontHairs) {
+        const lx = gx - Math.round(fh.x);
+        const ly = gy - Math.round(fh.y);
+        if (lx < 0 || lx >= fh.image.width || ly < 0 || ly >= fh.image.height) continue;
+        if (fh.image.data[(ly * fh.image.width + lx) * 4 + 3] >= 100) return true;
+      }
+      return false;
+    };
+
+    const rowMap = new Map<number, ArmChestSeamRow>();
+    for (const r of activeRows) rowMap.set(r.gy, r);
+
+    const smoothRgb = (gy: number, useArm: boolean): [number, number, number] => {
+      let sr = 0;
+      let sg = 0;
+      let sb = 0;
+      let cnt = 0;
+      for (let dy = -2; dy <= 2; dy++) {
+        const rr = rowMap.get(gy + dy);
+        if (!rr) continue;
+        sr += useArm ? rr.armR : rr.bodyR;
+        sg += useArm ? rr.armG : rr.bodyG;
+        sb += useArm ? rr.armB : rr.bodyB;
+        cnt++;
+      }
+      return [sr / Math.max(1, cnt), sg / Math.max(1, cnt), sb / Math.max(1, cnt)];
+    };
+
+    if (arm.z < primaryBody.z) {
+      // Rear-tucked arm: bridge gap & extend `arm` inward strictly inside torsos' opaque interior
+      const torsos = nextParts.filter((p) => /^(?:body|body_inner|jacket_torso|collar)$/i.test(p.id) && p.id !== arm.id);
+      const inAnyTorso = (gx: number, gy: number, inset = 2): boolean =>
+        torsos.some((tp) => inPartInterior(tp, gx, gy, inset));
+
+      const aox = Math.round(arm.x);
+      const aoy = Math.round(arm.y);
+      let minWriteX = aox;
+      let maxWriteX = aox + aw - 1;
+
+      for (const r of activeRows) {
+        const gapSteps = Math.max(0, r.signedGap);
+        for (let step = 1; step <= gapSteps + analysis.extWidth; step++) {
+          const gx = r.armInnerX + inwardDir * step;
+          if (step > gapSteps && !inAnyTorso(gx, r.gy, step <= gapSteps + 2 ? 0 : 2)) break;
+          if (gx < minWriteX) minWriteX = gx;
+          if (gx > maxWriteX) maxWriteX = gx;
+        }
+      }
+
+      const padLeft = Math.max(0, aox - minWriteX);
+      const padRight = Math.max(0, maxWriteX - (aox + aw - 1));
+      const newW = aw + padLeft + padRight;
+      const newX = aox - padLeft;
+      const outImg = createImage(newW, ah);
+      for (let y = 0; y < ah; y++) {
+        outImg.data.set(arm.image.data.subarray(y * aw * 4, (y + 1) * aw * 4), (y * newW + padLeft) * 4);
+      }
+      const od = outImg.data;
+      let written = 0;
+
+      for (const r of activeRows) {
+        const ly = r.gy - aoy;
+        if (ly < 0 || ly >= ah) continue;
+        const [aR, aG, aB] = smoothRgb(r.gy, true);
+        const [bR, bG, bB] = smoothRgb(r.gy, false);
+        const gapSteps = Math.max(0, r.signedGap);
+
+        for (let step = 0; step <= gapSteps + analysis.extWidth; step++) {
+          const gx = r.armInnerX + inwardDir * step;
+          if (step > gapSteps && !inAnyTorso(gx, r.gy, step <= gapSteps + 2 ? 0 : 2)) break;
+          const nx = gx - newX;
+          if (nx < 0 || nx >= newW) break;
+          const o = (ly * newW + nx) * 4;
+          if (od[o + 3] >= 240) continue;
+
+          if (step <= gapSteps) {
+            if (src && gx >= 0 && gx < src.width && r.gy >= 0 && r.gy < src.height && !hasFrontHairAt(gx, r.gy) && src.data[(r.gy * src.width + gx) * 4 + 3] >= 200) {
+              const so = (r.gy * src.width + gx) * 4;
+              od[o] = src.data[so];
+              od[o + 1] = src.data[so + 1];
+              od[o + 2] = src.data[so + 2];
+              od[o + 3] = 255;
+            } else {
+              const mix = gapSteps > 0 ? step / gapSteps : 0;
+              od[o] = Math.round(aR * (1 - mix) + bR * mix);
+              od[o + 1] = Math.round(aG * (1 - mix) + bG * mix);
+              od[o + 2] = Math.round(aB * (1 - mix) + bB * mix);
+              od[o + 3] = 255;
+            }
+            written++;
+          } else {
+            const insideStep = step - gapSteps;
+            const t = insideStep / Math.max(1, analysis.extWidth);
+            const fade = insideStep > analysis.extWidth - 4 ? Math.max(0, (analysis.extWidth - insideStep + 1) / 5) : 1;
+            const shade = 1 - 0.1 * t;
+            const alpha = Math.round(255 * fade);
+            if (alpha <= od[o + 3]) continue;
+            od[o] = Math.round(aR * shade);
+            od[o + 1] = Math.round(aG * shade);
+            od[o + 2] = Math.round(aB * shade);
+            od[o + 3] = alpha;
+            written++;
+          }
+        }
+      }
+
+      if (written >= 16) {
+        padAlphaEdges(outImg, 4, 16);
+        if (nextParts === parts) nextParts = [...parts];
+        const preservedPivot = arm.pivot ?? {
+          x: side === 'l' ? aox + aw * 0.92 : aox + aw * 0.08,
+          y: aoy + ah * 0.08,
+        };
+        nextParts[armIdx] = {
+          ...arm,
+          image: outImg,
+          pivot: preservedPivot,
+          x: newX,
+        };
+        if (!extendedIds.includes(arm.id)) extendedIds.push(arm.id);
+      }
+    } else {
+      // Foreground sleeve/arm (`arm.z >= primaryBody.z`): bridge gap & extend `primaryBody` outward strictly behind `arm`
+      const bw = primaryBody.image.width;
+      const bh = primaryBody.image.height;
+      const box = Math.round(primaryBody.x);
+      const boy = Math.round(primaryBody.y);
+      const outwardDir: 1 | -1 = -inwardDir as 1 | -1;
+
+      let minWriteX = box;
+      let maxWriteX = box + bw - 1;
+      for (const r of activeRows) {
+        const by = r.gy - boy;
+        if (by < 0 || by >= bh) continue;
+        const gapSteps = Math.max(0, r.signedGap);
+        const maxUnder = Math.min(analysis.extWidth, Math.max(10, Math.round(r.armWidth * 0.48)));
+        for (let step = 1; step <= gapSteps + maxUnder; step++) {
+          const gx = r.bodyOuterX + outwardDir * step;
+          if (step > gapSteps && !inPartInterior(arm, gx, r.gy, step <= gapSteps + 2 ? 0 : 2)) break;
+          if (gx < minWriteX) minWriteX = gx;
+          if (gx > maxWriteX) maxWriteX = gx;
+        }
+      }
+
+      const padLeft = Math.max(0, box - minWriteX);
+      const padRight = Math.max(0, maxWriteX - (box + bw - 1));
+      const newW = bw + padLeft + padRight;
+      const newX = box - padLeft;
+      const outImg = createImage(newW, bh);
+      for (let y = 0; y < bh; y++) {
+        outImg.data.set(primaryBody.image.data.subarray(y * bw * 4, (y + 1) * bw * 4), (y * newW + padLeft) * 4);
+      }
+      const od = outImg.data;
+      let written = 0;
+
+      for (const r of activeRows) {
+        const by = r.gy - boy;
+        if (by < 0 || by >= bh) continue;
+        const [aR, aG, aB] = smoothRgb(r.gy, true);
+        const [bR, bG, bB] = smoothRgb(r.gy, false);
+        const gapSteps = Math.max(0, r.signedGap);
+        const maxUnder = Math.min(analysis.extWidth, Math.max(10, Math.round(r.armWidth * 0.48)));
+
+        for (let step = 0; step <= gapSteps + maxUnder; step++) {
+          const gx = r.bodyOuterX + outwardDir * step;
+          if (step > gapSteps && !inPartInterior(arm, gx, r.gy, step <= gapSteps + 2 ? 0 : 2)) break;
+          const nx = gx - newX;
+          if (nx < 0 || nx >= newW) break;
+          const o = (by * newW + nx) * 4;
+          if (od[o + 3] >= 240) continue;
+
+          if (step <= gapSteps) {
+            if (src && gx >= 0 && gx < src.width && r.gy >= 0 && r.gy < src.height && !hasFrontHairAt(gx, r.gy) && src.data[(r.gy * src.width + gx) * 4 + 3] >= 200) {
+              const so = (r.gy * src.width + gx) * 4;
+              od[o] = src.data[so];
+              od[o + 1] = src.data[so + 1];
+              od[o + 2] = src.data[so + 2];
+              od[o + 3] = 255;
+            } else {
+              const mix = gapSteps > 0 ? step / gapSteps : 0;
+              od[o] = Math.round(bR * (1 - mix) + aR * mix);
+              od[o + 1] = Math.round(bG * (1 - mix) + aG * mix);
+              od[o + 2] = Math.round(bB * (1 - mix) + aB * mix);
+              od[o + 3] = 255;
+            }
+            written++;
+          } else {
+            const insideStep = step - gapSteps;
+            const t = insideStep / Math.max(1, maxUnder);
+            const fade = insideStep > maxUnder - 4 ? Math.max(0, (maxUnder - insideStep + 1) / 5) : 1;
+            const shade = 1 - 0.1 * t;
+            const alpha = Math.round(255 * fade);
+            if (alpha <= od[o + 3]) continue;
+            od[o] = Math.round(bR * shade);
+            od[o + 1] = Math.round(bG * shade);
+            od[o + 2] = Math.round(bB * shade);
+            od[o + 3] = alpha;
+            written++;
+          }
+        }
+      }
+
+      if (written >= 16) {
+        padAlphaEdges(outImg, 4, 16);
+        if (nextParts === parts) nextParts = [...parts];
+        nextParts[fallbackTorsoIdx] = {
+          ...primaryBody,
+          image: outImg,
+          x: newX,
+        };
+        if (!extendedIds.includes(primaryBody.id)) extendedIds.push(primaryBody.id);
+      }
+    }
+  }
+
+  return { extendedIds, parts: nextParts };
+}
+
+/**
+ * Anchors misplaced bounding-box-corner shoulder pivots (for example on raised arms whose fingertips sit
+ * higher and further inward than the shoulder) onto the true arm ↔ upper-torso contact centroid before Stage 2
+ * arm subdivision and Live2D rigging.
+ */
+export function anchorArmShoulderPivots(parts: Part[], layout: Layout): { parts: Part[]; anchoredIds: string[] } {
+  const torsos = parts.filter((p) => /^(?:body|body_inner|jacket_torso|collar)$/i.test(p.id));
+  const primaryBody = parts.find((p) => /^(?:body|body_inner|jacket_torso)$/i.test(p.id)) ?? torsos[0];
+  if (!primaryBody) return { anchoredIds: [], parts };
+
+  const bodyTop = Math.round(primaryBody.y);
+  const upperTorsoMaxY = bodyTop + Math.max(Math.round(layout.face.h * 1.15), Math.round(primaryBody.image.height * 0.42));
+  const nearTol = Math.max(14, Math.round(layout.face.w * 0.09));
+
+  const isNearUpperTorso = (px: number, py: number): boolean => {
+    if (py < bodyTop - nearTol || py > upperTorsoMaxY + nearTol) return false;
+    for (const tp of torsos) {
+      const ox = Math.round(tp.x);
+      const oy = Math.round(tp.y);
       const tw = tp.image.width;
       const th = tp.image.height;
-      const td = tp.image.data;
-      const tx = gx - Math.round(tp.x);
-      const ty = gy - Math.round(tp.y);
-      if (tx < inset || tx >= tw - inset || ty < inset || ty >= th - inset) continue;
-      if (td[(ty * tw + tx) * 4 + 3] < 200) continue;
-      if (
-        td[(ty * tw + (tx - inset)) * 4 + 3] >= 170 &&
-        td[(ty * tw + (tx + inset)) * 4 + 3] >= 170 &&
-        td[((ty - inset) * tw + tx) * 4 + 3] >= 170 &&
-        td[((ty + inset) * tw + tx) * 4 + 3] >= 170
-      ) {
-        return true;
+      const x0 = Math.max(0, Math.floor(px - nearTol) - ox);
+      const x1 = Math.min(tw - 1, Math.ceil(px + nearTol) - ox);
+      const y0 = Math.max(0, Math.floor(py - nearTol) - oy);
+      const y1 = Math.min(th - 1, Math.ceil(py + nearTol) - oy);
+      if (x1 < x0 || y1 < y0) continue;
+      for (let y = y0; y <= y1; y += 2) {
+        const row = y * tw;
+        for (let x = x0; x <= x1; x += 2) {
+          if (tp.image.data[(row + x) * 4 + 3] >= 120) return true;
+        }
       }
     }
     return false;
   };
 
   let nextParts = parts;
-  const extendedIds: string[] = [];
+  const anchoredIds: string[] = [];
 
   for (const side of ['l', 'r'] as const) {
-    const idx = nextParts.findIndex((p) => p.id.toLowerCase() === `arm_${side}_upper` || p.id.toLowerCase() === `arm_${side}`);
+    const idx = nextParts.findIndex((p) => p.id.toLowerCase() === `arm_${side}` || p.id.toLowerCase() === `arm_${side}_upper`);
     if (idx < 0) continue;
     const arm = nextParts[idx];
+    if (arm.pivot && isNearUpperTorso(arm.pivot.x, arm.pivot.y)) continue;
+
+    const aox = Math.round(arm.x);
+    const aoy = Math.round(arm.y);
     const aw = arm.image.width;
     const ah = arm.image.height;
     const ad = arm.image.data;
-    const aox = Math.round(arm.x);
-    const aoy = Math.round(arm.y);
-    if (aw < 8 || ah < 16) continue;
+    const step = Math.max(1, Math.floor(Math.max(aw, ah) / 140));
 
-    // Never touch an occlusion-promoted foreground arm
-    if (arm.z > Math.max(primaryBody.z + 2.5, 6)) continue;
-
-    // Measure current opaque overlap against torsos; skip if shoulder already has healthy overlap
-    let armOpaque = 0;
-    let torsoOverlap = 0;
-    let lowerOpaque = 0;
-    let lowerInTorso = 0;
-    const lowerCutLocal = Math.round(ah * 0.5);
-    for (let y = 0; y < ah; y++) {
-      const gy = aoy + y;
-      const row = y * aw;
-      for (let x = 0; x < aw; x++) {
-        if (ad[(row + x) * 4 + 3] < 120) continue;
-        armOpaque++;
-        const inT = inTorsoInterior(aox + x, gy, 2);
-        if (inT) torsoOverlap++;
-        if (y >= lowerCutLocal) {
-          lowerOpaque++;
-          if (inT) lowerInTorso++;
+    let ovSumX = 0;
+    let ovSumY = 0;
+    let ovCnt = 0;
+    for (const tp of torsos) {
+      const tox = Math.round(tp.x);
+      const toy = Math.round(tp.y);
+      const tw = tp.image.width;
+      const th = tp.image.height;
+      const td = tp.image.data;
+      const ix0 = Math.max(aox, tox);
+      const ix1 = Math.min(aox + aw, tox + tw);
+      const iy0 = Math.max(aoy, toy);
+      const iy1 = Math.min(aoy + ah, toy + th, upperTorsoMaxY);
+      if (ix1 <= ix0 || iy1 <= iy0) continue;
+      for (let gy = iy0; gy < iy1; gy += step) {
+        const aRow = (gy - aoy) * aw;
+        const tRow = (gy - toy) * tw;
+        for (let gx = ix0; gx < ix1; gx += step) {
+          if (ad[(aRow + (gx - aox)) * 4 + 3] < 120) continue;
+          if (td[(tRow + (gx - tox)) * 4 + 3] < 120) continue;
+          ovSumX += gx;
+          ovSumY += gy;
+          ovCnt++;
         }
       }
     }
-    const minNeededOverlap = Math.max(24, Math.min(Math.round(armOpaque * 0.015), 80));
-    if (torsoOverlap >= minNeededOverlap) continue;
 
-    // If arm currently sits in front of body, guard against front-crossing / hand-on-hip poses
-    const needsTuck = arm.z >= primaryBody.z;
-    if (needsTuck && lowerOpaque >= 20 && lowerInTorso / lowerOpaque > 0.04) continue;
-
-    const inwardDir = side === 'l' ? 1 : -1;
-    const extWidth = Math.max(12, Math.min(28, Math.round(Math.max(layout.face.w * 0.14, aw * 0.25))));
-    const upperEnd = Math.min(ah - 1, Math.round(ah * 0.58));
-
-    const rowInnerX = new Int32Array(ah).fill(-1);
-    const rowEntryDx = new Int32Array(ah).fill(-1);
-    const rowR = new Int32Array(ah).fill(-1);
-    const rowG = new Int32Array(ah).fill(-1);
-    const rowB = new Int32Array(ah).fill(-1);
-    let activeRows = 0;
-    let minWriteX = aox;
-    let maxWriteX = aox + aw - 1;
-
-    for (let ly = 0; ly <= upperEnd; ly++) {
-      const row = ly * aw;
-      let minX = aw;
-      let maxX = -1;
-      for (let lx = 0; lx < aw; lx++) {
-        if (ad[(row + lx) * 4 + 3] >= 160) {
-          if (lx < minX) minX = lx;
-          if (lx > maxX) maxX = lx;
-        }
-      }
-      if (maxX < minX) continue;
-      const innerLocal = side === 'l' ? maxX : minX;
-      const gxEdge = aox + innerLocal;
-      const gy = aoy + ly;
-      let entryDx = -1;
-      for (let probe = 0; probe <= 12; probe++) {
-        if (inTorsoInterior(gxEdge + inwardDir * probe, gy, 2)) {
-          entryDx = probe;
-          break;
-        }
-      }
-      if (entryDx < 0) continue;
-
-      let sr = 0;
-      let sg = 0;
-      let sb = 0;
-      let cnt = 0;
-      for (let s = 0; s < 5; s++) {
-        const sx = innerLocal - inwardDir * s;
-        if (sx < 0 || sx >= aw) break;
-        const o = (row + sx) * 4;
-        if (ad[o + 3] >= 180) {
-          sr += ad[o];
-          sg += ad[o + 1];
-          sb += ad[o + 2];
-          cnt++;
-        }
-      }
-      if (cnt === 0) continue;
-      rowInnerX[ly] = gxEdge;
-      rowEntryDx[ly] = entryDx;
-      rowR[ly] = Math.round(sr / cnt);
-      rowG[ly] = Math.round(sg / cnt);
-      rowB[ly] = Math.round(sb / cnt);
-      activeRows++;
-
-      const startStep = entryDx <= 4 ? 1 : entryDx;
-      for (let step = startStep; step <= entryDx + extWidth; step++) {
-        const gx = gxEdge + inwardDir * step;
-        if (step > entryDx && !inTorsoInterior(gx, gy, 2)) break;
-        if (gx < minWriteX) minWriteX = gx;
-        if (gx > maxWriteX) maxWriteX = gx;
-      }
-    }
-
-    if (activeRows < 4) continue;
-
-    const padLeft = Math.max(0, aox - minWriteX);
-    const padRight = Math.max(0, maxWriteX - (aox + aw - 1));
-    const newW = aw + padLeft + padRight;
-    const newX = aox - padLeft;
-    const outImg = createImage(newW, ah);
-    for (let y = 0; y < ah; y++) {
-      outImg.data.set(ad.subarray(y * aw * 4, (y + 1) * aw * 4), (y * newW + padLeft) * 4);
-    }
-    const od = outImg.data;
-    let written = 0;
-
-    for (let ly = 0; ly <= upperEnd; ly++) {
-      const gxEdge = rowInnerX[ly];
-      const entryDx = rowEntryDx[ly];
-      if (gxEdge < 0 || entryDx < 0 || rowR[ly] < 0) continue;
-      const gy = aoy + ly;
-      let sr = 0;
-      let sg = 0;
-      let sb = 0;
-      let cnt = 0;
-      for (let rj = Math.max(0, ly - 2); rj <= Math.min(upperEnd, ly + 2); rj++) {
-        if (rowR[rj] < 0) continue;
-        sr += rowR[rj];
-        sg += rowG[rj];
-        sb += rowB[rj];
-        cnt++;
-      }
-      const baseR = sr / Math.max(1, cnt);
-      const baseG = sg / Math.max(1, cnt);
-      const baseB = sb / Math.max(1, cnt);
-
-      const startStep = entryDx <= 4 ? 1 : entryDx;
-      for (let step = startStep; step <= entryDx + extWidth; step++) {
-        const gx = gxEdge + inwardDir * step;
-        if (step > entryDx && !inTorsoInterior(gx, gy, 2)) break;
-        const nx = gx - newX;
-        if (nx < 0 || nx >= newW) break;
-        const o = (ly * newW + nx) * 4;
-        if (od[o + 3] >= 240) continue;
-        const insideStep = Math.max(0, step - entryDx);
-        const t = insideStep / Math.max(1, extWidth);
-        const fade = insideStep > extWidth - 4 ? Math.max(0, (extWidth - insideStep + 1) / 5) : 1;
-        const shade = 1 - 0.1 * t;
-        const alpha = Math.round(255 * fade);
-        if (alpha <= od[o + 3]) continue;
-        od[o] = Math.round(baseR * shade);
-        od[o + 1] = Math.round(baseG * shade);
-        od[o + 2] = Math.round(baseB * shade);
-        od[o + 3] = alpha;
-        written++;
-      }
-    }
-
-    if (written >= 16) {
-      padAlphaEdges(outImg, 4, 16);
+    if (ovCnt > 0) {
+      const nextPivot = {
+        x: Math.round((ovSumX / ovCnt) * 10) / 10,
+        y: Math.round((ovSumY / ovCnt) * 10) / 10,
+      };
       if (nextParts === parts) nextParts = [...parts];
-      const preservedPivot = arm.pivot ?? {
-        x: side === 'l' ? aox + aw * 0.92 : aox + aw * 0.08,
-        y: aoy + ah * 0.08,
-      };
-      const nextZ = needsTuck ? Number(Math.max(backHairZ + 0.1, primaryBody.z - 0.12).toFixed(2)) : arm.z;
-      nextParts[idx] = {
-        ...arm,
-        image: outImg,
-        pivot: preservedPivot,
-        x: newX,
-        z: nextZ,
-      };
-      extendedIds.push(arm.id);
+      nextParts[idx] = { ...arm, pivot: nextPivot };
+      anchoredIds.push(arm.id);
     }
   }
 
-  return { extendedIds, parts: nextParts };
+  return { anchoredIds, parts: nextParts };
 }
 
 export interface IrisContainmentFallbackResult {
