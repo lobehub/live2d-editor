@@ -1139,7 +1139,7 @@ export interface SplitCustomPlan {
   enabledExpressions: readonly CloseupId[];
   /** Enabled custom detected accessory IDs. */
   enabledExtraIds: readonly string[];
-  /** Frame edges (`left`, `right`, `top`) to automatically expand & outpaint before splitting. */
+  /** Frame edges (`left`, `right`, `top`, `bottom`) to automatically expand & outpaint before splitting. */
   outpaintEdges?: readonly CroppedEdge[];
 }
 

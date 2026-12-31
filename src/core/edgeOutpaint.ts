@@ -4,10 +4,12 @@ import { cleanReferenceBackground, extractForeground } from './segmentation.ts';
 import { applyLightingDelta, buildHarmonicDeltaField, isDynamicVariantId } from './splitRefine.ts';
 import type { Layout, Part, RawImage } from './types.ts';
 
-/** Frame edges eligible for automatic pre-split outpainting (bottom crop is preserved for half-body framing). */
-export type CroppedEdge = 'left' | 'right' | 'top';
+/** Frame edges supported for pre-split outpainting (`left`/`right`/`top` auto-detected; `bottom` opt-in for legs/shoes). */
+export type CroppedEdge = 'left' | 'right' | 'top' | 'bottom';
 
-export const CROPPED_EDGES: readonly CroppedEdge[] = ['left', 'right', 'top'] as const;
+export const CROPPED_EDGES: readonly CroppedEdge[] = ['left', 'right', 'top', 'bottom'] as const;
+/** Edges eligible for automatic pixel-border clipping detection (bottom stays opt-in to respect half-body framing). */
+export const AUTO_CROPPED_EDGES: readonly CroppedEdge[] = ['left', 'right', 'top'] as const;
 
 export interface EdgeContactSpan {
   /** Total share (0..1) of the edge length touched by foreground pixels. */
@@ -150,7 +152,7 @@ function makeEdgeBox(edge: CroppedEdge, span: EdgeContactSpan): CroppedEdgeBox {
       h: thickness,
       w: Math.max(40, x1 - x0),
       x: x0,
-      y: 0,
+      y: edge === 'bottom' ? 1000 - thickness : 0,
     },
     edge,
   };
@@ -399,7 +401,9 @@ export function mergeEdgeCropWithSuitability(
 
   if (base.clipped || (!base.fullBleed && pixelReport)) return base;
 
-  const cropIssue = suitability.issues.find((i) => i.code === 'framing_crop' && i.severity === 'high' && i.box);
+  const cropIssue = suitability.issues.find(
+    (i) => i.code === 'framing_crop' && (i.severity === 'high' || (base.fullBleed && i.severity === 'medium')) && i.box,
+  );
   if (!cropIssue?.box) return base;
 
   const b = cropIssue.box;
@@ -426,8 +430,10 @@ export function mergeEdgeCropWithSuitability(
 
 /**
  * Computes an expanded, exact-aspect-ratio canvas layout that adds generous pure-white outpaint margins
- * on every clipped side (`left`, `right`, `top`). When `bottomTouched` is true (half-body / 3/4-body crop),
- * any vertical ratio-snapping margin goes strictly above the head so the bottom crop stays grounded flush.
+ * on every requested side (`left`, `right`, `top`, `bottom`). When `bottom` is NOT requested and
+ * `bottomTouched` is true (half-body / 3/4-body crop), vertical ratio-snapping margin goes strictly above
+ * the head so the bottom crop stays grounded flush. When `bottom` IS requested, a generous 44% lower margin
+ * is allocated so cut-off legs, stockings, lower skirt, and shoes complete naturally in full proportion.
  */
 export function computeOutpaintLayout(
   origW: number,
@@ -436,19 +442,20 @@ export function computeOutpaintLayout(
   opts: { bottomTouched?: boolean; maxSide?: number } = {},
 ): OutpaintLayout {
   const uniqueEdges = CROPPED_EDGES.filter((e) => edges.includes(e));
-  const bottomFlush = opts.bottomTouched ?? false;
-  const maxSide = opts.maxSide ?? 2048;
-
   const hasL = uniqueEdges.includes('left');
   const hasR = uniqueEdges.includes('right');
   const hasT = uniqueEdges.includes('top');
+  const hasB = uniqueEdges.includes('bottom');
+  const bottomFlush = hasB ? false : (opts.bottomTouched ?? false);
+  const maxSide = opts.maxSide ?? 2048;
 
   const wantL = hasL ? Math.max(24, Math.round(origW * 0.26)) : 0;
   const wantR = hasR ? Math.max(24, Math.round(origW * 0.26)) : 0;
-  const wantT = hasT ? Math.max(24, Math.round(origH * 0.18)) : 0;
+  const wantT = hasT ? Math.max(24, Math.round(origH * (hasB ? 0.14 : 0.18))) : 0;
+  const wantB = hasB ? Math.max(64, Math.round(origH * 0.62)) : 0;
 
   const expW = origW + wantL + wantR;
-  const expH = origH + wantT;
+  const expH = origH + wantT + wantB;
 
   const ratio = nearestRatio(expW, expH);
   const target = RATIOS[ratio];
@@ -479,6 +486,10 @@ export function computeOutpaintLayout(
   if (extraH > 0) {
     if (bottomFlush) {
       padT += extraH;
+    } else if (hasB && !hasT) {
+      padT += Math.round(extraH * 0.2);
+    } else if (hasB && hasT) {
+      padT += Math.round(extraH * 0.35);
     } else {
       padT += Math.round(extraH * (hasT ? 0.75 : 0.55));
     }
@@ -515,27 +526,44 @@ export function buildEdgeOutpaintPrompt(
   opts: { bottomFlush?: boolean } = {},
 ): string {
   const uniqueEdges = CROPPED_EDGES.filter((e) => edges.includes(e));
-  const edgeNames = uniqueEdges.map((e) => (e === 'left' ? 'LEFT' : e === 'right' ? 'RIGHT' : 'TOP'));
+  const edgeNames = uniqueEdges.map((e) =>
+    e === 'left' ? 'LEFT' : e === 'right' ? 'RIGHT' : e === 'top' ? 'TOP' : 'BOTTOM',
+  );
   const edgeList =
     edgeNames.length === 1
       ? `the ${edgeNames[0]} edge`
       : edgeNames.length === 2
         ? `the ${edgeNames[0]} and ${edgeNames[1]} edges`
-        : 'the LEFT, RIGHT, and TOP edges';
+        : `the ${edgeNames.slice(0, -1).join(', ')}, and ${edgeNames[edgeNames.length - 1]} edges`;
 
-  const partsHint = uniqueEdges.includes('top')
-    ? 'cut-off arms, sleeves, hands, hair locks, hat/headwear crown, or outfit edges'
-    : 'cut-off arms, elbows, sleeves, hands, hair locks, ribbons, or outfit edges';
+  const hasTop = uniqueEdges.includes('top');
+  const hasBottom = uniqueEdges.includes('bottom');
+  const hasSide = uniqueEdges.includes('left') || uniqueEdges.includes('right');
 
-  const bottomRule = opts.bottomFlush
-    ? ' Keep the bottom edge crop exactly where it ends at the bottom of the frame — do NOT invent lower body or legs.'
-    : '';
+  const partSegments: string[] = [];
+  if (hasSide) partSegments.push('cut-off arms, elbows, sleeves, hands, side hair locks, ribbons, or skirt edges');
+  if (hasTop) partSegments.push('cut-off hat/headwear crown, lace trim, or top hair');
+  if (hasBottom) {
+    partSegments.push(
+      'cut-off lower skirt/dress hem, complete legs, knees, stockings/socks, and matching shoes standing naturally in balanced anatomical proportions and matching perspective',
+    );
+  }
+  const partsHint =
+    partSegments.length > 0
+      ? partSegments.join('; ')
+      : 'cut-off arms, sleeves, hands, hair locks, or outfit edges';
+
+  const bottomRule = hasBottom
+    ? ' Extend the lower body naturally downward into the bottom white margin so both legs and shoes finish completely inside the canvas with a clean white margin below the feet.'
+    : opts.bottomFlush
+      ? ' Keep the bottom edge crop exactly where it ends at the bottom of the frame — do NOT invent lower body or legs.'
+      : '';
 
   return [
-    `Outpaint ONLY the cropped character silhouette along ${edgeList} of this anime illustration into the empty pure white (#FFFFFF) margin beside it.`,
+    `Outpaint ONLY the cropped character silhouette along ${edgeList} of this anime illustration into the empty pure white (#FFFFFF) margin beside it, AND completely remove all original background behind and around the character.`,
     'LOCK every existing part of the character — exact pixel position, scale, pose, face, eyes, expression, hair, outfit, colours, lighting, brushwork, and line weight — 100% UNCHANGED and unmoved. Do NOT re-center, zoom, shrink, crop, or shift the character.',
     `Seamlessly extend and naturally complete ONLY the ${partsHint} that were sliced straight off at ${edgeList}, matching the exact lineart thickness, shading, highlights, fabric folds, and colour palette so there is zero visible cut line or seam.`,
-    `Keep the entire surrounding background pure flat solid white (#FFFFFF) with no scenery, no borders, no cast shadows, and no text.${bottomRule}`,
+    `ERASE 100% of the original background everywhere behind, between, and around the character — remove ALL scenic backgrounds, textured/patterned poster rectangles, grey paper blocks, frames, borders, gradients, cast shadows, typography, letters, text, logos, and corner artist signatures/watermarks — leaving ONLY the isolated character on a completely clean, uniform pure flat solid white (#FFFFFF) background.${bottomRule}`,
   ].join(' ');
 }
 
@@ -723,11 +751,12 @@ function findBestAlignment(
   const hasL = layout.edges.includes('left');
   const hasR = layout.edges.includes('right');
   const hasT = layout.edges.includes('top');
+  const hasB = layout.edges.includes('bottom');
 
   const safeX0 = hasL ? Math.min(ow - 1, featherPx + 4) : 0;
   const safeX1 = hasR ? Math.max(safeX0 + 1, ow - featherPx - 4) : ow;
   const safeY0 = hasT ? Math.min(oh - 1, featherPx + 4) : 0;
-  const safeY1 = oh;
+  const safeY1 = hasB ? Math.max(safeY0 + 1, oh - featherPx - 4) : oh;
 
   // Sample a deterministic grid across the safe interior (including silhouette edges against white, which anchor alignment)
   const stride = Math.max(1, Math.floor(Math.sqrt(((safeX1 - safeX0) * (safeY1 - safeY0)) / 1400)));
@@ -820,14 +849,16 @@ function isInAllowedOutpaintZone(
   const { x: ox, y: oy, w: ow, h: oh } = layout.origRect;
   const ox1 = ox + ow;
   const oy1 = oy + oh;
+  const hasB = layout.edges.includes('bottom');
   const allowY0 = Math.max(0, oy - Math.round(oh * 0.14));
-  const allowY1 = layout.bottomFlush ? oy1 : Math.min(layout.canvasH, oy1 + Math.round(oh * 0.1));
+  const allowY1 = hasB ? layout.canvasH : layout.bottomFlush ? oy1 : Math.min(layout.canvasH, oy1 + Math.round(oh * 0.1));
   const allowX0 = Math.max(0, ox - Math.round(ow * 0.14));
   const allowX1 = Math.min(layout.canvasW, ox1 + Math.round(ow * 0.14));
 
   if (layout.edges.includes('right') && x >= ox1 && y >= allowY0 && y < allowY1) return true;
   if (layout.edges.includes('left') && x < ox && y >= allowY0 && y < allowY1) return true;
   if (layout.edges.includes('top') && y < oy && x >= allowX0 && x < allowX1) return true;
+  if (hasB && y >= oy1 && x >= allowX0 && x < allowX1) return true;
   return false;
 }
 
@@ -896,6 +927,7 @@ export function compositeOutpaintedImage(
   const hasL = layout.edges.includes('left');
   const hasR = layout.edges.includes('right');
   const hasT = layout.edges.includes('top');
+  const hasB = layout.edges.includes('bottom');
 
   const usedPixelLock = align.mae <= PIXEL_LOCK_MAE_LIMIT;
   const out = createImage(layout.canvasW, layout.canvasH);
@@ -906,6 +938,44 @@ export function compositeOutpaintedImage(
   let addedForegroundPixels = 0;
 
   if (usedPixelLock) {
+    // Identify pure-white (or transparent) exterior background in `genScaled` via border flood-fill so any
+    // poster/magazine backdrop, textured rectangle, text, or signature cleanly erased by the model is NOT
+    // re-stamped back on top during interior pixel-locking.
+    const gw = genScaled.width;
+    const gh = genScaled.height;
+    const gd = genScaled.data;
+    const genExteriorBg = new Uint8Array(gw * gh);
+    {
+      const q = new Int32Array(gw * gh);
+      let head = 0;
+      let tail = 0;
+      const seed = (p: number) => {
+        if (genExteriorBg[p]) return;
+        const o = p * 4;
+        if (gd[o + 3] < 32 || (gd[o] >= 242 && gd[o + 1] >= 242 && gd[o + 2] >= 242)) {
+          genExteriorBg[p] = 1;
+          q[tail++] = p;
+        }
+      };
+      for (let x = 0; x < gw; x++) {
+        seed(x);
+        seed((gh - 1) * gw + x);
+      }
+      for (let y = 1; y < gh - 1; y++) {
+        seed(y * gw);
+        seed(y * gw + (gw - 1));
+      }
+      while (head < tail) {
+        const p = q[head++];
+        const px = p % gw;
+        const py = (p - px) / gw;
+        if (px > 0) seed(p - 1);
+        if (px + 1 < gw) seed(p + 1);
+        if (py > 0) seed(p - gw);
+        if (py + 1 < gh) seed(p + gw);
+      }
+    }
+
     // Harmonize local exposure & colour temperature along the clipped border(s) so outpainted extensions
     // match the original artwork's lighting seamlessly without introducing tint onto pure-white background.
     const seamBand = Math.max(12, featherPx);
@@ -916,6 +986,7 @@ export function compositeOutpaintedImage(
         if (hasL) dEdge = Math.min(dEdge, lx);
         if (hasR) dEdge = Math.min(dEdge, ow - 1 - lx);
         if (hasT) dEdge = Math.min(dEdge, ly);
+        if (hasB) dEdge = Math.min(dEdge, oh - 1 - ly);
         if (dEdge < 2 || dEdge > seamBand) continue;
         const so = (ly * ow + lx) * 4;
         const or = origD[so];
@@ -951,14 +1022,45 @@ export function compositeOutpaintedImage(
         const inOrig = x >= ox && x < ox + ow && y >= oy && y < oy + oh;
 
         if (inOrig) {
+          const agx = Math.max(0, Math.min(gw - 1, Math.round(x + align.dx)));
+          const agy = Math.max(0, Math.min(gh - 1, Math.round(y + align.dy)));
+          if (genExteriorBg[agy * gw + agx]) {
+            od[doff] = 255;
+            od[doff + 1] = 255;
+            od[doff + 2] = 255;
+            od[doff + 3] = 255;
+            continue;
+          }
+          // If directly adjacent to erased exterior background (1-2px silhouette rim) and model changed it cleanly,
+          // prefer the model's clean silhouette transition over re-stamping original background halo pixels.
+          const nearErasedBg =
+            (agx > 0 && genExteriorBg[agy * gw + (agx - 1)]) ||
+            (agx + 1 < gw && genExteriorBg[agy * gw + (agx + 1)]) ||
+            (agy > 0 && genExteriorBg[(agy - 1) * gw + agx]) ||
+            (agy + 1 < gh && genExteriorBg[(agy + 1) * gw + agx]);
           const lx = x - ox;
           const ly = y - oy;
+          const so = (ly * ow + lx) * 4;
+          if (nearErasedBg) {
+            const go = (agy * gw + agx) * 4;
+            const dBg =
+              Math.abs(gd[go] - origD[so]) +
+              Math.abs(gd[go + 1] - origD[so + 1]) +
+              Math.abs(gd[go + 2] - origD[so + 2]);
+            if (dBg > 45) {
+              od[doff] = gd[go];
+              od[doff + 1] = gd[go + 1];
+              od[doff + 2] = gd[go + 2];
+              od[doff + 3] = 255;
+              continue;
+            }
+          }
           let dEdge = Infinity;
           if (hasL) dEdge = Math.min(dEdge, lx);
           if (hasR) dEdge = Math.min(dEdge, ow - 1 - lx);
           if (hasT) dEdge = Math.min(dEdge, ly);
+          if (hasB) dEdge = Math.min(dEdge, oh - 1 - ly);
 
-          const so = (ly * ow + lx) * 4;
           if (dEdge >= featherPx) {
             od[doff] = origD[so];
             od[doff + 1] = origD[so + 1];
@@ -1204,7 +1306,7 @@ export function computeSingleLayerExpandGeom(
   edges: readonly CroppedEdge[],
   opts: { bottomTouched?: boolean; maxSide?: number } = {},
 ): CloseupGeom | null {
-  const uniqueEdges = CROPPED_EDGES.filter((e) => edges.includes(e));
+  const uniqueEdges = AUTO_CROPPED_EDGES.filter((e) => edges.includes(e));
   if (uniqueEdges.length === 0 || refW <= 0 || refH <= 0 || srcRect.w <= 0 || srcRect.h <= 0) return null;
 
   const existL = Math.max(0, srcRect.x);
@@ -1274,7 +1376,7 @@ const SINGLE_LAYER_OUTPAINT_MARKER = 'CROPPED-EDGE COMPLETION:';
  * completes the cut-off crown/sleeve/hair into the empty white margin while locking the visible pixels.
  */
 export function buildSingleLayerOutpaintAddendum(id: string, edges: readonly CroppedEdge[]): string {
-  const uniqueEdges = CROPPED_EDGES.filter((e) => edges.includes(e));
+  const uniqueEdges = AUTO_CROPPED_EDGES.filter((e) => edges.includes(e));
   if (uniqueEdges.length === 0) return '';
   const names = uniqueEdges.map((e) => (e === 'left' ? 'LEFT' : e === 'right' ? 'RIGHT' : 'TOP'));
   const edgeList =

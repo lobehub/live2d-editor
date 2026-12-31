@@ -643,12 +643,11 @@ const wizardStyles = createStaticStyles(({ css, cssVar }) => ({
   `,
   outpaintCard: css`
     display: flex;
-    align-items: flex-start;
+    flex-direction: column;
     gap: 8px;
     width: 100%;
-    padding: 8px 12px;
+    padding: 10px 12px;
     text-align: start;
-    cursor: pointer;
     border-radius: 8px;
     background: ${cssVar.colorFillQuaternary};
     border: 1px solid ${cssVar.colorBorderSecondary};
@@ -658,9 +657,30 @@ const wizardStyles = createStaticStyles(({ css, cssVar }) => ({
       background: ${cssVar.colorPrimaryBg};
       border-color: ${cssVar.colorPrimaryBorder};
     }
+  `,
+  outpaintEdgePill: css`
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 9px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 500;
+    cursor: pointer;
+    color: ${cssVar.colorTextSecondary};
+    background: ${cssVar.colorBgContainer};
+    border: 1px solid ${cssVar.colorBorderSecondary};
+    transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
 
     &:hover {
       border-color: ${cssVar.colorPrimary};
+      color: ${cssVar.colorText};
+    }
+
+    &[data-checked='true'] {
+      background: ${cssVar.colorPrimary};
+      border-color: ${cssVar.colorPrimary};
+      color: ${cssVar.colorBgLayout};
     }
   `,
   outpaintCheck: css`
@@ -734,6 +754,15 @@ const OUTPAINT_STAGE_PROGRESS: Record<OutpaintStage, number> = {
   preparing: 14,
   running: 54,
   uploading: 26,
+};
+
+const OUTPAINT_EDGE_ORDER: readonly CroppedEdge[] = ['top', 'left', 'right', 'bottom'];
+
+const DEFAULT_EDGE_OVERLAY_BOX: Record<CroppedEdge, Rect> = {
+  bottom: { h: 76, w: 760, x: 120, y: 924 },
+  left: { h: 720, w: 76, x: 0, y: 140 },
+  right: { h: 720, w: 76, x: 924, y: 140 },
+  top: { h: 76, w: 760, x: 120, y: 0 },
 };
 
 function formatCroppedEdges(edges: readonly CroppedEdge[]): string {
@@ -922,8 +951,10 @@ function WizardBody({
   const [enabledExtras, setEnabledExtras] = useState<Set<string>>(() => new Set());
   const [subdivisions, setSubdivisions] = useState<SplitSubdivisionOptions>(() => defaultSubdivisionForTier(selectedTier));
   const [enabledExprs, setEnabledExprs] = useState<Set<CloseupId>>(() => defaultExpressionsFor(selectedTier));
-  const [autoOutpaintEdges, setAutoOutpaintEdges] = useState(true);
+  const [selectedOutpaintEdges, setSelectedOutpaintEdges] = useState<Set<CroppedEdge>>(() => new Set());
+  const [outpaintUserEdited, setOutpaintUserEdited] = useState(false);
   const [hoverOutpaint, setHoverOutpaint] = useState(false);
+  const [hoveredOutpaintEdge, setHoveredOutpaintEdge] = useState<CroppedEdge | null>(null);
   const [hoveredKey, setHoveredKey] = useState<string | null>(null);
   const [hoveredIssueCode, setHoveredIssueCode] = useState<string | null>(null);
   const [seededPlanSig, setSeededPlanSig] = useState<string | null>(null);
@@ -950,9 +981,10 @@ function WizardBody({
     [snap.analysis],
   );
 
-  // Reset auto-outpaint toggle to default-on whenever a fresh artwork source is loaded
+  // Reset manual edge-completion edits whenever a fresh artwork source is loaded
   useEffect(() => {
-    setAutoOutpaintEdges(true);
+    setOutpaintUserEdited(false);
+    setSelectedOutpaintEdges(new Set());
   }, [snap.sourceUrl]);
 
   // Live timer during pre-split edge outpainting
@@ -1010,10 +1042,40 @@ function WizardBody({
     () => (activeEdgeCrop?.clipped && !snap.outpaint.applied ? activeEdgeCrop.edges : []),
     [activeEdgeCrop, snap.outpaint.applied],
   );
-  const outpaintEnabled = autoOutpaintEdges && detectedCroppedEdges.length > 0;
+
+  // Auto-seed detected left/right/top edges once analysis finishes (unless user already toggled edges manually)
+  useEffect(() => {
+    if (outpaintUserEdited || snap.outpaint.applied) return;
+    setSelectedOutpaintEdges(new Set(detectedCroppedEdges));
+  }, [detectedCroppedEdges, outpaintUserEdited, snap.outpaint.applied]);
+
+  const activeOutpaintEdges = useMemo<readonly CroppedEdge[]>(
+    () => (snap.outpaint.applied ? [] : OUTPAINT_EDGE_ORDER.filter((e) => selectedOutpaintEdges.has(e))),
+    [selectedOutpaintEdges, snap.outpaint.applied],
+  );
+  const outpaintEnabled = activeOutpaintEdges.length > 0;
   const outpaintExtraCredits = useMemo(
-    () => (detectedCroppedEdges.length > 0 ? imageCredits(wb.pricing, { inputImages: 1, resolution: '2K' }) : 0),
-    [detectedCroppedEdges.length, wb.pricing],
+    () => imageCredits(wb.pricing, { inputImages: 1, resolution: '2K' }),
+    [wb.pricing],
+  );
+
+  const toggleOutpaintEdge = useCallback(
+    (edge: CroppedEdge) => {
+      setOutpaintUserEdited(true);
+      setSelectedOutpaintEdges((prev) => {
+        const next = new Set(prev);
+        if (next.has(edge)) {
+          next.delete(edge);
+        } else {
+          next.add(edge);
+          if (edge === 'bottom' && isUltraTier(selectedTier)) {
+            setEnabledGroups((groups) => (groups.has('legs') ? groups : new Set([...groups, 'legs'])));
+          }
+        }
+        return next;
+      });
+    },
+    [selectedTier],
   );
 
   // Compute skipped layer IDs & current custom plan from checklist state.
@@ -1028,11 +1090,11 @@ function WizardBody({
     return {
       enabledExpressions: [...enabledExprs],
       enabledExtraIds: [...enabledExtras],
-      ...(outpaintEnabled ? { outpaintEdges: [...detectedCroppedEdges] } : {}),
+      ...(outpaintEnabled ? { outpaintEdges: [...activeOutpaintEdges] } : {}),
       skippedLayerIds: skipped,
       subdivisions,
     };
-  }, [detectedCroppedEdges, enabledExprs, enabledExtras, enabledGroups, outpaintEnabled, subdivisions]);
+  }, [activeOutpaintEdges, enabledExprs, enabledExtras, enabledGroups, outpaintEnabled, subdivisions]);
 
   // Live planned layer count for Nano Banana (used both for cost & footer summary)
   const plannedNbLayerIds = useMemo(() => {
@@ -1115,16 +1177,24 @@ function WizardBody({
     [lang],
   );
 
-  // Highlight a specific risk bounding box (or clipped edge strips while hovering the outpaint toggle)
+  // Highlight a specific risk bounding box (or selected/hovered edge strips while interacting with edge completion)
   const riskOverlayBoxes = useMemo(() => {
     if (stage !== 'analyze' || snap.analyzing) return [];
-    if (hoverOutpaint && activeEdgeCrop?.boxes.length) {
-      return activeEdgeCrop.boxes.map((item) => ({
-        box: item.box,
-        code: `edge_${item.edge}`,
-        label: t(`wiz.outpaint.edge.${item.edge}`),
-        severity: 'high' as const,
-      }));
+    const previewEdges: CroppedEdge[] = hoveredOutpaintEdge
+      ? [hoveredOutpaintEdge]
+      : hoverOutpaint
+        ? [...activeOutpaintEdges]
+        : [];
+    if (previewEdges.length > 0) {
+      return previewEdges.map((edge) => {
+        const detectedBox = activeEdgeCrop?.boxes.find((b) => b.edge === edge)?.box;
+        return {
+          box: detectedBox ?? DEFAULT_EDGE_OVERLAY_BOX[edge],
+          code: `edge_${edge}`,
+          label: t(`wiz.outpaint.edge.${edge}`),
+          severity: 'high' as const,
+        };
+      });
     }
     if (!suitability || !hoveredIssueCode) return [];
     return suitability.issues
@@ -1135,7 +1205,17 @@ function WizardBody({
         label: issueLabelOf(i),
         severity: i.severity,
       }));
-  }, [activeEdgeCrop, hoverOutpaint, hoveredIssueCode, issueLabelOf, snap.analyzing, stage, suitability]);
+  }, [
+    activeEdgeCrop,
+    activeOutpaintEdges,
+    hoverOutpaint,
+    hoveredIssueCode,
+    hoveredOutpaintEdge,
+    issueLabelOf,
+    snap.analyzing,
+    stage,
+    suitability,
+  ]);
 
   // Interactive bounding boxes rendered over the artwork preview in Step 2
   const overlayBoxes = useMemo(() => {
@@ -2028,44 +2108,61 @@ function WizardBody({
                       )
                     )}
 
-                    {/* Automatic cropped-edge outpaint toggle (only shown when left/right/top clipping is detected) */}
-                    {detectedCroppedEdges.length > 0 && (
-                      <button
-                        aria-pressed={outpaintEnabled}
+                    {/* User-selectable 4-edge completion card (auto-selects detected top/left/right; bottom legs/shoes is opt-in) */}
+                    {!snap.outpaint.applied && (
+                      <div
                         className={wizardStyles.outpaintCard}
                         data-enabled={outpaintEnabled ? 'true' : 'false'}
                         data-testid="wiz-outpaint-toggle"
-                        onClick={() => setAutoOutpaintEdges((v) => !v)}
                         onMouseEnter={() => setHoverOutpaint(true)}
-                        onMouseLeave={() => setHoverOutpaint(false)}
-                        type="button"
+                        onMouseLeave={() => {
+                          setHoverOutpaint(false);
+                          setHoveredOutpaintEdge(null);
+                        }}
                       >
-                        <span
-                          aria-hidden="true"
-                          className={wizardStyles.outpaintCheck}
-                          data-checked={outpaintEnabled ? 'true' : 'false'}
-                        >
-                          {outpaintEnabled ? <Check size={12} strokeWidth={3} /> : null}
-                        </span>
-                        <Flexbox gap={3} style={{ flex: 1, minWidth: 0 }}>
-                          <Flexbox align={'center'} gap={6} horizontal justify={'space-between'} wrap={'wrap'}>
-                            <Flexbox align={'center'} gap={5} horizontal>
-                              <Expand size={12} style={{ color: 'var(--lobe-color-primary)', flex: 'none' }} />
-                              <Text fontSize={12} weight={600}>
-                                {t('wiz.outpaint.title')}
-                              </Text>
-                            </Flexbox>
-                            <Tag color={outpaintEnabled ? 'info' : 'default'} size={'small'}>
-                              {outpaintExtraCredits !== undefined && outpaintExtraCredits > 0
-                                ? t('wiz.outpaint.price').replace('{usd}', formatUsd(outpaintExtraCredits))
-                                : t('wiz.outpaint.extraImage')}
-                            </Tag>
+                        <Flexbox align={'center'} gap={6} horizontal justify={'space-between'} wrap={'wrap'}>
+                          <Flexbox align={'center'} gap={5} horizontal>
+                            <Expand size={12} style={{ color: 'var(--lobe-color-primary)', flex: 'none' }} />
+                            <Text fontSize={12} weight={600}>
+                              {t('wiz.outpaint.title')}
+                            </Text>
                           </Flexbox>
-                          <Text fontSize={11} style={{ lineHeight: 1.45 }} type={'secondary'}>
-                            {t('wiz.outpaint.desc').replace('{edges}', formatCroppedEdges(detectedCroppedEdges))}
-                          </Text>
+                          <Tag color={outpaintEnabled ? 'info' : 'default'} size={'small'}>
+                            {outpaintExtraCredits !== undefined && outpaintExtraCredits > 0
+                              ? t(outpaintEnabled ? 'wiz.outpaint.price' : 'wiz.outpaint.optional').replace(
+                                  '{usd}',
+                                  formatUsd(outpaintExtraCredits),
+                                )
+                              : t('wiz.outpaint.extraImage')}
+                          </Tag>
                         </Flexbox>
-                      </button>
+                        <Text fontSize={11} style={{ lineHeight: 1.45 }} type={'secondary'}>
+                          {detectedCroppedEdges.length > 0
+                            ? t('wiz.outpaint.descDetected').replace('{edges}', formatCroppedEdges(detectedCroppedEdges))
+                            : t('wiz.outpaint.desc')}
+                        </Text>
+                        <Flexbox align={'center'} gap={6} horizontal wrap={'wrap'}>
+                          {OUTPAINT_EDGE_ORDER.map((edge) => {
+                            const checked = selectedOutpaintEdges.has(edge);
+                            return (
+                              <button
+                                aria-pressed={checked}
+                                className={wizardStyles.outpaintEdgePill}
+                                data-checked={checked ? 'true' : 'false'}
+                                data-testid={`wiz-outpaint-edge-${edge}`}
+                                key={edge}
+                                onClick={() => toggleOutpaintEdge(edge)}
+                                onMouseEnter={() => setHoveredOutpaintEdge(edge)}
+                                onMouseLeave={() => setHoveredOutpaintEdge((cur) => (cur === edge ? null : cur))}
+                                type="button"
+                              >
+                                {checked ? <Check size={11} strokeWidth={2.75} /> : null}
+                                <span>{t(`wiz.outpaint.edgeHint.${edge}`)}</span>
+                              </button>
+                            );
+                          })}
+                        </Flexbox>
+                      </div>
                     )}
 
                     {/* Top summary bar (tier is chosen in Step 1; user can go Back to change tier) */}
