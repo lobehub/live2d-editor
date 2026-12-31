@@ -46,8 +46,8 @@ async function mapConcurrent<T, R>(items: readonly T[], limit: number, fn: (item
   await Promise.all(Array.from({ length: Math.min(Math.max(1, limit), items.length) }, worker));
   return out;
 }
-import { fetchSamples, layoutHintOf, readSampleSplit, splitCropsOf, type SplitLayoutHint } from '../lib/samples.ts';
-import type { CloseupGeom } from '../lib/splitPlan.ts';
+import { fetchSamples, layoutHintOf, readSampleSplit, splitCropsOf, splitSourceFrameOf, type SplitLayoutHint } from '../lib/samples.ts';
+import type { CloseupGeom, Rect } from '../lib/splitPlan.ts';
 import { PackDraft, type Tier } from './packDraft.ts';
 import { clearWorksCache, removeWorkFromCache, writeWorksCache } from './worksCache.ts';
 import { blobThumbnail, compositeRestParts, makeModel, exportPartsPsd, exportPartsZip, projectManifest, projectThumbnail, exportRigJson, importLayered, layeredModel, loadLayeredFromUrl, rebuildFromLayout, splitLocal, type Model } from './model.ts';
@@ -927,7 +927,7 @@ export class Studio {
         return hash ? { ...v, hash } : v;
       }),
     );
-    const manifest = { ...projectManifest({ ...first, name }), ...(sp.meta ? { split: sp.meta } : {}), ...(sp.crops ? { splitCrops: sp.crops } : {}), ...this.characterOf(), ...(voice.manifest.length ? { voice: voice.manifest } : {}), ...(looks.length ? { lookName: all[0].name, looks } : {}) };
+    const manifest = { ...projectManifest({ ...first, name }), ...(sp.meta ? { split: sp.meta } : {}), ...(sp.crops ? { splitCrops: sp.crops } : {}), ...(sp.sourceFrame ? { splitSourceFrame: sp.sourceFrame } : {}), ...this.characterOf(), ...(voice.manifest.length ? { voice: voice.manifest } : {}), ...(looks.length ? { lookName: all[0].name, looks } : {}) };
     // Before any AI layer has landed (saving at 0/N when generation begins), use the clean original artwork as cover instead of the rough local cut.
     const rawSource = sp.meta?.layers.length === 0 ? sp.files.find((f) => f.name === 'split-source.png')?.blob : undefined;
     let thumb: Blob;
@@ -1034,14 +1034,14 @@ export class Studio {
 
   // ---- the raw split kept with a work ----------------------------------------------------------------------------------
   /** set by the split panel: what is needed to open its split again (the picture it started from, the layers drawn, and their close-up crop geometries) */
-  splitProvider: (() => { crops?: Record<string, CloseupGeom>; layers: { file: File; id: string }[]; source: Blob; tierId: string } | null) | null = null;
+  splitProvider: (() => { crops?: Record<string, CloseupGeom>; layers: { file: File; id: string }[]; source: Blob; sourceFrame?: Rect; tierId: string } | null) | null = null;
   /** a split read back from a saved work, waiting for the split panel to take it */
-  pendingSplit: { geoms?: Record<string, CloseupGeom>; layers: Map<string, File>; layout?: SplitLayoutHint; source: Blob; tierId: string } | null = null;
+  pendingSplit: { geoms?: Record<string, CloseupGeom>; layers: Map<string, File>; layout?: SplitLayoutHint; source: Blob; sourceFrame?: Rect; tierId: string } | null = null;
 
   /** the split read from the work that is open, kept until the split panel has taken it over: an autosave in between must not drop it */
-  private heldSplit: { crops?: Record<string, CloseupGeom>; layers: { file: File; id: string }[]; source: Blob; tierId: string } | null = null;
+  private heldSplit: { crops?: Record<string, CloseupGeom>; layers: { file: File; id: string }[]; source: Blob; sourceFrame?: Rect; tierId: string } | null = null;
 
-  private splitFiles(): { crops?: Record<string, CloseupGeom>; files: SaveFile[]; meta: SplitMeta | null } {
+  private splitFiles(): { crops?: Record<string, CloseupGeom>; files: SaveFile[]; meta: SplitMeta | null; sourceFrame?: Rect } {
     const primaryLookId = this.lookSet[0]?.id ?? 'main';
     const liveBelongsToPrimary = !this.splitInvalidated && (!this.activeSplitLookId || this.activeSplitLookId === primaryLookId);
     const live = liveBelongsToPrimary ? this.splitProvider?.() : null;
@@ -1057,6 +1057,7 @@ export class Studio {
       ...(st.crops && Object.keys(st.crops).length > 0 ? { crops: st.crops } : {}),
       files: [tag(st.source, 'split-source.png'), ...st.layers.map((l) => tag(l.file, `split-${safe(l.id)}.png`))],
       meta: { layers: st.layers.map((l) => ({ file: `split-${safe(l.id)}.png`, id: l.id })), source: { file: 'split-source.png' }, tier: st.tierId },
+      ...(st.sourceFrame ? { sourceFrame: st.sourceFrame } : {}),
     };
   }
 
@@ -1066,9 +1067,17 @@ export class Studio {
   }
 
   /** Keeps a split read from somewhere other than a saved work (a built-in sample) for the split panel; null clears it. */
-  private holdSplit(split: { geoms?: Record<string, CloseupGeom>; layers: Map<string, File>; layout?: SplitLayoutHint; source: Blob; tierId: string } | null): void {
+  private holdSplit(split: { geoms?: Record<string, CloseupGeom>; layers: Map<string, File>; layout?: SplitLayoutHint; source: Blob; sourceFrame?: Rect; tierId: string } | null): void {
     this.pendingSplit = split;
-    this.heldSplit = split ? { ...(split.geoms ? { crops: split.geoms } : {}), layers: [...split.layers].map(([id, file]) => ({ file, id })), source: split.source, tierId: split.tierId } : null;
+    this.heldSplit = split
+      ? {
+          ...(split.geoms ? { crops: split.geoms } : {}),
+          layers: [...split.layers].map(([id, file]) => ({ file, id })),
+          source: split.source,
+          ...(split.sourceFrame ? { sourceFrame: split.sourceFrame } : {}),
+          tierId: split.tierId,
+        }
+      : null;
   }
 
   /** Reads the split kept with a saved work; an unreadable one is the same as none, so the work still opens. */
@@ -1106,8 +1115,9 @@ export class Studio {
       });
       if (seq !== undefined && seq !== this.loadSeq) return false;
       const geoms = splitCropsOf(manifest);
-      this.pendingSplit = { ...(geoms ? { geoms } : {}), layers, layout: layoutHintOf(manifest), source, tierId: split.tier };
-      this.heldSplit = { ...(geoms ? { crops: geoms } : {}), layers: [...layers].map(([id, file]) => ({ file, id })), source, tierId: split.tier };
+      const sourceFrame = splitSourceFrameOf(manifest);
+      this.pendingSplit = { ...(geoms ? { geoms } : {}), layers, layout: layoutHintOf(manifest), source, ...(sourceFrame ? { sourceFrame } : {}), tierId: split.tier };
+      this.heldSplit = { ...(geoms ? { crops: geoms } : {}), layers: [...layers].map(([id, file]) => ({ file, id })), source, ...(sourceFrame ? { sourceFrame } : {}), tierId: split.tier };
       return true;
     } catch (e) {
       console.warn('[live2d-studio] the saved split could not be read', e);
@@ -1656,7 +1666,6 @@ export class Studio {
       // size) and the extent of the drawing; fitting again would make the character jump in size and position every time a layer lands.
       // So the view is only compensated for the canvas size change, and the character stays where it is on the screen.
       const prevModel = first ? null : this.snap.model;
-      const prevW = prevModel?.canvas.width;
       const assembled = layeredModel(split.manifest.name ?? 'split', split.entries, split.manifest);
       const next = first ? assembled : this.mergeSplitModel(prevModel, assembled, changedLayerIds);
       // Before any AI layer has been drawn, the local heuristic cut is only a preview and must not create a saved work yet.
@@ -1665,9 +1674,24 @@ export class Studio {
       if (hasDrawn && this.draftsOn && !this.snap.projectId && !this.snap.saving) {
         void this.saveProject(this.snap.projectName || next.name);
       }
-      if (!first && prevW && next.canvas.width !== prevW) {
-        // screen = world * scale + translate: a world scaled by k keeps its place on screen when scale / k and the translate stay
-        this.view = { ...this.view, scale: this.view.scale * (prevW / next.canvas.width) };
+      if (!first && prevModel && (next.canvas.width !== prevModel.canvas.width || next.canvas.height !== prevModel.canvas.height)) {
+        // Keep the character anchored at the exact same screen position and size across both resolution scaling and
+        // canvas padding expansion (e.g. when a single regenerated headwear layer grows upward above y=0).
+        const pf = prevModel.layout.face;
+        const nf = next.layout.face;
+        if (pf.w > 1 && nf.w > 1) {
+          const worldScale = nf.w / pf.w;
+          const nextScale = this.view.scale / worldScale;
+          const prevScreenX = (pf.x + pf.w / 2) * this.view.scale + this.view.tx;
+          const prevScreenY = (pf.y + pf.h / 2) * this.view.scale + this.view.ty;
+          this.view = {
+            scale: nextScale,
+            tx: prevScreenX - (nf.x + nf.w / 2) * nextScale,
+            ty: prevScreenY - (nf.y + nf.h / 2) * nextScale,
+          };
+        } else if (prevModel.canvas.width && next.canvas.width !== prevModel.canvas.width) {
+          this.view = { ...this.view, scale: this.view.scale * (prevModel.canvas.width / next.canvas.width) };
+        }
       }
     } catch (e) {
       this.say(`${t('failed')}: ${(e as Error).message}`);

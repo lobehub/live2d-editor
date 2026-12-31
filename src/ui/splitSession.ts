@@ -24,6 +24,7 @@ import {
   type LayerId,
   LAYERS,
   PACK_EXTRAS,
+  type Rect,
   safeFallbackPrompt,
   type SplitArtworkAnalysis,
   type SplitCustomPlan,
@@ -49,8 +50,10 @@ import {
   outpaintCroppedEdges,
   type OutpaintTransportStage,
   type PlacedCache,
+  planLayerOutpaint,
   prepareSplit,
   refineSplitCrops,
+  type SingleLayerOutpaintPlan,
   type SplitCtx,
   type SplitEnhancementSummary,
   type SplitLayerId,
@@ -223,6 +226,19 @@ async function checkBlankLayerFile(file: File): Promise<boolean> {
   }
 }
 
+/** Safely plans single-layer cropped-edge completion; returns null synchronously when unavailable in partial unit-test mocks. */
+function safePlanLayerOutpaint(
+  ctx: SplitCtx,
+  id: SplitLayerId,
+  opts: { existing?: DoneLayer; extraEdges?: readonly CroppedEdge[] },
+): Promise<SingleLayerOutpaintPlan> | null {
+  try {
+    return typeof planLayerOutpaint === 'function' ? planLayerOutpaint(ctx, id, opts) : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Full-canvas layers whose silhouettes locate the head opening cleanly before face/eye/mouth close-ups are cropped. */
 const FACE_ANCHOR_LAYERS = new Set<SplitLayerId>(['back_hair', 'front_hair', 'hair_side_l', 'hair_side_r', 'body', 'arm_l', 'arm_r']);
 const isCloseupLayer = (id: SplitLayerId): boolean => !(id in LAYERS) && !isCustomLayer(id);
@@ -295,6 +311,7 @@ export class SplitSession {
   private sourceLoader: (() => Promise<Blob>) | null;
   private sourcePromise: Promise<Blob> | null = null;
   private preparePromise: Promise<SplitCtx> | null = null;
+  private sourceFrame: Rect | null = null;
   private sourceUrlOwned: boolean;
 
   constructor(source: SplitSourceInput, name: string, private readonly hooks: Hooks, opts: SplitSessionOptions = {}) {
@@ -442,7 +459,7 @@ export class SplitSession {
     /** When true (pre-start interactive wizard), enters `ready` immediately so Step 1 renders on frame 1 while source/ctx prepare in the background. */
     eagerConfigure?: boolean;
     layout?: SplitLayoutHint;
-    restore?: { assemble?: boolean; geoms?: Record<string, CloseupGeom>; layers: Map<SplitLayerId, File>; tierId?: string };
+    restore?: { assemble?: boolean; geoms?: Record<string, CloseupGeom>; layers: Map<SplitLayerId, File>; sourceFrame?: Rect; tierId?: string };
   } = {}): Promise<void> {
     if (opts.eagerConfigure && !opts.restore) {
       this.snap = {
@@ -513,11 +530,12 @@ export class SplitSession {
   }
 
   /** Puts layers that were drawn earlier (read back from the history) in place, so nothing is drawn or paid for again. */
-  async restore(layers: Map<SplitLayerId, File>, opts: { assemble?: boolean; geoms?: Record<string, CloseupGeom>; tierId?: string } = {}): Promise<void> {
+  async restore(layers: Map<SplitLayerId, File>, opts: { assemble?: boolean; geoms?: Record<string, CloseupGeom>; sourceFrame?: Rect; tierId?: string } = {}): Promise<void> {
     if (!this.ctx) return;
     // the accessories of an ultra split are not looked for again: that would be another paid call over what was already drawn
     this.detected = true;
     this.started = true;
+    this.sourceFrame = opts.sourceFrame ?? null;
     this.muted = opts.assemble === false;
     this.setTier((opts.tierId as Tier['id'] | undefined) ?? tierForLayers([...layers.keys()]));
     // accessories that came with the layers (a sample pack's ahoge, ears, tail, or detected custom accessories) are listed and kept
@@ -545,7 +563,7 @@ export class SplitSession {
   }
 
   /** What is needed to open this split again later: the picture it started from, the layers drawn so far, and their close-up crop geometries. */
-  exportState(): { crops?: Record<string, CloseupGeom>; layers: { file: File; id: SplitLayerId }[]; source: Blob; tierId: string } {
+  exportState(): { crops?: Record<string, CloseupGeom>; layers: { file: File; id: SplitLayerId }[]; source: Blob; sourceFrame?: Rect; tierId: string } {
     const crops: Record<string, CloseupGeom> = {};
     let hasCrops = false;
     for (const [id, d] of this.done) {
@@ -558,6 +576,7 @@ export class SplitSession {
       ...(hasCrops ? { crops } : {}),
       layers: [...this.done].map(([id, d]) => ({ file: d.file, id })),
       source: this.source ?? new Blob(),
+      ...(this.sourceFrame ? { sourceFrame: this.sourceFrame } : {}),
       tierId: this.tier.id,
     };
   }
@@ -1383,10 +1402,28 @@ export class SplitSession {
   private async draw(id: SplitLayerId): Promise<void> {
     try {
       const signal = this.abort.signal;
-      if (isCloseupLayer(id)) await this.ensureRefinedCrops();
+      const closeup = isCloseupLayer(id);
+      if (closeup) await this.ensureRefinedCrops();
       else if (typeof startVisionFaceLayout === 'function') startVisionFaceLayout(this.ctx!);
       if (signal.aborted) return;
-      const geom = typeof cropGeomOf === 'function' ? cropGeomOf(this.ctx!, id) : undefined;
+      const planTask = !closeup
+        ? safePlanLayerOutpaint(this.ctx!, id, {
+            existing: this.done.get(id),
+            extraEdges: this.analysis?.edgeCrop?.edges,
+          })
+        : null;
+      const outpaintPlan: SingleLayerOutpaintPlan = planTask
+        ? await planTask.catch((): SingleLayerOutpaintPlan => ({ edges: [] }))
+        : { edges: [] };
+      if (signal.aborted) return;
+      const geom = outpaintPlan.geom ?? (typeof cropGeomOf === 'function' ? cropGeomOf(this.ctx!, id) : undefined);
+      const drawOpts =
+        outpaintPlan.geom || outpaintPlan.edges.length > 0
+          ? {
+              ...(outpaintPlan.geom ? { geom: outpaintPlan.geom } : {}),
+              ...(outpaintPlan.edges.length > 0 ? { outpaintEdges: outpaintPlan.edges } : {}),
+            }
+          : undefined;
       // our own slot is free: from here on LobeHub may still hold the image in its queue (pending) before it starts drawing
       this.patch(id, { status: 'running' });
       const onStatus = (s: string) => {
@@ -1401,7 +1438,9 @@ export class SplitSession {
       let retriedBlank = false;
       for (let attempt = 0; ; attempt++) {
         try {
-          file = await drawLayer(this.ctx!, id, prompt, signal, onStatus);
+          file = drawOpts
+            ? await drawLayer(this.ctx!, id, prompt, signal, onStatus, drawOpts)
+            : await drawLayer(this.ctx!, id, prompt, signal, onStatus);
           if (
             !signal.aborted &&
             !retriedBlank &&
@@ -1477,6 +1516,7 @@ export class SplitSession {
         const usable = new Map([...this.done].filter(([id]) => ids.includes(id)));
         const split = await assembleSplit(this.ctx, this.snap.name, ids, usable, this.cache, this.subdivisions);
         if (this.abort.signal.aborted) break;
+        this.sourceFrame = split.sourceFrame ?? null;
         this.snap = { ...this.snap, enhancement: split.enhancement ?? null, qa: split.qa ?? null };
         for (const id of ids) {
           const s = this.states.get(id);
