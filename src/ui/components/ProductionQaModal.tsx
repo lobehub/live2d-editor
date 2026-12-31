@@ -1,5 +1,5 @@
 import { Button, Flexbox, Modal, Segmented, Slider, Switch, Tag, Text } from '@lobehub/ui';
-import { Activity, CheckCircle2, Eye, Layers, PackageCheck, Paintbrush, RefreshCw, RotateCcw, ShieldCheck, Sparkles, Upload, Wand2 } from 'lucide-react';
+import { Activity, AlertTriangle, CheckCircle2, Eye, Layers, PackageCheck, Paintbrush, RefreshCw, RotateCcw, ShieldCheck, Sparkles, Upload, Wand2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { computeFidelityDiff, type FidelityDiffReport } from '../../core/fidelityDiff.ts';
@@ -161,6 +161,11 @@ export function ProductionQaModal({
     }
   }, [open, studio]);
 
+  useEffect(() => {
+    setLastHeal(null);
+    setLastSync(null);
+  }, [s.modelId]);
+
   const report = useMemo(() => {
     if (!open || !s.model) return null;
     return evaluateProductionQA(s.model.parts, s.model.layout, s.model.canvas, {
@@ -301,6 +306,34 @@ export function ProductionQaModal({
                 </Text>
               </Flexbox>
             )}
+            {lastHeal && lastHeal.actions.length === 0 && (() => {
+              const unresolved =
+                lastHeal.after.issues.some((i) => i.autoHealable) ||
+                (lastHeal.motionAfter?.failedChecks.length ?? 0) > 0;
+              return (
+                <Flexbox
+                  align={'center'}
+                  data-testid="prod-qa-heal-noop"
+                  gap={6}
+                  horizontal
+                  style={{
+                    background: unresolved
+                      ? 'var(--lobe-color-warning-bg, rgba(250,173,20,.14))'
+                      : 'var(--lobe-color-success-bg, rgba(82,196,26,.12))',
+                    borderRadius: 8,
+                    padding: '6px 10px',
+                  }}
+                  wrap={'wrap'}
+                >
+                  {unresolved
+                    ? <AlertTriangle color="var(--lobe-color-warning, #faad14)" size={14} />
+                    : <CheckCircle2 color="var(--lobe-color-success, #52c41a)" size={14} />}
+                  <Text fontSize={12}>
+                    {unresolved ? t('prodQa.autoHealUnresolved') : t('prodQa.autoHealClean')}
+                  </Text>
+                </Flexbox>
+              );
+            })()}
             {lastSync && (
               <Flexbox
                 align={'center'}
@@ -355,7 +388,7 @@ export function ProductionQaModal({
                   <Text fontSize={12} type={'secondary'} weight={600}>
                     {t('prodQa.issuesTitle').replace('{n}', String(report.issues.length))}
                   </Text>
-                  {redrawPlans.length > 0 && autoHealableCount === 0 && (
+                  {redrawPlans.length > 0 && (autoHealableCount === 0 || !!lastHeal) && (
                     <Button
                       data-testid="prod-qa-redraw-all"
                       icon={RefreshCw}
@@ -372,6 +405,8 @@ export function ProductionQaModal({
                     const desc = t(`prodQa.issue.${issue.code}`).replace('{m}', issue.metric !== undefined ? String(issue.metric) : '');
                     const targetPart = issue.partIds.find((id) => s.model!.parts.some((p) => p.id === id));
                     const matchingPlans = redrawPlans.filter((p) => p.issueCodes.includes(issue.code));
+                    const healExhausted = !!lastHeal && lastHeal.after.issues.some((i) => i.code === issue.code);
+                    const showRedrawFallback = (!issue.autoHealable || healExhausted) && matchingPlans.length > 0;
                     return (
                       <Flexbox align={'flex-start'} gap={8} horizontal justify={'space-between'} key={`${issue.code}-${idx}`}>
                         <Flexbox flex={1} gap={4} style={{ minWidth: 0 }}>
@@ -390,7 +425,7 @@ export function ProductionQaModal({
                           )}
                         </Flexbox>
                         <Flexbox align={'center'} gap={4} horizontal>
-                          {issue.autoHealable && (
+                          {issue.autoHealable && !showRedrawFallback && (
                             <Button
                               data-testid={`prod-qa-heal-${issue.code}`}
                               icon={issue.code === 'edge_halo' ? Sparkles : Wand2}
@@ -401,7 +436,7 @@ export function ProductionQaModal({
                               {issue.code === 'edge_halo' ? t('prodQa.decontamBtn') : t('prodQa.autoHealShort')}
                             </Button>
                           )}
-                          {!issue.autoHealable && matchingPlans.length > 0 && (
+                          {showRedrawFallback && (
                             <Button
                               data-testid={`prod-qa-redraw-${issue.code}`}
                               icon={RefreshCw}

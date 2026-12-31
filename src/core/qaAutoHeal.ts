@@ -453,15 +453,20 @@ export function autoHealProductionQA(
     // 4. Arm / shoulder seam extension behind torso (pinched sleeves + flush-cut shoulders)
     if (issueCodes.has('arm_shoulder_gap')) {
       const armPinched = extendArmUnderBody(curParts, layout);
+      const armPinchedIds = armPinched.parts
+        .filter((p, i) => p !== curParts[i])
+        .map((p) => p.id);
       const armCap = extendShoulderCapUnderTorso(armPinched.parts, layout);
-      const touched = [
-        ...new Set([
-          ...armPinched.extendedSides.map((s) => `arm_${s}`),
-          ...armCap.extendedIds,
-        ]),
-      ];
-      if (touched.length > 0) {
-        if (tryStep('extend_shoulder_arm', armCap.parts, touched, undefined, true)) {
+      const touched = [...new Set([...armPinchedIds, ...armCap.extendedIds])];
+      if (touched.length > 0 && tryStep('extend_shoulder_arm', armCap.parts, touched, undefined, true)) {
+        passChanged = true;
+      }
+      if (curReport.issues.some((i) => i.code === 'arm_shoulder_gap') && opts.source) {
+        const armCapSrc = extendShoulderCapUnderTorso(curParts, layout, { source: opts.source });
+        if (
+          armCapSrc.extendedIds.length > 0 &&
+          tryStep('extend_shoulder_arm', armCapSrc.parts, armCapSrc.extendedIds, undefined, true)
+        ) {
           passChanged = true;
         }
       }
@@ -578,10 +583,11 @@ export function autoHealProductionQA(
       }
       if (failedKinds.has('shoulder_crack')) {
         const armPinched = extendArmUnderBody(curParts, layout);
+        const armPinchedIds = armPinched.parts
+          .filter((p, i) => p !== curParts[i])
+          .map((p) => p.id);
         const armCap = extendShoulderCapUnderTorso(armPinched.parts, layout);
-        const touched = [
-          ...new Set([...armPinched.extendedSides.map((s) => `arm_${s}`), ...armCap.extendedIds]),
-        ];
+        const touched = [...new Set([...armPinchedIds, ...armCap.extendedIds])];
         tryMotionStep('extend_shoulder_arm', armCap.parts, touched);
       }
       if (failedKinds.has('hip_skirt_crack')) {

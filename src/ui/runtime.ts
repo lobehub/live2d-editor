@@ -1760,6 +1760,8 @@ export class Studio {
           .replace('{afterScore}', String(res.after.overall))
           .replace('{count}', String(res.actions.length)),
       );
+    } else if (res.after.issues.some((i) => i.autoHealable) || (res.motionAfter?.failedChecks.length ?? 0) > 0) {
+      this.say(t('prodQa.autoHealUnresolved'));
     } else {
       this.say(t('prodQa.autoHealClean'));
     }

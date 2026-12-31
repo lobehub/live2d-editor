@@ -577,7 +577,7 @@ export function evaluateProductionQA(
   }
 
   // 2c. Shoulder / arm pixel overlap against torso (checks both global overlap and per-row open chest slits)
-  const torsoParts = restParts.filter((p) => /^(?:body|jacket_torso|collar)$/i.test(p.id) && !!boxes.get(p.id));
+  const torsoParts = restParts.filter((p) => /^(?:body|body_inner|jacket_torso|collar)$/i.test(p.id) && !!boxes.get(p.id));
   const armParts = restParts.filter((p) => /^arm_[lr](?:_upper)?$/i.test(p.id));
   if (torsoParts.length > 0 && armParts.length > 0) {
     const gappedArms: string[] = [];

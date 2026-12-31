@@ -356,4 +356,86 @@ describe('Arm-chest seam integrity & gap healing', () => {
       (globalThis as unknown as { ImageData: unknown }).ImageData = prevImageData;
     }
   });
+
+  it('autoHealProductionQA heals detached contrasting-color shoulder on arm_l_upper', () => {
+    const bodyImg = createImage(160, 240);
+    fillRect(bodyImg, 0, 0, 160, 240, [40, 45, 70, 255]);
+    const armImg = createImage(70, 110);
+    fillRect(armImg, 0, 0, 70, 110, [250, 220, 200, 255]);
+    const parts: Part[] = [
+      { id: 'body', image: bodyImg, name: 'Body', x: 220, y: 180, z: 3 },
+      { id: 'arm_l_upper', image: armImg, name: 'Left Upper Arm', x: 138, y: 185, z: 2.8 },
+    ];
+
+    const qaBefore = evaluateProductionQA(parts, layout600, { height: 600, width: 600 });
+    expect(qaBefore.issues.some((i) => i.code === 'arm_shoulder_gap' && i.partIds.includes('arm_l_upper'))).toBe(true);
+
+    const healed = autoHealProductionQA(parts, layout600, { height: 600, width: 600 });
+    expect(healed.after.issues.some((i) => i.code === 'arm_shoulder_gap')).toBe(false);
+    expect(healed.changedPartIds).toContain('arm_l_upper');
+  });
+
+  it('autoHealProductionQA heals thin 2-row corner overlap (< 4 rows) on arm_l_upper', () => {
+    const bodyImg = createImage(160, 240);
+    fillRect(bodyImg, 0, 0, 160, 240, [40, 45, 70, 255]);
+    const armImg = createImage(80, 110);
+    fillRect(armImg, 0, 0, 80, 2, [250, 220, 200, 255]); // 5px x 2 rows = 10px overlap
+    fillRect(armImg, 0, 2, 60, 108, [250, 220, 200, 255]); // 15px gap below
+    const parts: Part[] = [
+      { id: 'body', image: bodyImg, name: 'Body', x: 220, y: 180, z: 3 },
+      { id: 'arm_l_upper', image: armImg, name: 'Left Upper Arm', x: 145, y: 185, z: 2.8 },
+    ];
+
+    const healed = autoHealProductionQA(parts, layout600, { height: 600, width: 600 });
+    expect(healed.after.issues.some((i) => i.code === 'arm_shoulder_gap')).toBe(false);
+  });
+
+  it('autoHealProductionQA heals promoted foreground arm_l_upper (z=7) by extending body behind arm without altering arm z', () => {
+    const bodyImg = createImage(160, 240);
+    fillRect(bodyImg, 0, 0, 160, 240, [238, 236, 244, 255]);
+    const armImg = createImage(70, 110);
+    fillRect(armImg, 0, 0, 70, 110, [234, 232, 240, 255]);
+    const parts: Part[] = [
+      { id: 'body', image: bodyImg, name: 'Body', x: 220, y: 180, z: 3 },
+      { id: 'arm_l_upper', image: armImg, name: 'Left Upper Arm', x: 144, y: 185, z: 7 },
+    ];
+
+    const healed = autoHealProductionQA(parts, layout600, { height: 600, width: 600 });
+    expect(healed.after.issues.some((i) => i.code === 'arm_shoulder_gap')).toBe(false);
+    const armAfter = healed.parts.find((p) => p.id === 'arm_l_upper')!;
+    expect(armAfter.z).toBe(7);
+  });
+
+  it('autoHealProductionQA heals raised arm_l_upper whose shoulder sits in the bottom 12% of the layer', () => {
+    const bodyImg = createImage(160, 240);
+    fillRect(bodyImg, 0, 0, 160, 240, [238, 236, 244, 255]);
+    const armImg = createImage(80, 120);
+    fillRect(armImg, 0, 0, 60, 106, [234, 232, 240, 255]);
+    fillRect(armImg, 10, 106, 70, 14, [234, 232, 240, 255]);
+    const parts: Part[] = [
+      { id: 'body', image: bodyImg, name: 'Body', x: 220, y: 180, z: 3 },
+      { id: 'arm_l_upper', image: armImg, name: 'Left Upper Arm', x: 134, y: 80, z: 2.8 },
+    ];
+
+    const healed = autoHealProductionQA(parts, layout600, { height: 600, width: 600 });
+    expect(healed.after.issues.some((i) => i.code === 'arm_shoulder_gap')).toBe(false);
+  });
+
+  it('autoHealProductionQA seals foreground arm_l_upper against both collar and body when shoulder spans above body.y', () => {
+    const bodyImg = createImage(160, 200);
+    fillRect(bodyImg, 0, 0, 160, 200, [238, 236, 244, 255]);
+    const collarImg = createImage(170, 50);
+    fillRect(collarImg, 0, 0, 170, 50, [238, 236, 244, 255]);
+    const armImg = createImage(70, 110);
+    fillRect(armImg, 0, 0, 70, 110, [234, 232, 240, 255]);
+    const parts: Part[] = [
+      { id: 'body', image: bodyImg, name: 'Body', x: 220, y: 230, z: 3 },
+      { id: 'collar', image: collarImg, name: 'Collar', x: 215, y: 180, z: 3.5 },
+      { id: 'arm_l_upper', image: armImg, name: 'Left Upper Arm', x: 140, y: 180, z: 4.5 },
+    ];
+
+    const healed = autoHealProductionQA(parts, layout600, { height: 600, width: 600 });
+    expect(healed.after.issues.some((i) => i.code === 'arm_shoulder_gap')).toBe(false);
+    expect(healed.changedPartIds).toEqual(expect.arrayContaining(['collar', 'body']));
+  });
 });
