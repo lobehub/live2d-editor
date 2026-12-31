@@ -365,19 +365,81 @@ function extractCellImage(
   return { data, height: outH, width: outW };
 }
 
-/** Fallback flat-backdrop chroma key when the model returns an opaque sheet without alpha. */
+/**
+ * Fallback border-connected flood-fill backdrop removal when the model returns an opaque sheet without alpha.
+ * Unlike a global chroma key, flooding only from the cell perimeter protects interior white sclera, lace,
+ * teeth, and white garments from being eroded, with a 1px soft anti-aliased edge feather.
+ */
 function applyBackdropKey(cell: RawImage, bg: [number, number, number]): void {
-  const d = cell.data;
-  const t0 = 24;
-  const t1 = 68;
-  for (let i = 0; i < d.length; i += 4) {
-    if (d[i + 3] === 0) continue;
-    const dist = Math.hypot(d[i] - bg[0], d[i + 1] - bg[1], d[i + 2] - bg[2]);
-    if (dist <= t0) {
-      d[i + 3] = 0;
-    } else if (dist < t1) {
-      const f = (dist - t0) / (t1 - t0);
-      d[i + 3] = Math.round(d[i + 3] * f);
+  const { data: d, height: h, width: w } = cell;
+  if (w < 4 || h < 4) return;
+  const total = w * h;
+  const t0 = 26;
+  const t1 = 62;
+  const bgDist = (p: number): number => {
+    const i = p * 4;
+    return Math.hypot(d[i] - bg[0], d[i + 1] - bg[1], d[i + 2] - bg[2]);
+  };
+
+  // Mark pixels outside the extracted active region (alpha === 0) as already exterior so flood starts cleanly at cell edges.
+  const visited = new Uint8Array(total);
+  const removed = new Uint8Array(total);
+  const queue = new Int32Array(total);
+  let head = 0;
+  let tail = 0;
+
+  const trySeed = (p: number) => {
+    if (visited[p]) return;
+    const a = d[p * 4 + 3];
+    if (a === 0) {
+      visited[p] = 1;
+      removed[p] = 1;
+      queue[tail++] = p;
+      return;
+    }
+    if (bgDist(p) <= t0) {
+      visited[p] = 1;
+      removed[p] = 1;
+      d[p * 4 + 3] = 0;
+      queue[tail++] = p;
+    }
+  };
+
+  for (let x = 0; x < w; x++) {
+    trySeed(x);
+    trySeed((h - 1) * w + x);
+  }
+  for (let y = 1; y < h - 1; y++) {
+    trySeed(y * w);
+    trySeed(y * w + (w - 1));
+  }
+
+  while (head < tail) {
+    const p = queue[head++];
+    const x = p % w;
+    const y = (p - x) / w;
+    if (x > 0) trySeed(p - 1);
+    if (x + 1 < w) trySeed(p + 1);
+    if (y > 0) trySeed(p - w);
+    if (y + 1 < h) trySeed(p + w);
+  }
+
+  // Soft 1px anti-aliased feather on opaque pixels directly touching the removed exterior backdrop.
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const p = y * w + x;
+      if (removed[p] || d[p * 4 + 3] === 0) continue;
+      const touchesBg =
+        (x > 0 && removed[p - 1]) ||
+        (x + 1 < w && removed[p + 1]) ||
+        (y > 0 && removed[p - w]) ||
+        (y + 1 < h && removed[p + w]);
+      if (!touchesBg) continue;
+      const dist = bgDist(p);
+      if (dist < t1) {
+        const f = Math.max(0, Math.min(1, (dist - t0) / (t1 - t0)));
+        d[p * 4 + 3] = Math.round(d[p * 4 + 3] * f);
+      }
     }
   }
 }

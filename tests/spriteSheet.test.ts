@@ -243,6 +243,53 @@ describe('spriteSheet slicing, shift alignment & color calibration', () => {
     expect(res.calibrationMatch).toBe(0);
   });
 
+  it('preserves enclosed interior white lace/sclera pixels when slicing an opaque white-backdrop sheet via border flood-fill', () => {
+    const tileW = 100;
+    const tileH = 100;
+    const refTile = makeImage(tileW, tileH);
+    fillRect(refTile, 0, 0, tileW, tileH, [255, 255, 255, 255]);
+    fillRect(refTile, 20, 20, 60, 60, [40, 40, 80, 255]); // dark bonnet / lash outline
+    fillRect(refTile, 32, 32, 36, 36, [255, 255, 255, 255]); // pure white interior lace / sclera
+
+    const geo = computeSpriteSheetGeometry(tileW, tileH, 2, 400);
+    const sheet = makeImage(geo.sheetW, geo.sheetH);
+    // Solid opaque white background (no alpha) across the entire sheet
+    fillRect(sheet, 0, 0, sheet.width, sheet.height, [255, 255, 255, 255]);
+
+    const paintCell = (cellIdx: number) => {
+      const r = Math.floor(cellIdx / geo.cols);
+      const col = cellIdx % geo.cols;
+      const x0 = Math.round(col * geo.cellW);
+      const y0 = Math.round(r * geo.cellH);
+      const cw = Math.round((col + 1) * geo.cellW) - x0;
+      const ch = Math.round(geo.cellImgH);
+      for (let y = 0; y < ch; y++) {
+        const sy = Math.min(tileH - 1, Math.floor((y * tileH) / ch));
+        for (let x = 0; x < cw; x++) {
+          const sx = Math.min(tileW - 1, Math.floor((x * tileW) / cw));
+          const si = (sy * tileW + sx) * 4;
+          const di = ((y0 + y) * sheet.width + (x0 + x)) * 4;
+          sheet.data[di] = refTile.data[si];
+          sheet.data[di + 1] = refTile.data[si + 1];
+          sheet.data[di + 2] = refTile.data[si + 2];
+          sheet.data[di + 3] = 255;
+        }
+      }
+    };
+    paintCell(0);
+    paintCell(1);
+    paintCell(2); // ORIGINAL
+
+    const res = sliceSpriteSheet(sheet, geo, ['headwear', 'eyes_starry'], refTile);
+    expect(res.alphaNative).toBe(false);
+    expect(res.calibrationOk).toBe(true);
+    const sliced = res.cells[0].image;
+    // Outer white background must be cleared to transparent
+    expect(sliced.data[(5 * tileW + 5) * 4 + 3]).toBe(0);
+    // Enclosed interior pure-white pixel (50, 50) must stay fully opaque!
+    expect(sliced.data[(50 * tileW + 50) * 4 + 3]).toBeGreaterThan(240);
+  });
+
   it('handles estimateCellShift and fitColorAffine cleanly on clean inputs', () => {
     const ref = makeImage(80, 80);
     const gen = makeImage(80, 80);
