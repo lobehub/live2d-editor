@@ -539,4 +539,68 @@ describe('single-layer cropped-edge outpaint (headwear/arms without full re-spli
     expect(noOp.expanded).toBe(false);
     expect(noOp.shiftY).toBe(0);
   });
+
+  it('supports opt-in bottom outpainting (legs & shoes) with generous lower margin, full-body prompt, and pixel-locked upper body', () => {
+    // Bottom opt-in overrides bottomFlush and allocates ~44%+ headroom below the original lower edge
+    const layout = computeOutpaintLayout(1000, 1500, ['top', 'left', 'right', 'bottom'], {
+      bottomTouched: true,
+      maxSide: 2048,
+    });
+    expect(layout.bottomFlush).toBe(false);
+    expect(layout.edges).toEqual(['left', 'right', 'top', 'bottom']);
+    const bottomMargin = layout.canvasH - (layout.origRect.y + layout.origRect.h);
+    expect(bottomMargin).toBeGreaterThan(layout.origRect.h * 0.55);
+    expect(layout.origRect.y).toBeGreaterThan(layout.origRect.h * 0.12);
+
+    // Prompt explicitly requests lower skirt, legs, stockings, and shoes instead of keeping bottom flush
+    const prompt = buildEdgeOutpaintPrompt(['top', 'left', 'right', 'bottom'], { bottomFlush: layout.bottomFlush });
+    expect(prompt).toContain('BOTTOM');
+    expect(prompt).toContain('matching shoes');
+    expect(prompt).not.toContain('do NOT invent lower body or legs');
+
+    // Pixel-locked compositing keeps original upper torso 1:1 while preserving newly generated lower legs & shoes
+    const orig = makeWhiteImage(120, 160);
+    fillRect(orig, 30, 20, 90, 160, [160, 100, 120, 255]); // upper body touching bottom edge
+    const smallLayout = computeOutpaintLayout(120, 160, ['bottom'], { bottomTouched: true, maxSide: 400 });
+    const { canvas, cleanedOriginal } = prepareOutpaintCanvas(orig, smallLayout);
+    // Simulate model completing legs & shoes downward into the bottom white margin
+    const gen: RawImage = { data: new Uint8ClampedArray(canvas.data), height: canvas.height, width: canvas.width };
+    const oy1 = smallLayout.origRect.y + smallLayout.origRect.h;
+    fillRect(gen, smallLayout.origRect.x + 25, oy1, smallLayout.origRect.x + 95, smallLayout.canvasH - 18, [220, 190, 185, 255]);
+
+    const comp = compositeOutpaintedImage(cleanedOriginal, gen, smallLayout);
+    expect(comp.usedPixelLock).toBe(true);
+    expect(comp.addedForegroundPixels).toBeGreaterThan(500);
+    expect(comp.image.height).toBeGreaterThan(cleanedOriginal.height + 30);
+
+    // Single-layer outpaint never emits 'bottom' so legs/shoes are always completed coherently on the whole artwork
+    expect(computeSingleLayerExpandGeom(1000, 1500, { h: 1500, w: 1000, x: 0, y: 0 }, ['bottom'])).toBeNull();
+  });
+
+  it('infers cropped edges from medium-severity framing_crop on full-bleed magazine/scenic artwork', () => {
+    const pixel = {
+      bottomTouched: true,
+      boxes: [],
+      clipped: false,
+      edges: [] as ('left' | 'right' | 'top' | 'bottom')[],
+      fullBleed: true,
+      spans: {},
+    };
+    const merged = mergeEdgeCropWithSuitability(pixel, {
+      characterSummary: 'lolita girl',
+      framing: 'three_quarter',
+      issues: [
+        {
+          box: { h: 320, w: 500, x: 180, y: 0 },
+          code: 'framing_crop',
+          severity: 'medium',
+        },
+      ],
+      recommendedFraming: 'keep',
+      verdict: 'warn',
+    });
+    expect(merged.clipped).toBe(true);
+    expect(merged.edges).toEqual(['top']);
+    expect(merged.bottomTouched).toBe(true);
+  });
 });
