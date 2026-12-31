@@ -67,8 +67,8 @@ const SHEET_RATIOS: Record<SpriteSheetAspect, number> = {
   '3:4': 3 / 4,
 };
 
-/** Max part cells per 1K sheet (leaving 1 slot in a 4×4 grid for the ORIGINAL calibration cell). */
-export const MAX_PARTS_PER_1K_SHEET = 15;
+/** Max part cells per 1K sheet (2×2 grid: up to 3 parts + 1 ORIGINAL cell — avoids 3×3/4×4 prompt bleed and opaque-sheet fallback). */
+export const MAX_PARTS_PER_1K_SHEET = 3;
 /** Exact part count for a 2K hero sheet (3 hero parts + 1 ORIGINAL cell in a 2×2 4K grid = full 2K per cell). */
 export const HERO_2K_SHEET_PARTS = 3;
 
@@ -97,13 +97,14 @@ export function closestSheetAspect(widthOverHeight: number): SpriteSheetAspect {
 }
 
 /**
- * Computes break-even sprite-sheet batches for a list of layers while strictly preserving per-layer pixel resolution:
+ * Computes break-even sprite-sheet batches for a list of layers while strictly preserving commercial-grade quality:
+ * - Grid cap is strictly `2×2` (at most 3 parts + 1 `ORIGINAL` calibration cell) to prevent cross-cell concept bleed
+ *   and keep native transparent PNG output intact for white lace/fur/highlights.
  * - `2K` hero layers: packed in exact triples into 2×2 `4K` sheets (~2000px/cell = full 2K, -25% cost vs 3×2K);
  *   remainders of 1 or 2 stay individual `2K` calls (2×2K is cheaper than 1×4K).
  * - `1K` layers (close-ups & small full-canvas parts):
  *   - 1 layer → individual `1K` call
- *   - 2–3 layers → 2×2 `2K` sheet (~1024px/cell = full 1K, -50% cost)
- *   - 4–15 layers → 3×2 / 3×3 / 4×3 / 4×4 `4K` sheet (~1000–1360px/cell ≥ 1K, -58% to -78% cost).
+ *   - 2–3 layers → 2×2 `2K` sheet (~1024px/cell = full 1K, -25% to -50% cost).
  */
 export function planSpriteBatches(
   ids: readonly string[],
@@ -169,7 +170,7 @@ export function planSpriteBatches(
     }
   }
 
-  // 2) Small 1K full-canvas, face close-ups, and eye close-ups: pack into 2K (2-3) or 4K (4-15) sheets.
+  // 2) Small 1K full-canvas, face close-ups, and eye close-ups: pack up to 3 layers per 2×2 2K sheet.
   for (const bucket of ['full_1k', 'face', 'eyes'] as const) {
     const list = buckets[bucket];
     for (let i = 0; i < list.length; i += MAX_PARTS_PER_1K_SHEET) {
@@ -186,13 +187,12 @@ export function planSpriteBatches(
       } else {
         const totalCells = chunk.length + 1; // +1 for ORIGINAL calibration cell
         const { cols, rows } = gridForCells(totalCells);
-        const resolution: SpriteSheetResolution = chunk.length <= 3 ? '2K' : '4K';
         out.push({
           bucket,
           cols,
           ids: chunk,
           isSheet: true,
-          resolution,
+          resolution: '2K',
           rows,
         });
       }

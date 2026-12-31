@@ -545,8 +545,18 @@ export const layerSpriteBucket = (id: string): SpriteSheetBucket => {
   return layerResolution(id) === '2K' ? 'full_2k' : 'full_1k';
 };
 
-/** High-sensitivity base layers that stay solo (1K individual call) so skin tone and silhouette stay cleanest. */
-export const SOLO_ONLY_LAYERS = new Set<string>(['face']);
+/**
+ * High-sensitivity base & anatomical eye layers that stay solo (1K individual call) so skin tone,
+ * full round iris inpainting, crisp white eye highlights, and eyelid creases match commercial single-layer quality.
+ */
+export const SOLO_ONLY_LAYERS = new Set<string>([
+  'face',
+  'eye_sclera',
+  'eye_iris',
+  'eye_highlight',
+  'eye_lashes',
+  'eye_crease',
+]);
 
 /** Plans break-even sprite-sheet batches for a list of layer ids without sacrificing per-layer pixel resolution. */
 export const planLayerBatches = (

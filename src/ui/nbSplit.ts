@@ -684,6 +684,9 @@ export async function drawSpriteSheetBatch(
   if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
 
   const sliced = sliceSpriteSheet(genRaw, geo, batch.ids, tile, { outputHeight: outputH, outputWidth: outputW });
+  if (!sliced.alphaNative) {
+    throw new Error('sprite sheet returned opaque backdrop without native alpha');
+  }
   if (!sliced.calibrationOk) {
     throw new Error(`sprite sheet calibration below threshold (${(sliced.calibrationMatch * 100).toFixed(0)}%)`);
   }

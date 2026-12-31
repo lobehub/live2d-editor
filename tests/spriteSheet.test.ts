@@ -52,45 +52,54 @@ function fillRect(img: RawImage, x0: number, y0: number, w: number, h: number, r
 }
 
 describe('spriteSheet planner & cost optimization', () => {
-  it('cuts Nano Banana API calls by 44%–81% and USD cost by 18%–50% across tiers with zero per-cell resolution loss', () => {
+  it('cuts Nano Banana API calls by 33%–53% and USD cost by 14%–31% across tiers with commercial-grade 2×2 cap & solo anatomy', () => {
     const standard = TIERS.find((t) => t.id === 'standard')!;
     const fine = TIERS.find((t) => t.id === 'fine')!;
     const ultra = TIERS.find((t) => t.id === 'ultra')!;
     const ultraPlus = TIERS.find((t) => t.id === 'ultra_plus')!;
 
-    // Call count drops dramatically (while keeping `face` solo at 1K for maximum skin-base purity)
+    // Call count drops cleanly while capping grids at 2×2 (no 3×3/4×4 prompt bleed) and keeping face + eye anatomy solo
     expect(tierImages(standard)).toBe(9);
     expect(tierApiCalls(standard)).toBe(6);
 
     expect(tierImages(fine)).toBe(27);
-    expect(tierApiCalls(fine)).toBe(6);
+    expect(tierApiCalls(fine)).toBe(13);
 
     expect(tierImages(ultra)).toBe(34);
-    expect(tierApiCalls(ultra)).toBe(8);
+    expect(tierApiCalls(ultra)).toBe(16);
 
     expect(tierImages(ultraPlus)).toBe(43);
-    expect(tierApiCalls(ultraPlus)).toBe(10);
+    expect(tierApiCalls(ultraPlus)).toBe(20);
 
-    // `face` is always planned as a solo 1K call, never packed with small expression diffs
-    const fineBatches = planLayerBatches([...fine.layers, ...fine.closeups]);
-    expect(fineBatches.find((b) => b.ids.includes('face'))).toEqual({
-      bucket: 'face',
-      cols: 1,
-      ids: ['face'],
-      isSheet: false,
-      resolution: '1K',
-      rows: 1,
-    });
+    // Every planned sheet stays strictly <= 2×2 (max 3 parts + 1 ORIGINAL cell)
+    const ultraPlusBatches = planLayerBatches([...ultraPlus.layers, ...ultraPlus.closeups]);
+    for (const b of ultraPlusBatches) {
+      expect(b.cols).toBeLessThanOrEqual(2);
+      expect(b.rows).toBeLessThanOrEqual(2);
+      expect(b.ids.length).toBeLessThanOrEqual(3);
+    }
 
-    // Tiered USD cost drops ~39%–45% on Fine / Ultra / Ultra+ (and up to 49% with custom accessories)
+    // Face base & anatomical eye layers stay solo at 1K so iris completion, white highlights, and skin base stay spotless
+    for (const soloId of ['face', 'eye_sclera', 'eye_iris', 'eye_highlight', 'eye_lashes', 'eye_crease']) {
+      expect(ultraPlusBatches.find((b) => b.ids.includes(soloId))).toEqual({
+        bucket: soloId === 'face' ? 'face' : 'eyes',
+        cols: 1,
+        ids: [soloId],
+        isSheet: false,
+        resolution: '1K',
+        rows: 1,
+      });
+    }
+
+    // Tiered USD cost still drops ~30%–31% on Fine / Ultra / Ultra+ with zero commercial quality compromise
     for (const tier of [fine, ultra, ultraPlus]) {
       const before = unbatchedTierCredits(tier, NB3_TIERED_PRICING)!;
       const after = tierCredits(tier, NB3_TIERED_PRICING)!;
       const saving = 1 - after / before;
-      expect(saving).toBeGreaterThan(0.38);
+      expect(saving).toBeGreaterThan(0.29);
     }
 
-    // Standard saves ~18% (never costs more than unbatched)
+    // Standard saves ~14% (never costs more than unbatched)
     expect(tierCredits(standard, NB3_TIERED_PRICING)!).toBeLessThan(unbatchedTierCredits(standard, NB3_TIERED_PRICING)!);
   });
 
@@ -105,7 +114,7 @@ describe('spriteSheet planner & cost optimization', () => {
     expect(three[0]).toMatchObject({ bucket: 'full_2k', cols: 2, isSheet: true, resolution: '4K', rows: 2 });
   });
 
-  it('keeps single-layer regeneration unbatched and packs 2–3 1K layers into 2K and 4–15 into 4K', () => {
+  it('keeps single-layer regeneration unbatched and caps 1K batches to 2×2 2K (at most 3 parts per sheet)', () => {
     const single = planLayerBatches(['mouth_a']);
     expect(single).toEqual([{ bucket: 'face', cols: 1, ids: ['mouth_a'], isSheet: false, resolution: '1K', rows: 1 }]);
 
@@ -114,16 +123,18 @@ describe('spriteSheet planner & cost optimization', () => {
     expect(threeEyes[0]).toMatchObject({ bucket: 'eyes', cols: 2, isSheet: true, resolution: '2K', rows: 2 });
 
     const sevenFaceExprs = planLayerBatches(['mouth_open', 'mouth_a', 'mouth_i', 'mouth_o', 'mouth_smile', 'mouth_pout', 'blush']);
-    expect(sevenFaceExprs).toHaveLength(1);
-    expect(sevenFaceExprs[0]).toMatchObject({ bucket: 'face', cols: 3, isSheet: true, resolution: '4K', rows: 3 });
+    expect(sevenFaceExprs).toHaveLength(3);
+    expect(sevenFaceExprs[0]).toMatchObject({ bucket: 'face', cols: 2, isSheet: true, resolution: '2K', rows: 2 });
+    expect(sevenFaceExprs[1]).toMatchObject({ bucket: 'face', cols: 2, isSheet: true, resolution: '2K', rows: 2 });
+    expect(sevenFaceExprs[2]).toEqual({ bucket: 'face', cols: 1, ids: ['blush'], isSheet: false, resolution: '1K', rows: 1 });
 
-    // 10 expression overlays (hybrid mode) drop from 10 calls ($0.336) to 2 calls ($0.1634, -51%)
+    // 10 expression overlays (hybrid mode) drop from 10 calls ($0.336) to 4 calls ($0.1848, -45%)
     const hybridBefore = 10 * 33_600;
     const hybridAfter = estimateLayerListCredits(
       ['eyes_closed', 'eyes_smile', 'eyes_starry', 'mouth_open', 'mouth_a', 'mouth_i', 'mouth_o', 'mouth_smile', 'mouth_pout', 'blush'],
       NB3_TIERED_PRICING,
     )!;
-    expect(hybridAfter).toBeLessThan(hybridBefore * 0.5);
+    expect(hybridAfter).toBeLessThan(hybridBefore * 0.56);
   });
 
   it('respects anchor ordering and excluded single layers', () => {
