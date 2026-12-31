@@ -289,7 +289,7 @@ lobehub-live2d-studio/
 
 ---
 
-Copyright © 2026 [LobeHub][profile-link].<br />
+Copyright © 2027 [LobeHub][profile-link].<br />
 This project is [MIT](./LICENSE) licensed.
 
 <!-- LINK GROUP -->
