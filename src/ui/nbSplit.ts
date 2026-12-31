@@ -1,12 +1,19 @@
 import { analyzeSplitParts, createImageTopic, detectFaceLayout, detectParts, fetchGeneratedBlob, generateImage, uploadReference } from '../platform/index.ts';
 import { applyCommercialStage2, type CommercialStage2Stats } from '../core/commercialSplit.ts';
 import {
+  appendSingleLayerOutpaintAddendum,
   buildEdgeOutpaintPrompt,
   compositeOutpaintedImage,
   computeOutpaintLayout,
+  computeSingleLayerExpandGeom,
+  CROPPED_EDGES,
   type CroppedEdge,
   detectCroppedEdges,
+  detectLayerClippedEdges,
+  detectMaskCroppedEdges,
   type EdgeCropReport,
+  eligibleCroppedEdgesForLayer,
+  expandCanvasToFitParts,
   mergeEdgeCropWithSuitability,
   prepareOutpaintCanvas,
 } from '../core/edgeOutpaint.ts';
@@ -88,7 +95,7 @@ const toBlob = (c: HTMLCanvasElement, type: string, quality?: number): Promise<B
   new Promise((ok, bad) => c.toBlob((b) => (b ? ok(b) : bad(new Error('encode failed'))), type, quality));
 
 /** The picture on a white canvas of exactly a ratio the model takes, small enough to upload, plus unpadded edge-crop detection. */
-export async function prepareReference(source: Blob): Promise<{ blob: Blob; edgeCrop: EdgeCropReport; height: number; ratio: ReturnType<typeof nearestRatio>; width: number }> {
+export async function prepareReference(source: Blob): Promise<{ blob: Blob; edgeCrop: EdgeCropReport; height: number; ratio: ReturnType<typeof nearestRatio>; srcRect: Rect; width: number }> {
   const bmp = await createImageBitmap(source);
   const ratio = nearestRatio(bmp.width, bmp.height);
   const { canvasH, canvasW, scale } = paddedSize(bmp.width, bmp.height, ratio);
@@ -110,15 +117,21 @@ export async function prepareReference(source: Blob): Promise<{ blob: Blob; edge
   bmp.close();
   const srcImg = sg.getImageData(0, 0, srcCanvas.width, srcCanvas.height);
   const srcRaw: RawImage = { data: srcImg.data, height: srcCanvas.height, width: srcCanvas.width };
-  const edgeCrop = detectCroppedEdges(srcRaw);
+  let edgeCrop = detectCroppedEdges(srcRaw);
   const cleaned = cleanReferenceBackground(srcRaw);
   if (cleaned.changed) {
     sg.putImageData(new ImageData(new Uint8ClampedArray(cleaned.image.data), cleaned.image.width, cleaned.image.height), 0, 0);
+    if (edgeCrop.fullBleed || !edgeCrop.clipped) {
+      const cleanedCrop = detectCroppedEdges(cleaned.image);
+      if (cleanedCrop.clipped) edgeCrop = cleanedCrop;
+    }
   }
-  g.drawImage(srcCanvas, Math.round((canvasW - srcCanvas.width) / 2), Math.round((canvasH - srcCanvas.height) / 2));
+  const offX = Math.round((canvasW - srcCanvas.width) / 2);
+  const offY = Math.round((canvasH - srcCanvas.height) / 2);
+  g.drawImage(srcCanvas, offX, offY);
   let blob = await toBlob(c, 'image/png');
   if (blob.size > MAX_REFERENCE_BYTES) blob = await toBlob(c, 'image/jpeg', 0.92);
-  return { blob, edgeCrop, height: canvasH, ratio, width: canvasW };
+  return { blob, edgeCrop, height: canvasH, ratio, srcRect: { h: srcCanvas.height, w: srcCanvas.width, x: offX, y: offY }, width: canvasW };
 }
 
 export type OutpaintTransportStage = 'preparing' | 'uploading' | 'running' | 'downloading' | 'compositing';
@@ -223,11 +236,13 @@ export interface SplitCtx {
   crops: Map<CropId, { blob: Blob; geom: CloseupGeom }>;
   /** Deterministic pixel-level cropped frame edge report measured on the unpadded original source. */
   edgeCrop?: EdgeCropReport;
+  /** Temporarily expanded white reference canvases keyed by edge list for single-layer cropped-edge completion. */
+  expandedRefs?: Map<string, { blob: Blob; geom: CloseupGeom }>;
   local: Model;
   /** True when the caller supplied a tuned layout (e.g. a saved work/sample), so auto-refinement must not override it. */
   lockedLayout: boolean;
   raw: RawImage;
-  ref: { blob: Blob; height: number; ratio: Ratio; width: number };
+  ref: { blob: Blob; height: number; ratio: Ratio; srcRect?: Rect; width: number };
   /** reference pictures already uploaded (one upload each, shared by every layer that needs it) */
   uploads: Map<string, Promise<string>>;
   topic?: Promise<string>;
@@ -388,14 +403,154 @@ const referenceUrl = (ctx: SplitCtx, which: 'full' | CropId): Promise<string> =>
   return p;
 };
 
+const expandCacheKey = (geom: CloseupGeom): string =>
+  `expand:${geom.canvasW}x${geom.canvasH}:${Math.round(geom.ox)},${Math.round(geom.oy)}:${geom.ratio}`;
+
+async function buildExpandedReference(raw: RawImage, geom: CloseupGeom): Promise<Blob> {
+  const c = document.createElement('canvas');
+  c.width = geom.canvasW;
+  c.height = geom.canvasH;
+  const g = c.getContext('2d')!;
+  g.fillStyle = '#fff';
+  g.fillRect(0, 0, c.width, c.height);
+  g.imageSmoothingQuality = 'high';
+  g.drawImage(
+    rawToCanvas(raw),
+    geom.cx,
+    geom.cy,
+    geom.cw,
+    geom.ch,
+    Math.round(geom.ox),
+    Math.round(geom.oy),
+    Math.round(geom.cw * geom.u),
+    Math.round(geom.ch * geom.u),
+  );
+  let blob = await toBlob(c, 'image/png');
+  if (blob.size > MAX_REFERENCE_BYTES) blob = await toBlob(c, 'image/jpeg', 0.92);
+  return blob;
+}
+
+const expandedReferenceUrl = (ctx: SplitCtx, geom: CloseupGeom, blob: Blob): Promise<string> => {
+  const key = expandCacheKey(geom);
+  let p = ctx.uploads.get(key);
+  if (!p) {
+    p = uploadReference(blob, `live2d-source-expand.${blob.type === 'image/png' ? 'png' : 'jpg'}`);
+    p.catch(() => ctx.uploads.delete(key));
+    ctx.uploads.set(key, p);
+  }
+  return p;
+};
+
+export interface SingleLayerOutpaintPlan {
+  edges: CroppedEdge[];
+  geom?: CloseupGeom;
+}
+
+/**
+ * Plans single-layer cropped-edge completion (without re-splitting other layers) for a full-canvas layer `id`.
+ * Combines unpadded source edge detection, optional VLM suitability edges, already-drawn transparent layer border
+ * contact (immune to complex/scenic backdrops), and local foreground-mask fallback. Builds a temporarily expanded
+ * pure-white reference canvas ONLY when `ctx.raw` lacks sufficient margin along the clipped edge(s).
+ */
+export async function planLayerOutpaint(
+  ctx: SplitCtx,
+  id: SplitLayerId,
+  opts: { existing?: DoneLayer; extraEdges?: readonly CroppedEdge[] } = {},
+): Promise<SingleLayerOutpaintPlan> {
+  if (!(id in LAYERS) && !isCustomLayer(id)) return { edges: [] };
+  const eligible = eligibleCroppedEdgesForLayer(id);
+  if (eligible.length === 0) return { edges: [] };
+
+  const srcRect: Rect = ctx.ref.srcRect ?? { h: ctx.raw.height, w: ctx.raw.width, x: 0, y: 0 };
+  const found = new Set<CroppedEdge>();
+  for (const e of ctx.edgeCrop?.edges ?? []) {
+    if (eligible.includes(e)) found.add(e);
+  }
+  for (const e of opts.extraEdges ?? []) {
+    if (eligible.includes(e)) found.add(e);
+  }
+
+  // If regenerating an already-drawn layer: reuse expanded edges if it was previously expanded,
+  // otherwise inspect its transparent silhouette directly against `srcRect` (works even on scenic backgrounds).
+  if (opts.existing?.geom) {
+    const g = opts.existing.geom;
+    if (g.oy > 0 && eligible.includes('top')) found.add('top');
+    if (g.ox > 0 && eligible.includes('left')) found.add('left');
+    if (g.ox + g.cw * g.u < g.canvasW - 1 && eligible.includes('right')) found.add('right');
+  } else if (opts.existing?.file && typeof createImageBitmap === 'function') {
+    try {
+      const layerRaw = await blobToRaw(opts.existing.file, 2048);
+      for (const e of detectLayerClippedEdges(layerRaw, srcRect, ctx.raw.width, ctx.raw.height, eligible)) {
+        found.add(e);
+      }
+    } catch {
+      // ignore decode failures in partial/headless environments
+    }
+  }
+
+  if (found.size === 0 && ctx.edgeCrop?.fullBleed && ctx.local.owner) {
+    for (const e of detectMaskCroppedEdges(ctx.local.owner, ctx.raw.width, ctx.raw.height, srcRect, eligible)) {
+      found.add(e);
+    }
+  }
+
+  const edges = CROPPED_EDGES.filter((e) => found.has(e));
+  if (edges.length === 0) return { edges: [] };
+
+  const geom = computeSingleLayerExpandGeom(ctx.raw.width, ctx.raw.height, srcRect, edges, {
+    bottomTouched: ctx.edgeCrop?.bottomTouched,
+  });
+  if (!geom) return { edges };
+
+  const key = expandCacheKey(geom);
+  ctx.expandedRefs ??= new Map();
+  if (!ctx.expandedRefs.has(key) && typeof document !== 'undefined') {
+    const blob = await buildExpandedReference(ctx.raw, geom);
+    ctx.expandedRefs.set(key, { blob, geom });
+  }
+  return { edges, geom };
+}
+
+export interface DrawLayerOptions {
+  /** Expanded canvas geometry for completing a single cropped-edge full-canvas layer beyond `ctx.raw`. */
+  geom?: CloseupGeom;
+  /** Cropped frame edges relevant to this layer so the prompt asks to smoothly complete them into white margin. */
+  outpaintEdges?: readonly CroppedEdge[];
+}
+
 /** Draws one layer with Nano Banana 3 (one billed generation) and returns it as a PNG file. */
-export async function drawLayer(ctx: SplitCtx, id: SplitLayerId, prompt: string, signal: AbortSignal, onStatus?: (s: string) => void): Promise<File> {
+export async function drawLayer(
+  ctx: SplitCtx,
+  id: SplitLayerId,
+  prompt: string,
+  signal: AbortSignal,
+  onStatus?: (s: string) => void,
+  opts?: DrawLayerOptions,
+): Promise<File> {
   const full = id in LAYERS || isCustomLayer(id);
   const crop = full ? null : CLOSEUPS[id as CloseupId].crop;
-  const reference = await referenceUrl(ctx, crop ?? 'full');
+  let reference: string;
+  let aspectRatio: Ratio;
+  if (full && opts?.geom) {
+    const key = expandCacheKey(opts.geom);
+    let entry = ctx.expandedRefs?.get(key);
+    if (!entry) {
+      const blob = await buildExpandedReference(ctx.raw, opts.geom);
+      ctx.expandedRefs ??= new Map();
+      entry = { blob, geom: opts.geom };
+      ctx.expandedRefs.set(key, entry);
+    }
+    reference = await expandedReferenceUrl(ctx, opts.geom, entry.blob);
+    aspectRatio = opts.geom.ratio;
+  } else {
+    reference = await referenceUrl(ctx, crop ?? 'full');
+    aspectRatio = crop ? CROP_RATIO[crop] : ctx.ref.ratio;
+  }
+  const finalPrompt =
+    full && opts?.outpaintEdges?.length ? appendSingleLayerOutpaintAddendum(prompt, id, opts.outpaintEdges) : prompt;
   ctx.topic ??= createImageTopic();
   const topicId = await ctx.topic;
-  const img = await generateImage({ aspectRatio: crop ? CROP_RATIO[crop] : ctx.ref.ratio, imageUrls: [reference], prompt: LAYER_PREFIX + prompt, resolution: layerResolution(id), topicId }, { onStatus, signal });
+  const img = await generateImage({ aspectRatio, imageUrls: [reference], prompt: LAYER_PREFIX + finalPrompt, resolution: layerResolution(id), topicId }, { onStatus, signal });
   return new File([await fetchGeneratedBlob(img.url)], `${id}.png`, { type: 'image/png' });
 }
 
@@ -433,6 +588,8 @@ export interface Assembled {
   manifest: PartManifest;
   occlusionConflicts?: OcclusionConflict[];
   qa?: CompositeQAReport;
+  /** When single-layer outpainting expanded `manifest.canvas` beyond the original `aiW x aiH` source frame, records where that base frame sits inside the expanded canvas so reopening preserves exact layout alignment. */
+  sourceFrame?: Rect;
   warnings: Record<string, string>;
 }
 type Placed = { parts: PlacedLayer[]; warn?: string };
@@ -474,8 +631,10 @@ const toPlaced = (id: string, piece: { image: RawImage; x: number; y: number }):
 async function placeDrawnLayer(id: SplitLayerId, entry: DoneLayer, pctx: PlaceContext): Promise<Placed> {
   const { aiH, aiW, axisX, cache, ctx, faceRect, fgMask, getScaledSource, k } = pctx;
   const isFull = id in LAYERS || isCustomLayer(id);
-  const cropGeom = isFull ? undefined : (entry.geom ?? ctx.crops.get(CLOSEUPS[id as CloseupId].crop)!.geom);
-  const geomKey = cropGeom ? `:${Math.round(cropGeom.cx)},${Math.round(cropGeom.cy)},${Math.round(cropGeom.cw)},${Math.round(cropGeom.ch)}` : '';
+  const cropGeom = isFull ? entry.geom : (entry.geom ?? ctx.crops.get(CLOSEUPS[id as CloseupId].crop)!.geom);
+  const geomKey = cropGeom
+    ? `:${Math.round(cropGeom.cx)},${Math.round(cropGeom.cy)},${Math.round(cropGeom.cw)},${Math.round(cropGeom.ch)}@${Math.round(cropGeom.ox)},${Math.round(cropGeom.oy)}/${cropGeom.canvasW}x${cropGeom.canvasH}`
+    : '';
   const faceKey = id === 'front_hair' || id === 'back_hair' || id === 'headwear' ? `:f${Math.round(faceRect.x)},${Math.round(faceRect.y)},${Math.round(faceRect.w)},${Math.round(faceRect.h)}` : '';
   const key = `${id}:${fileKey(entry.file)}:${aiW}x${aiH}${geomKey}${faceKey}`;
   const hit = cache.get(key);
@@ -485,7 +644,7 @@ async function placeDrawnLayer(id: SplitLayerId, entry: DoneLayer, pctx: PlaceCo
   let warn: string | undefined;
   const refineCtx = { face: faceRect, foreground: fgMask, source: getScaledSource() };
   if (isFull) {
-    const t = placeFull(bmp, aiW, aiH);
+    const t = cropGeom ? placeCloseup(bmp, cropGeom, k) : placeFull(bmp, aiW, aiH);
     if (t) {
       const refined = refinePlacedLayer(id, canvasToRaw(t.canvas), t.x, t.y, refineCtx);
       if (refined) {
@@ -494,7 +653,13 @@ async function placeDrawnLayer(id: SplitLayerId, entry: DoneLayer, pctx: PlaceCo
         if (id === 'front_hair') {
           if (opaqueShare(refined.image.data, refined.image.width, refined.image.height, { h: faceRect.h, w: faceRect.w, x: faceRect.x - refined.x, y: faceRect.y - refined.y }) > FACE_COVER_LIMIT) warn = 'faceCovered';
         }
-        if (!warn && isLayerMisplaced(id, refined.image, refined.x, refined.y, getScaledSource(), { foreground: fgMask })) {
+        if (
+          !warn &&
+          isLayerMisplaced(id, refined.image, refined.x, refined.y, getScaledSource(), {
+            foreground: fgMask,
+            ...(cropGeom ? { ignoreOutOfBounds: true } : {}),
+          })
+        ) {
           warn = 'misplaced';
         }
       }
@@ -548,14 +713,14 @@ export async function assembleSplit(
   subdivisions?: SplitSubdivisionOptions,
 ): Promise<Assembled> {
   const { local, raw } = ctx;
-  // Use the largest completed full-canvas layer (e.g. 2K body/hair) as the model canvas so 1K small-accessory layers
-  // are rescaled onto the 2K canvas rather than shrinking the whole rig or landing in the top-left quadrant.
+  // Use the largest completed unexpanded full-canvas layer (e.g. 2K body/hair) as the base model canvas so 1K small-accessory
+  // layers or temporarily edge-expanded single layers rescale cleanly onto the base canvas without shifting untouched layers.
   let aiW = ctx.ref.width;
   let aiH = ctx.ref.height;
-  const fullDoneIds = ids.filter((id) => (id in LAYERS || isCustomLayer(id)) && done.has(id));
-  if (fullDoneIds.length > 0) {
+  const baseFullDoneIds = ids.filter((id) => (id in LAYERS || isCustomLayer(id)) && done.has(id) && !done.get(id)!.geom);
+  if (baseFullDoneIds.length > 0) {
     let bestArea = -1;
-    for (const id of fullDoneIds) {
+    for (const id of baseFullDoneIds) {
       const dims = await fileDimensions(done.get(id)!.file);
       const area = dims.width * dims.height;
       if (area > bestArea) {
@@ -881,14 +1046,22 @@ export async function assembleSplit(
     }
   }
 
-  const entries = assembledParts.map((p) => ({ image: p.image, name: `${p.id}.png` }));
+  const fitted = expandCanvasToFitParts(assembledParts, scaledLayout, { height: aiH, width: aiW });
+  const finalParts = fitted.parts;
+  const finalLayout = fitted.layout;
+  const finalCanvas = fitted.canvas;
+  const sourceFrame: Rect | undefined = fitted.expanded
+    ? { h: aiH, w: aiW, x: fitted.shiftX, y: fitted.shiftY }
+    : undefined;
+
+  const entries = finalParts.map((p) => ({ image: p.image, name: `${p.id}.png` }));
   const manifest: PartManifest = {
-    canvas: { height: aiH, width: aiW },
+    canvas: finalCanvas,
     format: 'lobehub-live2d-studio/parts@1',
     name,
     // the positions found in the picture itself, scaled to this canvas: they do not depend on which layers happen to be drawn yet
-    layout: scaledLayout,
-    parts: assembledParts.map((p) => ({
+    layout: finalLayout,
+    parts: finalParts.map((p) => ({
       file: `${p.id}.png`,
       ...(p.group ? { group: p.group } : {}),
       id: p.id,
@@ -924,6 +1097,7 @@ export async function assembleSplit(
     manifest,
     ...(occlusionConflicts ? { occlusionConflicts } : {}),
     ...(qa ? { qa } : {}),
+    ...(sourceFrame ? { sourceFrame } : {}),
     warnings,
   };
 }

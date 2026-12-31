@@ -1,6 +1,6 @@
 import { assetsBase, configuredSamplesUrl } from '../config.ts';
 import type { Layout } from '../core/types.ts';
-import type { CloseupGeom } from './splitPlan.ts';
+import type { CloseupGeom, Rect } from './splitPlan.ts';
 /** One built-in character the studio can load. `base` is the folder holding its `manifest.json` and part PNGs. */
 export interface SampleEntry {
   base: string;
@@ -76,7 +76,7 @@ export function fetchSamples(): Promise<SampleEntry[]> {
 }
 
 /** the raw split a sample pack keeps (`split` in its manifest.json): the picture it came from and each layer as drawn */
-export interface SampleSplit { geoms?: Record<string, CloseupGeom>; layers: Map<string, File>; layout?: SplitLayoutHint; source: Blob; tierId: string }
+export interface SampleSplit { geoms?: Record<string, CloseupGeom>; layers: Map<string, File>; layout?: SplitLayoutHint; source: Blob; sourceFrame?: Rect; tierId: string }
 
 /** The face, eyes and mouth a work was fine-tuned to (`layout` in its manifest.json), in pixels of its model canvas that is `canvasWidth` wide. */
 export interface SplitLayoutHint { canvasWidth: number; layout: Partial<Layout> }
@@ -108,6 +108,15 @@ export function splitCropsOf(manifest: unknown): Record<string, CloseupGeom> | u
   return count > 0 ? out : undefined;
 }
 
+/** Reads the base source-frame rectangle stored when single-layer outpainting expanded `manifest.canvas`. */
+export function splitSourceFrameOf(manifest: unknown): Rect | undefined {
+  const sf = (manifest as { splitSourceFrame?: unknown } | null)?.splitSourceFrame;
+  if (!isBox(sf)) return undefined;
+  const r = sf as Rect;
+  if (r.w <= 0 || r.h <= 0) return undefined;
+  return { h: r.h, w: r.w, x: r.x, y: r.y };
+}
+
 /**
  * The layout kept in a manifest, when it is whole. Detection in the picture is unreliable (pale hair), so opening a split again
  * must cut its close-ups where the work was tuned, not where a fresh detection lands: else every redraw places the face elsewhere.
@@ -117,7 +126,19 @@ export function layoutHintOf(manifest: unknown): SplitLayoutHint | undefined {
   const l = m?.layout;
   const width = m?.canvas?.width;
   if (!l || !Number.isFinite(width) || !width || !isBox(l.face) || !isBox(l.eyeL) || !isBox(l.eyeR) || !isBox(l.mouth)) return undefined;
-  return { canvasWidth: width, layout: l as Partial<Layout> };
+  const sf = splitSourceFrameOf(manifest);
+  if (!sf) return { canvasWidth: width, layout: l as Partial<Layout> };
+  const unshiftBox = (b: Rect): Rect => ({ h: b.h, w: b.w, x: b.x - sf.x, y: b.y - sf.y });
+  const rawLayout = l as Partial<Layout>;
+  const out: Partial<Layout> = {};
+  if (rawLayout.face) out.face = unshiftBox(rawLayout.face);
+  if (rawLayout.eyeL) out.eyeL = unshiftBox(rawLayout.eyeL);
+  if (rawLayout.eyeR) out.eyeR = unshiftBox(rawLayout.eyeR);
+  if (rawLayout.mouth) out.mouth = unshiftBox(rawLayout.mouth);
+  if (rawLayout.bounds) out.bounds = unshiftBox(rawLayout.bounds);
+  if (typeof rawLayout.axisX === 'number' && Number.isFinite(rawLayout.axisX)) out.axisX = rawLayout.axisX - sf.x;
+  if (typeof rawLayout.neckY === 'number' && Number.isFinite(rawLayout.neckY)) out.neckY = rawLayout.neckY - sf.y;
+  return { canvasWidth: sf.w, layout: out };
 }
 
 /** Reads the split kept with a sample pack, or null when the pack has none (or it cannot be read: the sample still opens). */
@@ -132,7 +153,8 @@ export async function readSampleSplit(base: string, manifest: unknown): Promise<
   try {
     const [source, files] = await Promise.all([get(split.source.file), Promise.all(split.layers.map(async (l) => [l.id, new File([await get(l.file)], `${l.id}.png`, { type: 'image/png' })] as const))]);
     const geoms = splitCropsOf(manifest);
-    return { ...(geoms ? { geoms } : {}), layers: new Map(files), layout: layoutHintOf(manifest), source, tierId: split.tier ?? 'standard' };
+    const sourceFrame = splitSourceFrameOf(manifest);
+    return { ...(geoms ? { geoms } : {}), layers: new Map(files), layout: layoutHintOf(manifest), source, ...(sourceFrame ? { sourceFrame } : {}), tierId: split.tier ?? 'standard' };
   } catch (e) {
     console.warn('[live2d-studio] the sample split could not be read', e);
     return null;

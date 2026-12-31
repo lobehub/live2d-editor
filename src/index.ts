@@ -22,17 +22,25 @@ export { CREDITS_PER_DOLLAR, type ModelPricing } from './lib/imageCost.ts';
 export * from './lib/billing.ts';
 export * from './lib/splitPlan.ts';
 export {
+  appendSingleLayerOutpaintAddendum,
   buildEdgeOutpaintPrompt,
+  buildSingleLayerOutpaintAddendum,
   compositeOutpaintedImage,
   computeOutpaintLayout,
+  computeSingleLayerExpandGeom,
   CROPPED_EDGES,
   detectCroppedEdges,
+  detectLayerClippedEdges,
+  detectMaskCroppedEdges,
+  eligibleCroppedEdgesForLayer,
+  expandCanvasToFitParts,
   mergeEdgeCropWithSuitability,
   prepareOutpaintCanvas,
   type CroppedEdge,
   type CroppedEdgeBox,
   type EdgeContactSpan,
   type EdgeCropReport,
+  type ExpandedCanvasResult,
   type OutpaintCompositeResult,
   type OutpaintLayout,
 } from './core/edgeOutpaint.ts';

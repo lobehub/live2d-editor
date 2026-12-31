@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { computeSingleLayerExpandGeom } from '../src/core/edgeOutpaint.ts';
 import { createImage } from '../src/core/image.ts';
 import type { RawImage } from '../src/core/types.ts';
 import { assembleSplit, type DoneLayer, type PlacedCache, type SplitCtx } from '../src/ui/nbSplit.ts';
@@ -704,5 +705,86 @@ describe('assembleSplit mixed 1K/2K full-canvas layers and drift warnings', () =
     const assembledValid = await assembleSplit(ctx, 'ultra-valid-hat', ids, doneValid, new Map());
     expect(assembledValid.warnings.headwear).toBeUndefined();
     expect(assembledValid.enhancement?.residualAccessoryParts ?? []).toEqual([]);
+  });
+
+  it('assembles a single regenerated top-expanded headwear layer above y=0, expands canvas upward, and keeps untouched layers aligned', async () => {
+    const W = 240;
+    const H = 360;
+    const raw = createImage(W, H);
+    paintRect(raw, 0, 0, W, H, [255, 255, 255, 255]);
+
+    // Original artwork has a bonnet sliced flat right at y=0 (y=0..28, x=68..172)
+    paintRect(raw, 68, 0, 104, 28, [44, 34, 58, 255]);
+    paintRect(raw, 78, 4, 84, 16, [238, 232, 236, 255]);
+    // Front hair + face + back hair + body below
+    paintRect(raw, 76, 26, 88, 32, [225, 145, 175, 255]);
+    paintRect(raw, 62, 24, 116, 220, [215, 130, 165, 255]);
+    paintRect(raw, 84, 46, 72, 58, [246, 224, 212, 255]);
+    paintRect(raw, 80, 104, 80, 210, [44, 50, 86, 255]);
+
+    const owner = new Uint8Array(W * H);
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        const o = (y * W + x) * 4;
+        if (raw.data[o] < 250 || raw.data[o + 1] < 250 || raw.data[o + 2] < 250) owner[y * W + x] = 1;
+      }
+    }
+
+    const aiFront = makeSurface(W, H);
+    paintRect(aiFront, 76, 26, 88, 32, [225, 145, 175, 255]);
+    const aiBack = makeSurface(W, H);
+    paintRect(aiBack, 62, 24, 116, 220, [215, 130, 165, 255]);
+    const aiBody = makeSurface(W, H);
+    paintRect(aiBody, 80, 104, 80, 210, [44, 50, 86, 255]);
+
+    // Compute top-expanded geom for single-layer headwear regeneration
+    const expandGeom = computeSingleLayerExpandGeom(W, H, { h: H, w: W, x: 0, y: 0 }, ['top'], { bottomTouched: true });
+    expect(expandGeom).not.toBeNull();
+
+    // Draw regenerated headwear on the expanded canvas: original bonnet at oy..oy+28*u PLUS newly completed crown above oy!
+    const genW = Math.round(expandGeom!.canvasW / 2);
+    const genH = Math.round(expandGeom!.canvasH / 2);
+    const q = genW / expandGeom!.canvasW;
+    const hatExpanded = makeSurface(genW, genH);
+    const hatX = Math.round((expandGeom!.ox + 68 * expandGeom!.u) * q);
+    const hatW = Math.round(104 * expandGeom!.u * q);
+    const origTopY = Math.round(expandGeom!.oy * q);
+    const origBotY = Math.round((expandGeom!.oy + 28 * expandGeom!.u) * q);
+    const crownTopY = Math.max(2, Math.round((expandGeom!.oy - 36 * expandGeom!.u) * q));
+    // Completed arched bonnet crown extending into the top expansion zone + exact original lower bonnet
+    paintRect(hatExpanded, hatX, crownTopY, hatW, origBotY - crownTopY, [44, 34, 58, 255]);
+    paintRect(
+      hatExpanded,
+      Math.round((expandGeom!.ox + 78 * expandGeom!.u) * q),
+      Math.max(crownTopY + 2, origTopY - 6),
+      Math.round(84 * expandGeom!.u * q),
+      Math.max(4, Math.round(16 * expandGeom!.u * q)),
+      [238, 232, 236, 255],
+    );
+
+    const ctx = makeSplitCtx(raw, owner);
+    const done = new Map<string, DoneLayer>([
+      ['back_hair', { file: makeLayerFile('back_hair.png', aiBack), version: 1 }],
+      ['front_hair', { file: makeLayerFile('front_hair.png', aiFront), version: 1 }],
+      ['body', { file: makeLayerFile('body.png', aiBody), version: 1 }],
+      ['headwear', { file: makeLayerFile('headwear.png', hatExpanded), geom: expandGeom!, version: 2 }],
+    ]);
+
+    const assembled = await assembleSplit(ctx, 'single-hat-outpaint', ['back_hair', 'front_hair', 'body', 'headwear'], done, new Map());
+
+    // 1. No misplaced warning even though the newly completed crown extends above the original top border
+    expect(assembled.warnings.headwear).toBeUndefined();
+
+    // 2. Canvas expanded upward cleanly and reported sourceFrame so reopening preserves layout alignment
+    expect(assembled.sourceFrame).toBeDefined();
+    expect(assembled.sourceFrame!.y).toBeGreaterThan(25);
+    expect(assembled.manifest.canvas.height).toBe(H + assembled.sourceFrame!.y);
+
+    // 3. Headwear crown sits above original y=0 (inside the newly added headroom) while untouched layers shifted uniformly
+    const hatPart = assembled.manifest.parts.find((p) => p.id === 'headwear')!;
+    const bodyPart = assembled.manifest.parts.find((p) => p.id === 'body')!;
+    expect(hatPart).toBeDefined();
+    expect(hatPart.y).toBeLessThan(assembled.sourceFrame!.y);
+    expect(bodyPart.y).toBeGreaterThanOrEqual(100 + assembled.sourceFrame!.y);
   });
 });

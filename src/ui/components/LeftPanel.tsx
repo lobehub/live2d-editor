@@ -165,7 +165,7 @@ export function LeftPanel() {
     void next.init({
       assemble: false,
       layout: pending.layout,
-      restore: { assemble: false, geoms: pending.geoms, layers: pending.layers, tierId: pending.tierId },
+      restore: { assemble: false, geoms: pending.geoms, layers: pending.layers, ...(pending.sourceFrame ? { sourceFrame: pending.sourceFrame } : {}), tierId: pending.tierId },
     });
     return true;
   };

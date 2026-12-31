@@ -23,15 +23,21 @@ vi.mock('../src/ui/nbSplit.ts', () => ({
 }));
 
 import {
+  appendSingleLayerOutpaintAddendum,
   buildEdgeOutpaintPrompt,
   compositeOutpaintedImage,
   computeOutpaintLayout,
+  computeSingleLayerExpandGeom,
   detectCroppedEdges,
+  detectLayerClippedEdges,
+  eligibleCroppedEdgesForLayer,
+  expandCanvasToFitParts,
   mergeEdgeCropWithSuitability,
   prepareOutpaintCanvas,
 } from '../src/core/edgeOutpaint.ts';
 import { createImage } from '../src/core/image.ts';
-import type { RawImage } from '../src/core/types.ts';
+import type { Layout, Part, RawImage } from '../src/core/types.ts';
+import { closeupToModel } from '../src/lib/splitPlan.ts';
 import { BillingError } from '../src/platform/contract.ts';
 import { SplitSession } from '../src/ui/splitSession.ts';
 
@@ -430,5 +436,107 @@ describe('SplitSession automatic pre-split edge outpainting', () => {
     expect(session.getSnapshot().billingError).toBe(billingErr);
     expect(session.getSnapshot().outpaint.status).toBe('error');
     expect(drawLayerMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('single-layer cropped-edge outpaint (headwear/arms without full re-split)', () => {
+  it('maps each full-canvas layer to only its physically reachable cropped edges', () => {
+    expect(eligibleCroppedEdgesForLayer('headwear')).toEqual(['left', 'right', 'top']);
+    expect(eligibleCroppedEdgesForLayer('ahoge')).toEqual(['top']);
+    expect(eligibleCroppedEdgesForLayer('arm_l')).toEqual(['left']);
+    expect(eligibleCroppedEdgesForLayer('arm_r')).toEqual(['right']);
+    expect(eligibleCroppedEdgesForLayer('acc_soft_head_ribbon')).toEqual(['left', 'right', 'top']);
+    expect(eligibleCroppedEdgesForLayer('body')).toEqual([]);
+    expect(eligibleCroppedEdgesForLayer('face')).toEqual([]);
+  });
+
+  it('detects a top-cropped transparent headwear layer against srcRect even without source pixel edgeCrop', () => {
+    const layer = createImage(200, 300);
+    // Flat-cut bonnet resting right at the top of srcRect (y=0..48, x=55..145)
+    fillRect(layer, 55, 0, 90, 48, [45, 34, 58, 255]);
+    const srcRect = { h: 300, w: 160, x: 20, y: 0 };
+    expect(detectLayerClippedEdges(layer, srcRect, 200, 300, eligibleCroppedEdgesForLayer('headwear'))).toEqual(['top']);
+
+    // Unclipped headwear sitting well inside the head does not trigger
+    const unclipped = createImage(200, 300);
+    fillRect(unclipped, 60, 40, 80, 36, [45, 34, 58, 255]);
+    expect(detectLayerClippedEdges(unclipped, srcRect, 200, 300, eligibleCroppedEdgesForLayer('headwear'))).toEqual([]);
+  });
+
+  it('skips canvas expansion when ref already has ample white margin, and expands top cleanly when flush at y=0', () => {
+    // Portrait padded to 2:3 (ref 1000x1500, unpadded artwork 600x1500 centered at x=200..800, y=0..1500):
+    // Right edge already has 200px (>22% of 600=132px) white padding -> arm_r needs NO canvas expansion!
+    const srcRect = { h: 1500, w: 600, x: 200, y: 0 };
+    expect(computeSingleLayerExpandGeom(1000, 1500, srcRect, ['right'], { bottomTouched: true })).toBeNull();
+
+    // Top edge has 0px white padding -> headwear MUST get an expanded top canvas!
+    const geom = computeSingleLayerExpandGeom(1000, 1500, srcRect, ['top'], { bottomTouched: true });
+    expect(geom).not.toBeNull();
+    expect(geom!.oy).toBeGreaterThan(100);
+    expect(geom!.cx).toBe(0);
+    expect(geom!.cy).toBe(0);
+
+    // Round-tripping through closeupToModel locks original pixels 1:1 and maps newly completed crown above oy to y < 0
+    const k = 2; // 2K model canvas = 2000x3000
+    const q = 0.5; // 1K returned image
+    const origBoxOnGen = {
+      h: 40 * geom!.u * q,
+      w: 200 * geom!.u * q,
+      x: (geom!.ox + 400 * geom!.u) * q,
+      y: (geom!.oy + 0 * geom!.u) * q,
+    };
+    const placedOrig = closeupToModel(geom!, k, origBoxOnGen, q);
+    expect(placedOrig.x).toBeCloseTo(800, 1);
+    expect(placedOrig.y).toBeCloseTo(0, 1);
+
+    const crownBoxOnGen = {
+      h: 120 * geom!.u * q,
+      w: 200 * geom!.u * q,
+      x: (geom!.ox + 400 * geom!.u) * q,
+      y: (geom!.oy - 80 * geom!.u) * q,
+    };
+    const placedCrown = closeupToModel(geom!, k, crownBoxOnGen, q);
+    expect(placedCrown.y).toBeCloseTo(-160, 1);
+  });
+
+  it('appends single-layer cropped-edge completion prompt idempotently', () => {
+    const p1 = appendSingleLayerOutpaintAddendum('only the visible headwear.', 'headwear', ['top']);
+    expect(p1).toContain('CROPPED-EDGE COMPLETION:');
+    expect(p1).toContain('TOP edge');
+    expect(appendSingleLayerOutpaintAddendum(p1, 'headwear', ['top'])).toBe(p1);
+  });
+
+  it('expands canvas and shifts all existing parts/layout uniformly when a completed crown extends above y=0', () => {
+    const hatImg = createImage(80, 90);
+    const bodyImg = createImage(100, 160);
+    const parts: Part[] = [
+      { id: 'body', image: bodyImg, name: 'Body', pivot: { x: 100, y: 120 }, x: 50, y: 100, z: 3 },
+      { id: 'headwear', image: hatImg, name: 'Headwear', x: 60, y: -42, z: 12 },
+    ];
+    const layout: Layout = {
+      axisX: 100,
+      bounds: { h: 260, w: 120, x: 40, y: 0 },
+      eyeL: { h: 12, w: 16, x: 74, y: 60 },
+      eyeR: { h: 12, w: 16, x: 110, y: 60 },
+      face: { h: 60, w: 72, x: 64, y: 36 },
+      mouth: { h: 8, w: 16, x: 92, y: 82 },
+      neckY: 98,
+    };
+
+    const res = expandCanvasToFitParts(parts, layout, { height: 300, width: 200 }, 8);
+    expect(res.expanded).toBe(true);
+    expect(res.shiftX).toBe(0);
+    expect(res.shiftY).toBe(50);
+    expect(res.canvas).toEqual({ height: 350, width: 200 });
+    expect(res.parts.find((p) => p.id === 'headwear')!.y).toBe(8);
+    expect(res.parts.find((p) => p.id === 'body')!.y).toBe(150);
+    expect(res.parts.find((p) => p.id === 'body')!.pivot).toEqual({ x: 100, y: 170 });
+    expect(res.layout.face.y).toBe(86);
+    expect(res.layout.bounds.y).toBe(8);
+
+    // No-op when all parts already sit inside canvas bounds
+    const noOp = expandCanvasToFitParts(res.parts, res.layout, res.canvas, 8);
+    expect(noOp.expanded).toBe(false);
+    expect(noOp.shiftY).toBe(0);
   });
 });

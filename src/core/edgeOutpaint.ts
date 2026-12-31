@@ -1,8 +1,8 @@
-import { nearestRatio, RATIOS, type ArtworkSuitability, type Ratio, type Rect } from '../lib/splitPlan.ts';
+import { nearestRatio, RATIOS, type ArtworkSuitability, type CloseupGeom, type Ratio, type Rect } from '../lib/splitPlan.ts';
 import { createImage } from './image.ts';
 import { cleanReferenceBackground, extractForeground } from './segmentation.ts';
-import { applyLightingDelta, buildHarmonicDeltaField } from './splitRefine.ts';
-import type { RawImage } from './types.ts';
+import { applyLightingDelta, buildHarmonicDeltaField, isDynamicVariantId } from './splitRefine.ts';
+import type { Layout, Part, RawImage } from './types.ts';
 
 /** Frame edges eligible for automatic pre-split outpainting (bottom crop is preserved for half-body framing). */
 export type CroppedEdge = 'left' | 'right' | 'top';
@@ -1016,5 +1016,374 @@ export function compositeOutpaintedImage(
     image: trimmed,
     offset: { dx: align.dx, dy: align.dy },
     usedPixelLock,
+  };
+}
+
+const TOP_AND_SIDE_LAYERS = new Set(['headwear', 'front_hair', 'back_hair']);
+const LEFT_SIDE_LAYERS = new Set(['arm_l', 'hair_side_l', 'hair_tip_l']);
+const RIGHT_SIDE_LAYERS = new Set(['arm_r', 'hair_side_r', 'hair_tip_r']);
+const BOTH_SIDE_LAYERS = new Set(['back_hair_low', 'skirt', 'tail', 'hair_ornament', 'waist_ornament']);
+
+/**
+ * Returns the frame border edges (`left`, `right`, `top`) that can legitimately clip a given full-canvas layer
+ * so single-layer regeneration only expands margins and prompts when that specific part can touch the cropped edge.
+ */
+export function eligibleCroppedEdgesForLayer(id: string): readonly CroppedEdge[] {
+  if (TOP_AND_SIDE_LAYERS.has(id)) return ['left', 'right', 'top'];
+  if (id === 'ahoge') return ['top'];
+  if (id === 'cat_ear_l') return ['left', 'top'];
+  if (id === 'cat_ear_r') return ['right', 'top'];
+  if (LEFT_SIDE_LAYERS.has(id)) return ['left'];
+  if (RIGHT_SIDE_LAYERS.has(id)) return ['right'];
+  if (BOTH_SIDE_LAYERS.has(id)) return ['left', 'right'];
+  if (/^acc_(?:soft|hard)_head_/i.test(id)) return ['left', 'right', 'top'];
+  if (/^acc_(?:soft|hard)_body_/i.test(id)) return ['left', 'right'];
+  return [];
+}
+
+const LAYER_CLIP_CONTIGUOUS_RATIO = 0.035;
+const LAYER_CLIP_TOTAL_RATIO = 0.05;
+
+/**
+ * Inspects an already-drawn transparent full-canvas layer PNG against the unpadded original artwork's
+ * rectangle (`srcRect` inside `refW x refH`) to detect whether opaque pixels of that part sit flat against
+ * a cropped frame border. Works even when the original illustration had a complex/full-bleed backdrop.
+ */
+export function detectLayerClippedEdges(
+  layer: RawImage,
+  srcRect: Rect,
+  refW: number,
+  refH: number,
+  eligible: readonly CroppedEdge[],
+): CroppedEdge[] {
+  if (eligible.length === 0 || layer.width < 8 || layer.height < 8 || refW <= 0 || refH <= 0) return [];
+  const sx = layer.width / refW;
+  const sy = layer.height / refH;
+  const x0 = Math.max(0, Math.min(layer.width - 1, Math.round(srcRect.x * sx)));
+  const y0 = Math.max(0, Math.min(layer.height - 1, Math.round(srcRect.y * sy)));
+  const x1 = Math.max(x0 + 1, Math.min(layer.width, Math.round((srcRect.x + srcRect.w) * sx)));
+  const y1 = Math.max(y0 + 1, Math.min(layer.height, Math.round((srcRect.y + srcRect.h) * sy)));
+  const sw = x1 - x0;
+  const sh = y1 - y0;
+  if (sw < 8 || sh < 8) return [];
+
+  const band = Math.max(4, Math.min(16, Math.round(Math.min(sw, sh) * 0.015)));
+  const { width: lw, data } = layer;
+  const out: CroppedEdge[] = [];
+  const isClip = (span: EdgeContactSpan) =>
+    span.longestRunRatio >= LAYER_CLIP_CONTIGUOUS_RATIO || span.contactRatio >= LAYER_CLIP_TOTAL_RATIO;
+
+  if (eligible.includes('left')) {
+    const touched = new Uint8Array(sh);
+    const maxX = Math.min(x1, x0 + band);
+    for (let ry = 0; ry < sh; ry++) {
+      const row = (y0 + ry) * lw;
+      for (let x = x0; x < maxX; x++) {
+        if (data[(row + x) * 4 + 3] >= 24) {
+          touched[ry] = 1;
+          break;
+        }
+      }
+    }
+    if (isClip(measureLineContact(touched))) out.push('left');
+  }
+
+  if (eligible.includes('right')) {
+    const touched = new Uint8Array(sh);
+    const minX = Math.max(x0, x1 - band);
+    for (let ry = 0; ry < sh; ry++) {
+      const row = (y0 + ry) * lw;
+      for (let x = minX; x < x1; x++) {
+        if (data[(row + x) * 4 + 3] >= 24) {
+          touched[ry] = 1;
+          break;
+        }
+      }
+    }
+    if (isClip(measureLineContact(touched))) out.push('right');
+  }
+
+  if (eligible.includes('top')) {
+    const touched = new Uint8Array(sw);
+    const maxY = Math.min(y1, y0 + band);
+    for (let rx = 0; rx < sw; rx++) {
+      const x = x0 + rx;
+      for (let y = y0; y < maxY; y++) {
+        if (data[(y * lw + x) * 4 + 3] >= 24) {
+          touched[rx] = 1;
+          break;
+        }
+      }
+    }
+    if (isClip(measureLineContact(touched))) out.push('top');
+  }
+
+  return out;
+}
+
+/**
+ * Fallback foreground-mask border detector inside `srcRect` (used when an opaque scenic background caused
+ * pixel border detection to flag `fullBleed`, while local segmentation still isolated the character silhouette).
+ */
+export function detectMaskCroppedEdges(
+  mask: Uint8Array,
+  maskW: number,
+  maskH: number,
+  srcRect: Rect,
+  eligible: readonly CroppedEdge[],
+): CroppedEdge[] {
+  if (eligible.length === 0 || maskW < 8 || maskH < 8 || mask.length < maskW * maskH) return [];
+  const x0 = Math.max(0, Math.min(maskW - 1, Math.round(srcRect.x)));
+  const y0 = Math.max(0, Math.min(maskH - 1, Math.round(srcRect.y)));
+  const x1 = Math.max(x0 + 1, Math.min(maskW, Math.round(srcRect.x + srcRect.w)));
+  const y1 = Math.max(y0 + 1, Math.min(maskH, Math.round(srcRect.y + srcRect.h)));
+  const sw = x1 - x0;
+  const sh = y1 - y0;
+  if (sw < 8 || sh < 8) return [];
+
+  const band = Math.max(2, Math.min(8, Math.round(Math.min(sw, sh) * 0.008)));
+  const leftTouched = new Uint8Array(sh);
+  const rightTouched = new Uint8Array(sh);
+  const topTouched = new Uint8Array(sw);
+
+  for (let ry = 0; ry < sh; ry++) {
+    const row = (y0 + ry) * maskW;
+    for (let dx = 0; dx < band && x0 + dx < x1; dx++) {
+      if (mask[row + x0 + dx]) {
+        leftTouched[ry] = 1;
+        break;
+      }
+    }
+    for (let dx = 0; dx < band && x1 - 1 - dx >= x0; dx++) {
+      if (mask[row + x1 - 1 - dx]) {
+        rightTouched[ry] = 1;
+        break;
+      }
+    }
+  }
+  for (let rx = 0; rx < sw; rx++) {
+    const x = x0 + rx;
+    for (let dy = 0; dy < band && y0 + dy < y1; dy++) {
+      if (mask[(y0 + dy) * maskW + x]) {
+        topTouched[rx] = 1;
+        break;
+      }
+    }
+  }
+
+  const lSpan = measureLineContact(leftTouched);
+  const rSpan = measureLineContact(rightTouched);
+  const tSpan = measureLineContact(topTouched);
+  if (
+    lSpan.contactRatio > FULL_BLEED_BORDER_RATIO &&
+    rSpan.contactRatio > FULL_BLEED_BORDER_RATIO &&
+    tSpan.contactRatio > FULL_BLEED_BORDER_RATIO
+  ) {
+    return [];
+  }
+
+  const isClip = (s: EdgeContactSpan) =>
+    s.longestRunRatio >= MIN_CONTIGUOUS_EDGE_RATIO || s.contactRatio >= MIN_TOTAL_EDGE_RATIO;
+  const out: CroppedEdge[] = [];
+  if (eligible.includes('left') && isClip(lSpan)) out.push('left');
+  if (eligible.includes('right') && isClip(rSpan)) out.push('right');
+  if (eligible.includes('top') && isClip(tSpan)) out.push('top');
+  return out;
+}
+
+/**
+ * Computes a `CloseupGeom` for a temporarily expanded pure-white reference canvas when regenerating a single
+ * cropped-edge layer whose current reference canvas (`refW x refH`, with unpadded artwork inside `srcRect`)
+ * lacks enough white headroom along `edges`. Returns `null` when `refW x refH` already has ample white margin
+ * on every requested edge (so the standard reference upload can be reused directly).
+ */
+export function computeSingleLayerExpandGeom(
+  refW: number,
+  refH: number,
+  srcRect: Rect,
+  edges: readonly CroppedEdge[],
+  opts: { bottomTouched?: boolean; maxSide?: number } = {},
+): CloseupGeom | null {
+  const uniqueEdges = CROPPED_EDGES.filter((e) => edges.includes(e));
+  if (uniqueEdges.length === 0 || refW <= 0 || refH <= 0 || srcRect.w <= 0 || srcRect.h <= 0) return null;
+
+  const existL = Math.max(0, srcRect.x);
+  const existR = Math.max(0, refW - (srcRect.x + srcRect.w));
+  const existT = Math.max(0, srcRect.y);
+
+  const wantL = uniqueEdges.includes('left') ? Math.max(32, Math.round(srcRect.w * 0.22)) : 0;
+  const wantR = uniqueEdges.includes('right') ? Math.max(32, Math.round(srcRect.w * 0.22)) : 0;
+  const wantT = uniqueEdges.includes('top') ? Math.max(32, Math.round(srcRect.h * 0.22)) : 0;
+
+  const addL = Math.max(0, wantL - existL);
+  const addR = Math.max(0, wantR - existR);
+  const addT = Math.max(0, wantT - existT);
+  if (addL === 0 && addR === 0 && addT === 0) return null;
+
+  const expW = refW + addL + addR;
+  const expH = refH + addT;
+  const ratio = nearestRatio(expW, expH);
+  const target = RATIOS[ratio];
+  const rawW = Math.max(expW, Math.round(expH * target));
+  const rawH = Math.max(expH, Math.round(expW / target));
+  const extraW = Math.max(0, rawW - expW);
+  const extraH = Math.max(0, rawH - expH);
+
+  let padL = addL;
+  if (extraW > 0) {
+    if (addR > 0 && addL === 0) padL += Math.round(extraW * 0.28);
+    else if (addL > 0 && addR === 0) padL += Math.round(extraW * 0.72);
+    else padL += Math.floor(extraW / 2);
+  }
+
+  let padT = addT;
+  if (extraH > 0) {
+    padT += opts.bottomTouched ? extraH : Math.round(extraH * (addT > 0 ? 0.75 : 0.5));
+  }
+
+  const maxSide = opts.maxSide ?? 2048;
+  const u = Math.min(1, maxSide / Math.max(1, rawW, rawH));
+  const canvasW = Math.max(16, Math.round(rawW * u));
+  const canvasH = Math.max(16, Math.round(rawH * u));
+  const placedW = Math.max(1, Math.min(canvasW, Math.round(refW * u)));
+  const placedH = Math.max(1, Math.min(canvasH, Math.round(refH * u)));
+  const ox = Math.max(0, Math.min(canvasW - placedW, Math.round(padL * u)));
+  const oy = opts.bottomTouched
+    ? Math.max(0, canvasH - placedH)
+    : Math.max(0, Math.min(canvasH - placedH, Math.round(padT * u)));
+
+  return {
+    canvasH,
+    canvasW,
+    ch: refH,
+    cw: refW,
+    cx: 0,
+    cy: 0,
+    ox,
+    oy,
+    ratio,
+    u,
+  };
+}
+
+const SINGLE_LAYER_OUTPAINT_MARKER = 'CROPPED-EDGE COMPLETION:';
+
+/**
+ * Neutral 2D sprite-completion addendum appended when generating or regenerating a single layer
+ * whose silhouette touches a cropped frame edge (`left`, `right`, `top`), so Nano Banana naturally
+ * completes the cut-off crown/sleeve/hair into the empty white margin while locking the visible pixels.
+ */
+export function buildSingleLayerOutpaintAddendum(id: string, edges: readonly CroppedEdge[]): string {
+  const uniqueEdges = CROPPED_EDGES.filter((e) => edges.includes(e));
+  if (uniqueEdges.length === 0) return '';
+  const names = uniqueEdges.map((e) => (e === 'left' ? 'LEFT' : e === 'right' ? 'RIGHT' : 'TOP'));
+  const edgeList =
+    names.length === 1
+      ? `the ${names[0]} edge`
+      : names.length === 2
+        ? `the ${names[0]} and ${names[1]} edges`
+        : 'the LEFT, RIGHT, and TOP edges';
+
+  const targetDesc =
+    id === 'headwear'
+      ? 'the cut-off top crown, brim, lace trim, ribbons, or flowers of the headwear'
+      : id === 'arm_l' || id === 'arm_r'
+        ? 'the cut-off sleeve, cuff, elbow, or hand'
+        : /hair|ahoge|cat_ear/i.test(id)
+          ? 'the cut-off hair crown, strands, or ear tip'
+          : 'the cut-off outer edge of this part';
+
+  return `${SINGLE_LAYER_OUTPAINT_MARKER} In the input this part is sliced flat along ${edgeList}. Lock the entire existing visible part at its exact pixel position, scale, tilt, and lower/inner edge, and smoothly complete ${targetDesc} outward into the empty white margin along ${edgeList} in matching fabric/lace/hair, shading, colour palette, and line weight so there is zero flat cut line.`;
+}
+
+/** Idempotently appends single-layer cropped-edge completion instructions without duplicating them on retries. */
+export function appendSingleLayerOutpaintAddendum(
+  prompt: string,
+  id: string,
+  edges: readonly CroppedEdge[],
+): string {
+  if (edges.length === 0 || prompt.includes(SINGLE_LAYER_OUTPAINT_MARKER)) return prompt;
+  const addendum = buildSingleLayerOutpaintAddendum(id, edges);
+  return addendum ? `${prompt} ${addendum}` : prompt;
+}
+
+export interface ExpandedCanvasResult {
+  canvas: { height: number; width: number };
+  expanded: boolean;
+  layout: Layout;
+  parts: Part[];
+  shiftX: number;
+  shiftY: number;
+}
+
+/**
+ * Expands the assembled model canvas and shifts all parts/layout uniformly whenever an outpainted single layer
+ * extends beyond `[0, canvas.width] x [0, canvas.height]` (e.g. a newly completed bonnet crown at `y < 0`),
+ * keeping every untouched layer aligned pixel-for-pixel without re-splitting or re-generating anything else.
+ */
+export function expandCanvasToFitParts(
+  parts: Part[],
+  layout: Layout,
+  canvas: { height: number; width: number },
+  pad = 8,
+): ExpandedCanvasResult {
+  let minX = 0;
+  let minY = 0;
+  let maxX = canvas.width;
+  let maxY = canvas.height;
+  for (const p of parts) {
+    if (p.image.width <= 0 || p.image.height <= 0) continue;
+    if (p.x < minX) minX = p.x;
+    if (p.y < minY) minY = p.y;
+    if (p.x + p.image.width > maxX) maxX = p.x + p.image.width;
+    if (p.y + p.image.height > maxY) maxY = p.y + p.image.height;
+  }
+
+  if (minX >= 0 && minY >= 0 && maxX <= canvas.width && maxY <= canvas.height) {
+    return { canvas, expanded: false, layout, parts, shiftX: 0, shiftY: 0 };
+  }
+
+  const shiftX = minX < 0 ? Math.ceil(-minX) + pad : 0;
+  const shiftY = minY < 0 ? Math.ceil(-minY) + pad : 0;
+  const nextW = Math.max(canvas.width + shiftX, Math.ceil(maxX) + shiftX + (maxX > canvas.width ? pad : 0));
+  const nextH = Math.max(canvas.height + shiftY, Math.ceil(maxY) + shiftY + (maxY > canvas.height ? pad : 0));
+
+  const shiftedParts = parts.map((p) => ({
+    ...p,
+    ...(p.pivot ? { pivot: { x: p.pivot.x + shiftX, y: p.pivot.y + shiftY } } : {}),
+    x: p.x + shiftX,
+    y: p.y + shiftY,
+  }));
+
+  const shiftBox = (b: Rect): Rect => ({ h: b.h, w: b.w, x: b.x + shiftX, y: b.y + shiftY });
+  let bx0 = layout.bounds.x + shiftX;
+  let by0 = layout.bounds.y + shiftY;
+  let bx1 = bx0 + layout.bounds.w;
+  let by1 = by0 + layout.bounds.h;
+  for (const p of shiftedParts) {
+    if (isDynamicVariantId(p.id) || p.image.width <= 0 || p.image.height <= 0) continue;
+    if (p.x < bx0) bx0 = p.x;
+    if (p.y < by0) by0 = p.y;
+    if (p.x + p.image.width > bx1) bx1 = p.x + p.image.width;
+    if (p.y + p.image.height > by1) by1 = p.y + p.image.height;
+  }
+
+  const shiftedLayout: Layout = {
+    axisX: layout.axisX + shiftX,
+    bounds: { h: Math.max(1, by1 - by0), w: Math.max(1, bx1 - bx0), x: bx0, y: by0 },
+    eyeL: shiftBox(layout.eyeL),
+    eyeR: shiftBox(layout.eyeR),
+    face: shiftBox(layout.face),
+    mouth: shiftBox(layout.mouth),
+    neckY: layout.neckY + shiftY,
+  };
+
+  return {
+    canvas: { height: nextH, width: nextW },
+    expanded: true,
+    layout: shiftedLayout,
+    parts: shiftedParts,
+    shiftX,
+    shiftY,
   };
 }

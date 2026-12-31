@@ -638,6 +638,8 @@ export interface DriftCheckOptions {
   minFgOverlap?: number;
   /** Minimum foreground RGB match ratio required before flagging a layer as drifted/hallucinated (default 0.18). */
   minRgbMatch?: number;
+  /** Ignore pixels extending outside the original source bounds (e.g. intentionally outpainted cropped-edge crowns/sleeves). */
+  ignoreOutOfBounds?: boolean;
 }
 
 /**
@@ -671,6 +673,7 @@ export function evaluateSourceAlignment(
   const fgScaleX = fg ? fg.width / Math.max(1, sw) : 1;
   const fgScaleY = fg ? fg.height / Math.max(1, sh) : 1;
 
+  const ignoreOob = opts.ignoreOutOfBounds === true;
   let samples = 0;
   let onFg = 0;
   let matched = 0;
@@ -680,9 +683,12 @@ export function evaluateSourceAlignment(
     for (let x = 0; x < lw; x += step) {
       const lo = (row + x) * 4;
       if (ld[lo + 3] < alphaThreshold) continue;
-      samples++;
       const sx = ox + x;
-      if (sx < 0 || sx >= sw || sy < 0 || sy >= sh) continue;
+      if (sx < 0 || sx >= sw || sy < 0 || sy >= sh) {
+        if (!ignoreOob) samples++;
+        continue;
+      }
+      samples++;
       const so = (sy * sw + sx) * 4;
       const inFg = fg
         ? fg.data[Math.min(fg.height - 1, Math.max(0, Math.floor(sy * fgScaleY))) * fg.width + Math.min(fg.width - 1, Math.max(0, Math.floor(sx * fgScaleX)))] > 0
