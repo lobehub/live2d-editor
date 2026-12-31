@@ -21,6 +21,9 @@ export const hasStore = (): boolean => !!platform().store;
 /** Whether the platform can publish to the workshop; the entry is hidden when it cannot. */
 export const hasWorkshop = (): boolean => !!platform().workshop;
 
+/** Whether the platform supports cloning a custom voice from reference audio. */
+export const hasVoiceClone = (): boolean => typeof platform().ai.cloneVoice === 'function';
+
 export const getPlatform = (): PlatformServices => platform();
 
 export * from './contract.ts';
@@ -53,6 +56,13 @@ export const analyzeSplitParts = (imageUrl: string): Promise<Awaited<ReturnType<
   platform().ai.analyzeSplitParts?.(imageUrl) ?? Promise.resolve(null);
 export const detectParts: PlatformServices['ai']['detectParts'] = ((...args: never[]) => (platform().ai.detectParts as (...a: never[]) => unknown)(...args)) as never;
 export const synthesizeSpeech: PlatformServices['ai']['synthesizeSpeech'] = ((...args: never[]) => (platform().ai.synthesizeSpeech as (...a: never[]) => unknown)(...args)) as never;
+export const cloneVoice = (
+  input: Parameters<NonNullable<PlatformServices['ai']['cloneVoice']>>[0],
+): ReturnType<NonNullable<PlatformServices['ai']['cloneVoice']>> => {
+  const fn = platform().ai.cloneVoice;
+  if (!fn) return Promise.reject(new Error('Voice cloning is not available in this environment'));
+  return fn(input);
+};
 // projects
 export const deleteDraft: PlatformServices['projects']['deleteDraft'] = ((...args: never[]) => (platform().projects.deleteDraft as (...a: never[]) => unknown)(...args)) as never;
 export const deleteProject: PlatformServices['projects']['deleteProject'] = ((...args: never[]) => (platform().projects.deleteProject as (...a: never[]) => unknown)(...args)) as never;

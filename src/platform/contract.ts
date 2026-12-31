@@ -196,6 +196,24 @@ export interface SpeechOptions {
   voice?: string;
 }
 
+export interface CloneVoiceInput {
+  audio: Blob;
+  description?: string;
+  fileName?: string;
+  model?: string;
+  name: string;
+  provider?: string;
+  text?: string;
+}
+
+export interface CloneVoiceResult {
+  demoAudio?: string;
+  model?: string;
+  name: string;
+  provider: string;
+  voiceId: string;
+}
+
 /** Reads one line aloud with a LobeHub text-to-speech model; returns the audio and its file type. */
 
 export interface ProjectRow {

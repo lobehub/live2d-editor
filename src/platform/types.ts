@@ -6,7 +6,7 @@
 import type { ModelPricing } from '../lib/imageCost.ts';
 import type { DetectedFaceLayout, DetectedPart, SplitArtworkAnalysis } from '../lib/splitPlan.ts';
 import type {
-  AccountBilling, DraftDetail, DraftRow, GalleryItem, GenerateRequest, GeneratedImage, ProjectDetail, ProjectRow, SaveInput,
+  AccountBilling, CloneVoiceInput, CloneVoiceResult, DraftDetail, DraftRow, GalleryItem, GenerateRequest, GeneratedImage, ProjectDetail, ProjectRow, SaveInput,
   SessionInfo, SpeechOptions, StorePublishInput, StorePublishResult, StoreSubmission, SubmitInput, VersionRow, WorkshopItem, WorkshopTerms,
 } from './contract.ts';
 
@@ -23,6 +23,7 @@ export interface PlatformServices {
   /** AI generation and understanding. Every call may reject with `NotSignedInError`. */
   ai: {
     askAssistant(messages: { content: string; role: 'assistant' | 'system' | 'user' }[], schema: object): Promise<unknown>;
+    cloneVoice?(input: CloneVoiceInput): Promise<CloneVoiceResult>;
     createImageTopic(): Promise<string>;
     detectFaceLayout?(imageUrl: string): Promise<DetectedFaceLayout | null>;
     /** Optional unified pre-split artwork analysis (detects visible standard parts + custom accessories + bboxes). */
