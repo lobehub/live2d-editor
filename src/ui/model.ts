@@ -190,7 +190,7 @@ export function layeredModel(
     parts = shoulderCap.parts;
     invalidatedIds = [
       ...closedSan.repairedIds,
-      ...(neckSan.extended ? ['neck'] : []),
+      ...(neckSan.extended ? [neckSan.extendedId ?? 'neck'] : []),
       ...backSkirt.touchedIds,
       ...shoulderCap.extendedIds,
     ];

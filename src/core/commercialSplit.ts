@@ -1775,7 +1775,7 @@ export function subdivideFineHairStrands(
             image: s1.first.image,
             x: s1.first.x,
             y: s1.first.y,
-            z: p.z,
+            z: Number((p.z - 0.02).toFixed(2)),
           });
           out.push({
             ...p,
@@ -1788,7 +1788,7 @@ export function subdivideFineHairStrands(
             image: s2.second.image,
             x: s2.second.x,
             y: s2.second.y,
-            z: Number((p.z + 0.01).toFixed(2)),
+            z: Number((p.z - 0.01).toFixed(2)),
           });
           out.push({
             ...p,
@@ -1801,7 +1801,7 @@ export function subdivideFineHairStrands(
             image: s2.first.image,
             x: s2.first.x,
             y: s2.first.y,
-            z: Number((p.z + 0.02).toFixed(2)),
+            z: p.z,
           });
           addedIds.push('back_hair_low_l', 'back_hair_low_r');
           continue;

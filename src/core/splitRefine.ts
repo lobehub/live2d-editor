@@ -1600,6 +1600,60 @@ export function solveOcclusionDag(
     }
   }
 
+  // 2.5. Rear-hair torso-to-neck closure: any hanging hair tip / twintail proven behind the torso
+  // (body/collar/jacket_torso) — or behind an arm without draping over the front torso/neck — must also sit
+  // strictly behind `neck` so Kahn's priority queue never sandwiches swaying rear hair between `neck` and `body`.
+  const neckDagIdx = byId.get('neck');
+  if (neckDagIdx !== undefined) {
+    const REAR_TIP_RE = /^(?:hair_tip|twintail)_[lr](?:_low)?$/i;
+    const TORSO_RE = /^(?:body|body_inner|collar|jacket_torso)$/i;
+    const ARM_RE = /^arm_[lr](?:_(?:upper|forearm|hand))?$/i;
+    const hasEdge = (u: number, v: number) => edges.some((e) => e.from === u && e.to === v);
+    const torsoIndices = rest.map((r, idx) => (TORSO_RE.test(r.layer.id) ? idx : -1)).filter((idx) => idx >= 0);
+
+    for (let i = 0; i < n; i++) {
+      if (!REAR_TIP_RE.test(rest[i].layer.id)) continue;
+      if (hardSet.has(`${i}->${neckDagIdx}`) || hardSet.has(`${neckDagIdx}->${i}`)) continue;
+      if (hasEdge(i, neckDagIdx) || hasEdge(neckDagIdx, i)) continue;
+
+      let maxBehindTorsoW = 0;
+      let maxBehindArmW = 0;
+      let inFrontOfTorso = false;
+      for (const e of edges) {
+        if (e.from === i && TORSO_RE.test(rest[e.to].layer.id)) {
+          if (e.weight > maxBehindTorsoW) maxBehindTorsoW = e.weight;
+        } else if (e.to === i && TORSO_RE.test(rest[e.from].layer.id)) {
+          inFrontOfTorso = true;
+        } else if (e.from === i && ARM_RE.test(rest[e.to].layer.id)) {
+          if (e.weight > maxBehindArmW) maxBehindArmW = e.weight;
+        }
+      }
+
+      if (maxBehindTorsoW > 0 && !inFrontOfTorso) {
+        edges.push({ from: i, to: neckDagIdx, weight: maxBehindTorsoW, hard: false, aVotes: 0, bVotes: 0 });
+      } else if (maxBehindArmW > 0 && !inFrontOfTorso) {
+        // Guard against a front chest-draping lock passing behind a raised hand: only tuck behind neck/torso
+        // when the hair tip does not visibly win pixels over torso or neck in `source`.
+        let drapesOverFrontTorso = false;
+        for (const tIdx of [...torsoIndices, neckDagIdx]) {
+          const cmp = compareLayerOverlap(rest[i].layer, rest[tIdx].layer, source, alphaThreshold, minLayerDiff, minErrorMargin);
+          if (cmp.informative >= 8 && cmp.aWins > cmp.informative - cmp.aWins) {
+            drapesOverFrontTorso = true;
+            break;
+          }
+        }
+        if (!drapesOverFrontTorso) {
+          edges.push({ from: i, to: neckDagIdx, weight: maxBehindArmW, hard: false, aVotes: 0, bVotes: 0 });
+          for (const tIdx of torsoIndices) {
+            if (!hasEdge(i, tIdx) && !hasEdge(tIdx, i) && !hardSet.has(`${i}->${tIdx}`) && !hardSet.has(`${tIdx}->${i}`)) {
+              edges.push({ from: i, to: tIdx, weight: maxBehindArmW, hard: false, aVotes: 0, bVotes: 0 });
+            }
+          }
+        }
+      }
+    }
+  }
+
   // 3. Cycle detection & deterministic minimum-feedback-arc removal
   const findCycleEdgeIndices = (activeEdges: Edge[]): number[] | null => {
     const adj: { to: number; edgeIdx: number }[][] = Array.from({ length: n }, () => []);
@@ -4332,109 +4386,304 @@ export interface NeckSanitizeResult {
   parts: Part[];
   reordered: boolean;
   extended: boolean;
+  extendedId?: string;
   touchedIds: string[];
 }
 
 /**
- * Lightweight (<2ms) anatomical guard for `neck`:
- * 1. Guarantees `max(back_hair*.z) < neck.z < face.z` so `back_hair` never buries the neck and `neck` never
- *    covers the lower face (keeps `chin_shadow_on_neck` anchored right above `neck`).
- * 2. When a dedicated `neck` layer sits detached below `face` with zero pixel overlap (leaving a visible
- *    chin-to-neck crack), bridges the gap and tucks the upper neck cleanly behind `face` via `extendNeckUnderFace`.
+ * Lightweight (<2ms) anatomical guard for `neck` and rear-hair stacking:
+ * 1. Guarantees `max(back_hair*.z) < neck.z < face.z` (and `max(back_hair*.z) < body.z` when no dedicated
+ *    `neck` layer exists), pushing misordered `back_hair*` down when needed and keeping `chin_shadow_on_neck`
+ *    anchored right above `neck`.
+ * 2. Prevents rear/flanking `hair_tip_*` and `twintail_*` (sandwiched between `neck` and `body`, behind an arm,
+ *    or hanging purely outside torso/arms without front chest/sleeve drape) from sitting in front of `neck`,
+ *    so swaying hair tips never sweep across the front of the neck while front-draping braids/locks stay untouched.
+ * 3. Bridges full or tilted-head partial chin-to-neck cracks via `extendNeckUnderFace`.
  * Safe to run both after splitting and when reopening already-saved models (`refine: false`).
  */
 export function sanitizeNeckLayerOrder(parts: Part[], layout: Layout): NeckSanitizeResult {
-  const neckIdx = parts.findIndex((p) => p.id === 'neck');
   const face = parts.find((p) => p.id === 'face' || p.id === 'face_base');
-  if (neckIdx < 0 || !face) {
+  const neckIdx = parts.findIndex((p) => p.id === 'neck');
+  const bodyIdx = parts.findIndex((p) => p.id === 'body');
+  const primaryIdx = neckIdx >= 0 ? neckIdx : bodyIdx;
+  if (!face || primaryIdx < 0) {
     return { parts, reordered: false, extended: false, touchedIds: [] };
   }
+
+  const BACK_HAIR_RE = /^back_hair(?:_low(?:_[lcr])?)?$/i;
+  const TORSO_RE = /^(?:body|body_inner|collar|jacket_torso)$/i;
+  const ARM_RE = /^arm_[lr](?:_(?:upper|forearm|hand))?$/i;
 
   let nextParts = parts;
   let reordered = false;
   const touched = new Set<string>();
+  const ensureMutable = () => {
+    if (nextParts === parts) nextParts = [...parts];
+  };
 
-  let maxBackHairZ = -Infinity;
-  for (const p of nextParts) {
-    if (/^back_hair(?:_low(?:_[lcr])?)?$/i.test(p.id) && p.z > maxBackHairZ) {
-      maxBackHairZ = p.z;
-    }
-  }
   const faceZ = face.z;
-  const neck = nextParts[neckIdx];
+  const bodyPart = bodyIdx >= 0 ? nextParts[bodyIdx] : undefined;
 
-  const belowBackHair = maxBackHairZ > -Infinity && neck.z <= maxBackHairZ;
-  const aboveFace = neck.z >= faceZ;
-  if (belowBackHair || aboveFace) {
-    const floorZ = maxBackHairZ > -Infinity ? maxBackHairZ : Math.min(faceZ - 2, 1);
-    const body = nextParts.find((p) => p.id === 'body' && p.z > floorZ && p.z < faceZ);
-    const upperCap = body ? body.z : faceZ;
-    let targetZ: number;
-    if (upperCap > floorZ + 0.04) {
-      targetZ = Number((floorZ + (upperCap - floorZ) * 0.85).toFixed(2));
-      if (targetZ <= floorZ) targetZ = Number((floorZ + (upperCap - floorZ) * 0.5).toFixed(2));
-      if (targetZ >= upperCap) targetZ = Number((floorZ + (upperCap - floorZ) * 0.5).toFixed(2));
-    } else if (faceZ > floorZ + 0.02) {
-      targetZ = Number((floorZ + (faceZ - floorZ) * 0.5).toFixed(2));
-    } else {
-      targetZ = Number((faceZ - 0.1).toFixed(2));
-    }
-    nextParts = [...nextParts];
-    nextParts[neckIdx] = { ...neck, z: targetZ };
-    reordered = true;
-    touched.add('neck');
-
-    const chinShIdx = nextParts.findIndex((p) => p.id === 'chin_shadow_on_neck' && p.clippingId === 'neck');
-    if (chinShIdx >= 0) {
-      const shUpper = Math.min(faceZ, body && body.z > targetZ ? body.z : faceZ);
-      const shZ = shUpper > targetZ + 0.02 ? Number(Math.min(targetZ + 0.05, (targetZ + shUpper) * 0.5).toFixed(2)) : targetZ;
-      nextParts[chinShIdx] = { ...nextParts[chinShIdx], z: shZ };
-      touched.add('chin_shadow_on_neck');
-    }
+  // 1. Guarantee every `back_hair*` sits strictly below `face` and `body` (and below `neck` when present)
+  const backHairIndices: number[] = [];
+  for (let i = 0; i < nextParts.length; i++) {
+    if (BACK_HAIR_RE.test(nextParts[i].id)) backHairIndices.push(i);
   }
 
-  // Check if `neck` has zero opaque pixel overlap with `face` (detached chin-neck crack)
-  const curNeck = nextParts[neckIdx];
-  const nx0 = Math.round(curNeck.x);
-  const ny0 = Math.round(curNeck.y);
-  const nw = curNeck.image.width;
-  const nh = curNeck.image.height;
-  const fx0 = Math.round(face.x);
-  const fy0 = Math.round(face.y);
-  const fw = face.image.width;
-  const fh = face.image.height;
-  const ox0 = Math.max(nx0, fx0);
-  const oy0 = Math.max(ny0, fy0);
-  const ox1 = Math.min(nx0 + nw, fx0 + fw);
-  const oy1 = Math.min(ny0 + nh, fy0 + fh);
+  const backHardCap =
+    neckIdx >= 0
+      ? Math.min(faceZ, bodyPart && bodyPart.z < faceZ ? bodyPart.z : faceZ)
+      : Math.min(faceZ, nextParts[primaryIdx].z);
 
-  let overlapPx = 0;
-  if (ox1 > ox0 && oy1 > oy0) {
-    const nd = curNeck.image.data;
-    const fd = face.image.data;
-    outer: for (let gy = oy0; gy < oy1; gy++) {
-      const nRow = (gy - ny0) * nw;
-      const fRow = (gy - fy0) * fw;
-      for (let gx = ox0; gx < ox1; gx++) {
-        if (nd[(nRow + (gx - nx0)) * 4 + 3] >= 180 && fd[(fRow + (gx - fx0)) * 4 + 3] >= 180) {
-          overlapPx++;
-          if (overlapPx >= 24) break outer;
-        }
+  const highBackHairs = backHairIndices.filter((i) => nextParts[i].z >= backHardCap);
+  if (highBackHairs.length > 0) {
+    ensureMutable();
+    const minNonBackZ = nextParts.reduce(
+      (m, p) => (BACK_HAIR_RE.test(p.id) || p.z >= backHardCap ? m : Math.min(m, p.z)),
+      backHardCap,
+    );
+    const orderedBack = [...backHairIndices].sort((a, b) => nextParts[a].z - nextParts[b].z || a - b);
+    const baseBackZ = Math.min(1, minNonBackZ - 1);
+    const span = Math.max(0.05, Math.min(0.4, (minNonBackZ - baseBackZ) * 0.5));
+    const step = orderedBack.length > 1 ? span / (orderedBack.length - 1) : 0;
+    for (let k = 0; k < orderedBack.length; k++) {
+      const idx = orderedBack[k];
+      const z = Number((baseBackZ + k * step).toFixed(2));
+      if (nextParts[idx].z !== z) {
+        nextParts[idx] = { ...nextParts[idx], z };
+        reordered = true;
+        touched.add(nextParts[idx].id);
       }
     }
   }
 
-  let extended = false;
-  if (overlapPx < 24) {
-    const ext = extendNeckUnderFace(nextParts, layout);
-    if (ext.extended) {
-      nextParts = ext.parts;
-      extended = true;
+  let maxBackHairZ = -Infinity;
+  for (const idx of backHairIndices) {
+    if (nextParts[idx].z > maxBackHairZ) maxBackHairZ = nextParts[idx].z;
+  }
+
+  if (neckIdx >= 0) {
+    const neck = nextParts[neckIdx];
+    const belowBackHair = maxBackHairZ > -Infinity && neck.z <= maxBackHairZ;
+    const aboveFace = neck.z >= faceZ;
+    if (belowBackHair || aboveFace) {
+      const floorZ = maxBackHairZ > -Infinity ? maxBackHairZ : Math.min(faceZ - 2, 1);
+      const body = nextParts.find((p) => p.id === 'body' && p.z > floorZ && p.z < faceZ);
+      const upperCap = body ? body.z : faceZ;
+      let targetZ: number;
+      if (upperCap > floorZ + 0.04) {
+        targetZ = Number((floorZ + (upperCap - floorZ) * 0.85).toFixed(2));
+        if (targetZ <= floorZ) targetZ = Number((floorZ + (upperCap - floorZ) * 0.5).toFixed(2));
+        if (targetZ >= upperCap) targetZ = Number((floorZ + (upperCap - floorZ) * 0.5).toFixed(2));
+      } else if (faceZ > floorZ + 0.02) {
+        targetZ = Number((floorZ + (faceZ - floorZ) * 0.5).toFixed(2));
+      } else {
+        targetZ = Number((faceZ - 0.1).toFixed(2));
+      }
+      ensureMutable();
+      nextParts[neckIdx] = { ...neck, z: targetZ };
+      reordered = true;
       touched.add('neck');
+
+      const chinShIdx = nextParts.findIndex((p) => p.id === 'chin_shadow_on_neck' && p.clippingId === 'neck');
+      if (chinShIdx >= 0) {
+        const shUpper = Math.min(faceZ, body && body.z > targetZ ? body.z : faceZ);
+        const shZ = shUpper > targetZ + 0.02 ? Number(Math.min(targetZ + 0.05, (targetZ + shUpper) * 0.5).toFixed(2)) : targetZ;
+        nextParts[chinShIdx] = { ...nextParts[chinShIdx], z: shZ };
+        touched.add('chin_shadow_on_neck');
+      }
     }
   }
 
-  return { parts: nextParts, reordered, extended, touchedIds: [...touched] };
+  // 2. Tuck rear / sandwiched `hair_tip_*` & `twintail_*` strictly below `min(neck.z, torso.z)` so swaying
+  // rear hair never sweeps across the front of the neck (while preserving front-draping braids/chest locks).
+  const overlapFraction = (src: Part, targets: readonly Part[], inset: number): number => {
+    if (targets.length === 0) return 0;
+    const sw = src.image.width;
+    const sh = src.image.height;
+    const sd = src.image.data;
+    const sox = Math.round(src.x);
+    const soy = Math.round(src.y);
+    const step = Math.max(1, Math.floor(Math.sqrt((sw * sh) / 1600)));
+    let total = 0;
+    let hit = 0;
+    for (let y = 0; y < sh; y += step) {
+      const gy = soy + y;
+      const row = y * sw;
+      for (let x = 0; x < sw; x += step) {
+        if (sd[(row + x) * 4 + 3] < 140) continue;
+        total++;
+        const gx = sox + x;
+        for (const t of targets) {
+          const lx = gx - Math.round(t.x);
+          const ly = gy - Math.round(t.y);
+          const tw = t.image.width;
+          const th = t.image.height;
+          if (lx < inset || lx >= tw - inset || ly < inset || ly >= th - inset) continue;
+          const td = t.image.data;
+          if (
+            td[(ly * tw + lx) * 4 + 3] >= 180 &&
+            td[(ly * tw + (lx - inset)) * 4 + 3] >= 150 &&
+            td[(ly * tw + (lx + inset)) * 4 + 3] >= 150
+          ) {
+            hit++;
+            break;
+          }
+        }
+      }
+    }
+    return total < 8 ? 0 : hit / total;
+  };
+
+  const primaryPart = nextParts[primaryIdx];
+  const torsoParts = nextParts.filter((p) => TORSO_RE.test(p.id));
+  const armParts = nextParts.filter((p) => ARM_RE.test(p.id));
+  const minTorsoZ = torsoParts.length > 0 ? Math.min(...torsoParts.map((p) => p.z)) : primaryPart.z;
+  const neckCeilingZ = Math.min(primaryPart.z, minTorsoZ);
+
+  const rearTipIndices: number[] = [];
+  const rearParentIds = new Set<string>();
+  const tipCandidates: { idx: number; isLow: boolean; parentId: string; side: 'l' | 'r' }[] = [];
+  for (let i = 0; i < nextParts.length; i++) {
+    const m = /^((?:hair_tip|twintail)_([lr]))(_low)?$/i.exec(nextParts[i].id);
+    if (!m) continue;
+    tipCandidates.push({
+      idx: i,
+      isLow: Boolean(m[3]),
+      parentId: m[1].toLowerCase(),
+      side: m[2].toLowerCase() as 'l' | 'r',
+    });
+  }
+  // Evaluate parents before `_low` children so children inherit rear classification cleanly
+  tipCandidates.sort((a, b) => Number(a.isLow) - Number(b.isLow));
+
+  for (const cand of tipCandidates) {
+    const p = nextParts[cand.idx];
+    if (p.z < neckCeilingZ) {
+      if (!cand.isLow) rearParentIds.add(cand.parentId);
+      continue;
+    }
+    const sandwichedBehindTorso = torsoParts.length > 0 && p.z < minTorsoZ;
+    const parentIsRear = cand.isLow && rearParentIds.has(cand.parentId);
+    let isRear = sandwichedBehindTorso || parentIsRear;
+
+    if (!isRear) {
+      const sideArms = armParts.filter((a) => new RegExp(`^arm_${cand.side}(?:_|$)`, 'i').test(a.id));
+      const maxSideArmZ = sideArms.length > 0 ? Math.max(...sideArms.map((a) => a.z)) : -Infinity;
+      const inTorso = overlapFraction(p, torsoParts, 4);
+      const inNeck = neckIdx >= 0 ? overlapFraction(p, [nextParts[neckIdx]], 2) : 0;
+      if (maxSideArmZ > -Infinity && p.z < maxSideArmZ && inTorso <= 0.14 && inNeck <= 0.14) {
+        isRear = true;
+      } else if (inTorso <= 0.14 && inNeck <= 0.14) {
+        const inArm = overlapFraction(p, armParts, 4);
+        if (inArm <= 0.14) isRear = true;
+      }
+    }
+
+    if (isRear) {
+      if (!cand.isLow) rearParentIds.add(cand.parentId);
+      rearTipIndices.push(cand.idx);
+    }
+  }
+
+  if (rearTipIndices.length > 0) {
+    ensureMutable();
+    const floorZ = maxBackHairZ > -Infinity ? maxBackHairZ : neckCeilingZ - 1;
+    const hasRoom = neckCeilingZ > floorZ + 0.04;
+    const orderedTips = [...rearTipIndices].sort((a, b) => {
+      const aLow = /_low$/i.test(nextParts[a].id) ? 0 : 1;
+      const bLow = /_low$/i.test(nextParts[b].id) ? 0 : 1;
+      return aLow - bLow || nextParts[a].z - nextParts[b].z || a - b;
+    });
+    const span = hasRoom ? (neckCeilingZ - floorZ) * 0.6 : Math.min(0.24, orderedTips.length * 0.04);
+    const startZ = hasRoom ? floorZ + (neckCeilingZ - floorZ) * 0.2 : neckCeilingZ - span - 0.04;
+    const step = orderedTips.length > 1 ? span / (orderedTips.length - 1) : 0;
+    for (let k = 0; k < orderedTips.length; k++) {
+      const idx = orderedTips[k];
+      let targetZ = Number((startZ + k * step).toFixed(2));
+      if (targetZ >= neckCeilingZ) targetZ = Number((neckCeilingZ - 0.02).toFixed(2));
+      if (nextParts[idx].z !== targetZ) {
+        nextParts[idx] = { ...nextParts[idx], z: targetZ };
+        reordered = true;
+        touched.add(nextParts[idx].id);
+      }
+    }
+  }
+
+  // 3. Check if `neck` has zero/shallow overlap or a partial tilted-chin crack below `face`
+  let extended = false;
+  let extendedId: string | undefined;
+  if (neckIdx >= 0) {
+    const curNeck = nextParts[neckIdx];
+    const nx0 = Math.round(curNeck.x);
+    const ny0 = Math.round(curNeck.y);
+    const nw = curNeck.image.width;
+    const nh = curNeck.image.height;
+    const fx0 = Math.round(face.x);
+    const fy0 = Math.round(face.y);
+    const fw = face.image.width;
+    const fh = face.image.height;
+    const nd = curNeck.image.data;
+    const fd = face.image.data;
+
+    const bandX0 = Math.max(nx0, fx0 + Math.round(fw * 0.05));
+    const bandX1 = Math.min(nx0 + nw - 1, fx0 + Math.round(fw * 0.95));
+    const faceBottom = fy0 + fh;
+    const chinBandTop = Math.floor(faceBottom - fh * 0.58);
+    const chinBandBottom = Math.ceil(faceBottom + fh * 0.28);
+    const maxGapBridge = Math.max(14, Math.min(56, Math.round(Math.max(layout.face.h, fh) * 0.18)));
+
+    let overlapPx = 0;
+    let shallowOrDetachedCols = 0;
+    if (bandX1 > bandX0) {
+      for (let gx = bandX0; gx <= bandX1; gx++) {
+        const lx = gx - nx0;
+        const fx = gx - fx0;
+        if (fx < 2 || fx >= fw - 2) continue;
+        // Find topmost opaque neck pixel in chin band
+        const yStart = Math.max(0, chinBandTop - ny0);
+        const yEnd = Math.min(nh - 1, chinBandBottom - ny0);
+        let topLocal = -1;
+        for (let ly = yStart; ly <= yEnd; ly++) {
+          if (nd[(ly * nw + lx) * 4 + 3] >= 180) {
+            topLocal = ly;
+            break;
+          }
+        }
+        if (topLocal < 0) continue;
+        const topGy = ny0 + topLocal;
+        // Find bottommost opaque face pixel in this column
+        let faceBotGy = -1;
+        for (let fy = fh - 1; fy >= Math.floor(fh * 0.35); fy--) {
+          if (fd[(fy * fw + fx) * 4 + 3] >= 180) {
+            faceBotGy = fy0 + fy;
+            break;
+          }
+        }
+        if (faceBotGy < 0) continue;
+        const colOverlap = faceBotGy - topGy + 1;
+        if (colOverlap > 0) {
+          overlapPx += colOverlap;
+        }
+        // Detached gap within bridge range, or shallow (<6px) tuck behind chin that opens on head tilt/pitch
+        if (colOverlap < 6 && topGy - faceBotGy <= maxGapBridge) {
+          shallowOrDetachedCols++;
+        }
+      }
+    }
+
+    if (overlapPx < 24 || shallowOrDetachedCols >= 4) {
+      const ext = extendNeckUnderFace(nextParts, layout);
+      if (ext.extended) {
+        nextParts = ext.parts;
+        extended = true;
+        extendedId = 'neck';
+        touched.add('neck');
+      }
+    }
+  }
+
+  return { parts: nextParts, reordered, extended, ...(extendedId ? { extendedId } : {}), touchedIds: [...touched] };
 }
 
 export interface NeckRecoveryOptions {
@@ -5859,8 +6108,20 @@ export function extendHairRootsUnderParent(parts: Part[], layout: Layout): HairR
       if (written >= 16) {
         padAlphaEdges(outImg, 4, 16);
         if (nextParts === parts) nextParts = [...parts];
-        const tuckedZ = tip.z >= body.z ? Number(Math.max(backHairZ + 0.12, body.z - 0.18).toFixed(2)) : tip.z;
+        const neck = nextParts.find((p) => p.id === 'neck');
+        const upperZ = neck && neck.z < body.z ? neck.z : body.z;
+        const tuckedZ =
+          tip.z >= upperZ
+            ? upperZ > backHairZ + 0.04
+              ? Number((backHairZ + (upperZ - backHairZ) * 0.5).toFixed(2))
+              : Number((upperZ - 0.12).toFixed(2))
+            : tip.z;
         nextParts[idx] = { ...tip, image: outImg, x: newX, z: tuckedZ };
+        const lowIdx = nextParts.findIndex((p) => p.id.toLowerCase() === `${tipId}_low`);
+        if (lowIdx >= 0 && nextParts[lowIdx].z >= upperZ) {
+          const lowZ = tuckedZ > backHairZ + 0.04 ? Number(Math.max(backHairZ + 0.02, tuckedZ - 0.04).toFixed(2)) : Number((tuckedZ - 0.04).toFixed(2));
+          nextParts[lowIdx] = { ...nextParts[lowIdx], z: lowZ };
+        }
         if (!extendedIds.includes(tip.id)) extendedIds.push(tip.id);
       }
     }

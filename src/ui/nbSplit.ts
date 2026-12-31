@@ -1013,8 +1013,10 @@ export async function assembleSplit(
       commercial = stage2.stats;
     }
 
-    // 7.25. Ensure articulated forearms/hands that visibly occlude body/skirt in source sit above them
+    // 7.25. Ensure articulated forearms/hands that visibly occlude body/skirt in source sit above them,
+    // and enforce final anatomical neck/rear-hair stacking after Stage 2 hair subdivision
     assembledParts = promoteOccludingArmSegments(assembledParts, scaledSrc).parts;
+    assembledParts = sanitizeNeckLayerOrder(assembledParts, scaledLayout).parts;
 
     // 7.5. Harmonize closed/smile/starry eyes and open mouth rims against exact local face skin tone,
     // and repair any corrupted hollow/white-eyeball `eye_*_closed` layers
