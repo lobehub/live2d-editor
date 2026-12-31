@@ -25,19 +25,19 @@ describe('split plan', () => {
   it('prices a split from the live per-image price using sprite-sheet batching', () => {
     const pricing = { units: [{ name: 'imageGeneration', rate: 0.04, strategy: 'fixed', unit: 'image' }, { name: 'imageInput', rate: 0.004, strategy: 'fixed', unit: 'image' }] };
     expect(unbatchedTierCredits(TIERS[0], pricing)).toBe(9 * 44_000);
-    expect(tierApiCalls(TIERS[0])).toBe(5);
-    expect(tierCredits(TIERS[0], pricing)).toBe(5 * 44_000);
+    expect(tierApiCalls(TIERS[0])).toBe(6);
+    expect(tierCredits(TIERS[0], pricing)).toBe(6 * 44_000);
     expect(tierCredits(TIERS[0], null)).toBeUndefined();
   });
   it('the standard tier adds the four face close-ups and prices them with batching', () => {
     const standard = TIERS.find((t) => t.id === 'standard')!;
     expect(standard.available).toBe(true);
     expect(tierImages(standard)).toBe(9);
-    expect(tierApiCalls(standard)).toBe(5);
+    expect(tierApiCalls(standard)).toBe(6);
     expect(CLOSEUPS.eye_l.crop).toBe('eyes');
     for (const id of standard.closeups) expect(CLOSEUPS[id].prompt.length).toBeGreaterThan(20);
     const pricing = { units: [{ name: 'imageGeneration', rate: 0.04, strategy: 'fixed', unit: 'image' }, { name: 'imageInput', rate: 0.004, strategy: 'fixed', unit: 'image' }] };
-    expect(tierCredits(standard, pricing)).toBe(5 * 44_000);
+    expect(tierCredits(standard, pricing)).toBe(6 * 44_000);
   });
   it('lays a close-up out centred and enlarged on a canvas of the ratio', () => {
     const g = closeupGeom({ h: 200, w: 300, x: 100, y: 50 }, '16:9', 1600);

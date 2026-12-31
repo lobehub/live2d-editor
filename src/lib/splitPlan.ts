@@ -545,11 +545,21 @@ export const layerSpriteBucket = (id: string): SpriteSheetBucket => {
   return layerResolution(id) === '2K' ? 'full_2k' : 'full_1k';
 };
 
+/** High-sensitivity base layers that stay solo (1K individual call) so skin tone and silhouette stay cleanest. */
+export const SOLO_ONLY_LAYERS = new Set<string>(['face']);
+
 /** Plans break-even sprite-sheet batches for a list of layer ids without sacrificing per-layer pixel resolution. */
 export const planLayerBatches = (
   ids: readonly string[],
   opts?: { anchorIds?: ReadonlySet<string>; excludeIds?: ReadonlySet<string> },
-): SpriteBatchPlanItem[] => planSpriteBatches(ids, layerSpriteBucket, opts);
+): SpriteBatchPlanItem[] => {
+  const mergedExclude = new Set<string>(SOLO_ONLY_LAYERS);
+  if (opts?.excludeIds) for (const id of opts.excludeIds) mergedExclude.add(id);
+  return planSpriteBatches(ids, layerSpriteBucket, {
+    ...(opts?.anchorIds ? { anchorIds: opts.anchorIds } : {}),
+    excludeIds: mergedExclude,
+  });
+};
 
 /** Credits for drawing an arbitrary list of layers using sprite-sheet batching; undefined while the price is unknown. */
 export const estimateLayerListCredits = (

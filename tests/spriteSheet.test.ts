@@ -58,25 +58,36 @@ describe('spriteSheet planner & cost optimization', () => {
     const ultra = TIERS.find((t) => t.id === 'ultra')!;
     const ultraPlus = TIERS.find((t) => t.id === 'ultra_plus')!;
 
-    // Call count drops dramatically
+    // Call count drops dramatically (while keeping `face` solo at 1K for maximum skin-base purity)
     expect(tierImages(standard)).toBe(9);
-    expect(tierApiCalls(standard)).toBe(5);
+    expect(tierApiCalls(standard)).toBe(6);
 
     expect(tierImages(fine)).toBe(27);
-    expect(tierApiCalls(fine)).toBe(5);
+    expect(tierApiCalls(fine)).toBe(6);
 
     expect(tierImages(ultra)).toBe(34);
-    expect(tierApiCalls(ultra)).toBe(7);
+    expect(tierApiCalls(ultra)).toBe(8);
 
     expect(tierImages(ultraPlus)).toBe(43);
-    expect(tierApiCalls(ultraPlus)).toBe(9);
+    expect(tierApiCalls(ultraPlus)).toBe(10);
 
-    // Tiered USD cost drops ~41%–47% on Fine / Ultra / Ultra+ (and >46% when custom accessories are included)
+    // `face` is always planned as a solo 1K call, never packed with small expression diffs
+    const fineBatches = planLayerBatches([...fine.layers, ...fine.closeups]);
+    expect(fineBatches.find((b) => b.ids.includes('face'))).toEqual({
+      bucket: 'face',
+      cols: 1,
+      ids: ['face'],
+      isSheet: false,
+      resolution: '1K',
+      rows: 1,
+    });
+
+    // Tiered USD cost drops ~39%–45% on Fine / Ultra / Ultra+ (and up to 49% with custom accessories)
     for (const tier of [fine, ultra, ultraPlus]) {
       const before = unbatchedTierCredits(tier, NB3_TIERED_PRICING)!;
       const after = tierCredits(tier, NB3_TIERED_PRICING)!;
       const saving = 1 - after / before;
-      expect(saving).toBeGreaterThan(0.4);
+      expect(saving).toBeGreaterThan(0.38);
     }
 
     // Standard saves ~18% (never costs more than unbatched)
