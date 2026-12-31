@@ -239,10 +239,17 @@ export const sha256Hex = async (bytes: ArrayBuffer): Promise<string> =>
 /** the raw split kept with a work: the picture it came from and each layer as drawn, named by file (hashes are added when stored) */
 export interface SplitMeta { layers: { file: string; id: string }[]; source: { file: string }; tier: string }
 
+export interface SaveFile {
+  blob: Blob;
+  /** Optional server-verified SHA-256 of `blob` (already <= 4 MB); allows remote storage to skip re-encoding/re-hashing unchanged files. */
+  hash?: string;
+  name: string;
+}
+
 export interface SaveInput {
   /** an autosave of a saved work: replaces the autosave before it instead of adding a version */
   auto?: boolean;
-  files: { blob: Blob; name: string }[];
+  files: SaveFile[];
   id?: string;
   /** a manifest whose parts name their pictures by file; the hashes are added here */
   manifest: { parts: { file: string }[] } & Record<string, unknown>;
@@ -251,6 +258,8 @@ export interface SaveInput {
   /** called with how many pictures still had to be uploaded, and how many have been */
   onProgress?: (done: number, total: number) => void;
   thumb: Blob;
+  /** Optional server-verified SHA-256 of `thumb`. */
+  thumbHash?: string;
 }
 
 /** The manifest with the hash of every picture it names (by file) added; `byName` maps file name to hash. */

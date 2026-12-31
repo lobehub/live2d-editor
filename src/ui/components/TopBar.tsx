@@ -117,7 +117,11 @@ export function TopBar() {
             title={t(saveState.titleKey)}
             variant={saveState.primary ? 'primary' : 'outline'}
           >
-            {s.saving ? t(saveState.labelKey).replace('{done}', String(s.saving.done)).replace('{total}', String(s.saving.total)) : t(saveState.labelKey)}
+            {s.saving
+              ? s.saving.total > 0
+                ? t(saveState.labelKey).replace('{done}', String(s.saving.done)).replace('{total}', String(s.saving.total))
+                : t(s.saving.auto ? 'proj.autoSavingIdle' : 'proj.savingIdle')
+              : t(saveState.labelKey)}
           </Button>
           <NameModal busy={!!s.saving} initial={s.model!.name} note onClose={() => setNaming(false)} onOk={(name, note) => { void studio.saveProject(name, note).then((ok) => ok && setNaming(false)); }} open={naming} title={t('proj.save')} />
         </>

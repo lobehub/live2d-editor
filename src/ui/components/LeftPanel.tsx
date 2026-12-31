@@ -155,7 +155,7 @@ export function LeftPanel() {
     const restoredName = snap.projectName || snap.model?.name || 'restored';
     const token = studio.bindSplitToLook('main');
     const next = new SplitSession(pending.source, restoredName, {
-      onAssemble: (split, first, hasDrawn) => studio.applySplit(split, first, hasDrawn, token),
+      onAssemble: (split, first, hasDrawn, changed) => studio.applySplit(split, first, hasDrawn, token, changed),
       onAuthError: wb.expire,
       onBillingError: () => { void account.refreshBilling(); },
       onSettle: () => { studio.settleSplit(token); void account.refreshBilling(); },
@@ -246,7 +246,7 @@ export function LeftPanel() {
 
     const tokenRef: { current: number | undefined } = { current: undefined };
     const next = new SplitSession(sourceInput, workName, {
-      onAssemble: (split, first, hasDrawn) => studio.applySplit(split, first, hasDrawn, tokenRef.current),
+      onAssemble: (split, first, hasDrawn, changed) => studio.applySplit(split, first, hasDrawn, tokenRef.current, changed),
       onAuthError: wb.expire,
       onBillingError: () => { void account.refreshBilling(); },
       onSettle: () => { studio.settleSplit(tokenRef.current); void account.refreshBilling(); },
