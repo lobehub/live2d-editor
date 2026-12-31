@@ -23,6 +23,28 @@ export { CREDITS_PER_DOLLAR, type ModelPricing } from './lib/imageCost.ts';
 export * from './lib/billing.ts';
 export * from './lib/splitPlan.ts';
 export {
+  buildSpriteSheetPrompt,
+  closestSheetAspect,
+  computeSpriteSheetGeometry,
+  estimateCellShift,
+  fitColorAffine,
+  gridForCells,
+  HERO_2K_SHEET_PARTS,
+  MAX_PARTS_PER_1K_SHEET,
+  planSpriteBatches,
+  shiftRawImage,
+  sliceSpriteSheet,
+  spriteCellCaption,
+  type ColorAffine,
+  type SlicedSpriteCell,
+  type SliceSpriteSheetResult,
+  type SpriteBatchPlanItem,
+  type SpriteSheetAspect,
+  type SpriteSheetBucket,
+  type SpriteSheetGeometry,
+  type SpriteSheetResolution,
+} from './core/spriteSheet.ts';
+export {
   appendSingleLayerOutpaintAddendum,
   buildEdgeOutpaintPrompt,
   buildSingleLayerOutpaintAddendum,

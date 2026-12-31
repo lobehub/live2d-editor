@@ -1,6 +1,7 @@
 import type { CroppedEdge, EdgeCropReport } from '../core/edgeOutpaint.ts';
 import { appendRepairAddendum, type TargetedRedrawPlan } from '../core/qaAutoHeal.ts';
 import type { CompositeQAReport } from '../core/splitRefine.ts';
+import type { SpriteBatchPlanItem } from '../core/spriteSheet.ts';
 import { isInsufficientCredits } from '../lib/billing.ts';
 import {
   addToGallery,
@@ -24,6 +25,7 @@ import {
   type LayerId,
   LAYERS,
   PACK_EXTRAS,
+  planLayerBatches,
   type Rect,
   safeFallbackPrompt,
   type SplitArtworkAnalysis,
@@ -45,6 +47,7 @@ import {
   type DoneLayer,
   detectExtras,
   drawLayer,
+  drawSpriteSheetBatch,
   isBlankLayerFile,
   layerDefaultPrompt,
   outpaintCroppedEdges,
@@ -284,7 +287,7 @@ export class SplitSession {
   private readonly listeners = new Set<() => void>();
   private active = 0;
   private readonly runningIds = new Set<SplitLayerId>();
-  private readonly queue: { id: SplitLayerId; run: () => Promise<void> }[] = [];
+  private readonly queue: { closeup: boolean; ids: SplitLayerId[]; run: () => Promise<void> }[] = [];
   private refinedAnchorSig = '';
   private refineInFlight: Promise<void> | null = null;
   private cleanedFaceSig = '';
@@ -1082,22 +1085,46 @@ export class SplitSession {
     return true;
   }
 
-  /** Draws the layers (the missing ones by default). A layer already queued or running is left alone. */
+  /** Draws the layers (the missing ones by default). Multiple layers are automatically packed into break-even sprite sheets. */
   run(ids: SplitLayerId[] = this.pending()): void {
     if (!this.ctx) return;
     this.started = true;
     if (this.snap.billingError) {
       this.snap = { ...this.snap, billingError: null };
     }
-    let added = 0;
+    const eligible: SplitLayerId[] = [];
     for (const id of ids) {
       const cur = this.state(id).status;
       if (cur === 'running' || cur === 'queued') continue;
       this.patch(id, { error: '', status: 'queued' });
-      this.queue.push({ id, run: () => this.draw(id) });
-      added++;
+      eligible.push(id);
     }
-    if (added > 0 && !this.startNotified) {
+    if (eligible.length === 0) return;
+
+    const canBatch =
+      eligible.length >= 2 &&
+      typeof document !== 'undefined' &&
+      typeof drawSpriteSheetBatch === 'function';
+
+    if (canBatch) {
+      const batches = planLayerBatches(eligible, { anchorIds: FACE_ANCHOR_LAYERS });
+      for (const batch of batches) {
+        if (batch.isSheet && batch.ids.length >= 2) {
+          const closeup = batch.bucket === 'face' || batch.bucket === 'eyes';
+          this.queue.push({ closeup, ids: batch.ids, run: () => this.drawBatch(batch) });
+        } else {
+          for (const id of batch.ids) {
+            this.queue.push({ closeup: isCloseupLayer(id), ids: [id], run: () => this.draw(id) });
+          }
+        }
+      }
+    } else {
+      for (const id of eligible) {
+        this.queue.push({ closeup: isCloseupLayer(id), ids: [id], run: () => this.draw(id) });
+      }
+    }
+
+    if (!this.startNotified) {
       this.startRequested = true;
       if (this.assembledOnce) {
         this.startNotified = true;
@@ -1351,7 +1378,7 @@ export class SplitSession {
 
   private hasPendingAnchors(): boolean {
     for (const id of this.runningIds) if (FACE_ANCHOR_LAYERS.has(id)) return true;
-    return this.queue.some((q) => FACE_ANCHOR_LAYERS.has(q.id));
+    return this.queue.some((q) => q.ids.some((id) => FACE_ANCHOR_LAYERS.has(id)));
   }
 
   private anchorSig(): string {
@@ -1384,13 +1411,13 @@ export class SplitSession {
   private pump(): void {
     while (this.active < PARALLEL && this.queue.length) {
       const anchorsPending = this.hasPendingAnchors();
-      const idx = anchorsPending ? this.queue.findIndex((q) => !isCloseupLayer(q.id)) : 0;
+      const idx = anchorsPending ? this.queue.findIndex((q) => !q.closeup) : 0;
       if (idx < 0) break;
       const job = this.queue.splice(idx, 1)[0];
       this.active++;
-      this.runningIds.add(job.id);
+      for (const id of job.ids) this.runningIds.add(id);
       void job.run().finally(() => {
-        this.runningIds.delete(job.id);
+        for (const id of job.ids) this.runningIds.delete(id);
         this.active--;
         this.pump();
         if (this.active === 0 && this.queue.length === 0 && this.batchDrew) {
@@ -1402,6 +1429,125 @@ export class SplitSession {
           }
         }
       });
+    }
+  }
+
+  /**
+   * Executes one sprite-sheet batch call. Any layer needing custom edge-outpaint expansion is peeled off to its
+   * own individual call; if a single cell comes back blank or sheet calibration fails, only the affected layers
+   * transparently fall back to individual generation so quality and reliability stay strictly >= per-layer mode.
+   */
+  private async drawBatch(batch: SpriteBatchPlanItem): Promise<void> {
+    const signal = this.abort.signal;
+    if (!this.ctx || signal.aborted) return;
+    const closeup = batch.bucket === 'face' || batch.bucket === 'eyes';
+
+    const fallbackToSingles = (ids: readonly SplitLayerId[]) => {
+      for (const id of ids) {
+        if (signal.aborted || this.disposed) return;
+        this.patch(id, { error: '', status: 'queued' });
+        this.queue.push({ closeup: isCloseupLayer(id), ids: [id], run: () => this.draw(id) });
+      }
+      this.pump();
+    };
+
+    try {
+      if (closeup) await this.ensureRefinedCrops();
+      else if (typeof startVisionFaceLayout === 'function') startVisionFaceLayout(this.ctx);
+      if (signal.aborted || this.disposed) return;
+
+      // Peel off any full-canvas layer requiring single-layer cropped-edge outpaint expansion
+      let activeIds = [...batch.ids];
+      if (!closeup) {
+        const outpaintSingles: SplitLayerId[] = [];
+        const kept: SplitLayerId[] = [];
+        for (const id of activeIds) {
+          const planTask = safePlanLayerOutpaint(this.ctx, id, {
+            existing: this.done.get(id),
+            extraEdges: this.analysis?.edgeCrop?.edges,
+          });
+          const plan = planTask ? await planTask.catch((): SingleLayerOutpaintPlan => ({ edges: [] })) : { edges: [] };
+          if (plan.geom || plan.edges.length > 0) outpaintSingles.push(id);
+          else kept.push(id);
+        }
+        if (signal.aborted || this.disposed) return;
+        if (outpaintSingles.length > 0) fallbackToSingles(outpaintSingles);
+        if (kept.length < 2) {
+          if (kept.length === 1) fallbackToSingles(kept);
+          return;
+        }
+        activeIds = kept;
+      }
+
+      const activeBatch =
+        activeIds.length === batch.ids.length
+          ? batch
+          : (planLayerBatches(activeIds, { anchorIds: FACE_ANCHOR_LAYERS }).find((b) => b.isSheet) ?? null);
+      if (!activeBatch || !activeBatch.isSheet) {
+        fallbackToSingles(activeIds);
+        return;
+      }
+
+      const promptsById = new Map<SplitLayerId, string>();
+      const geomsById = new Map<SplitLayerId, CloseupGeom | undefined>();
+      for (const id of activeBatch.ids) {
+        promptsById.set(id, this.state(id).prompt);
+        geomsById.set(id, typeof cropGeomOf === 'function' ? cropGeomOf(this.ctx, id) : undefined);
+        this.patch(id, { status: 'running' });
+      }
+
+      const onStatus = (s: string) => {
+        if (signal.aborted) return;
+        const next = s === 'pending' ? 'queued' : 'running';
+        for (const id of activeBatch.ids) {
+          const cur = this.state(id).status;
+          if ((cur === 'running' || cur === 'queued') && next !== cur) this.patch(id, { status: next });
+        }
+      };
+
+      const res = await drawSpriteSheetBatch(this.ctx, activeBatch, promptsById, signal, onStatus);
+      if (signal.aborted || this.disposed) return;
+
+      let committed = 0;
+      for (const [id, file] of res.files) {
+        const version = this.state(id).version + 1;
+        const prev = this.state(id).thumb;
+        if (prev) URL.revokeObjectURL(prev);
+        const geom = geomsById.get(id);
+        this.done.set(id, { file, ...(geom ? { geom } : {}), version });
+        this.patch(id, { error: '', recovered: false, status: 'done', thumb: URL.createObjectURL(file), version, warn: '' });
+        this.pendingChangedLayers.add(id);
+        committed++;
+      }
+      if (committed > 0) {
+        this.batchDrew = true;
+        this.requestAssemble();
+      }
+      // Retry any blank cells individually without losing the rest of the sheet
+      const retryIds = res.blankIds.filter((id) => shouldRetryBlankLayer(id) || isCloseupLayer(id));
+      for (const id of res.blankIds) {
+        if (!retryIds.includes(id)) {
+          this.patch(id, { error: '', status: 'done', warn: 'empty' });
+        }
+      }
+      if (retryIds.length > 0) fallbackToSingles(retryIds);
+    } catch (e) {
+      if ((e as Error).name === 'AbortError' || this.disposed) return;
+      if (e instanceof NotSignedInError) {
+        this.hooks.onAuthError();
+        for (const id of batch.ids) this.patch(id, { error: e.message, status: 'error' });
+        return;
+      }
+      if (isInsufficientCredits(e)) {
+        this.pauseQueuedForBilling(e);
+        const msg = (e as Error).message ?? String(e);
+        for (const id of batch.ids) this.patch(id, { error: msg, status: 'error' });
+        this.hooks.onBillingError?.(e);
+        return;
+      }
+      // Calibration failure, content policy on one item, or transient sheet error -> fall back cleanly to singles
+      console.warn(`[live2d-studio] sprite sheet ${batch.bucket} (${batch.ids.length} layers) falling back to per-layer draw:`, (e as Error).message);
+      fallbackToSingles(batch.ids);
     }
   }
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { CLOSEUPS, closeupGeom, closeupToModel, expandRect, LAYERS, nearestRatio, paddedSize, TIERS, tierCredits, tierImages, unionRect, opaqueShare, PACK_EXTRAS } from '../src/lib/splitPlan.ts';
+import { CLOSEUPS, closeupGeom, closeupToModel, expandRect, LAYERS, nearestRatio, paddedSize, TIERS, tierApiCalls, tierCredits, tierImages, unbatchedTierCredits, unionRect, opaqueShare, PACK_EXTRAS } from '../src/lib/splitPlan.ts';
 
 describe('split plan', () => {
   it('picks the supported ratio closest to the picture', () => {
@@ -22,19 +22,22 @@ describe('split plan', () => {
     const wide = paddedSize(1600, 800, '1:1');
     expect(wide.canvasW).toBe(wide.canvasH);
   });
-  it('prices a split from the live per-image price, counting the reference picture', () => {
+  it('prices a split from the live per-image price using sprite-sheet batching', () => {
     const pricing = { units: [{ name: 'imageGeneration', rate: 0.04, strategy: 'fixed', unit: 'image' }, { name: 'imageInput', rate: 0.004, strategy: 'fixed', unit: 'image' }] };
-    expect(tierCredits(TIERS[0], pricing)).toBe(9 * 44_000);
+    expect(unbatchedTierCredits(TIERS[0], pricing)).toBe(9 * 44_000);
+    expect(tierApiCalls(TIERS[0])).toBe(5);
+    expect(tierCredits(TIERS[0], pricing)).toBe(5 * 44_000);
     expect(tierCredits(TIERS[0], null)).toBeUndefined();
   });
-  it('the standard tier adds the four face close-ups and prices them', () => {
+  it('the standard tier adds the four face close-ups and prices them with batching', () => {
     const standard = TIERS.find((t) => t.id === 'standard')!;
     expect(standard.available).toBe(true);
     expect(tierImages(standard)).toBe(9);
+    expect(tierApiCalls(standard)).toBe(5);
     expect(CLOSEUPS.eye_l.crop).toBe('eyes');
     for (const id of standard.closeups) expect(CLOSEUPS[id].prompt.length).toBeGreaterThan(20);
     const pricing = { units: [{ name: 'imageGeneration', rate: 0.04, strategy: 'fixed', unit: 'image' }, { name: 'imageInput', rate: 0.004, strategy: 'fixed', unit: 'image' }] };
-    expect(tierCredits(standard, pricing)).toBe(9 * 44_000);
+    expect(tierCredits(standard, pricing)).toBe(5 * 44_000);
   });
   it('lays a close-up out centred and enlarged on a canvas of the ratio', () => {
     const g = closeupGeom({ h: 200, w: 300, x: 100, y: 50 }, '16:9', 1600);
