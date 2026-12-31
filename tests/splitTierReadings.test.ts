@@ -3,13 +3,15 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const assembled: string[][] = [];
 const cacheSizes: number[] = [];
 const drawLayerMock = vi.fn();
+let recoveredLayersImpl: ((done: Map<string, unknown>) => Record<string, { data: Uint8ClampedArray; height: number; width: number }> | undefined) | null = null;
 
 vi.mock('../src/ui/nbSplit.ts', () => ({
   assembleSplit: vi.fn(async (_ctx: unknown, _name: string, _ids: string[], done: Map<string, unknown>, cache: Map<string, unknown>) => {
     cacheSizes.push(cache.size);
     cache.set('cached-entry', { parts: [] });
     assembled.push([...done.keys()].sort());
-    return { warnings: {} };
+    const recoveredLayers = recoveredLayersImpl ? recoveredLayersImpl(done) : undefined;
+    return { ...(recoveredLayers ? { recoveredLayers } : {}), warnings: {} };
   }),
   cropGeomOf: vi.fn(() => undefined),
   detectExtras: vi.fn(async () => []),
@@ -29,6 +31,7 @@ beforeEach(() => {
   assembled.length = 0;
   cacheSizes.length = 0;
   drawLayerMock.mockReset();
+  recoveredLayersImpl = null;
   vi.stubGlobal('URL', { createObjectURL: () => 'blob:x', revokeObjectURL: () => {} });
 });
 
@@ -272,5 +275,55 @@ describe('reassemble without redrawing', () => {
     expect(transientPrompts).toHaveLength(2);
     expect(transientPrompts[1]).toBe(transientPrompts[0]);
     expect(session.getSnapshot().layers.find((l) => l.id === 'body')?.status).toBe('done');
+  });
+
+  it('syncs locally recovered headwear into layer state (clearing policy error) and preserves recovered state on manual redraw failure', async () => {
+    const recoveredRaw = { data: new Uint8ClampedArray(4 * 4 * 4), height: 4, width: 4 };
+    recoveredLayersImpl = (done) => (done.has('body') && !done.has('headwear') ? { headwear: recoveredRaw } : undefined);
+
+    drawLayerMock.mockImplementation(async (_ctx: unknown, id: string) => {
+      if (id === 'headwear') throw new Error('Content policy check failed. Please revise your prompt.');
+      return file(id);
+    });
+
+    const session = new SplitSession(new Blob(['x']), 'work', { onAssemble: () => {}, onAuthError: () => {} });
+    await session.init({ assemble: false });
+    session.setTier('ultra');
+    // Core layer finishes first: unattempted headwear stays idle until actually attempted
+    session.run(['body']);
+    await flush();
+    await flush();
+    expect(session.getSnapshot().layers.find((l) => l.id === 'headwear')?.status).toBe('idle');
+
+    // Now headwear fails after core layer finished — catch path must trigger re-assembly and sync recovered state
+    session.run(['headwear']);
+    await flush();
+    await flush();
+    await flush();
+
+    const afterRecover = session.getSnapshot().layers.find((l) => l.id === 'headwear');
+    expect(afterRecover?.status).toBe('done');
+    expect(afterRecover?.recovered).toBe(true);
+    expect(afterRecover?.error).toBe('');
+    expect(session.pending()).not.toContain('headwear');
+
+    // Manual redraw failure on an already-recovered layer keeps status done + recovered while surfacing the redraw error
+    session.regenerate('headwear');
+    await flush();
+    await flush();
+    const afterManualFail = session.getSnapshot().layers.find((l) => l.id === 'headwear');
+    expect(afterManualFail?.status).toBe('done');
+    expect(afterManualFail?.recovered).toBe(true);
+    expect(afterManualFail?.error).toContain('Content policy check failed');
+
+    // Subsequent successful AI redraw clears the recovered flag and error
+    drawLayerMock.mockImplementation(async (_ctx: unknown, id: string) => file(id));
+    session.regenerate('headwear');
+    await flush();
+    await flush();
+    const afterAiSuccess = session.getSnapshot().layers.find((l) => l.id === 'headwear');
+    expect(afterAiSuccess?.status).toBe('done');
+    expect(afterAiSuccess?.recovered).toBe(false);
+    expect(afterAiSuccess?.error).toBe('');
   });
 });

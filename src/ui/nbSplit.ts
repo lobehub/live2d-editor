@@ -588,6 +588,8 @@ export interface Assembled {
   manifest: PartManifest;
   occlusionConflicts?: OcclusionConflict[];
   qa?: CompositeQAReport;
+  /** Planned layers that were losslessly restored from the source artwork (e.g. crown residual fallback for headwear). */
+  recoveredLayers?: Partial<Record<SplitLayerId, RawImage>>;
   /** When single-layer outpainting expanded `manifest.canvas` beyond the original `aiW x aiH` source frame, records where that base frame sits inside the expanded canvas so reopening preserves exact layout alignment. */
   sourceFrame?: Rect;
   warnings: Record<string, string>;
@@ -829,6 +831,7 @@ export async function assembleSplit(
   const scaledLayout = scaleLayout(local.layout, k);
   const plannedIds = new Set(ids);
   const residualIds = new Set<string>();
+  const recoveredLayerIds = new Set<SplitLayerId>();
   const subdividedHairParts: string[] = [];
   const residualAccessoryParts: string[] = [];
   const proceduralParts: string[] = [];
@@ -901,7 +904,7 @@ export async function assembleSplit(
             acc.y + acc.image.height * 0.5 < faceMidY;
           if (crownOnly && !isCrownCandidate) continue;
           let part = acc;
-          if (crownOnly && !promotedHeadwear && isCrownCandidate) {
+          if (missingPlannedHeadwear && !promotedHeadwear && isCrownCandidate) {
             promotedHeadwear = true;
             part = {
               ...acc,
@@ -912,6 +915,7 @@ export async function assembleSplit(
               nameZh: '头饰',
               z: Math.max(12, acc.z),
             };
+            recoveredLayerIds.add('headwear');
           }
           residualIds.add(part.id);
           residualAccessoryParts.push(part.id);
@@ -1089,6 +1093,15 @@ export async function assembleSplit(
       commercial.skirtParts.length > 0 ||
       commercial.hairParts.length > 0 ||
       commercial.fxParts.length > 0);
+  let recoveredLayers: Partial<Record<SplitLayerId, RawImage>> | undefined;
+  if (recoveredLayerIds.size > 0) {
+    const map: Partial<Record<SplitLayerId, RawImage>> = {};
+    for (const lid of recoveredLayerIds) {
+      const part = assembledParts.find((p) => p.id === lid);
+      if (part) map[lid] = part.image;
+    }
+    if (Object.keys(map).length > 0) recoveredLayers = map;
+  }
   const hasEnhancement = subdividedHairParts.length > 0 || residualAccessoryParts.length > 0 || proceduralParts.length > 0 || hasCommercial;
   return {
     ...(cleanedFace ? { cleanedFace } : {}),
@@ -1099,6 +1112,7 @@ export async function assembleSplit(
     manifest,
     ...(occlusionConflicts ? { occlusionConflicts } : {}),
     ...(qa ? { qa } : {}),
+    ...(recoveredLayers ? { recoveredLayers } : {}),
     ...(sourceFrame ? { sourceFrame } : {}),
     warnings,
   };

@@ -64,7 +64,9 @@ function Row({ layer, onPreview, perImage, session }: { layer: SplitLayerState; 
           <Text ellipsis fontSize={13} weight={500}>{label}</Text>
           <Flexbox align={'center'} gap={4} horizontal>
             {queued ? <Clock size={12} /> : running ? <Loader2 className="spin" size={12} /> : layer.status === 'done' ? <Check size={12} /> : layer.status === 'error' ? <AlertTriangle size={12} /> : null}
-            <Text fontSize={12} type={layer.status === 'error' ? 'danger' : 'secondary'}>{t(`sp.status.${layer.status}`)}</Text>
+            <Text fontSize={12} type={layer.status === 'error' ? 'danger' : 'secondary'}>
+              {t(layer.status === 'done' && layer.recovered ? 'sp.status.recovered' : `sp.status.${layer.status}`)}
+            </Text>
             {layer.edited && <Tag size={'small'}>{t('sp.edited')}</Tag>}
           </Flexbox>
         </Flexbox>
