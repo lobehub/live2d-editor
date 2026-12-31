@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import { subdivideFineHairStrands } from '../src/core/commercialSplit.ts';
 import { assembleHybridBackbone } from '../src/core/hybridSplit.ts';
 import { createImage } from '../src/core/image.ts';
 import { writePsd } from '../src/core/psd.ts';
 import {
+  extendHairRootsUnderParent,
   extendNeckUnderFace,
   isLayerMisplaced,
   recoverMissingNeckFromSource,
@@ -351,5 +353,205 @@ describe('Neck preservation & occlusion ordering during decomposition', () => {
     const resC = recoverMissingNeckFromSource(partsC, layout, srcC);
     expect(resC.recoveredPixels).toBe(0);
     expect(resC.parts.find((p) => p.id === 'neck')).toBeUndefined();
+  });
+
+  it('solveOcclusionDag never sandwiches rear hair_tip_r between neck and body when body occludes hair_tip_r', () => {
+    const W = 220;
+    const H = 280;
+    const source = createImage(W, H);
+    const PINK_HAIR: [number, number, number, number] = [215, 130, 165, 255];
+    const FACE_SKIN: [number, number, number, number] = [232, 218, 216, 255];
+    const NECK_SKIN: [number, number, number, number] = [196, 180, 184, 255];
+    const SHIRT: [number, number, number, number] = [238, 236, 242, 255];
+
+    fillRect(source, 30, 15, 160, 240, PINK_HAIR);
+    fillRect(source, 88, 114, 44, 34, NECK_SKIN);
+    fillRect(source, 66, 36, 88, 78, FACE_SKIN);
+    fillRect(source, 55, 148, 110, 105, SHIRT);
+
+    // hair_tip_r starts at BASE_META default z=5 (above neck=2.95 and body=3), overlaps body's right shoulder
+    // behind the shirt (body wins), and does NOT overlap neck at rest -> must still land strictly below neck
+    // so hair sway never swings hair_tip_r across the front of the neck!
+    const layers: RestoreLayerInput[] = [
+      { id: 'back_hair', image: solid(160, 240, PINK_HAIR), x: 30, y: 15, z: 1 },
+      { id: 'neck', image: solid(44, 34, NECK_SKIN), x: 88, y: 114, z: 2.95 },
+      { id: 'body', image: solid(110, 105, SHIRT), x: 55, y: 148, z: 3 },
+      { id: 'hair_tip_r', image: solid(56, 120, PINK_HAIR), x: 140, y: 132, z: 5 },
+      { id: 'face', image: solid(88, 78, FACE_SKIN), x: 66, y: 36, z: 7 },
+    ];
+
+    solveOcclusionDag(layers, source);
+
+    const zOf = (id: string) => layers.find((l) => l.id === id)!.z;
+    expect(zOf('hair_tip_r')).toBeLessThan(zOf('body'));
+    expect(zOf('hair_tip_r')).toBeLessThan(zOf('neck'));
+    expect(zOf('neck')).toBeGreaterThan(zOf('back_hair'));
+    expect(zOf('neck')).toBeLessThan(zOf('face'));
+  });
+
+  it('extendHairRootsUnderParent tucks rear hair_tip_r strictly below neck even when body.z - 0.18 exceeds neck.z', () => {
+    const PINK_HAIR: [number, number, number, number] = [215, 130, 165, 255];
+    const FACE_SKIN: [number, number, number, number] = [232, 218, 216, 255];
+    const NECK_SKIN: [number, number, number, number] = [196, 180, 184, 255];
+    const SHIRT: [number, number, number, number] = [238, 236, 242, 255];
+    const layout: Layout = {
+      bounds: { x: 30, y: 20, w: 180, h: 250 },
+      axisX: 120,
+      face: { x: 76, y: 36, w: 88, h: 80 },
+      eyeL: { x: 90, y: 66, w: 18, h: 12 },
+      eyeR: { x: 132, y: 66, w: 18, h: 12 },
+      mouth: { x: 110, y: 98, w: 18, h: 6 },
+      neckY: 116,
+    };
+
+    // Integer Zs typical after solveOcclusionDag: neck=3, body=5, hair_tip_r=6 abutting body's right edge
+    const parts: Part[] = [
+      { id: 'back_hair', name: 'Back Hair', group: 'hair', head: true, image: solid(160, 230, PINK_HAIR), x: 40, y: 20, z: 1 },
+      { id: 'neck', name: 'Neck', group: 'body', head: false, image: solid(44, 34, NECK_SKIN), x: 98, y: 114, z: 3 },
+      { id: 'body', name: 'Body', group: 'body', head: false, image: solid(100, 110, SHIRT), x: 70, y: 144, z: 5 },
+      { id: 'hair_tip_r', name: 'Right Hair Tips', group: 'hair', head: true, image: solid(44, 100, PINK_HAIR), x: 170, y: 146, z: 6 },
+      { id: 'face', name: 'Face', group: 'head', head: true, image: solid(88, 80, FACE_SKIN), x: 76, y: 36, z: 8 },
+    ];
+
+    const res = extendHairRootsUnderParent(parts, layout);
+    const byId = new Map(res.parts.map((p) => [p.id, p]));
+    expect(byId.get('hair_tip_r')!.z).toBeLessThan(byId.get('neck')!.z);
+    expect(byId.get('hair_tip_r')!.z).toBeLessThan(byId.get('body')!.z);
+    expect(byId.get('hair_tip_r')!.z).toBeGreaterThan(byId.get('back_hair')!.z);
+  });
+
+  it('sanitizeNeckLayerOrder tucks rear/sandwiched hair_tip* behind neck on reopen while keeping front-draping braids above arm/body', () => {
+    const PINK_HAIR: [number, number, number, number] = [215, 130, 165, 255];
+    const FACE_SKIN: [number, number, number, number] = [232, 218, 216, 255];
+    const NECK_SKIN: [number, number, number, number] = [196, 180, 184, 255];
+    const SHIRT: [number, number, number, number] = [238, 236, 242, 255];
+    const layout: Layout = {
+      bounds: { x: 20, y: 20, w: 200, h: 260 },
+      axisX: 120,
+      face: { x: 76, y: 36, w: 88, h: 80 },
+      eyeL: { x: 90, y: 66, w: 18, h: 12 },
+      eyeR: { x: 132, y: 66, w: 18, h: 12 },
+      mouth: { x: 110, y: 98, w: 18, h: 6 },
+      neckY: 116,
+    };
+
+    // Case 1: hair_tip_r + hair_tip_r_low sandwiched between neck(2) and body(4), plus outer flanking hair_tip_l at z=5
+    const parts1: Part[] = [
+      { id: 'back_hair', name: 'Back Hair', group: 'hair', head: true, image: solid(180, 230, PINK_HAIR), x: 30, y: 20, z: 1 },
+      { id: 'neck', name: 'Neck', group: 'body', head: false, image: solid(44, 44, NECK_SKIN), x: 98, y: 108, z: 2 },
+      { id: 'chin_shadow_on_neck', name: 'Chin Shadow', group: 'body', head: false, clippingId: 'neck', blendMode: 'multiply', image: solid(44, 16, [178, 148, 165, 80]), x: 98, y: 108, z: 2.05 },
+      { id: 'hair_tip_r_low', name: 'Right Hair Tip End', group: 'hair', head: true, parentId: 'hair_tip_r', image: solid(40, 60, PINK_HAIR), x: 175, y: 190, z: 2.96 },
+      { id: 'hair_tip_r', name: 'Right Hair Tips', group: 'hair', head: true, image: solid(44, 70, PINK_HAIR), x: 172, y: 130, z: 3 },
+      { id: 'body', name: 'Body', group: 'body', head: false, image: solid(96, 110, SHIRT), x: 72, y: 144, z: 4 },
+      { id: 'arm_l', name: 'Left Arm', group: 'body', head: false, image: solid(36, 95, SHIRT), x: 40, y: 146, z: 4.5 },
+      { id: 'arm_r', name: 'Right Arm', group: 'body', head: false, image: solid(36, 95, SHIRT), x: 164, y: 146, z: 4.5 },
+      // Outer flanking rear hair_tip_l hanging purely outside arm_l & body at default z=5
+      { id: 'hair_tip_l', name: 'Left Hair Tips', group: 'hair', head: true, image: solid(26, 90, PINK_HAIR), x: 14, y: 140, z: 5 },
+      { id: 'hair_tip_l_low', name: 'Left Hair Tip End', group: 'hair', head: true, parentId: 'hair_tip_l', image: solid(26, 60, PINK_HAIR), x: 14, y: 210, z: 4.96 },
+      { id: 'face', name: 'Face', group: 'head', head: true, image: solid(88, 80, FACE_SKIN), x: 76, y: 36, z: 7 },
+    ];
+
+    const san1 = sanitizeNeckLayerOrder(parts1, layout);
+    expect(san1.reordered).toBe(true);
+    const byId1 = new Map(san1.parts.map((p) => [p.id, p]));
+    expect(byId1.get('hair_tip_r')!.z).toBeLessThan(byId1.get('neck')!.z);
+    expect(byId1.get('hair_tip_r_low')!.z).toBeLessThan(byId1.get('neck')!.z);
+    expect(byId1.get('hair_tip_l')!.z).toBeLessThan(byId1.get('neck')!.z);
+    expect(byId1.get('hair_tip_l_low')!.z).toBeLessThan(byId1.get('neck')!.z);
+    expect(byId1.get('neck')!.z).toBeGreaterThan(byId1.get('back_hair')!.z);
+    expect(byId1.get('neck')!.z).toBeLessThan(byId1.get('body')!.z);
+
+    // Case 2: Front-draping braid (hair_tip_l overlapping 80% of arm_l) and front chest lock (hair_tip_r overlapping 70% of body)
+    // MUST stay ABOVE arm_l / body!
+    const parts2: Part[] = [
+      { id: 'back_hair', name: 'Back Hair', group: 'hair', head: true, image: solid(180, 230, PINK_HAIR), x: 30, y: 20, z: 1 },
+      { id: 'neck', name: 'Neck', group: 'body', head: false, image: solid(44, 44, NECK_SKIN), x: 98, y: 108, z: 2.95 },
+      { id: 'body', name: 'Body', group: 'body', head: false, image: solid(96, 110, SHIRT), x: 72, y: 144, z: 3 },
+      { id: 'arm_l', name: 'Left Arm', group: 'body', head: false, image: solid(36, 95, SHIRT), x: 40, y: 146, z: 4.5 },
+      { id: 'hair_tip_l', name: 'Front Braid', group: 'hair', head: true, image: solid(22, 75, PINK_HAIR), x: 46, y: 152, z: 5 },
+      { id: 'hair_tip_r', name: 'Front Chest Lock', group: 'hair', head: true, image: solid(24, 70, PINK_HAIR), x: 132, y: 150, z: 5 },
+      { id: 'face', name: 'Face', group: 'head', head: true, image: solid(88, 80, FACE_SKIN), x: 76, y: 36, z: 7 },
+    ];
+
+    const san2 = sanitizeNeckLayerOrder(parts2, layout);
+    const byId2 = new Map(san2.parts.map((p) => [p.id, p]));
+    expect(byId2.get('hair_tip_l')!.z).toBeGreaterThan(byId2.get('arm_l')!.z);
+    expect(byId2.get('hair_tip_r')!.z).toBeGreaterThan(byId2.get('body')!.z);
+  });
+
+  it('sanitizeNeckLayerOrder heals tilted-chin partial gaps and guards back_hair < body when no dedicated neck exists', () => {
+    const PINK_HAIR: [number, number, number, number] = [215, 130, 165, 255];
+    const FACE_SKIN: [number, number, number, number] = [232, 218, 216, 255];
+    const NECK_SKIN: [number, number, number, number] = [196, 180, 184, 255];
+    const SHIRT: [number, number, number, number] = [238, 236, 242, 255];
+    const layout: Layout = {
+      bounds: { x: 30, y: 20, w: 180, h: 280 },
+      axisX: 120,
+      face: { x: 70, y: 40, w: 100, h: 100 },
+      eyeL: { x: 85, y: 78, w: 22, h: 14 },
+      eyeR: { x: 133, y: 78, w: 22, h: 14 },
+      mouth: { x: 110, y: 116, w: 20, h: 8 },
+      neckY: 140,
+    };
+
+    // Tilted neck: right half (x=120..142) overlaps face (y=130..140 -> >200px overlap),
+    // but left half (x=98..120) starts at y=150 (10px detached crack below face bottom y=140!)
+    const partialNeck = createImage(44, 50);
+    fillRect(partialNeck, 22, 0, 22, 50, NECK_SKIN); // right half starts at y=130
+    fillRect(partialNeck, 0, 20, 22, 30, NECK_SKIN); // left half starts at y=150 (10px crack!)
+
+    const partsA: Part[] = [
+      { id: 'back_hair', name: 'Back Hair', group: 'hair', head: true, image: solid(140, 220, PINK_HAIR), x: 50, y: 20, z: 1 },
+      { id: 'neck', name: 'Neck', group: 'body', head: false, image: partialNeck, x: 98, y: 130, z: 2.95 },
+      { id: 'body', name: 'Body', group: 'body', head: false, image: solid(120, 110, SHIRT), x: 60, y: 170, z: 4 },
+      { id: 'face', name: 'Face', group: 'head', head: true, image: solid(100, 100, FACE_SKIN), x: 70, y: 40, z: 7 },
+    ];
+
+    const sanA = sanitizeNeckLayerOrder(partsA, layout);
+    expect(sanA.extended).toBe(true);
+    const healedNeck = sanA.parts.find((p) => p.id === 'neck')!;
+    // Left half gap at x=108, y=145 must now be opaque neck skin
+    const lx = 108 - Math.round(healedNeck.x);
+    const ly = 145 - Math.round(healedNeck.y);
+    expect(healedNeck.image.data[(ly * healedNeck.image.width + lx) * 4 + 3]).toBeGreaterThan(220);
+
+    // No dedicated neck layer (Standard/Fine tier): back_hair above body must still be pushed below body
+    const partsB: Part[] = [
+      { id: 'back_hair', name: 'Back Hair', group: 'hair', head: true, image: solid(140, 220, PINK_HAIR), x: 50, y: 20, z: 8 },
+      { id: 'body', name: 'Body', group: 'body', head: false, image: solid(120, 140, SHIRT), x: 60, y: 135, z: 3 },
+      { id: 'face', name: 'Face', group: 'head', head: true, image: solid(100, 100, FACE_SKIN), x: 70, y: 40, z: 7 },
+    ];
+    const sanB = sanitizeNeckLayerOrder(partsB, layout);
+    expect(sanB.reordered).toBe(true);
+    const byIdB = new Map(sanB.parts.map((p) => [p.id, p]));
+    expect(byIdB.get('back_hair')!.z).toBeLessThan(byIdB.get('body')!.z);
+  });
+
+  it('subdivideFineHairStrands never elevates back_hair_low fan pieces above neck.z', () => {
+    const PINK_HAIR: [number, number, number, number] = [215, 130, 165, 255];
+    const NECK_SKIN: [number, number, number, number] = [196, 180, 184, 255];
+    const layout: Layout = {
+      bounds: { x: 30, y: 20, w: 180, h: 280 },
+      axisX: 120,
+      face: { x: 70, y: 40, w: 100, h: 100 },
+      eyeL: { x: 85, y: 78, w: 22, h: 14 },
+      eyeR: { x: 133, y: 78, w: 22, h: 14 },
+      mouth: { x: 110, y: 116, w: 20, h: 8 },
+      neckY: 140,
+    };
+
+    const parts: Part[] = [
+      { id: 'back_hair', name: 'Back Hair', group: 'hair', head: true, image: solid(160, 120, PINK_HAIR), x: 40, y: 20, z: 1 },
+      { id: 'back_hair_low', name: 'Back Hair Low', group: 'hair', head: true, image: solid(160, 120, PINK_HAIR), x: 40, y: 140, z: 2.94 },
+      { id: 'neck', name: 'Neck', group: 'body', head: false, image: solid(44, 44, NECK_SKIN), x: 98, y: 136, z: 2.95 },
+    ];
+
+    const res = subdivideFineHairStrands(parts, layout, { splitBangs: false, splitSideTips: false, splitHairTips: false, splitBackFan: true });
+    const neckZ = res.parts.find((p) => p.id === 'neck')!.z;
+    for (const p of res.parts) {
+      if (/^back_hair/i.test(p.id)) {
+        expect(p.z).toBeLessThan(neckZ);
+      }
+    }
   });
 });
