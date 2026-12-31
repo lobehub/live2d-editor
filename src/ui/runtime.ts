@@ -7,6 +7,7 @@ import { detectLayout } from '../core/segmentation.ts';
 import { FX_PARAM_BY_KIND, hasExpressionFx, toggleExpressionFx } from '../core/commercialSplit.ts';
 import type { FxKind } from '../core/variants.ts';
 import { deletePart, findMergeDownTarget, mergeParts, reorderPartZ, updatePartProps, type PartPropsPatch } from '../core/layerEdit.ts';
+import { mergeIncrementalSplitParts } from '../core/incrementalSplit.ts';
 import { splitPartAtPoint, splitPartByLine, type LineSplitOptions, type LocalSplitResult, type PointSplitOptions } from '../core/layerSplit.ts';
 import { decontaminatePartsEdges } from '../core/productionQA.ts';
 import { buildCubism5Bundle, type CubismBundleOptions } from '../core/cubismBundle.ts';
@@ -24,7 +25,9 @@ import { forgetLastWork, readLastLook, readLastWork, writeLastWork } from './las
 import { readThemeMode, rememberThemeMode, resolveTheme, type Theme, type ThemeMode } from './themeMode.ts';
 import { blobToRaw, downloadBytes } from './imageio.ts';
 import { canvasToPngBytes } from './imageio.ts';
-import { deleteDraft, deleteProject, fetchProjectFile, getDraft, listDrafts, listProjects, getProject, newProjectId, ProjectError, saveDraft, saveProject, type SplitMeta } from '../platform/index.ts';
+import { deleteDraft, deleteProject, fetchProjectFile, getDraft, listDrafts, listProjects, getProject, newProjectId, ProjectError, saveDraft, saveProject, type SaveFile, type SplitMeta } from '../platform/index.ts';
+
+const SHA256_HEX = /^[a-f0-9]{64}$/;
 
 const isNotFoundError = (e: unknown): boolean =>
   (e instanceof ProjectError && e.status === 404) || (typeof e === 'object' && e !== null && (e as { status?: unknown }).status === 404);
@@ -137,12 +140,14 @@ export class Studio {
   private pendingCharacter: unknown;
   /** reads the recorded lines a saved work holds (an unreadable one is left out: the work still opens) */
   private readVoice(id: string, manifest: unknown, version: number | undefined, draft: boolean): Promise<{ blob: Blob; ext: 'mp3' | 'ogg' | 'wav'; text: string }[]> {
-    const list = (manifest as { voice?: { file: string; text: string }[] }).voice;
+    const list = (manifest as { voice?: { file: string; hash?: string; text: string }[] }).voice;
     if (!Array.isArray(list)) return Promise.resolve([]);
     return mapConcurrent(list, FILE_FETCH_CONCURRENCY, async (l) => {
       try {
         const ext = l.file.split('.').pop() as 'mp3' | 'ogg' | 'wav';
-        return { blob: await fetchProjectFile(id, l.file, version, draft), ext, text: l.text };
+        const blob = await fetchProjectFile(id, l.file, version, draft);
+        if (l.hash && SHA256_HEX.test(l.hash)) this.blobHashes.set(blob, l.hash);
+        return { blob, ext, text: l.text };
       } catch { return null; }
     }).then((r) => r.filter((x): x is NonNullable<typeof x> => !!x));
   }
@@ -161,7 +166,15 @@ export class Studio {
   private perf: { fps: number; triangles: number } = { fps: 0, triangles: 0 };
   private lastNotifiedValues: Record<string, number> = {};
   /** Bounded LRU cache of decoded project/draft parts keyed by SHA-256 content hash for instant version switches & rollbacks. */
-  private partCache = new Map<string, { canvas?: HTMLCanvasElement; raw: RawImage }>();
+  private partCache = new Map<string, { blob?: Blob; canvas?: HTMLCanvasElement; raw: RawImage }>();
+  /** Encoded PNG/WebP blob (and optional verified server hash) per immutable part canvas so unchanged parts skip PNG re-encoding & re-hashing on save. */
+  private textureBlobs = new WeakMap<HTMLCanvasElement, { blob: Blob; hash?: string }>();
+  /** Canvases already persisted to the current account in this session (used to estimate remaining uploads accurately). */
+  private savedCanvases = new WeakSet<HTMLCanvasElement>();
+  /** Verified server SHA-256 hashes for raw split/voice blobs fetched from projects/drafts. */
+  private blobHashes = new WeakMap<Blob, string>();
+  /** Cached thumbnail blob (and optional hash) per immutable Model instance. */
+  private modelThumbs = new WeakMap<Model, { blob: Blob; hash?: string }>();
   private raf = 0;
   private snap: Snapshot;
   private msgId = 0;
@@ -217,7 +230,7 @@ export class Studio {
   };
 
   private static readonly PART_CACHE_MAX = 180;
-  private getCachedPart(hash: string | undefined): { canvas?: HTMLCanvasElement; raw: RawImage } | undefined {
+  private getCachedPart(hash: string | undefined): { blob?: Blob; canvas?: HTMLCanvasElement; raw: RawImage } | undefined {
     if (!hash || hash.length < 32) return undefined;
     const hit = this.partCache.get(hash);
     if (!hit) return undefined;
@@ -226,7 +239,7 @@ export class Studio {
     this.partCache.set(hash, hit);
     return hit;
   }
-  private setCachedPart(hash: string | undefined, entry: { canvas?: HTMLCanvasElement; raw: RawImage }): void {
+  private setCachedPart(hash: string | undefined, entry: { blob?: Blob; canvas?: HTMLCanvasElement; raw: RawImage }): void {
     if (!hash || hash.length < 32) return;
     this.partCache.delete(hash);
     this.partCache.set(hash, entry);
@@ -235,12 +248,30 @@ export class Studio {
       if (oldest !== undefined) this.partCache.delete(oldest);
     }
   }
-  private rememberModelTextures(parts: { hash?: string; id: string }[], textures: Map<string, HTMLCanvasElement>): void {
+  private rememberModelTextures(
+    parts: { hash?: string; id: string }[],
+    model: Model,
+    fetchedById?: Map<string, { blob?: Blob; hash?: string; raw: RawImage }>,
+  ): void {
+    const partById = new Map(model.parts.map((p) => [p.id, p]));
     for (const p of parts) {
-      if (!p.hash || p.hash.length < 32) continue;
-      const entry = this.partCache.get(p.hash);
-      const canvas = textures.get(p.id);
-      if (entry && canvas && !entry.canvas) entry.canvas = canvas;
+      const canvas = model.textures.get(p.id);
+      if (!canvas) continue;
+      const modelPart = partById.get(p.id);
+      const fetched = fetchedById?.get(p.id);
+      // Only attach cached original blob/hash when reopen guards did not modify this part's pixels.
+      const unmodified = !fetched || (!!modelPart && modelPart.image === fetched.raw);
+      if (!unmodified) continue;
+      if (p.hash && p.hash.length >= 32) {
+        const entry = this.partCache.get(p.hash);
+        if (entry && !entry.canvas) entry.canvas = canvas;
+      }
+      const blob = fetched?.blob ?? (p.hash ? this.partCache.get(p.hash)?.blob : undefined);
+      const validHash = p.hash && SHA256_HEX.test(p.hash) ? p.hash : undefined;
+      if (blob) {
+        this.textureBlobs.set(canvas, { blob, ...(validHash ? { hash: validHash } : {}) });
+      }
+      if (validHash) this.savedCanvases.add(canvas);
     }
   }
   private async fetchDecodedParts(
@@ -248,19 +279,91 @@ export class Studio {
     parts: { file: string; hash?: string; id: string }[],
     version: number | undefined,
     draft: boolean,
-  ): Promise<{ entries: { image: RawImage; name: string }[]; textures: Map<string, HTMLCanvasElement> }> {
+  ): Promise<{
+    entries: { image: RawImage; name: string }[];
+    fetchedById: Map<string, { blob?: Blob; hash?: string; raw: RawImage }>;
+    textures: Map<string, HTMLCanvasElement>;
+  }> {
     const textures = new Map<string, HTMLCanvasElement>();
+    const fetchedById = new Map<string, { blob?: Blob; hash?: string; raw: RawImage }>();
     const entries = await mapConcurrent(parts, FILE_FETCH_CONCURRENCY, async (p) => {
       const hit = this.getCachedPart(p.hash);
       if (hit) {
         if (hit.canvas) textures.set(p.id, hit.canvas);
+        fetchedById.set(p.id, { blob: hit.blob, hash: p.hash, raw: hit.raw });
         return { image: hit.raw, name: p.file };
       }
-      const raw = await blobToRaw(await fetchProjectFile(id, p.file, version, draft), 4096);
-      this.setCachedPart(p.hash, { raw });
+      const blob = await fetchProjectFile(id, p.file, version, draft);
+      const raw = await blobToRaw(blob, 4096);
+      this.setCachedPart(p.hash, { blob, raw });
+      fetchedById.set(p.id, { blob, hash: p.hash, raw });
       return { image: raw, name: p.file };
     });
-    return { entries, textures };
+    return { entries, fetchedById, textures };
+  }
+
+  /** Reuses existing part canvases (and their cached encoded blobs/hashes) whenever a part's RawImage reference did not change. */
+  private reusePartTextures(prev: Model, nextParts: readonly Part[]): Map<string, HTMLCanvasElement> {
+    const prevById = new Map(prev.parts.map((p) => [p.id, p]));
+    const reused = new Map<string, HTMLCanvasElement>();
+    for (const p of nextParts) {
+      if (prevById.get(p.id)?.image === p.image) {
+        const tex = prev.textures.get(p.id);
+        if (tex) reused.set(p.id, tex);
+      }
+    }
+    return reused;
+  }
+
+  /** Merges a freshly assembled split model against the previous model of the same look so untouched parts keep their textures and hashes. */
+  private mergeSplitModel(prev: Model | null | undefined, next: Model, changedLayerIds?: readonly string[]): Model {
+    if (!prev || prev.canvas.width !== next.canvas.width || prev.canvas.height !== next.canvas.height) return next;
+    const merged = mergeIncrementalSplitParts(prev.parts, next.parts, changedLayerIds);
+    if (merged.reusedIds.size === 0) return next;
+    const textures = new Map<string, HTMLCanvasElement>();
+    for (const id of merged.reusedIds) {
+      const tex = prev.textures.get(id);
+      if (tex) textures.set(id, tex);
+    }
+    for (const p of merged.parts) {
+      if (!textures.has(p.id)) {
+        const tex = next.textures.get(p.id);
+        if (tex) textures.set(p.id, tex);
+      }
+    }
+    return makeModel(next.name, next.source, merged.parts, next.layout, next.owner, next.mode, next.notes, textures);
+  }
+
+  /** Estimates how many part/thumbnail files still need uploading before `compose()` + hash-check finishes. */
+  private estimatePendingUploads(): number {
+    const all = this.looksWithModels();
+    let count = 0;
+    for (const l of all) {
+      let lookDirty = false;
+      for (const p of l.model.parts) {
+        const canvas = l.model.textures.get(p.id);
+        const cached = canvas ? this.textureBlobs.get(canvas) : undefined;
+        const knownSaved = !!canvas && (!!cached?.hash || this.savedCanvases.has(canvas));
+        if (!knownSaved) {
+          count++;
+          lookDirty = true;
+        }
+      }
+      if (lookDirty || !this.modelThumbs.get(l.model)?.hash) count++;
+    }
+    return count;
+  }
+
+  /** Marks all current look canvases as persisted so later incremental edits estimate remaining uploads accurately. */
+  private markModelsSaved(all: readonly { model: Model }[], thumbBlob?: Blob, thumbHash?: string | null): void {
+    for (const l of all) {
+      for (const canvas of l.model.textures.values()) this.savedCanvases.add(canvas);
+    }
+    const first = all[0]?.model;
+    if (first && thumbBlob) {
+      const validHash = thumbHash && SHA256_HEX.test(thumbHash) ? thumbHash : undefined;
+      this.modelThumbs.set(first, { blob: thumbBlob, ...(validHash ? { hash: validHash } : {}) });
+    }
   }
 
   private set(patch: Partial<Snapshot>): void {
@@ -661,9 +764,9 @@ export class Studio {
     for (const l of list) {
       try {
         const lookParts = l.parts as { file: string; hash?: string; id: string }[];
-        const { entries, textures } = await this.fetchDecodedParts(id, lookParts, version, draft);
+        const { entries, fetchedById, textures } = await this.fetchDecodedParts(id, lookParts, version, draft);
         const model = layeredModel(l.name, entries, l as unknown as PartManifest, { refine: false, textures });
-        this.rememberModelTextures(lookParts, model.textures);
+        this.rememberModelTextures(lookParts, model, fetchedById);
         out.push({ id: l.id, model, name: l.name });
       } catch (e) {
         console.warn('[live2d-studio] a look could not be read', e);
@@ -790,27 +893,58 @@ export class Studio {
   }
 
   /** The pictures and manifest a save keeps for the work on the stage: the first look as the project's own parts, the other looks beside them. */
-  private async compose(name: string): Promise<{ files: { blob: Blob; name: string }[]; manifest: never; thumb: Blob }> {
+  private async compose(name: string): Promise<{ files: SaveFile[]; manifest: never; thumb: Blob; thumbHash?: string }> {
     if (this.pendingHydrate) await this.pendingHydrate;
     const all = this.looksWithModels();
     const first = all[0].model;
-    const png = async (m: Model, prefix: string) => Promise.all(m.parts.map(async (p) => ({ blob: new Blob([await canvasToPngBytes(m.textures.get(p.id)!) as BlobPart], { type: 'image/png' }), name: `${prefix}${p.id}.png` })));
-    const files = [...(await png(first, ''))];
+    const png = async (m: Model, prefix: string): Promise<SaveFile[]> => Promise.all(m.parts.map(async (p) => {
+      const canvas = m.textures.get(p.id)!;
+      const cached = this.textureBlobs.get(canvas);
+      if (cached) {
+        return { blob: cached.blob, ...(cached.hash ? { hash: cached.hash } : {}), name: `${prefix}${p.id}.png` };
+      }
+      const blob = new Blob([await canvasToPngBytes(canvas) as BlobPart], { type: 'image/png' });
+      this.textureBlobs.set(canvas, { blob });
+      return { blob, name: `${prefix}${p.id}.png` };
+    }));
+    const files: SaveFile[] = [...(await png(first, ''))];
     const looks: unknown[] = [];
     for (const l of all.slice(1)) {
       files.push(...(await png(l.model, `${l.id}-`)));
       const thumbFile = `${l.id}-thumb.png`;
-      files.push({ blob: await projectThumbnail(l.model, 240), name: thumbFile });
+      const cachedLookThumb = this.modelThumbs.get(l.model);
+      const lookThumbBlob = cachedLookThumb?.blob ?? await projectThumbnail(l.model, 240);
+      if (!cachedLookThumb) this.modelThumbs.set(l.model, { blob: lookThumbBlob });
+      files.push({ blob: lookThumbBlob, ...(cachedLookThumb?.hash ? { hash: cachedLookThumb.hash } : {}), name: thumbFile });
       looks.push({ ...projectManifest(l.model), id: l.id, name: l.name, parts: projectManifest(l.model).parts.map((p) => ({ ...p, file: `${l.id}-${p.file}` })), thumb: thumbFile });
     }
     const sp = this.splitFiles();
     const voice = this.pack.voiceFiles();
-    files.push(...sp.files, ...voice.files);
+    files.push(
+      ...sp.files,
+      ...voice.files.map((v): SaveFile => {
+        const hash = this.blobHashes.get(v.blob);
+        return hash ? { ...v, hash } : v;
+      }),
+    );
     const manifest = { ...projectManifest({ ...first, name }), ...(sp.meta ? { split: sp.meta } : {}), ...(sp.crops ? { splitCrops: sp.crops } : {}), ...this.characterOf(), ...(voice.manifest.length ? { voice: voice.manifest } : {}), ...(looks.length ? { lookName: all[0].name, looks } : {}) };
     // Before any AI layer has landed (saving at 0/N when generation begins), use the clean original artwork as cover instead of the rough local cut.
     const rawSource = sp.meta?.layers.length === 0 ? sp.files.find((f) => f.name === 'split-source.png')?.blob : undefined;
-    const thumb = rawSource ? await blobThumbnail(rawSource).catch(() => projectThumbnail(first)) : await projectThumbnail(first);
-    return { files, manifest: manifest as never, thumb };
+    let thumb: Blob;
+    let thumbHash: string | undefined;
+    if (rawSource) {
+      thumb = await blobThumbnail(rawSource).catch(() => projectThumbnail(first));
+    } else {
+      const cachedThumb = this.modelThumbs.get(first);
+      if (cachedThumb) {
+        thumb = cachedThumb.blob;
+        thumbHash = cachedThumb.hash;
+      } else {
+        thumb = await projectThumbnail(first);
+        this.modelThumbs.set(first, { blob: thumb });
+      }
+    }
+    return { files, manifest: manifest as never, thumb, ...(thumbHash ? { thumbHash } : {}) };
   }
 
   /** Stores the model on the account (its part pictures and a record), as a new project or over the one it already is. */
@@ -830,7 +964,8 @@ export class Studio {
     const editRev = this.editRev;
     const targetId = this.snap.projectId ?? this.snap.draftId ?? undefined;
     if (targetId && this.deletedIds.has(targetId)) return false;
-    this.set({ saving: { done: 0, total: this.looksWithModels().reduce((n, l) => n + l.model.parts.length + 1, 0) } });
+    const allLooks = this.looksWithModels();
+    this.set({ saving: { done: 0, total: this.estimatePendingUploads() } });
     const job = (async (): Promise<boolean> => {
       try {
         const c = await this.compose(name);
@@ -845,6 +980,7 @@ export class Studio {
           note,
           onProgress: (done, total) => this.set({ saving: { done, total } }),
         });
+        this.markModelsSaved(allLooks, c.thumb, row.thumb);
         this.clearDraftTimer();
         this.draftRetryCount = 0;
         // If the work was deleted while this save was in flight (even if another work has since opened on stage), clean it up so it does not resurrect.
@@ -905,7 +1041,7 @@ export class Studio {
   /** the split read from the work that is open, kept until the split panel has taken it over: an autosave in between must not drop it */
   private heldSplit: { crops?: Record<string, CloseupGeom>; layers: { file: File; id: string }[]; source: Blob; tierId: string } | null = null;
 
-  private splitFiles(): { crops?: Record<string, CloseupGeom>; files: { blob: Blob; name: string }[]; meta: SplitMeta | null } {
+  private splitFiles(): { crops?: Record<string, CloseupGeom>; files: SaveFile[]; meta: SplitMeta | null } {
     const primaryLookId = this.lookSet[0]?.id ?? 'main';
     const liveBelongsToPrimary = !this.splitInvalidated && (!this.activeSplitLookId || this.activeSplitLookId === primaryLookId);
     const live = liveBelongsToPrimary ? this.splitProvider?.() : null;
@@ -913,9 +1049,13 @@ export class Studio {
     const st = live && (live.layers.length > 0 || !this.heldSplit?.layers.length) ? live : this.heldSplit;
     if (!st) return { files: [], meta: null };
     const safe = (id: string) => id.replace(/[^A-Za-z0-9_-]/g, '_');
+    const tag = (blob: Blob, name: string): SaveFile => {
+      const hash = this.blobHashes.get(blob);
+      return hash ? { blob, hash, name } : { blob, name };
+    };
     return {
       ...(st.crops && Object.keys(st.crops).length > 0 ? { crops: st.crops } : {}),
-      files: [{ blob: st.source, name: 'split-source.png' }, ...st.layers.map((l) => ({ blob: l.file, name: `split-${safe(l.id)}.png` }))],
+      files: [tag(st.source, 'split-source.png'), ...st.layers.map((l) => tag(l.file, `split-${safe(l.id)}.png`))],
       meta: { layers: st.layers.map((l) => ({ file: `split-${safe(l.id)}.png`, id: l.id })), source: { file: 'split-source.png' }, tier: st.tierId },
     };
   }
@@ -951,12 +1091,17 @@ export class Studio {
     try {
       const source = await fetchProjectFile(id, split.source.file, version, draft);
       if (seq !== undefined && seq !== this.loadSeq) return false;
+      const sourceHash = (split.source as { hash?: string }).hash;
+      if (sourceHash && SHA256_HEX.test(sourceHash)) this.blobHashes.set(source, sourceHash);
       onProgress?.(++done, total);
       const layers = new Map<string, File>();
       await mapConcurrent(split.layers, FILE_FETCH_CONCURRENCY, async (l) => {
         const blob = await fetchProjectFile(id, l.file, version, draft);
         if (seq !== undefined && seq !== this.loadSeq) return;
-        layers.set(l.id, new File([blob], `${l.id}.png`, { type: 'image/png' }));
+        const file = new File([blob], `${l.id}.png`, { type: 'image/png' });
+        const layerHash = (l as { hash?: string }).hash;
+        if (layerHash && SHA256_HEX.test(layerHash)) this.blobHashes.set(file, layerHash);
+        layers.set(l.id, file);
         onProgress?.(++done, total);
       });
       if (seq !== undefined && seq !== this.loadSeq) return false;
@@ -1146,7 +1291,8 @@ export class Studio {
     const id = this.snap.projectId ?? this.snap.draftId ?? newProjectId();
     const isProject = !!this.snap.projectId;
     const name = this.snap.projectName || m.name;
-    const initialTotal = this.looksWithModels().reduce((n, l) => n + l.model.parts.length + 1, 0);
+    const allLooks = this.looksWithModels();
+    const initialTotal = this.estimatePendingUploads();
     this.set({ saving: { auto: true, done: 0, total: initialTotal } });
     const onProgress = (done: number, total: number) => {
       if (this.drafting && this.snap.model === m) this.set({ saving: { auto: true, done, total } });
@@ -1160,6 +1306,7 @@ export class Studio {
         // a work that is already saved is kept up to date in the work itself: the autosave replaces the autosave before it, never an explicit version
         if (isProject) {
           const row = await saveProject({ ...c, auto: true, id, name, onProgress });
+          this.markModelsSaved(allLooks, c.thumb, row.thumb);
           // the work was deleted while this was saving: the autosave must not bring it back
           if (!this.snap.model || this.deletedIds.has(id)) {
             await deleteProject(id).catch(() => undefined);
@@ -1179,7 +1326,8 @@ export class Studio {
           this.rememberCurrentWork();
           return;
         }
-        await saveDraft({ ...c, id, name, onProgress });
+        const draftRow = await saveDraft({ ...c, id, name, onProgress });
+        this.markModelsSaved(allLooks, c.thumb, draftRow?.thumb);
         // the work was deleted while this was saving: the draft just stored must not bring it back
         if (!this.snap.model || this.deletedIds.has(id)) {
           await deleteDraft(id).catch(() => undefined);
@@ -1240,9 +1388,9 @@ export class Studio {
         this.pendingLookName = (detail.manifest as { lookName?: string }).lookName ?? '';
         this.hasSplitMeta = !!detail.manifest.split;
         const draftParts = detail.manifest.parts as { file: string; hash?: string; id: string }[];
-        const { entries, textures } = await this.fetchDecodedParts(id, draftParts, undefined, true);
+        const { entries, fetchedById, textures } = await this.fetchDecodedParts(id, draftParts, undefined, true);
         const model = layeredModel(detail.name, entries, detail.manifest as unknown as PartManifest, { refine: false, textures });
-        this.rememberModelTextures(draftParts, model.textures);
+        this.rememberModelTextures(draftParts, model, fetchedById);
         return model;
       }, false, false, (m) => {
         const seq = this.loadSeq;
@@ -1334,9 +1482,9 @@ export class Studio {
         this.pendingLookName = (detail.manifest as { lookName?: string }).lookName ?? '';
         this.hasSplitMeta = !!detail.manifest.split;
         const projParts = detail.manifest.parts as { file: string; hash?: string; id: string }[];
-        const { entries, textures } = await this.fetchDecodedParts(id, projParts, version, false);
+        const { entries, fetchedById, textures } = await this.fetchDecodedParts(id, projParts, version, false);
         const model = layeredModel(detail.name, entries, detail.manifest as unknown as PartManifest, { refine: false, textures });
-        this.rememberModelTextures(projParts, model.textures);
+        this.rememberModelTextures(projParts, model, fetchedById);
         return model;
       }, false, true, (m) => {
         const seq = this.loadSeq;
@@ -1452,7 +1600,7 @@ export class Studio {
     return this.splitToken;
   };
 
-  applySplit = (split: { entries: { image: RawImage; name: string }[]; manifest: PartManifest }, first: boolean, hasDrawn = true, token?: number): void => {
+  applySplit = (split: { entries: { image: RawImage; name: string }[]; manifest: PartManifest }, first: boolean, hasDrawn = true, token?: number, changedLayerIds?: string[]): void => {
     if (!this.isSplitTokenActive(token)) return;
     try {
       if (first && this.lookReplace && this.snap.model) {
@@ -1495,7 +1643,8 @@ export class Studio {
         if (!owner) return;
         // User switched to another look while this split was running: update its stored look in the background without touching the stage.
         if (owner.id !== this.snap.lookId) {
-          owner.model = layeredModel(split.manifest.name ?? 'split', split.entries, split.manifest);
+          const assembled = layeredModel(split.manifest.name ?? 'split', split.entries, split.manifest);
+          owner.model = this.mergeSplitModel(owner.model, assembled, changedLayerIds);
           if (hasDrawn) {
             this.set({ unsaved: true });
             this.scheduleDraft();
@@ -1506,8 +1655,10 @@ export class Studio {
       // The view is fitted once, on the first assembly. Later assemblies may change the canvas size (the image model answers at its own
       // size) and the extent of the drawing; fitting again would make the character jump in size and position every time a layer lands.
       // So the view is only compensated for the canvas size change, and the character stays where it is on the screen.
-      const prevW = this.snap.model?.canvas.width;
-      const next = layeredModel(split.manifest.name ?? 'split', split.entries, split.manifest);
+      const prevModel = first ? null : this.snap.model;
+      const prevW = prevModel?.canvas.width;
+      const assembled = layeredModel(split.manifest.name ?? 'split', split.entries, split.manifest);
+      const next = first ? assembled : this.mergeSplitModel(prevModel, assembled, changedLayerIds);
       // Before any AI layer has been drawn, the local heuristic cut is only a preview and must not create a saved work yet.
       this.setModel(next, first, hasDrawn, !first);
       // Once real AI split layers exist on a new work, save it immediately so it enters the character list once and later layers update it.
@@ -1766,7 +1917,7 @@ export class Studio {
     const m = this.snap.model;
     if (!m) return false;
     this.pushUndo(m);
-    this.setModel(makeModel(m.name, m.source, parts, m.layout, m.owner, m.mode, m.notes), false, true, true);
+    this.setModel(makeModel(m.name, m.source, parts, m.layout, m.owner, m.mode, m.notes, this.reusePartTextures(m, parts)), false, true, true);
     return true;
   }
 
@@ -1776,7 +1927,7 @@ export class Studio {
     const prev = this.undoStack.pop();
     if (!m || !prev) return false;
     this.redoStack.push({ layout: m.layout, parts: m.parts });
-    this.setModel(makeModel(m.name, m.source, prev.parts, prev.layout, m.owner, m.mode, m.notes), false, true, true);
+    this.setModel(makeModel(m.name, m.source, prev.parts, prev.layout, m.owner, m.mode, m.notes, this.reusePartTextures(m, prev.parts)), false, true, true);
     return true;
   };
 
@@ -1786,7 +1937,7 @@ export class Studio {
     const next = this.redoStack.pop();
     if (!m || !next) return false;
     this.undoStack.push({ layout: m.layout, parts: m.parts });
-    this.setModel(makeModel(m.name, m.source, next.parts, next.layout, m.owner, m.mode, m.notes), false, true, true);
+    this.setModel(makeModel(m.name, m.source, next.parts, next.layout, m.owner, m.mode, m.notes, this.reusePartTextures(m, next.parts)), false, true, true);
     return true;
   };
 

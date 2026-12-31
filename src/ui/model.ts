@@ -116,7 +116,7 @@ export function relayoutPlan(m: Pick<Model, 'mode' | 'notes' | 'owner' | 'parts'
 
 export function rebuildFromLayout(m: Model, layout: Layout): Model {
   const plan = relayoutPlan(m, layout);
-  return makeModel(m.name, m.source, plan.parts, plan.layout, plan.owner, plan.mode, plan.notes);
+  return makeModel(m.name, m.source, plan.parts, plan.layout, plan.owner, plan.mode, plan.notes, m.mode === 'layered' ? m.textures : undefined);
 }
 
 export async function importLayered(files: File[]): Promise<Model> {

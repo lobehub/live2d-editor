@@ -174,7 +174,7 @@ async function sourceSize(blob: Blob): Promise<{ height: number; width: number }
 
 interface Hooks {
   /** a new assembly of the layers drawn so far; `first` is the very first one of the session, `hasDrawn` is true once at least one AI layer exists */
-  onAssemble: (split: Assembled, first: boolean, hasDrawn: boolean) => void;
+  onAssemble: (split: Assembled, first: boolean, hasDrawn: boolean, changedLayerIds?: SplitLayerId[]) => void;
   onAuthError: () => void;
   /** called when a layer draw hits an insufficient-credits or plan-access error so account billing can refresh */
   onBillingError?: (error: unknown) => void;
@@ -250,6 +250,9 @@ export class SplitSession {
   private ctx: SplitCtx | null = null;
   private dirty = false;
   private assembledOnce = false;
+  /** Layers drawn since the last assemble; empty/forceFullAssemble means a full reassembly rather than a targeted layer update. */
+  private pendingChangedLayers = new Set<SplitLayerId>();
+  private forceFullAssemble = false;
   private assembling = false;
   private batchDrew = false;
   private settlePending = false;
@@ -457,7 +460,7 @@ export class SplitSession {
           yieldFrame: true,
         });
         if (this.disposed) return;
-        if (opts.assemble !== false) void this.assemble();
+        if (opts.assemble !== false) this.requestAssemble();
       } catch (e) {
         if (this.disposed) return;
         this.snap = {
@@ -498,9 +501,9 @@ export class SplitSession {
       };
       this.refresh();
       if (opts.restore) {
-        if (opts.restore.assemble !== false) void this.assemble();
+        if (opts.restore.assemble !== false) this.requestAssemble();
       } else if (opts.assemble !== false) {
-        void this.assemble();
+        this.requestAssemble();
       }
     } catch (e) {
       if (this.disposed) return;
@@ -535,7 +538,10 @@ export class SplitSession {
     }
     this.muted = false;
     if (opts.assemble === false) this.assembledOnce = true;
-    else await this.assemble();
+    else {
+      this.forceFullAssemble = true;
+      await this.assemble();
+    }
   }
 
   /** What is needed to open this split again later: the picture it started from, the layers drawn so far, and their close-up crop geometries. */
@@ -590,7 +596,7 @@ export class SplitSession {
     this.refresh();
     if (isUltraTier(next.id) && !this.detected) void this.detect();
     if (this.assembledOnce) {
-      void this.assemble();
+      this.requestAssemble();
     }
   }
 
@@ -962,7 +968,7 @@ export class SplitSession {
     this.snap = { ...this.snap, detecting: false };
     this.syncPrompts();
     this.refresh();
-    if (this.assembledOnce) void this.assemble();
+    if (this.assembledOnce) this.requestAssemble();
   }
 
   /** Includes or leaves out a detected accessory (and so whether it is drawn and paid for). */
@@ -972,7 +978,7 @@ export class SplitSession {
     else this.chosen.add(id);
     this.syncPrompts();
     this.refresh();
-    if (this.assembledOnce) void this.assemble();
+    if (this.assembledOnce) this.requestAssemble();
   }
 
   setPrompt(id: SplitLayerId, text: string): void {
@@ -1288,7 +1294,7 @@ export class SplitSession {
     this.cache.clear();
     this.cleanedFaceSig = '';
     this.settlePending = true;
-    void this.assemble();
+    this.requestAssemble();
   }
 
   private ids(): SplitLayerId[] {
@@ -1428,7 +1434,7 @@ export class SplitSession {
       this.done.set(id, { file, ...(geom ? { geom } : {}), version });
       this.batchDrew = true;
       this.patch(id, { error: '', status: 'done', thumb: URL.createObjectURL(file), version, warn: '' });
-      void this.assemble();
+      this.requestAssemble(id);
     } catch (e) {
       if ((e as Error).name === 'AbortError') return;
       if (e instanceof NotSignedInError) {
@@ -1443,6 +1449,12 @@ export class SplitSession {
     }
   }
 
+  private requestAssemble(changedId?: SplitLayerId): void {
+    if (changedId) this.pendingChangedLayers.add(changedId);
+    else this.forceFullAssemble = true;
+    void this.assemble();
+  }
+
   /** Assembles the layers drawn so far into the studio. Calls made while one is running are folded into one more pass. */
   private async assemble(): Promise<void> {
     if (!this.ctx || this.muted) return;
@@ -1455,6 +1467,11 @@ export class SplitSession {
     this.refresh();
     do {
       this.dirty = false;
+      const changed = this.forceFullAssemble || this.pendingChangedLayers.size === 0
+        ? undefined
+        : [...this.pendingChangedLayers];
+      this.pendingChangedLayers.clear();
+      this.forceFullAssemble = false;
       try {
         const ids = this.ids();
         const usable = new Map([...this.done].filter(([id]) => ids.includes(id)));
@@ -1485,13 +1502,15 @@ export class SplitSession {
           }
         }
         const isFirst = !this.assembledOnce;
-        this.hooks.onAssemble(split, isFirst, usable.size > 0);
+        this.hooks.onAssemble(split, isFirst, usable.size > 0, changed);
         this.assembledOnce = true;
         if (isFirst && this.startRequested && !this.startNotified) {
           this.startNotified = true;
           this.hooks.onStart?.();
         }
       } catch (e) {
+        if (changed) for (const cid of changed) this.pendingChangedLayers.add(cid);
+        else this.forceFullAssemble = true;
         this.snap = { ...this.snap, error: (e as Error).message };
       }
     } while (this.dirty && !this.abort.signal.aborted);
