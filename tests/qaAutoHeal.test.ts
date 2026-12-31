@@ -270,4 +270,21 @@ describe('M2 closed-loop QA auto-heal & complex-pose seam healing', () => {
     expect(healed.after.scores.seamSafety).toBe(100);
     expect(healed.after.issues).toEqual([]);
   }, 30_000);
+
+  it('produces targeted AI redraw fallback when an arm_l_upper gap is too wide for deterministic pixel healing', () => {
+    const parts = buildCompleteCharacter().filter((p) => p.id !== 'arm_l');
+    // Place arm_l_upper 36px away from body (exceeds maxGapProbe=14 for faceW=32)
+    parts.push(part('arm_l_upper', solidRect(14, 24, [180, 40, 50, 255]), 12, 46, 2.8));
+
+    const healed = autoHealProductionQA(parts, layout160, { height: 160, width: 160 });
+    expect(healed.after.issues.some((i) => i.code === 'arm_shoulder_gap' && i.partIds.includes('arm_l_upper'))).toBe(true);
+    expect(healed.remainingRedrawTargets).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          issueCodes: expect.arrayContaining(['arm_shoulder_gap']),
+          layerId: 'arm_l',
+        }),
+      ]),
+    );
+  });
 });

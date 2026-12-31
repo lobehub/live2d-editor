@@ -151,13 +151,12 @@ function layerName(rp: RigPart): string {
   return rp.name && rp.name !== rp.id ? rp.name : prettyId(rp.id);
 }
 
-function LayersTab() {
+function LayersTab({ onPaintPart }: { onPaintPart: (id: string) => void }) {
   const studio = useStudio();
   const s = useSnapshot();
   const [filter, setFilter] = useState<LayerGroup | 'all'>('all');
   const [previewId, setPreviewId] = useState<string | null>(null);
   const [splitId, setSplitId] = useState<string | null>(null);
-  const [paintId, setPaintId] = useState<string | null>(null);
   const [qaOpen, setQaOpen] = useState(false);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const parts = s.model ? [...s.model.rig.parts].reverse() : [];
@@ -167,12 +166,6 @@ function LayersTab() {
     const rp = s.model.rig.parts.find((p) => p.id === splitId);
     return rp ? layerName(rp) : splitId;
   }, [s.lang, s.model, s.modelId, splitId]);
-  const paintTarget = useMemo(() => (paintId && s.model ? s.model.parts.find((p) => p.id === paintId) ?? null : null), [s.model, s.modelId, paintId]);
-  const paintTargetLabel = useMemo(() => {
-    if (!paintId || !s.model) return '';
-    const rp = s.model.rig.parts.find((p) => p.id === paintId);
-    return rp ? layerName(rp) : paintId;
-  }, [s.lang, s.model, s.modelId, paintId]);
   const existingIds = useMemo(() => (s.model ? s.model.parts.map((p) => p.id) : []), [s.model, s.modelId]);
   const filteredParts = parts.filter((rp) => filter === 'all' || layerGroup(rp.id, rp.group) === filter);
   const hasBrows = parts.some((rp) => /^brow_[lr]$/i.test(rp.id));
@@ -236,7 +229,7 @@ function LayersTab() {
                   </Flexbox>
                 </Flexbox>
                 <Text className={styles.mono} fontSize={12} type={'secondary'}>Z{rp.z}</Text>
-                <ActionIcon data-paint-part={rp.id} icon={Paintbrush} onClick={() => setPaintId(rp.id)} size={'small'} title={t('layerPaint.open')} />
+                <ActionIcon data-paint-part={rp.id} icon={Paintbrush} onClick={() => onPaintPart(rp.id)} size={'small'} title={t('layerPaint.open')} />
                 <ActionIcon data-split-part={rp.id} icon={Scissors} onClick={() => setSplitId(rp.id)} size={'small'} title={t('layerSplit.open')} />
                 <ActionIcon active={expanded} data-props-part={rp.id} icon={SlidersHorizontal} onClick={() => setExpandedId(expanded ? null : rp.id)} size={'small'} title={t('layerEdit.props')} />
                 <ActionIcon active={s.solo === rp.id} data-solo={rp.id} icon={ScanSearch} onClick={() => studio.setSolo(s.solo === rp.id ? null : rp.id)} size={'small'} title={t('solo')} />
@@ -425,20 +418,7 @@ function LayersTab() {
         onClose={() => setSplitId(null)}
         part={splitTarget}
       />
-      <LayerPaintModal
-        canvasSize={s.model?.canvas ?? { height: 1, width: 1 }}
-        label={paintTargetLabel}
-        onApply={(nextPart) => {
-          if (!paintTarget) return;
-          if (studio.applyPartEdit(paintTarget.id, nextPart)) {
-            studio.say(t('layerPaint.done').replace('{name}', paintTargetLabel));
-          }
-        }}
-        onClose={() => setPaintId(null)}
-        part={paintTarget}
-        source={s.model?.source ?? null}
-      />
-      <ProductionQaModal onClose={() => setQaOpen(false)} onTouchUpPart={(pid) => setPaintId(pid)} open={qaOpen} />
+      <ProductionQaModal onClose={() => setQaOpen(false)} onTouchUpPart={onPaintPart} open={qaOpen} />
     </Flexbox>
   );
 }
@@ -491,7 +471,7 @@ function PhysicsTab() {
 }
 
 /** The work being edited: its saved versions (go back to any of them) and the ways to take the model out. */
-function SettingsTab() {
+function SettingsTab({ onPaintPart }: { onPaintPart: (id: string) => void }) {
   const studio = useStudio();
   const s = useSnapshot();
   const [project, setProject] = useState<ProjectRow | null>(null);
@@ -549,7 +529,7 @@ function SettingsTab() {
           <Button block disabled={!s.model} icon={r.icon} id={r.id} key={r.id} onClick={r.run}>{r.label}</Button>
         ))}
       </PanelBlock>
-      <ProductionQaModal onClose={() => setQaOpen(false)} open={qaOpen} />
+      <ProductionQaModal onClose={() => setQaOpen(false)} onTouchUpPart={onPaintPart} open={qaOpen} />
       {currentId && (
         <PanelBlock data-testid="settings-advanced" gap={8} padding={12}>
           <Text weight={600}>{t('tab.advanced')}</Text>
@@ -683,13 +663,22 @@ function AssistantTab() {
 }
 
 export function RightPanel() {
+  const studio = useStudio();
+  const s = useSnapshot();
   const [tab, setTab] = useState('params');
+  const [paintId, setPaintId] = useState<string | null>(null);
   const booting = useBooting();
   useEffect(() => {
     const on = (e: Event) => setTab((e as CustomEvent<string>).detail);
     window.addEventListener('studio:right-tab', on);
     return () => window.removeEventListener('studio:right-tab', on);
   }, []);
+  const paintTarget = useMemo(() => (paintId && s.model ? s.model.parts.find((p) => p.id === paintId) ?? null : null), [s.model, s.modelId, paintId]);
+  const paintTargetLabel = useMemo(() => {
+    if (!paintId || !s.model) return '';
+    const rp = s.model.rig.parts.find((p) => p.id === paintId);
+    return rp ? layerName(rp) : paintId;
+  }, [s.lang, s.model, s.modelId, paintId]);
   return (
     <Flexbox className={styles.right} data-panel="right" gap={8}>
       {!booting && (
@@ -712,8 +701,21 @@ export function RightPanel() {
       <Flexbox gap={8} style={{ flex: 1, minHeight: 0, overflowY: 'auto', scrollbarWidth: 'thin' }}>
         {/* the chat stays mounted so a conversation (and a redraw in flight) survives a visit to another tab */}
         <div hidden={booting || tab !== 'assistant'}><AssistantTab /></div>
-        {booting ? <RightSkeleton /> : tab === 'params' ? <ParamsTab /> : tab === 'layers' ? <LayersTab /> : tab === 'settings' ? <SettingsTab /> : tab === 'physics' ? <PhysicsTab /> : null}
+        {booting ? <RightSkeleton /> : tab === 'params' ? <ParamsTab /> : tab === 'layers' ? <LayersTab onPaintPart={setPaintId} /> : tab === 'settings' ? <SettingsTab onPaintPart={setPaintId} /> : tab === 'physics' ? <PhysicsTab /> : null}
       </Flexbox>
+      <LayerPaintModal
+        canvasSize={s.model?.canvas ?? { height: 1, width: 1 }}
+        label={paintTargetLabel}
+        onApply={(nextPart) => {
+          if (!paintTarget) return;
+          if (studio.applyPartEdit(paintTarget.id, nextPart)) {
+            studio.say(t('layerPaint.done').replace('{name}', paintTargetLabel));
+          }
+        }}
+        onClose={() => setPaintId(null)}
+        part={paintTarget}
+        source={s.model?.source ?? null}
+      />
     </Flexbox>
   );
 }

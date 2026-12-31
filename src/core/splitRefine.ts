@@ -7849,6 +7849,7 @@ export interface ArmChestSeamRow {
   kind: 'bridge' | 'underlap';
   ly: number;
   signedGap: number;
+  torsoPartId?: string;
 }
 
 export interface ArmChestSeamAnalysis {
@@ -7969,7 +7970,7 @@ export function analyzeArmChestSeam(
   const backHairs = parts.filter((p) => /^back_hair/i.test(p.id));
 
   const isSubdivided = /^arm_[lr]_upper$/i.test(arm.id);
-  const upperEnd = Math.min(ah - 1, Math.round(ah * (isSubdivided ? 0.88 : 0.58)));
+  const upperEnd = isSubdivided ? ah - 1 : Math.min(ah - 1, Math.round(ah * 0.58));
   const inwardDir: 1 | -1 = side === 'l' ? 1 : -1;
 
   const src = opts.source ?? null;
@@ -8025,6 +8026,7 @@ export function analyzeArmChestSeam(
     ly: number;
     signedGap: number;
     sourceBridge: boolean;
+    torsoPartId: string;
   }
 
   const rows: ArmChestSeamRow[] = [];
@@ -8118,6 +8120,7 @@ export function analyzeArmChestSeam(
             kind: 'underlap',
             ly,
             signedGap,
+            torsoPartId: torsoPart.id,
           });
           thinOverlapRows++;
         }
@@ -8193,6 +8196,7 @@ export function analyzeArmChestSeam(
       ly,
       signedGap,
       sourceBridge: src ? sourceValidPx / gapLen >= 0.6 : false,
+      torsoPartId: torsoPart.id,
     });
   }
 
@@ -8214,10 +8218,24 @@ export function analyzeArmChestSeam(
         kind: 'bridge',
         ly: g.ly,
         signedGap: g.signedGap,
+        torsoPartId: g.torsoPartId,
       });
       bridgeRows++;
     }
   } else if (rawGaps.length > 0) {
+    // When the entire shoulder is detached/barely touching (not an already-attached shoulder with an open lower
+    // contrasting armpit pocket), allow bridging the closest shoulder contact band even across contrasting colors
+    // (e.g. bare shoulder skin next to a dark top or dark sleeve next to a white bodice).
+    const isDetachedShoulder = contactRows < 4 && totalOverlapPx < 36;
+    let minDetachedGap = Infinity;
+    if (isDetachedShoulder) {
+      for (const g of rawGaps) {
+        if (!g.coveredByGarment && g.signedGap <= noSourceMaxGap && g.signedGap < minDetachedGap) {
+          minDetachedGap = g.signedGap;
+        }
+      }
+    }
+
     // Group contiguous gap rows into vertical runs so narrow top tips of a wide open V-armpit are never misclassified
     let i = 0;
     while (i < rawGaps.length) {
@@ -8249,9 +8267,12 @@ export function analyzeArmChestSeam(
 
       for (const g of run) {
         if (g.coveredByGarment || g.signedGap > noSourceMaxGap) continue;
+        const isDetachedShoulderBand =
+          isDetachedShoulder && !isDivergingLowerArmpit && g.signedGap <= Math.min(noSourceMaxGap, minDetachedGap + 6);
         const shouldBridge =
           g.frontHairFrac >= 0.3 ||
           isTightHairlineRun ||
+          isDetachedShoulderBand ||
           (!isDivergingLowerArmpit && g.interiorDiff <= 45);
         if (shouldBridge) {
           rows.push({
@@ -8268,6 +8289,7 @@ export function analyzeArmChestSeam(
             kind: 'bridge',
             ly: g.ly,
             signedGap: g.signedGap,
+            torsoPartId: g.torsoPartId,
           });
           bridgeRows++;
         }
@@ -8343,25 +8365,24 @@ export function extendShoulderCapUnderTorso(
     const ah = arm.image.height;
     if (aw < 8 || ah < 16) continue;
 
-    // Never alter an arm promoted above face/head overlays
-    if (arm.z > Math.max(primaryBody.z + 2.5, 6)) continue;
-
     const analysis = analyzeArmChestSeam(arm, side, nextParts, layout, opts);
     if (analysis.rows.length === 0) continue;
 
     // Skip already-healthy seams: require either real bridgeable gap rows OR substantial thin-overlap exposure
     const needsBridge = analysis.bridgeRows >= 2;
     const minHealthyGlobalOverlap = Math.max(24, Math.min(Math.round(aw * ah * 0.015), 80));
+    const severelyThinOverlap = analysis.thinOverlapRows >= 1 && analysis.totalOverlapPx < 36;
     const needsUnderlap =
-      analysis.thinOverlapRows >= 4 &&
-      (analysis.totalOverlapPx < minHealthyGlobalOverlap ||
-        analysis.thinOverlapRows >= Math.max(12, Math.round((analysis.contactRows + analysis.bridgeRows) * 0.35)));
+      severelyThinOverlap ||
+      (analysis.thinOverlapRows >= 4 &&
+        (analysis.totalOverlapPx < minHealthyGlobalOverlap ||
+          analysis.thinOverlapRows >= Math.max(12, Math.round((analysis.contactRows + analysis.bridgeRows) * 0.35))));
     if (!needsBridge && !needsUnderlap) continue;
 
     const activeRows = needsBridge
       ? analysis.rows
       : analysis.rows.filter((r) => r.kind === 'underlap');
-    if (activeRows.length < 2) continue;
+    if (activeRows.length < (severelyThinOverlap ? 1 : 2)) continue;
 
     const inwardDir: 1 | -1 = side === 'l' ? 1 : -1;
     const frontHairs = nextParts.filter(
@@ -8476,7 +8497,8 @@ export function extendShoulderCapUnderTorso(
         }
       }
 
-      if (written >= 16) {
+      const minWritten = severelyThinOverlap ? Math.min(16, Math.max(4, activeRows.length * 4)) : 16;
+      if (written >= minWritten) {
         padAlphaEdges(outImg, 4, 16);
         if (nextParts === parts) nextParts = [...parts];
         const preservedPivot = arm.pivot ?? {
@@ -8492,95 +8514,112 @@ export function extendShoulderCapUnderTorso(
         if (!extendedIds.includes(arm.id)) extendedIds.push(arm.id);
       }
     } else {
-      // Foreground sleeve/arm (`arm.z >= primaryBody.z`): bridge gap & extend `primaryBody` outward strictly behind `arm`
-      const bw = primaryBody.image.width;
-      const bh = primaryBody.image.height;
-      const box = Math.round(primaryBody.x);
-      const boy = Math.round(primaryBody.y);
+      // Foreground sleeve/arm (`arm.z >= primaryBody.z`): bridge gap & extend each facing torso layer
+      // (body / jacket_torso / collar whose z <= arm.z) outward strictly behind `arm`
       const outwardDir: 1 | -1 = -inwardDir as 1 | -1;
-
-      let minWriteX = box;
-      let maxWriteX = box + bw - 1;
+      const rowsByTorso = new Map<number, ArmChestSeamRow[]>();
       for (const r of activeRows) {
-        const by = r.gy - boy;
-        if (by < 0 || by >= bh) continue;
-        const gapSteps = Math.max(0, r.signedGap);
-        const maxUnder = Math.min(analysis.extWidth, Math.max(10, Math.round(r.armWidth * 0.48)));
-        for (let step = 1; step <= gapSteps + maxUnder; step++) {
-          const gx = r.bodyOuterX + outwardDir * step;
-          if (step > gapSteps && !inPartInterior(arm, gx, r.gy, step <= gapSteps + 2 ? 0 : 2)) break;
-          if (gx < minWriteX) minWriteX = gx;
-          if (gx > maxWriteX) maxWriteX = gx;
+        let targetIdx = fallbackTorsoIdx;
+        if (r.torsoPartId) {
+          const idx = nextParts.findIndex((p) => p.id === r.torsoPartId);
+          if (idx >= 0 && nextParts[idx].z <= arm.z) targetIdx = idx;
         }
+        const list = rowsByTorso.get(targetIdx);
+        if (list) list.push(r);
+        else rowsByTorso.set(targetIdx, [r]);
       }
 
-      const padLeft = Math.max(0, box - minWriteX);
-      const padRight = Math.max(0, maxWriteX - (box + bw - 1));
-      const newW = bw + padLeft + padRight;
-      const newX = box - padLeft;
-      const outImg = createImage(newW, bh);
-      for (let y = 0; y < bh; y++) {
-        outImg.data.set(primaryBody.image.data.subarray(y * bw * 4, (y + 1) * bw * 4), (y * newW + padLeft) * 4);
-      }
-      const od = outImg.data;
-      let written = 0;
+      const minWritten = severelyThinOverlap ? Math.min(16, Math.max(4, activeRows.length * 4)) : 16;
+      for (const [torsoIdx, targetRows] of rowsByTorso) {
+        const torsoPart = nextParts[torsoIdx];
+        const bw = torsoPart.image.width;
+        const bh = torsoPart.image.height;
+        const box = Math.round(torsoPart.x);
+        const boy = Math.round(torsoPart.y);
 
-      for (const r of activeRows) {
-        const by = r.gy - boy;
-        if (by < 0 || by >= bh) continue;
-        const [aR, aG, aB] = smoothRgb(r.gy, true);
-        const [bR, bG, bB] = smoothRgb(r.gy, false);
-        const gapSteps = Math.max(0, r.signedGap);
-        const maxUnder = Math.min(analysis.extWidth, Math.max(10, Math.round(r.armWidth * 0.48)));
-
-        for (let step = 0; step <= gapSteps + maxUnder; step++) {
-          const gx = r.bodyOuterX + outwardDir * step;
-          if (step > gapSteps && !inPartInterior(arm, gx, r.gy, step <= gapSteps + 2 ? 0 : 2)) break;
-          const nx = gx - newX;
-          if (nx < 0 || nx >= newW) break;
-          const o = (by * newW + nx) * 4;
-          if (od[o + 3] >= 240) continue;
-
-          if (step <= gapSteps) {
-            if (src && gx >= 0 && gx < src.width && r.gy >= 0 && r.gy < src.height && !hasFrontHairAt(gx, r.gy) && src.data[(r.gy * src.width + gx) * 4 + 3] >= 200) {
-              const so = (r.gy * src.width + gx) * 4;
-              od[o] = src.data[so];
-              od[o + 1] = src.data[so + 1];
-              od[o + 2] = src.data[so + 2];
-              od[o + 3] = 255;
-            } else {
-              const mix = gapSteps > 0 ? step / gapSteps : 0;
-              od[o] = Math.round(bR * (1 - mix) + aR * mix);
-              od[o + 1] = Math.round(bG * (1 - mix) + aG * mix);
-              od[o + 2] = Math.round(bB * (1 - mix) + aB * mix);
-              od[o + 3] = 255;
-            }
-            written++;
-          } else {
-            const insideStep = step - gapSteps;
-            const t = insideStep / Math.max(1, maxUnder);
-            const fade = insideStep > maxUnder - 4 ? Math.max(0, (maxUnder - insideStep + 1) / 5) : 1;
-            const shade = 1 - 0.1 * t;
-            const alpha = Math.round(255 * fade);
-            if (alpha <= od[o + 3]) continue;
-            od[o] = Math.round(bR * shade);
-            od[o + 1] = Math.round(bG * shade);
-            od[o + 2] = Math.round(bB * shade);
-            od[o + 3] = alpha;
-            written++;
+        let minWriteX = box;
+        let maxWriteX = box + bw - 1;
+        for (const r of targetRows) {
+          const by = r.gy - boy;
+          if (by < 0 || by >= bh) continue;
+          const gapSteps = Math.max(0, r.signedGap);
+          const maxUnder = Math.min(analysis.extWidth, Math.max(10, Math.round(r.armWidth * 0.48)));
+          for (let step = 1; step <= gapSteps + maxUnder; step++) {
+            const gx = r.bodyOuterX + outwardDir * step;
+            if (step > gapSteps && !inPartInterior(arm, gx, r.gy, step <= gapSteps + 2 ? 0 : 2)) break;
+            if (gx < minWriteX) minWriteX = gx;
+            if (gx > maxWriteX) maxWriteX = gx;
           }
         }
-      }
 
-      if (written >= 16) {
-        padAlphaEdges(outImg, 4, 16);
-        if (nextParts === parts) nextParts = [...parts];
-        nextParts[fallbackTorsoIdx] = {
-          ...primaryBody,
-          image: outImg,
-          x: newX,
-        };
-        if (!extendedIds.includes(primaryBody.id)) extendedIds.push(primaryBody.id);
+        const padLeft = Math.max(0, box - minWriteX);
+        const padRight = Math.max(0, maxWriteX - (box + bw - 1));
+        const newW = bw + padLeft + padRight;
+        const newX = box - padLeft;
+        const outImg = createImage(newW, bh);
+        for (let y = 0; y < bh; y++) {
+          outImg.data.set(torsoPart.image.data.subarray(y * bw * 4, (y + 1) * bw * 4), (y * newW + padLeft) * 4);
+        }
+        const od = outImg.data;
+        let written = 0;
+
+        for (const r of targetRows) {
+          const by = r.gy - boy;
+          if (by < 0 || by >= bh) continue;
+          const [aR, aG, aB] = smoothRgb(r.gy, true);
+          const [bR, bG, bB] = smoothRgb(r.gy, false);
+          const gapSteps = Math.max(0, r.signedGap);
+          const maxUnder = Math.min(analysis.extWidth, Math.max(10, Math.round(r.armWidth * 0.48)));
+
+          for (let step = 0; step <= gapSteps + maxUnder; step++) {
+            const gx = r.bodyOuterX + outwardDir * step;
+            if (step > gapSteps && !inPartInterior(arm, gx, r.gy, step <= gapSteps + 2 ? 0 : 2)) break;
+            const nx = gx - newX;
+            if (nx < 0 || nx >= newW) break;
+            const o = (by * newW + nx) * 4;
+            if (od[o + 3] >= 240) continue;
+
+            if (step <= gapSteps) {
+              if (src && gx >= 0 && gx < src.width && r.gy >= 0 && r.gy < src.height && !hasFrontHairAt(gx, r.gy) && src.data[(r.gy * src.width + gx) * 4 + 3] >= 200) {
+                const so = (r.gy * src.width + gx) * 4;
+                od[o] = src.data[so];
+                od[o + 1] = src.data[so + 1];
+                od[o + 2] = src.data[so + 2];
+                od[o + 3] = 255;
+              } else {
+                const mix = gapSteps > 0 ? step / gapSteps : 0;
+                od[o] = Math.round(bR * (1 - mix) + aR * mix);
+                od[o + 1] = Math.round(bG * (1 - mix) + aG * mix);
+                od[o + 2] = Math.round(bB * (1 - mix) + aB * mix);
+                od[o + 3] = 255;
+              }
+              written++;
+            } else {
+              const insideStep = step - gapSteps;
+              const t = insideStep / Math.max(1, maxUnder);
+              const fade = insideStep > maxUnder - 4 ? Math.max(0, (maxUnder - insideStep + 1) / 5) : 1;
+              const shade = 1 - 0.1 * t;
+              const alpha = Math.round(255 * fade);
+              if (alpha <= od[o + 3]) continue;
+              od[o] = Math.round(bR * shade);
+              od[o + 1] = Math.round(bG * shade);
+              od[o + 2] = Math.round(bB * shade);
+              od[o + 3] = alpha;
+              written++;
+            }
+          }
+        }
+
+        if (written >= minWritten) {
+          padAlphaEdges(outImg, 4, 16);
+          if (nextParts === parts) nextParts = [...parts];
+          nextParts[torsoIdx] = {
+            ...torsoPart,
+            image: outImg,
+            x: newX,
+          };
+          if (!extendedIds.includes(torsoPart.id)) extendedIds.push(torsoPart.id);
+        }
       }
     }
   }
