@@ -560,10 +560,10 @@ export function buildEdgeOutpaintPrompt(
       : '';
 
   return [
-    `Outpaint ONLY the cropped character silhouette along ${edgeList} of this anime illustration into the empty pure white (#FFFFFF) margin beside it.`,
+    `Outpaint ONLY the cropped character silhouette along ${edgeList} of this anime illustration into the empty pure white (#FFFFFF) margin beside it, AND completely remove all original background behind and around the character.`,
     'LOCK every existing part of the character — exact pixel position, scale, pose, face, eyes, expression, hair, outfit, colours, lighting, brushwork, and line weight — 100% UNCHANGED and unmoved. Do NOT re-center, zoom, shrink, crop, or shift the character.',
     `Seamlessly extend and naturally complete ONLY the ${partsHint} that were sliced straight off at ${edgeList}, matching the exact lineart thickness, shading, highlights, fabric folds, and colour palette so there is zero visible cut line or seam.`,
-    `Keep the entire surrounding background pure flat solid white (#FFFFFF) with no scenery, no borders, no cast shadows, and no text.${bottomRule}`,
+    `ERASE 100% of the original background everywhere behind, between, and around the character — remove ALL scenic backgrounds, textured/patterned poster rectangles, grey paper blocks, frames, borders, gradients, cast shadows, typography, letters, text, logos, and corner artist signatures/watermarks — leaving ONLY the isolated character on a completely clean, uniform pure flat solid white (#FFFFFF) background.${bottomRule}`,
   ].join(' ');
 }
 
@@ -938,8 +938,9 @@ export function compositeOutpaintedImage(
   let addedForegroundPixels = 0;
 
   if (usedPixelLock) {
-    // Identify pure-white exterior background in `genScaled` via border flood-fill so any poster/magazine text
-    // or scenic backdrop cleanly erased by the model is NOT re-stamped back on top during interior pixel-locking.
+    // Identify pure-white (or transparent) exterior background in `genScaled` via border flood-fill so any
+    // poster/magazine backdrop, textured rectangle, text, or signature cleanly erased by the model is NOT
+    // re-stamped back on top during interior pixel-locking.
     const gw = genScaled.width;
     const gh = genScaled.height;
     const gd = genScaled.data;
@@ -951,7 +952,7 @@ export function compositeOutpaintedImage(
       const seed = (p: number) => {
         if (genExteriorBg[p]) return;
         const o = p * 4;
-        if (gd[o] >= 248 && gd[o + 1] >= 248 && gd[o + 2] >= 248) {
+        if (gd[o + 3] < 32 || (gd[o] >= 242 && gd[o + 1] >= 242 && gd[o + 2] >= 242)) {
           genExteriorBg[p] = 1;
           q[tail++] = p;
         }
@@ -1030,15 +1031,36 @@ export function compositeOutpaintedImage(
             od[doff + 3] = 255;
             continue;
           }
+          // If directly adjacent to erased exterior background (1-2px silhouette rim) and model changed it cleanly,
+          // prefer the model's clean silhouette transition over re-stamping original background halo pixels.
+          const nearErasedBg =
+            (agx > 0 && genExteriorBg[agy * gw + (agx - 1)]) ||
+            (agx + 1 < gw && genExteriorBg[agy * gw + (agx + 1)]) ||
+            (agy > 0 && genExteriorBg[(agy - 1) * gw + agx]) ||
+            (agy + 1 < gh && genExteriorBg[(agy + 1) * gw + agx]);
           const lx = x - ox;
           const ly = y - oy;
+          const so = (ly * ow + lx) * 4;
+          if (nearErasedBg) {
+            const go = (agy * gw + agx) * 4;
+            const dBg =
+              Math.abs(gd[go] - origD[so]) +
+              Math.abs(gd[go + 1] - origD[so + 1]) +
+              Math.abs(gd[go + 2] - origD[so + 2]);
+            if (dBg > 45) {
+              od[doff] = gd[go];
+              od[doff + 1] = gd[go + 1];
+              od[doff + 2] = gd[go + 2];
+              od[doff + 3] = 255;
+              continue;
+            }
+          }
           let dEdge = Infinity;
           if (hasL) dEdge = Math.min(dEdge, lx);
           if (hasR) dEdge = Math.min(dEdge, ow - 1 - lx);
           if (hasT) dEdge = Math.min(dEdge, ly);
           if (hasB) dEdge = Math.min(dEdge, oh - 1 - ly);
 
-          const so = (ly * ow + lx) * 4;
           if (dEdge >= featherPx) {
             od[doff] = origD[so];
             od[doff + 1] = origD[so + 1];

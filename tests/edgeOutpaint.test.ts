@@ -577,6 +577,34 @@ describe('single-layer cropped-edge outpaint (headwear/arms without full re-spli
     expect(computeSingleLayerExpandGeom(1000, 1500, { h: 1500, w: 1000, x: 0, y: 0 }, ['bottom'])).toBeNull();
   });
 
+  it('does not re-stamp erased poster text or scenic backdrop back over pure-white background during pixel-locking', () => {
+    const orig = makeWhiteImage(120, 160);
+    // Character in center
+    fillRect(orig, 35, 30, 85, 160, [180, 90, 120, 255]);
+    // Dark poster text block floating in the upper-left background
+    fillRect(orig, 4, 8, 22, 28, [30, 35, 50, 255]);
+
+    const layout = computeOutpaintLayout(120, 160, ['top', 'bottom'], { bottomTouched: true, maxSide: 400 });
+    const { canvas, cleanedOriginal } = prepareOutpaintCanvas(orig, layout);
+    const gen: RawImage = { data: new Uint8ClampedArray(canvas.data), height: canvas.height, width: canvas.width };
+    // Model cleanly erases the upper-left poster text to pure white #FFFFFF and completes legs below
+    fillRect(gen, layout.origRect.x, layout.origRect.y, layout.origRect.x + 28, layout.origRect.y + 34, [255, 255, 255, 255]);
+    const oy1 = layout.origRect.y + layout.origRect.h;
+    fillRect(gen, layout.origRect.x + 35, oy1, layout.origRect.x + 85, layout.canvasH - 20, [215, 185, 180, 255]);
+
+    const comp = compositeOutpaintedImage(cleanedOriginal, gen, layout);
+    expect(comp.usedPixelLock).toBe(true);
+    // Verify no dark text pixels survived in the upper-left corner of the composited result
+    let darkTopLeft = 0;
+    for (let y = 0; y < Math.min(comp.image.height, 45); y++) {
+      for (let x = 0; x < Math.min(comp.image.width, 30); x++) {
+        const o = (y * comp.image.width + x) * 4;
+        if (comp.image.data[o] < 100 && comp.image.data[o + 1] < 100 && comp.image.data[o + 2] < 100) darkTopLeft++;
+      }
+    }
+    expect(darkTopLeft).toBe(0);
+  });
+
   it('infers cropped edges from medium-severity framing_crop on full-bleed magazine/scenic artwork', () => {
     const pixel = {
       bottomTouched: true,
