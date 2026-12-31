@@ -1,7 +1,8 @@
 import { Flexbox, Text } from '@lobehub/ui';
-import { Images, Upload, Wand2 } from 'lucide-react';
+import { Bot, Images, Upload, Wand2 } from 'lucide-react';
 import type { ComponentType, ReactNode } from 'react';
 
+import { configuredAgentSplitUrl } from '../../../config.ts';
 import { t } from '../../i18n.ts';
 import { PanelBlock } from '../PanelBlock.tsx';
 import { Gate } from './Gate.tsx';
@@ -37,11 +38,15 @@ function StartCard({ disabled, hint, icon: Icon, id, onClick, title }: { disable
 /** The ways of creating: each is a card. Importing a layered file needs no account, so it sits outside the sign-in gate. `onPick` runs first (it closes the dialog); `target` rides on the event so the receiver knows what the result is for. */
 export function NewWorkPane({ onPick, target = 'character', wb }: { onPick?: () => void; target?: string; wb: Workbench }) {
   const go = (name: string) => () => { onPick?.(); fire(name, target)(); };
+  const agentSplitUrl = configuredAgentSplitUrl();
   const cards = (
     <>
       <StartCard hint={t('sw.aiBody')} icon={Wand2} id="generate" onClick={go('studio:newwork')} title={t('sw.aiTitle')} />
       <StartCard hint={t('sw.byUploadHint')} icon={Upload} id="upload" onClick={go('studio:upload')} title={t('sw.byUpload')} />
       <StartCard hint={t('sp.emptyBody')} icon={Images} id="gallery" onClick={go('studio:gallery')} title={t('sp.pickArtwork')} />
+      {agentSplitUrl && (
+        <StartCard hint={t('sw.agentSplitHint')} icon={Bot} id="agent-split" onClick={go('studio:agent-split')} title={t('sw.agentSplit')} />
+      )}
     </>
   );
   return (

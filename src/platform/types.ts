@@ -29,6 +29,8 @@ export interface PlatformServices {
     analyzeSplitParts?(imageUrl: string): Promise<SplitArtworkAnalysis | null>;
     detectParts(imageUrl: string): Promise<DetectedPart[]>;
     fetchGeneratedBlob(url: string): Promise<Blob>;
+    /** Optional server-proxied fetch for importing a remote layered `.zip` / `.psd` / `.png` (e.g. exported by a LobeHub Agent). */
+    fetchImportFile?(url: string): Promise<{ blob: Blob; name: string }>;
     fetchImagePricing(): Promise<ModelPricing | null>;
     /** A link an image tag can show for a generated picture's address. */
     generatedImageUrl(url: string): string;

@@ -4,6 +4,8 @@ import { LazyMotion, domAnimation } from 'motion/react';
 import * as m from 'motion/react-m';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
+import { parseImportParams, stripImportParams } from '../lib/importUrl.ts';
+import { fetchImportFile } from '../platform/index.ts';
 import { AccountProvider, useAccount } from './account.tsx';
 import { StageSkeleton } from './components/LoadingSkeleton.tsx';
 import { LeftPanel } from './components/LeftPanel.tsx';
@@ -62,14 +64,42 @@ function Shell({ studio }: { studio: Studio }) {
     };
   }, [studio]);
 
-  // Wait for account session once, then restore the user's last edited character & look (or fall back to the default sample).
+  // Wait for account session once, then handle `?import=<url>` if present or restore the user's last edited character & look.
   useEffect(() => {
     if (account.session === 'loading') return;
     const userId = account.user?.id ?? null;
     studio.setActiveUser(userId);
     if (bootedRef.current) return;
     bootedRef.current = true;
-    void studio.restoreLastWork(userId);
+    const importReq = parseImportParams(window.location.search);
+    if (!importReq) {
+      void studio.restoreLastWork(userId);
+      return;
+    }
+    try {
+      window.history.replaceState(null, '', stripImportParams(window.location.href));
+    } catch {
+      // ignore history errors in restricted frames
+    }
+    void (async () => {
+      try {
+        if (importReq.target === 'look') {
+          await studio.restoreLastWork(userId);
+          const { blob, name } = await fetchImportFile(importReq.url);
+          const file = new File([blob], name, { type: blob.type });
+          if (studio.getSnapshot().model) await studio.addLookFromLayers([file]);
+          else await studio.loadLayered([file]);
+          return;
+        }
+        studio.say(t('agentSplit.importing'));
+        const { blob, name } = await fetchImportFile(importReq.url);
+        const file = new File([blob], name, { type: blob.type });
+        await studio.loadLayered([file]);
+      } catch (e) {
+        studio.say(`${t('failed')}: ${(e as Error).message}`);
+        if (!studio.getSnapshot().model) await studio.restoreLastWork(userId);
+      }
+    })();
   }, [studio, account.session, account.user?.id]);
 
   // theme follows the studio state (Lobe UI reads `data-theme` on any ancestor)
