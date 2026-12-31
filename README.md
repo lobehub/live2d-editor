@@ -288,7 +288,7 @@ The sample character is **not** covered by that license. It is a character gener
 
 ---
 
-Copyright © 2026 [LobeHub][profile-link].<br />
+Copyright © 2027 [LobeHub][profile-link].<br />
 This project is [MIT](./LICENSE) licensed.
 
 <!-- LINK GROUP -->
