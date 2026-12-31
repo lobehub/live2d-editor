@@ -8,6 +8,8 @@ export interface EditorConfig {
   assetsBase?: string;
   /** Full address of the samples index (`index.json`); default: `<assetsBase>sample/index.json`. */
   samplesUrl?: string;
+  /** Optional shared LobeHub Agent URL (e.g. `https://lobehub.com/a/live2d`) shown as a conversational split entry in "New character / look". */
+  agentSplitUrl?: string;
 }
 
 let config: EditorConfig = {};
@@ -18,3 +20,4 @@ export const configureEditor = (next: EditorConfig): void => {
 
 export const assetsBase = (): string => config.assetsBase ?? import.meta.env.BASE_URL;
 export const configuredSamplesUrl = (): string | undefined => config.samplesUrl;
+export const configuredAgentSplitUrl = (): string | undefined => config.agentSplitUrl?.trim() || undefined;

@@ -1,3 +1,4 @@
+import { extractImportFileName } from '../lib/importUrl.ts';
 import { createLocalPlatform } from './local.ts';
 import { indexedDb, memoryDb } from './localDb.ts';
 import type { PlatformServices } from './types.ts';
@@ -35,6 +36,14 @@ export const signOut: PlatformServices['account']['signOut'] = ((...args: never[
 export const signInUrl: PlatformServices['account']['signInUrl'] = ((...args: never[]) => (platform().account.signInUrl as (...a: never[]) => unknown)(...args)) as never;
 export const askAssistant: PlatformServices['ai']['askAssistant'] = ((...args: never[]) => (platform().ai.askAssistant as (...a: never[]) => unknown)(...args)) as never;
 export const fetchGeneratedBlob: PlatformServices['ai']['fetchGeneratedBlob'] = ((...args: never[]) => (platform().ai.fetchGeneratedBlob as (...a: never[]) => unknown)(...args)) as never;
+export const fetchImportFile = async (url: string): Promise<{ blob: Blob; name: string }> => {
+  const custom = platform().ai.fetchImportFile;
+  if (custom) return custom(url);
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`import fetch: ${res.status}`);
+  const blob = await res.blob();
+  return { blob, name: extractImportFileName(url, res.headers.get('content-disposition'), res.headers.get('content-type')) };
+};
 export const generateImage: PlatformServices['ai']['generateImage'] = ((...args: never[]) => (platform().ai.generateImage as (...a: never[]) => unknown)(...args)) as never;
 export const uploadReference: PlatformServices['ai']['uploadReference'] = ((...args: never[]) => (platform().ai.uploadReference as (...a: never[]) => unknown)(...args)) as never;
 export const createImageTopic: PlatformServices['ai']['createImageTopic'] = ((...args: never[]) => (platform().ai.createImageTopic as (...a: never[]) => unknown)(...args)) as never;

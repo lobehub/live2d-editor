@@ -10,6 +10,7 @@ import { rawToCanvas } from '../imageio.ts';
 import { CreationsPane } from './workbench/CreationsPane.tsx';
 import { ProjectSwitcher, WorksPane } from './ProjectSwitcher.tsx';
 import { AccountMenu } from './AccountMenu.tsx';
+import { AgentSplitModal } from './workbench/AgentSplitModal.tsx';
 import { CreateModal, type CreateTarget } from './workbench/CreateModal.tsx';
 import { SplitPane } from './workbench/SplitPane.tsx';
 import { SplitWizardModal, type WizardTarget } from './workbench/SplitWizardModal.tsx';
@@ -76,6 +77,7 @@ export function LeftPanel() {
   // what creating is for: a new character, or a new look of the one on the stage; set by every way in, so a later entry never inherits it
   const target = useRef<CreateTarget | 'replace'>('character');
   const [createOpen, setCreateOpen] = useState<CreateTarget | null>(null);
+  const [agentSplitOpen, setAgentSplitOpen] = useState<CreateTarget | null>(null);
   // the gallery is a dialog opened from the top bar, next to the workshop
   const [galleryOpen, setGalleryOpen] = useState(false);
   // the character list is a dialog opened from the character card (switch to another character)
@@ -94,6 +96,11 @@ export function LeftPanel() {
     const upload = (e: Event) => { mark(e); aiRef.current?.click(); };
     const gallery = (e: Event) => { mark(e); setGalleryOpen(true); };
     const layered = (e: Event) => { mark(e); layerRef.current?.click(); };
+    const agentSplit = (e: Event) => {
+      const next: CreateTarget = (e as CustomEvent<string>).detail === 'look' ? 'look' : 'character';
+      target.current = next;
+      setAgentSplitOpen(next);
+    };
     const local = () => fileRef.current?.click();
     const resplit = () => resplitRef.current();
     const repair = (e: Event) => {
@@ -107,10 +114,11 @@ export function LeftPanel() {
     window.addEventListener('studio:upload', upload);
     window.addEventListener('studio:gallery', gallery);
     window.addEventListener('studio:layered', layered);
+    window.addEventListener('studio:agent-split', agentSplit);
     window.addEventListener('studio:local', local);
     window.addEventListener('studio:resplit', resplit);
     window.addEventListener('studio:repair-layers', repair);
-    return () => { window.removeEventListener('studio:newwork', mark); window.removeEventListener('studio:create', create); window.removeEventListener('studio:local', local); window.removeEventListener('studio:resplit', resplit); window.removeEventListener('studio:repair-layers', repair); window.removeEventListener('studio:tab', on); window.removeEventListener('studio:upload', upload); window.removeEventListener('studio:gallery', gallery); window.removeEventListener('studio:layered', layered); };
+    return () => { window.removeEventListener('studio:newwork', mark); window.removeEventListener('studio:create', create); window.removeEventListener('studio:local', local); window.removeEventListener('studio:resplit', resplit); window.removeEventListener('studio:repair-layers', repair); window.removeEventListener('studio:tab', on); window.removeEventListener('studio:upload', upload); window.removeEventListener('studio:gallery', gallery); window.removeEventListener('studio:layered', layered); window.removeEventListener('studio:agent-split', agentSplit); };
   }, []);
   const booting = useBooting();
   const account = useAccount();
@@ -452,6 +460,7 @@ export function LeftPanel() {
         </div>
       </Modal>
       <CreateModal onClose={() => setCreateOpen(null)} open={createOpen !== null} target={createOpen ?? 'character'} wb={wb} />
+      <AgentSplitModal onClose={() => setAgentSplitOpen(null)} open={agentSplitOpen !== null} target={agentSplitOpen ?? 'character'} />
       <SplitWizardModal
         onCancel={handleWizardCancel}
         onEnterEditor={handleWizardEnterEditor}
