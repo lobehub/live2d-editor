@@ -28,8 +28,8 @@ import {
   type AnalyzablePartKey,
   type CloseupId,
   defaultSubdivisionForTier,
+  estimateLayerListCredits,
   isUltraTier,
-  layerResolution,
   type Rect,
   type SplitArtworkAnalysis,
   type SplitCustomPlan,
@@ -1046,7 +1046,7 @@ function WizardBody({
     ];
   }, [customPlan, selectedTier]);
 
-  // Live cost estimate reflecting the user's exact checked/skipped selections (including optional edge outpaint)
+  // Live cost estimate reflecting the user's exact checked/skipped selections (with sprite-sheet batching + optional edge outpaint)
   const selectedCredits = useMemo(() => {
     if (!wb.pricing) return undefined;
     const outpaintAddon = outpaintEnabled ? (outpaintExtraCredits ?? 0) : 0;
@@ -1054,13 +1054,8 @@ function WizardBody({
       const tierObj = TIERS.find((x) => x.id === selectedTier)!;
       return tierCredits(tierObj, wb.pricing);
     }
-    let total = outpaintAddon;
-    for (const id of plannedNbLayerIds) {
-      const each = imageCredits(wb.pricing, { inputImages: 1, resolution: layerResolution(id) });
-      if (each === undefined) return undefined;
-      total += each;
-    }
-    return total;
+    const base = estimateLayerListCredits(plannedNbLayerIds, wb.pricing);
+    return base === undefined ? undefined : outpaintAddon + base;
   }, [
     outpaintEnabled,
     outpaintExtraCredits,

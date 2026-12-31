@@ -19,6 +19,14 @@ import {
 } from '../core/edgeOutpaint.ts';
 import { deriveProceduralLayers, extractResidualAccessories, subdivideHairLayers } from '../core/hybridSplit.ts';
 import { autoHealProductionQA } from '../core/qaAutoHeal.ts';
+import {
+  buildSpriteSheetPrompt,
+  computeSpriteSheetGeometry,
+  sliceSpriteSheet,
+  spriteCellCaption,
+  type SpriteBatchPlanItem,
+  type SpriteSheetGeometry,
+} from '../core/spriteSheet.ts';
 import { cleanReferenceBackground, isFaceLayoutCorrupted, resolveFaceLayoutFromLayers, sanitizeLayout, type FullLayerSample } from '../core/segmentation.ts';
 import {
   alignEyeScleraToPeers,
@@ -552,6 +560,145 @@ export async function drawLayer(
   const topicId = await ctx.topic;
   const img = await generateImage({ aspectRatio, imageUrls: [reference], prompt: LAYER_PREFIX + finalPrompt, resolution: layerResolution(id), topicId }, { onStatus, signal });
   return new File([await fetchGeneratedBlob(img.url)], `${id}.png`, { type: 'image/png' });
+}
+
+export interface SpriteSheetBatchResult {
+  blankIds: SplitLayerId[];
+  calibrationMatch: number;
+  files: Map<SplitLayerId, File>;
+}
+
+/** Composes the tiled reference grid sheet (numbered cells + white caption strips + trailing ORIGINAL calibration cell). */
+function composeSpriteSheetCanvas(tile: RawImage, geo: SpriteSheetGeometry, captions: readonly string[]): HTMLCanvasElement {
+  const c = document.createElement('canvas');
+  c.width = geo.sheetW;
+  c.height = geo.sheetH;
+  const g = c.getContext('2d')!;
+  g.fillStyle = '#808080';
+  g.fillRect(0, 0, c.width, c.height);
+  g.imageSmoothingQuality = 'high';
+
+  const tileCanvas = rawToCanvas(tile);
+  const bandH = Math.max(12, geo.cellH - geo.cellImgH);
+  const fontSize = Math.max(11, Math.round(bandH * 0.56));
+  const totalSlots = geo.cols * geo.rows;
+
+  for (let i = 0; i < totalSlots; i++) {
+    const r = Math.floor(i / geo.cols);
+    const col = i % geo.cols;
+    const x0 = Math.round(col * geo.cellW);
+    const y0 = Math.round(r * geo.cellH);
+    const cw = Math.round((col + 1) * geo.cellW) - x0;
+    const ch = Math.round((r + 1) * geo.cellH) - y0;
+    const imgH = Math.max(1, Math.round(geo.cellImgH));
+
+    if (i < geo.populated) {
+      g.drawImage(tileCanvas, 0, 0, tile.width, tile.height, x0, y0, cw, imgH);
+      g.fillStyle = '#ffffff';
+      g.fillRect(x0, y0 + imgH, cw, Math.max(1, ch - imgH));
+      g.fillStyle = '#000000';
+      g.font = `bold ${fontSize}px sans-serif`;
+      g.textBaseline = 'middle';
+      const label = i < captions.length ? `${i + 1}. ${captions[i]}` : `${i + 1}. ORIGINAL`;
+      g.fillText(label, x0 + Math.max(6, Math.round(cw * 0.02)), y0 + imgH + Math.max(1, ch - imgH) / 2, cw - 12);
+    } else {
+      g.fillStyle = '#808080';
+      g.fillRect(x0, y0, cw, ch);
+    }
+    g.strokeStyle = '#3c3c3c';
+    g.lineWidth = 2;
+    g.strokeRect(x0 + 1, y0 + 1, Math.max(1, cw - 2), Math.max(1, ch - 2));
+  }
+  return c;
+}
+
+/**
+ * Draws a break-even batch of layers in a SINGLE Nano Banana 3 sprite-sheet call, then slices, shift-aligns,
+ * and affine-color-calibrates every part against the trailing ORIGINAL cell. Throws if calibration fails so
+ * the caller transparently falls back to individual layer generation.
+ */
+export async function drawSpriteSheetBatch(
+  ctx: SplitCtx,
+  batch: SpriteBatchPlanItem,
+  promptsById: ReadonlyMap<SplitLayerId, string>,
+  signal: AbortSignal,
+  onStatus?: (s: string) => void,
+): Promise<SpriteSheetBatchResult> {
+  let tile: RawImage;
+  let outputW: number;
+  let outputH: number;
+  if (batch.bucket === 'face' || batch.bucket === 'eyes') {
+    const crop = ctx.crops.get(batch.bucket);
+    if (!crop) throw new Error(`missing ${batch.bucket} crop for sprite sheet`);
+    tile = await blobToRaw(crop.blob, 1536);
+    outputW = tile.width;
+    outputH = tile.height;
+  } else {
+    tile = ctx.raw;
+    // Keep 2K hero layers at full source resolution; 1K small layers at ~1024px long side (matching individual 1K)
+    if (batch.bucket === 'full_1k') {
+      const s = Math.min(1, 1024 / Math.max(tile.width, tile.height));
+      outputW = Math.max(1, Math.round(tile.width * s));
+      outputH = Math.max(1, Math.round(tile.height * s));
+    } else {
+      outputW = tile.width;
+      outputH = tile.height;
+    }
+  }
+  if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
+
+  const entries = batch.ids.map((id) => ({
+    caption: spriteCellCaption(id),
+    id,
+    prompt: promptsById.get(id) ?? '',
+  }));
+  const geo = computeSpriteSheetGeometry(tile.width, tile.height, batch.ids.length, 2048);
+  const sheetCanvas = composeSpriteSheetCanvas(tile, geo, entries.map((e) => e.caption));
+  let sheetBlob = await toBlob(sheetCanvas, 'image/jpeg', 0.93);
+  if (sheetBlob.size > MAX_REFERENCE_BYTES) sheetBlob = await toBlob(sheetCanvas, 'image/jpeg', 0.86);
+  if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
+
+  const refUrl = await uploadReference(sheetBlob, `live2d-sheet-${batch.bucket}-${batch.ids.length}.jpg`);
+  if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
+
+  ctx.topic ??= createImageTopic();
+  const topicId = await ctx.topic;
+  const prompt = buildSpriteSheetPrompt(batch.bucket, entries);
+  const img = await generateImage(
+    {
+      aspectRatio: geo.aspect,
+      imageUrls: [refUrl],
+      prompt,
+      resolution: batch.resolution,
+      topicId,
+    },
+    { onStatus, signal },
+  );
+  if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
+
+  const genBlob = await fetchGeneratedBlob(img.url);
+  if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
+
+  const maxDecode = batch.resolution === '4K' ? 4096 : 2048;
+  const genRaw = await blobToRaw(genBlob, maxDecode);
+  if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
+
+  const sliced = sliceSpriteSheet(genRaw, geo, batch.ids, tile, { outputHeight: outputH, outputWidth: outputW });
+  if (!sliced.calibrationOk) {
+    throw new Error(`sprite sheet calibration below threshold (${(sliced.calibrationMatch * 100).toFixed(0)}%)`);
+  }
+
+  const files = new Map<SplitLayerId, File>();
+  const blankIds: SplitLayerId[] = [];
+  for (const cell of sliced.cells) {
+    if (cell.blank) {
+      blankIds.push(cell.id);
+      continue;
+    }
+    const png = await toBlob(rawToCanvas(cell.image), 'image/png');
+    files.set(cell.id, new File([png], `${cell.id}.png`, { type: 'image/png' }));
+  }
+  return { blankIds, calibrationMatch: sliced.calibrationMatch, files };
 }
 
 export interface DoneLayer { file: File; /** Close-up geometry active when this layer was drawn, so later crop refinements never shift already-drawn close-ups. */ geom?: CloseupGeom; version: number }

@@ -1,4 +1,5 @@
 import type { CroppedEdge, EdgeCropReport } from '../core/edgeOutpaint.ts';
+import { planSpriteBatches, type SpriteBatchPlanItem, type SpriteSheetBucket } from '../core/spriteSheet.ts';
 import type { ModelPricing } from './imageCost.ts';
 import { imageCredits } from './imageCost.ts';
 
@@ -538,8 +539,59 @@ export const unionRect = (a: Rect, b: Rect): Rect => {
   return { h: Math.max(a.y + a.h, b.y + b.h) - y0, w: Math.max(a.x + a.w, b.x + b.w) - x0, x: x0, y: y0 };
 };
 
-/** Credits for a whole split, from the model's live price; undefined while the price is unknown. */
-export const tierCredits = (tier: Tier, pricing: ModelPricing | null | undefined): number | undefined => {
+/** Maps a layer id to its sprite-sheet batching bucket (matching reference crop and target pixel resolution). */
+export const layerSpriteBucket = (id: string): SpriteSheetBucket => {
+  if (id in CLOSEUPS) return CLOSEUPS[id as CloseupId].crop;
+  return layerResolution(id) === '2K' ? 'full_2k' : 'full_1k';
+};
+
+/**
+ * High-sensitivity base & anatomical eye layers that stay solo (1K individual call) so skin tone,
+ * full round iris inpainting, crisp white eye highlights, and eyelid creases match commercial single-layer quality.
+ */
+export const SOLO_ONLY_LAYERS = new Set<string>([
+  'face',
+  'eye_sclera',
+  'eye_iris',
+  'eye_highlight',
+  'eye_lashes',
+  'eye_crease',
+]);
+
+/** Plans break-even sprite-sheet batches for a list of layer ids without sacrificing per-layer pixel resolution. */
+export const planLayerBatches = (
+  ids: readonly string[],
+  opts?: { anchorIds?: ReadonlySet<string>; excludeIds?: ReadonlySet<string> },
+): SpriteBatchPlanItem[] => {
+  const mergedExclude = new Set<string>(SOLO_ONLY_LAYERS);
+  if (opts?.excludeIds) for (const id of opts.excludeIds) mergedExclude.add(id);
+  return planSpriteBatches(ids, layerSpriteBucket, {
+    ...(opts?.anchorIds ? { anchorIds: opts.anchorIds } : {}),
+    excludeIds: mergedExclude,
+  });
+};
+
+/** Credits for drawing an arbitrary list of layers using sprite-sheet batching; undefined while the price is unknown. */
+export const estimateLayerListCredits = (
+  ids: readonly string[],
+  pricing: ModelPricing | null | undefined,
+): number | undefined => {
+  if (!pricing) return undefined;
+  const batches = planLayerBatches(ids);
+  let total = 0;
+  for (const batch of batches) {
+    const each = imageCredits(pricing, { inputImages: 1, resolution: batch.resolution });
+    if (each === undefined) return undefined;
+    total += each;
+  }
+  return total;
+};
+
+/** Total Nano Banana API calls a tier needs after sprite-sheet batching (much fewer than `tierImages(tier)`). */
+export const tierApiCalls = (tier: Tier): number => planLayerBatches([...tier.layers, ...tier.closeups]).length;
+
+/** Legacy per-layer unbatched credits for a tier (one generation per layer), kept for savings comparison. */
+export const unbatchedTierCredits = (tier: Tier, pricing: ModelPricing | null | undefined): number | undefined => {
   let total = 0;
   for (const id of [...tier.layers, ...tier.closeups]) {
     const each = imageCredits(pricing, { inputImages: 1, resolution: layerResolution(id) });
@@ -548,6 +600,10 @@ export const tierCredits = (tier: Tier, pricing: ModelPricing | null | undefined
   }
   return total;
 };
+
+/** Credits for a whole split (with break-even sprite-sheet batching), from the model's live price; undefined while unknown. */
+export const tierCredits = (tier: Tier, pricing: ModelPricing | null | undefined): number | undefined =>
+  estimateLayerListCredits([...tier.layers, ...tier.closeups], pricing);
 
 /** The share of a rectangle (in the layer's own pixels) that the layer paints over: how much of it is mostly opaque. */
 export const opaqueShare = (rgba: Uint8ClampedArray, width: number, height: number, rect: Rect, alpha = 128): number => {
