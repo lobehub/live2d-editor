@@ -685,6 +685,8 @@ describe('assembleSplit mixed 1K/2K full-canvas layers and drift warnings', () =
     expect(recoveredHat!.z).toBeGreaterThanOrEqual(12);
     expect(recoveredHat!.y).toBeLessThan(30);
     expect(assembled.enhancement?.residualAccessoryParts).toContain('headwear');
+    expect(assembled.recoveredLayers?.headwear).toBeDefined();
+    expect(assembled.recoveredLayers!.headwear!.width).toBeGreaterThan(0);
 
     // 3. Body-area alignment diffs were NOT carved into fake Ultra body accessories
     expect(assembled.manifest.parts.some((p) => p.id.startsWith('acc_soft_body_res') || p.id.startsWith('acc_hard_body_res'))).toBe(false);
@@ -694,6 +696,7 @@ describe('assembleSplit mixed 1K/2K full-canvas layers and drift warnings', () =
     doneFailed.delete('headwear');
     const assembledFailed = await assembleSplit(ctx, 'ultra-failed-hat', ids, doneFailed, new Map());
     expect(assembledFailed.manifest.parts.some((p) => p.id === 'headwear')).toBe(true);
+    expect(assembledFailed.recoveredLayers?.headwear).toBeDefined();
 
     // 5. Normal non-empty headwear suppresses residual carving completely (no duplicate headwear or body residuals)
     const validHeadwear1K = makeSurface(W / 2, H / 2);
@@ -704,6 +707,7 @@ describe('assembleSplit mixed 1K/2K full-canvas layers and drift warnings', () =
     doneValid.set('headwear', { file: makeLayerFile('headwear.png', validHeadwear1K), version: 1 });
     const assembledValid = await assembleSplit(ctx, 'ultra-valid-hat', ids, doneValid, new Map());
     expect(assembledValid.warnings.headwear).toBeUndefined();
+    expect(assembledValid.recoveredLayers).toBeUndefined();
     expect(assembledValid.enhancement?.residualAccessoryParts ?? []).toEqual([]);
   });
 

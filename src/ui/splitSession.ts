@@ -82,6 +82,8 @@ export interface SplitLayerState {
   labelZh?: string;
   /** the layer is drawn but something about it needs a look (a front hair that covers the face) */
   warn: string;
+  /** true when the layer was restored locally from the source artwork after AI returned empty or failed */
+  recovered?: boolean;
   /** the part of the prompt a person can edit */
   prompt: string;
   status: LayerStatus;
@@ -286,6 +288,8 @@ export class SplitSession {
   private refinedAnchorSig = '';
   private refineInFlight: Promise<void> | null = null;
   private cleanedFaceSig = '';
+  private readonly recoveredLayerSigs = new Map<SplitLayerId, string>();
+  private restored = false;
   private readonly states = new Map<SplitLayerId, Omit<SplitLayerState, 'id'>>();
   private snap: SplitSnapshot;
   private tier: Tier = TIERS[0];
@@ -536,6 +540,7 @@ export class SplitSession {
     this.detected = true;
     this.started = true;
     this.sourceFrame = opts.sourceFrame ?? null;
+    this.restored = true;
     this.muted = opts.assemble === false;
     this.setTier((opts.tierId as Tier['id'] | undefined) ?? tierForLayers([...layers.keys()]));
     // accessories that came with the layers (a sample pack's ahoge, ears, tail, or detected custom accessories) are listed and kept
@@ -1107,7 +1112,7 @@ export class SplitSession {
     this.queue.length = 0;
     this.snap = { ...this.snap, billingError: error };
     for (const [id, st] of [...this.states]) {
-      if (st.status === 'queued') this.states.set(id, { ...st, status: this.done.has(id) ? 'done' : 'idle' });
+      if (st.status === 'queued') this.states.set(id, { ...st, status: this.done.has(id) || st.recovered ? 'done' : 'idle' });
     }
     this.refresh();
   }
@@ -1237,7 +1242,7 @@ export class SplitSession {
     this.stopOutpaint();
     this.queue.length = 0;
     for (const [id, st] of [...this.states]) {
-      if (st.status === 'running' || st.status === 'queued') this.patch(id, { status: this.done.has(id) ? 'done' : 'idle' });
+      if (st.status === 'running' || st.status === 'queued') this.patch(id, { status: this.done.has(id) || st.recovered ? 'done' : 'idle' });
     }
   }
 
@@ -1312,6 +1317,7 @@ export class SplitSession {
     if (!this.ctx || this.done.size === 0) return;
     this.cache.clear();
     this.cleanedFaceSig = '';
+    this.recoveredLayerSigs.clear();
     this.settlePending = true;
     this.requestAssemble();
   }
@@ -1471,20 +1477,30 @@ export class SplitSession {
       if (prev.thumb) URL.revokeObjectURL(prev.thumb);
       const version = prev.version + 1;
       this.done.set(id, { file, ...(geom ? { geom } : {}), version });
+      this.recoveredLayerSigs.delete(id);
       this.batchDrew = true;
-      this.patch(id, { error: '', status: 'done', thumb: URL.createObjectURL(file), version, warn: '' });
+      this.patch(id, { error: '', recovered: false, status: 'done', thumb: URL.createObjectURL(file), version, warn: '' });
       this.requestAssemble(id);
     } catch (e) {
       if ((e as Error).name === 'AbortError') return;
-      if (e instanceof NotSignedInError) {
+      const isAuth = e instanceof NotSignedInError;
+      const isBilling = isInsufficientCredits(e);
+      if (isAuth) {
         this.queue.length = 0;
         this.hooks.onAuthError();
-      } else if (isInsufficientCredits(e)) {
+      } else if (isBilling) {
         this.pauseQueuedForBilling(e);
         this.hooks.onBillingError?.(e);
       }
-      // a layer that was drawn before keeps showing while its redraw failed
-      this.patch(id, { error: (e as Error).message, status: this.done.has(id) ? 'done' : 'error' });
+      // a layer that was drawn or locally recovered before keeps showing while its redraw failed
+      const prev = this.state(id);
+      const keepDone = this.done.has(id) || !!prev.recovered;
+      this.patch(id, { error: (e as Error).message, status: keepDone ? 'done' : 'error' });
+      // If a planned layer failed after core layers already finished, re-run assembly so local fallbacks
+      // (such as crown residual headwear recovery) can restore it and sync the panel state immediately.
+      if (!keepDone && !isAuth && !isBilling && this.done.size > 0) {
+        this.requestAssemble(id);
+      }
     }
   }
 
@@ -1521,6 +1537,50 @@ export class SplitSession {
         for (const id of ids) {
           const s = this.states.get(id);
           if (s && s.status === 'done') this.states.set(id, { ...s, warn: split.warnings[id] ?? '' });
+        }
+        if (split.recoveredLayers) {
+          for (const [rawId, rawImg] of Object.entries(split.recoveredLayers)) {
+            const id = rawId as SplitLayerId;
+            if (!rawImg || !ids.includes(id)) continue;
+            const cur = this.state(id);
+            if (cur.status === 'running' || cur.status === 'queued') continue;
+            const canRecover =
+              cur.status === 'error' ||
+              cur.recovered ||
+              (cur.status === 'done' && cur.warn === 'empty') ||
+              (cur.status === 'idle' && this.restored);
+            if (!canRecover) continue;
+            const enteringRecovered = !cur.recovered || cur.status === 'error';
+            this.states.set(id, {
+              ...cur,
+              error: enteringRecovered ? '' : cur.error,
+              recovered: true,
+              status: 'done',
+              warn: cur.warn === 'empty' ? '' : cur.warn,
+            });
+            const expectedVer = this.done.get(id)?.version ?? 0;
+            const doneVerSig = [...usable.values()].reduce((sum, d) => sum + d.version, 0);
+            const sig = `${rawImg.width}x${rawImg.height}:${expectedVer}:${usable.size}:${doneVerSig}`;
+            if ((sig !== this.recoveredLayerSigs.get(id) || !cur.thumb) && typeof document !== 'undefined') {
+              this.recoveredLayerSigs.set(id, sig);
+              try {
+                const c = rawToCanvas(rawImg);
+                const blob = await new Promise<Blob | null>((ok) => (typeof c.toBlob === 'function' ? c.toBlob(ok, 'image/png') : ok(null)));
+                const latest = this.states.get(id);
+                if (
+                  blob &&
+                  !this.abort.signal.aborted &&
+                  latest?.recovered &&
+                  (this.done.get(id)?.version ?? 0) === expectedVer
+                ) {
+                  if (latest.thumb) URL.revokeObjectURL(latest.thumb);
+                  this.states.set(id, { ...latest, thumb: URL.createObjectURL(blob) });
+                }
+              } catch {
+                // keep status synced even if browser canvas encoding is unavailable
+              }
+            }
+          }
         }
         const faceVer = this.done.get('face')?.version ?? 0;
         const browVer = this.done.get('brow')?.version ?? 0;

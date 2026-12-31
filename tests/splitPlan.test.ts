@@ -112,12 +112,18 @@ describe('finding a split again', () => {
           'only the clean face base, head and ears from this illustration, preserving the EXACT painting style, original colour temperature, directional lighting, soft ambient shadows, chin, and delicate soft jawline edge of the input (do NOT flatten the shading, do NOT shift the colour warmer, and do NOT draw a thick dark cartoon outline). Where hair, eyes, eyebrows, blush, nose shadow, mouth or fingers were, cleanly paint them out in the exact same luminous lighting and rendering style so the head is a complete clean base underneath. Remove all residual brow strokes and brow shadows, including fragments behind bangs. No hair, no eyes, no eyebrows, no blush, no nose shadow, no mouth, no hands or fingers, no neck accessories, no collar or outfit. Draw it at exactly the same position and size as in the input. Nothing else.',
       ),
     ).toBe('face');
+    expect(
+      layerIdOfPrompt(
+        LAYER_PREFIX +
+          'only the visible headwear worn on the head (hat, cap, beret, bonnet, lace headdress, maid headpiece, headband, hair frill, crown, mask or hood) with any lace, flowers, roses, ribbons, bows or badges attached to it, keeping its exact position, scale, tilt and lower edge from the input (do NOT output a blank transparent canvas if any headwear or lace headdress is visible). Do NOT move, enlarge or droop the headwear downward, and do NOT invent or paint a dark hidden underside or inner bowl extending down over the bangs, forehead, face or eyes. No hair, no face, no hanging ear charms.',
+      ),
+    ).toBe('headwear');
     expect(layerIdOfPrompt(LAYER_PREFIX + 'my edited prompt')).toBeNull();
     expect(layerIdOfPrompt('A single anime character, full body')).toBeNull();
   });
   it('avoids content-policy trigger phrases across layer and closeup prompts', async () => {
     const { isContentPolicyError, safeFallbackPrompt, tierPrompt, ULTRA_DEFAULT, ULTRA_PLUS_LAYERS } = await import('../src/lib/splitPlan.ts');
-    const policyTriggers = /\bbare\b|\bbust\b|\bchest\b|\bhips\b|\bthigh\b|\barmpit\b|off-shoulder|no clothes|no skirt|without[^.]*skirt|removed parts covered/i;
+    const policyTriggers = /\bbare\b|\bbust\b|\bchest\b|\bhips\b|\bthigh\b|\barmpit\b|\bmaid\b|off-shoulder|no clothes|no skirt|without[^.]*skirt|removed parts covered/i;
 
     expect(CLOSEUPS.face.prompt).not.toMatch(policyTriggers);
     for (const [id, text] of Object.entries(LAYERS)) {
