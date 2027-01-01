@@ -228,11 +228,13 @@ export const styles = createStaticStyles(({ css, cssVar }) => ({
     z-index: 18;
     inset-block-start: 0;
     inset-inline-start: 0;
-    width: min(280px, calc(100vw - 24px));
-    border: 1px solid ${cssVar.colorBorderSecondary};
+    width: min(296px, calc(100vw - 24px));
+    border: 1px solid color-mix(in srgb, ${cssVar.colorBorderSecondary} 80%, transparent);
     border-radius: ${cssVar.borderRadiusLG};
-    background: ${cssVar.colorBgElevated};
-    box-shadow: ${cssVar.boxShadowSecondary};
+    background: color-mix(in srgb, ${cssVar.colorBgElevated} 84%, transparent);
+    backdrop-filter: blur(20px) saturate(160%);
+    -webkit-backdrop-filter: blur(20px) saturate(160%);
+    box-shadow: 0 12px 32px rgb(0 0 0 / 22%), 0 1px 0 rgb(255 255 255 / 6%) inset;
     user-select: none;
 
     &[data-dragging] {
@@ -244,14 +246,214 @@ export const styles = createStaticStyles(({ css, cssVar }) => ({
     gap: 8px;
     align-items: center;
     justify-content: space-between;
-    padding: 8px 8px 6px 12px;
-    border-bottom: 1px solid ${cssVar.colorBorderSecondary};
+    padding: 8px 8px 7px 12px;
+    border-bottom: 1px solid color-mix(in srgb, ${cssVar.colorBorderSecondary} 75%, transparent);
     cursor: grab;
     touch-action: none;
 
     [data-dragging] & {
       cursor: grabbing;
     }
+  `,
+  explodeAxisGroup: css`
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 4px;
+    padding: 3px;
+    border-radius: ${cssVar.borderRadiusSM};
+    background: ${cssVar.colorFillQuaternary};
+    border: 1px solid color-mix(in srgb, ${cssVar.colorBorderSecondary} 65%, transparent);
+  `,
+  explodeAxisBtn: css`
+    display: inline-flex;
+    gap: 5px;
+    align-items: center;
+    justify-content: center;
+    height: 28px;
+    padding: 0 6px;
+    border: 1px solid transparent;
+    border-radius: calc(${cssVar.borderRadiusSM} - 2px);
+    background: transparent;
+    color: ${cssVar.colorTextSecondary};
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+
+    &:hover {
+      color: ${cssVar.colorText};
+      background: ${cssVar.colorFillTertiary};
+    }
+
+    &[data-active] {
+      color: ${cssVar.colorText};
+      font-weight: 600;
+      background: color-mix(in srgb, var(--axis-color, ${cssVar.colorPrimary}) 16%, ${cssVar.colorBgContainer});
+      border-color: color-mix(in srgb, var(--axis-color, ${cssVar.colorPrimary}) 48%, transparent);
+      box-shadow: 0 1px 4px rgb(0 0 0 / 12%);
+    }
+  `,
+  explodeAxisDot: css`
+    flex: none;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    box-shadow: 0 0 6px currentColor;
+  `,
+  explodePresetRow: css`
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 6px;
+  `,
+  explodeToggleRow: css`
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 6px;
+  `,
+  explodeChipBtn: css`
+    display: inline-flex;
+    gap: 5px;
+    align-items: center;
+    justify-content: center;
+    height: 26px;
+    padding: 0 8px;
+    border: 1px solid ${cssVar.colorBorderSecondary};
+    border-radius: ${cssVar.borderRadiusSM};
+    background: color-mix(in srgb, ${cssVar.colorFillQuaternary} 80%, transparent);
+    color: ${cssVar.colorTextSecondary};
+    font-size: 11px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+
+    &:hover {
+      color: ${cssVar.colorText};
+      border-color: ${cssVar.colorBorder};
+      background: ${cssVar.colorFillTertiary};
+    }
+
+    &[data-active] {
+      color: ${cssVar.colorText};
+      font-weight: 600;
+      border-color: color-mix(in srgb, ${cssVar.colorPrimary} 45%, ${cssVar.colorBorder});
+      background: color-mix(in srgb, ${cssVar.colorPrimary} 14%, transparent);
+    }
+  `,
+  explodeFocusBar: css`
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    justify-content: space-between;
+    padding: 5px 8px;
+    border-radius: ${cssVar.borderRadiusSM};
+    background: ${cssVar.colorFillQuaternary};
+    border: 1px solid ${cssVar.colorBorderSecondary};
+  `,
+  explodeOverlay: css`
+    pointer-events: none;
+    position: absolute;
+    z-index: 4;
+    inset: 0;
+    overflow: hidden;
+    user-select: none;
+  `,
+  explodeOverlaySvg: css`
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+  `,
+  explodeOverlayPills: css`
+    position: absolute;
+    inset: 0;
+  `,
+  explodeAxisTip: css`
+    position: absolute;
+    inset-block-start: 0;
+    inset-inline-start: 0;
+    padding: 2px 7px;
+    border-radius: 999px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    color: var(--axis-color, #60a5fa);
+    background: rgb(10 14 24 / 76%);
+    border: 1px solid color-mix(in srgb, var(--axis-color, #60a5fa) 55%, transparent);
+    box-shadow: 0 2px 10px rgb(0 0 0 / 28%);
+    backdrop-filter: blur(8px);
+    white-space: nowrap;
+
+    &[data-dark='0'] {
+      background: rgb(255 255 255 / 86%);
+      box-shadow: 0 2px 10px rgb(15 23 42 / 14%);
+    }
+  `,
+  explodeCalloutPill: css`
+    position: absolute;
+    inset-block-start: 0;
+    inset-inline-start: 0;
+    display: inline-flex;
+    gap: 5px;
+    align-items: center;
+    max-width: 196px;
+    padding: 3px 8px 3px 6px;
+    border-radius: 999px;
+    font-size: 11px;
+    line-height: 1.25;
+    color: rgb(241 245 249 / 92%);
+    background: rgb(12 16 26 / 72%);
+    border: 1px solid rgb(255 255 255 / 14%);
+    box-shadow: 0 3px 12px rgb(0 0 0 / 24%);
+    backdrop-filter: blur(10px);
+    white-space: nowrap;
+    transition: opacity 0.14s ease, border-color 0.14s ease;
+
+    &[data-dark='0'] {
+      color: rgb(15 23 42 / 90%);
+      background: rgb(255 255 255 / 84%);
+      border-color: rgb(15 23 42 / 14%);
+      box-shadow: 0 3px 12px rgb(15 23 42 / 12%);
+    }
+
+    &[data-focused] {
+      border-color: color-mix(in srgb, var(--pill-accent, #60a5fa) 75%, transparent);
+      box-shadow: 0 4px 16px rgb(0 0 0 / 32%), 0 0 0 1px color-mix(in srgb, var(--pill-accent, #60a5fa) 35%, transparent);
+    }
+
+    &[data-dimmed] {
+      opacity: 0.28;
+    }
+  `,
+  explodeCalloutDot: css`
+    flex: none;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+  `,
+  explodeCalloutRank: css`
+    flex: none;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 10px;
+    opacity: 0.62;
+  `,
+  explodeCalloutName: css`
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-weight: 500;
+  `,
+  explodeCalloutCount: css`
+    flex: none;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 10px;
+    opacity: 0.58;
+  `,
+  explodeCalloutPin: css`
+    flex: none;
+    padding-inline-start: 4px;
+    border-inline-start: 1px solid rgb(148 163 184 / 30%);
+    font-size: 10px;
+    opacity: 0.78;
   `,
   dock: css`
     display: none;

@@ -7,6 +7,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { parseImportParams, stripImportParams } from '../lib/importUrl.ts';
 import { fetchImportFile } from '../platform/index.ts';
 import { AccountProvider, useAccount } from './account.tsx';
+import { ExplodeOverlay } from './components/ExplodeOverlay.tsx';
 import { ExplodePanel } from './components/ExplodePanel.tsx';
 import { StageSkeleton } from './components/LoadingSkeleton.tsx';
 import { LeftPanel } from './components/LeftPanel.tsx';
@@ -153,9 +154,10 @@ function Shell({ studio }: { studio: Studio }) {
     <div className={styles.root} data-lang={s.lang} data-sheet={sheet ?? ''} data-stage={s.stageBg} data-theme={s.theme}>
       <canvas
         className={styles.stage}
-        style={{ visibility: s.loading ? "hidden" : "visible" }}
+        style={{ visibility: s.loading ? "hidden" : "visible", cursor: s.explode ? 'grab' : undefined }}
         id="stage"
         onContextMenu={(e) => e.preventDefault()}
+        onDoubleClick={() => { if (s.explode) studio.resetOrbit(); }}
         onPointerDown={(e) => studio.onPointerDown(e.nativeEvent)}
         onPointerLeave={studio.onPointerLeave}
         onPointerCancel={(e) => studio.onPointerUp(e.nativeEvent)}
@@ -163,6 +165,7 @@ function Shell({ studio }: { studio: Studio }) {
         onPointerUp={(e) => studio.onPointerUp(e.nativeEvent)}
         ref={canvasRef}
       />
+      <ExplodeOverlay />
       {s.loading && <StageSkeleton />}
       {s.bubble && (
         <div data-testid="touch-bubble" key={s.bubble.key} style={{ background: 'var(--lobe-color-bg-elevated, #fffe)', border: '1px solid var(--lobe-color-border-secondary, #8884)', borderRadius: 14, bottom: '12%', boxShadow: '0 4px 16px #0003', fontSize: 14, left: '50%', maxWidth: 'min(320px, 70vw)', padding: '8px 14px', pointerEvents: 'none', position: 'absolute', transform: 'translateX(-50%)', zIndex: 5 }}>

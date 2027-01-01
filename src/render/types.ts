@@ -17,8 +17,17 @@ export interface DrawOptions {
   solo?: string | null;
   /** draw eyebrows softly on top of bangs so expressions read through hair (default true) */
   browOverlay?: boolean;
-  /** 3D 拆层: pull the layers apart along Z and look at them in perspective (WebGL only; the Canvas2D fallback ignores it) */
+  /** 3D 拆层: pull the layers apart along X / Y / Z and look at them in perspective (WebGL only; the Canvas2D fallback ignores it) */
   explode?: Explode | null;
+}
+
+export type ExplodeAxis = 'x' | 'y' | 'z';
+export type ExplodeCameraPreset = 'perspective' | 'iso' | 'side';
+
+export interface ExplodeAxisWeights {
+  x: number;
+  y: number;
+  z: number;
 }
 
 export interface Explode {
@@ -28,6 +37,16 @@ export interface Explode {
   yaw: number;
   /** orbit around the horizontal axis, radians */
   pitch: number;
+  /** active explode axis ('z' default) */
+  axis?: ExplodeAxis;
+  /** animated blended axis weights for smooth axis transitions */
+  axisWeights?: ExplodeAxisWeights;
+  /** draw translucent glass slice plates, corner ticks, and 3D axis spine rail (default true) */
+  guides?: boolean;
+  /** hovered or pinned stratum id to highlight while dimming background strata */
+  focusStratum?: string | null;
+  /** adapt glass plate & rail contrast for dark vs light stage backgrounds */
+  darkStage?: boolean;
 }
 
 export interface MeshRenderer {
