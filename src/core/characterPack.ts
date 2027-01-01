@@ -35,12 +35,10 @@ export interface CharacterPackInput {
   author?: string;
   license?: string;
   description?: string;
-  /** character persona prompt (<= 1000 chars), carried into LobePet when creating a new character */
-  persona?: string;
   gender?: 'female' | 'male';
   /** how she shows in LobePet by default (the user's own choice there comes first) */
   framing?: 'full' | 'half';
-  /** which LobePet character's persona she inherits; "generic" makes her an independent companion */
+  /** LobePet species id; "generic" makes her an independent companion */
   species?: string;
   rig: Rig;
   /** part id → PNG */
@@ -76,7 +74,6 @@ export function validateCharacterPack(p: CharacterPackInput): string[] {
   if (!p.name.trim() || p.name.length > 40) errs.push('name must be 1-40 characters');
   if (p.framing !== undefined && p.framing !== 'full' && p.framing !== 'half') errs.push('framing must be full or half');
   if ((p.description?.length ?? 0) > 200) errs.push('description is at most 200 characters');
-  if ((p.persona?.length ?? 0) > 1000) errs.push('persona is at most 1000 characters');
   for (const part of p.rig.parts) if (!p.partPngs[part.id]) errs.push(`part picture missing: ${part.id}`);
   const seen = new Set<string>(['daily']);
   for (const l of p.looks ?? []) {
@@ -121,7 +118,6 @@ export function packJson(p: CharacterPackInput): Record<string, unknown> {
     ...(p.author ? { author: p.author } : {}),
     ...(p.license ? { license: p.license } : {}),
     ...(p.description ? { description: p.description } : {}),
-    ...(p.persona ? { persona: p.persona } : {}),
     species: p.species ?? 'generic',
     ...(p.gender ? { gender: p.gender } : {}),
     ...(p.framing ? { framing: p.framing } : {}),

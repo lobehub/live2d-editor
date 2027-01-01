@@ -9,7 +9,7 @@ import { useSnapshot, useStudio } from '../store.tsx';
 import { PanelBlock } from './PanelBlock.tsx';
 import { packIdentity } from './pack/PackExport.tsx';
 
-/** the looks of the character on the stage: she may have several, each its own model; her persona, lines and touch settings are shared */
+/** the looks of the character on the stage: she may have several, each its own model; her voice, lines and touch settings are shared */
 export function LooksPane() {
   const studio = useStudio();
   const { model, modelId, lookId, looks, loading } = useSnapshot();

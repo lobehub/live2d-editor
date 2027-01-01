@@ -70,3 +70,16 @@ it('computes voice progress metrics across preparing, active, clamped, and compl
     total: 132,
   });
 });
+
+it('ignores legacy persona fields when restoring saved character configs', () => {
+  const draft = new PackDraft(new Controller());
+  draft.restore({
+    id: 'legacy-girl',
+    persona: 'legacy persona text',
+    profile: { author: 'tester', description: 'desc', framing: 'half', gender: 'female', name: '小满' },
+  });
+  const cfg = draft.config();
+  expect(cfg.id).toBe('legacy-girl');
+  expect('persona' in cfg).toBe(false);
+  expect('persona' in draft.get()).toBe(false);
+});
