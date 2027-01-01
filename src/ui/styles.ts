@@ -228,7 +228,7 @@ export const styles = createStaticStyles(({ css, cssVar }) => ({
     z-index: 18;
     inset-block-start: 0;
     inset-inline-start: 0;
-    width: min(296px, calc(100vw - 24px));
+    width: min(280px, calc(100vw - 24px));
     border: 1px solid color-mix(in srgb, ${cssVar.colorBorderSecondary} 80%, transparent);
     border-radius: ${cssVar.borderRadiusLG};
     background: color-mix(in srgb, ${cssVar.colorBgElevated} 84%, transparent);
@@ -253,44 +253,6 @@ export const styles = createStaticStyles(({ css, cssVar }) => ({
 
     [data-dragging] & {
       cursor: grabbing;
-    }
-  `,
-  explodeAxisGroup: css`
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 4px;
-    padding: 3px;
-    border-radius: ${cssVar.borderRadiusSM};
-    background: ${cssVar.colorFillQuaternary};
-    border: 1px solid color-mix(in srgb, ${cssVar.colorBorderSecondary} 65%, transparent);
-  `,
-  explodeAxisBtn: css`
-    display: inline-flex;
-    gap: 5px;
-    align-items: center;
-    justify-content: center;
-    height: 28px;
-    padding: 0 6px;
-    border: 1px solid transparent;
-    border-radius: calc(${cssVar.borderRadiusSM} - 2px);
-    background: transparent;
-    color: ${cssVar.colorTextSecondary};
-    font-size: 12px;
-    font-weight: 500;
-    cursor: pointer;
-    transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
-
-    &:hover {
-      color: ${cssVar.colorText};
-      background: ${cssVar.colorFillTertiary};
-    }
-
-    &[data-active] {
-      color: ${cssVar.colorText};
-      font-weight: 600;
-      background: color-mix(in srgb, var(--axis-color, ${cssVar.colorPrimary}) 16%, ${cssVar.colorBgContainer});
-      border-color: color-mix(in srgb, var(--axis-color, ${cssVar.colorPrimary}) 48%, transparent);
-      box-shadow: 0 1px 4px rgb(0 0 0 / 12%);
     }
   `,
   explodeAxisDot: css`

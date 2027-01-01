@@ -6,17 +6,16 @@ import { prettyId } from '../../core/layers.ts';
 import type { RigPart } from '../../core/types.ts';
 import {
   buildExplodeScene,
-  EXPLODE_AXES,
   EXPLODE_AXIS_HEX,
   EXPLODE_GROUP_HEX,
 } from '../../render/explode.ts';
 import { planPasses } from '../../render/passes.ts';
-import type { ExplodeAxis, ExplodeCameraPreset } from '../../render/types.ts';
+import type { ExplodeCameraPreset } from '../../render/types.ts';
 import { getLang, partLabel, t } from '../i18n.ts';
 import { useSnapshot, useStudio } from '../store.tsx';
 import { styles } from '../styles.ts';
 
-export const EXPLODE_PANEL_WIDTH = 296;
+export const EXPLODE_PANEL_WIDTH = 280;
 export const EXPLODE_PANEL_MARGIN = 12;
 
 const CAMERA_PRESETS: readonly ExplodeCameraPreset[] = ['perspective', 'iso', 'side'];
@@ -47,7 +46,7 @@ export function clampFloatingPos(
 export function defaultExplodePanelPos(viewportW: number, viewportH: number): FloatingPos {
   const x = viewportW > 768 ? 344 : EXPLODE_PANEL_MARGIN;
   const y = viewportW > 768 ? 60 : 56;
-  return clampFloatingPos({ x, y }, viewportW, viewportH, EXPLODE_PANEL_WIDTH, 260);
+  return clampFloatingPos({ x, y }, viewportW, viewportH, EXPLODE_PANEL_WIDTH, 196);
 }
 
 function formatPartName(id: string, parts: readonly RigPart[]): string {
@@ -80,7 +79,7 @@ export function ExplodePanel() {
     const clampNow = () => {
       const rect = panelRef.current?.getBoundingClientRect();
       const w = rect?.width || EXPLODE_PANEL_WIDTH;
-      const h = rect?.height || 260;
+      const h = rect?.height || 196;
       setPos((cur) => clampFloatingPos(cur, window.innerWidth, window.innerHeight, w, h));
     };
     clampNow();
@@ -135,7 +134,7 @@ export function ExplodePanel() {
     if (!drag || drag.pointerId !== e.pointerId) return;
     const rect = panelRef.current?.getBoundingClientRect();
     const w = rect?.width || EXPLODE_PANEL_WIDTH;
-    const h = rect?.height || 260;
+    const h = rect?.height || 196;
     setPos(
       clampFloatingPos(
         { x: drag.originX + (e.clientX - drag.startX), y: drag.originY + (e.clientY - drag.startY) },
@@ -196,40 +195,8 @@ export function ExplodePanel() {
         </Flexbox>
       </div>
 
-      <Flexbox gap={12} padding={'10px 12px 12px'}>
-        {/* 3-axis selector: Z / X / Y with DCC color coding */}
-        <Flexbox gap={6}>
-          <Flexbox align={'center'} horizontal justify={'space-between'}>
-            <Text fontSize={11} type={'secondary'} weight={500}>{t('explode.axis')}</Text>
-            <Text fontSize={11} style={{ color: activeAxisColor }} weight={500}>
-              {t(`explode.axisDesc.${s.explodeAxis}`)}
-            </Text>
-          </Flexbox>
-          <div className={styles.explodeAxisGroup} data-testid="explode-axis-switcher" role="radiogroup">
-            {EXPLODE_AXES.map((axis: ExplodeAxis) => {
-              const active = s.explodeAxis === axis;
-              const hex = EXPLODE_AXIS_HEX[axis];
-              return (
-                <button
-                  aria-checked={active}
-                  className={styles.explodeAxisBtn}
-                  data-active={active ? '' : undefined}
-                  data-explode-axis={axis}
-                  key={axis}
-                  onClick={() => studio.setExplodeAxis(axis)}
-                  role="radio"
-                  style={{ '--axis-color': hex } as React.CSSProperties}
-                  type="button"
-                >
-                  <span className={styles.explodeAxisDot} style={{ background: hex }} />
-                  <span>{t(`explode.axis.${axis}`)}</span>
-                </button>
-              );
-            })}
-          </div>
-        </Flexbox>
-
-        {/* Explode spacing slider */}
+      <Flexbox gap={10} padding={'10px 12px 12px'}>
+        {/* Z-axis explode spacing slider */}
         <Flexbox gap={4}>
           <Flexbox align={'center'} horizontal justify={'space-between'}>
             <Text fontSize={11} type={'secondary'} weight={500}>{t('explode.spacing')}</Text>
