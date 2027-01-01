@@ -64,19 +64,16 @@ function Field({
   hint,
   label,
   labelExtra,
-  tooltip,
 }: {
   children: React.ReactNode;
   hint?: string;
   label: string;
   labelExtra?: React.ReactNode;
-  tooltip?: string;
 }) {
-  const titleNode = <Text fontSize={12} type={'secondary'}>{label}</Text>;
   return (
     <Flexbox gap={4}>
       <Flexbox align={'center'} gap={6} horizontal justify={'space-between'}>
-        {tooltip ? <Tooltip title={tooltip}>{titleNode}</Tooltip> : titleNode}
+        <Text fontSize={12} type={'secondary'}>{label}</Text>
         {labelExtra}
       </Flexbox>
       {children}
@@ -85,7 +82,7 @@ function Field({
   );
 }
 
-/** 角色信息: identity, framing, description, author, and collapsible read-only pack ID */
+/** 角色信息: identity, description, author, and collapsible read-only pack ID */
 export function InfoBlock() {
   const studio = useStudio();
   const pack = studio.pack;
@@ -179,20 +176,6 @@ export function InfoBlock() {
           ]}
           size={'small'}
           value={p.profile.gender}
-        />
-      </Field>
-
-      <Field label={t('pack.framing')} tooltip={t('char.framingTooltip')}>
-        <Segmented
-          block
-          onChange={(v) => pack.setProfile({ framing: v as '' | 'full' | 'half' })}
-          options={[
-            { label: t('pack.framing.none'), value: '' },
-            { label: t('framing.full'), value: 'full' },
-            { label: t('framing.half'), value: 'half' },
-          ]}
-          size={'small'}
-          value={p.profile.framing}
         />
       </Field>
 
