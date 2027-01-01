@@ -25,7 +25,7 @@ import { forgetLastWork, readLastLook, readLastWork, writeLastWork } from './las
 import { readThemeMode, rememberThemeMode, resolveTheme, type Theme, type ThemeMode } from './themeMode.ts';
 import { blobToRaw, downloadBytes } from './imageio.ts';
 import { canvasToPngBytes } from './imageio.ts';
-import { deleteDraft, deleteProject, fetchProjectFile, getDraft, listDrafts, listProjects, getProject, newProjectId, ProjectError, renameProject as renamePlatformProject, saveDraft, saveProject, type ProjectRow, type SaveFile, type SplitMeta } from '../platform/index.ts';
+import { deleteDraft, deleteProject, fetchProjectFile, getDraft, listDrafts, listProjects, getProject, newProjectId, primaryLookIdOf, ProjectError, renameProject as renamePlatformProject, saveDraft, saveProject, type ProjectRow, type SaveFile, type SplitMeta } from '../platform/index.ts';
 
 const SHA256_HEX = /^[a-f0-9]{64}$/;
 
@@ -286,6 +286,7 @@ export class Studio {
     parts: { file: string; hash?: string; id: string }[],
     version: number | undefined,
     draft: boolean,
+    lookId?: string,
   ): Promise<{
     entries: { image: RawImage; name: string }[];
     fetchedById: Map<string, { blob?: Blob; hash?: string; raw: RawImage }>;
@@ -300,7 +301,7 @@ export class Studio {
         fetchedById.set(p.id, { blob: hit.blob, hash: p.hash, raw: hit.raw });
         return { image: hit.raw, name: p.file };
       }
-      const blob = await fetchProjectFile(id, p.file, version, draft);
+      const blob = await fetchProjectFile(id, p.file, version, draft, lookId);
       const raw = await blobToRaw(blob, 4096);
       this.setCachedPart(p.hash, { blob, raw });
       fetchedById.set(p.id, { blob, hash: p.hash, raw });
@@ -690,6 +691,7 @@ export class Studio {
     this.pendingSplit = null;
     this.pendingLooks = [];
     this.pendingLookName = '';
+    this.pendingPrimaryLookId = 'main';
     this.set({ loading: true, splitLoading: null });
     this.say(t('loading'));
     await new Promise((r) => setTimeout(r, 30));
@@ -743,20 +745,24 @@ export class Studio {
   private lookSet: { id: string; model: Model | null; name: string }[] = [];
   private pendingLooks: { id: string; model: Model; name: string }[] = [];
   private pendingLookName = '';
+  private pendingPrimaryLookId = 'main';
+
+  primaryLookId = (): string => this.lookSet[0]?.id ?? this.pendingPrimaryLookId ?? 'main';
 
   private resetLooks(clearPending = true): void {
     this.lookSet = [];
     if (clearPending) {
       this.pendingLooks = [];
       this.pendingLookName = '';
+      this.pendingPrimaryLookId = 'main';
     }
-    this.set({ lookId: 'main', lookName: clearPending ? '' : this.pendingLookName, looks: [] });
+    this.set({ lookId: clearPending ? 'main' : this.pendingPrimaryLookId, lookName: clearPending ? '' : this.pendingLookName, looks: [] });
   }
   private publishLooks(): void {
     this.set({ looks: this.lookSet.length > 1 ? this.lookSet.map((l) => ({ id: l.id, name: l.name })) : [] });
   }
   private ensureLooks(m: Model): void {
-    if (this.lookSet.length === 0) this.lookSet = [{ id: 'main', model: null, name: this.pendingLookName || t('looks.main') }];
+    if (this.lookSet.length === 0) this.lookSet = [{ id: this.pendingPrimaryLookId || 'main', model: null, name: this.pendingLookName || t('looks.main') }];
     void m;
   }
 
@@ -792,9 +798,10 @@ export class Studio {
   /** puts back the looks read with the work, once its first model is on the stage */
   private restoreLooks(): void {
     if (this.pendingLooks.length === 0) return;
-    this.lookSet = [{ id: 'main', model: null, name: this.pendingLookName || t('looks.main') }, ...this.pendingLooks.map((l) => ({ ...l }))];
+    const primaryId = this.pendingPrimaryLookId || 'main';
+    this.lookSet = [{ id: primaryId, model: null, name: this.pendingLookName || t('looks.main') }, ...this.pendingLooks.map((l) => ({ ...l }))];
     this.pendingLooks = [];
-    this.set({ lookId: 'main' });
+    this.set({ lookId: primaryId });
     this.publishLooks();
   }
   /** Merges secondary looks hydrated in the background into the active character without disrupting any user edits. */
@@ -808,18 +815,19 @@ export class Studio {
       added = true;
     }
     if (added) this.publishLooks();
-    if (targetLook && targetLook !== 'main' && !this.userSwitchedLook && this.snap.lookId === 'main' && this.lookSet.some((x) => x.id === targetLook)) {
+    const primaryId = this.primaryLookId();
+    if (targetLook && targetLook !== primaryId && !this.userSwitchedLook && this.snap.lookId === primaryId && this.lookSet.some((x) => x.id === targetLook)) {
       this.switchLook(targetLook);
     }
   }
 
-  private showLook(m: Model): void {
+  private showLook(m: Model, unsaved = this.snap.unsaved): void {
     this.physics.reset();
     this.controller.reset();
     this.hidden = new Set();
     this.opacity = new Map();
     this.solo = null;
-    this.setModel(m, true, this.snap.unsaved, true);
+    this.setModel(m, true, unsaved, true);
     this.set({ expression: 'normal', hidden: this.hidden, opacity: this.opacity, solo: null });
   }
   /** Shows another look of the character on the stage; her voice, lines and touch settings stay (they belong to her, not to a look). */
@@ -872,7 +880,7 @@ export class Studio {
     const trimmed = name.trim();
     if (!trimmed || !this.snap.model) return;
     if (this.lookSet.length === 0) {
-      if (id !== 'main') return;
+      if (id !== (this.snap.lookId || 'main')) return;
       if (this.snap.lookName === trimmed) return;
       this.pendingLookName = trimmed;
       this.set({ lookName: trimmed, unsaved: true });
@@ -925,7 +933,7 @@ export class Studio {
   looksWithModels(): { id: string; model: Model; name: string }[] {
     const m = this.snap.model;
     if (!m) return [];
-    if (this.lookSet.length === 0) return [{ id: 'main', model: m, name: this.snap.lookName || t('looks.main') }];
+    if (this.lookSet.length === 0) return [{ id: this.snap.lookId || this.pendingPrimaryLookId || 'main', model: m, name: this.snap.lookName || t('looks.main') }];
     return this.lookSet.map((l) => ({ id: l.id, model: l.model ?? m, name: l.name }));
   }
 
@@ -980,7 +988,7 @@ export class Studio {
         return hash ? { ...v, hash } : v;
       }),
     );
-    const manifest = { ...projectManifest({ ...first, name }), ...(sp.meta ? { split: sp.meta } : {}), ...(sp.crops ? { splitCrops: sp.crops } : {}), ...(sp.sourceFrame ? { splitSourceFrame: sp.sourceFrame } : {}), ...this.characterOf(), ...(voice.manifest.length ? { voice: voice.manifest } : {}), ...(looks.length ? { lookName: all[0].name, looks } : this.snap.lookName ? { lookName: this.snap.lookName } : {}) };
+    const manifest = { ...projectManifest({ ...first, name }), ...(sp.meta ? { split: sp.meta } : {}), ...(sp.crops ? { splitCrops: sp.crops } : {}), ...(sp.sourceFrame ? { splitSourceFrame: sp.sourceFrame } : {}), ...this.characterOf(), ...(voice.manifest.length ? { voice: voice.manifest } : {}), ...(all[0].id !== 'main' ? { lookId: all[0].id } : {}), ...(looks.length ? { lookName: all[0].name, looks } : this.snap.lookName ? { lookName: this.snap.lookName } : {}) };
     // Before any AI layer has landed (saving at 0/N when generation begins), use the clean original artwork as cover instead of the rough local cut.
     const rawSource = sp.meta?.layers.length === 0 ? sp.files.find((f) => f.name === 'split-source.png')?.blob : undefined;
     let thumb: Blob;
@@ -1031,6 +1039,7 @@ export class Studio {
         const row = await saveProject({
           ...c,
           id: targetId,
+          lookId: this.snap.lookId,
           name,
           note,
           onProgress: (done, total) => this.set({ saving: { done, total } }),
@@ -1144,6 +1153,7 @@ export class Studio {
     manifest?: unknown,
     seq?: number,
     onProgress?: (done: number, total: number) => void,
+    lookId?: string,
   ): Promise<boolean> {
     if (seq === undefined) {
       this.pendingSplit = null;
@@ -1153,14 +1163,14 @@ export class Studio {
     const total = 1 + split.layers.length;
     let done = 0;
     try {
-      const source = await fetchProjectFile(id, split.source.file, version, draft);
+      const source = await fetchProjectFile(id, split.source.file, version, draft, lookId);
       if (seq !== undefined && seq !== this.loadSeq) return false;
       const sourceHash = (split.source as { hash?: string }).hash;
       if (sourceHash && SHA256_HEX.test(sourceHash)) this.blobHashes.set(source, sourceHash);
       onProgress?.(++done, total);
       const layers = new Map<string, File>();
       await mapConcurrent(split.layers, FILE_FETCH_CONCURRENCY, async (l) => {
-        const blob = await fetchProjectFile(id, l.file, version, draft);
+        const blob = await fetchProjectFile(id, l.file, version, draft, lookId);
         if (seq !== undefined && seq !== this.loadSeq) return;
         const file = new File([blob], `${l.id}.png`, { type: 'image/png' });
         const layerHash = (l as { hash?: string }).hash;
@@ -1452,6 +1462,7 @@ export class Studio {
         loadedManifest = detail.manifest as { looks?: unknown; lookName?: string; split?: SplitMeta; voice?: unknown };
         this.pendingCharacter = (detail.manifest as { character?: unknown }).character;
         this.pendingLookName = (detail.manifest as { lookName?: string }).lookName ?? '';
+        this.pendingPrimaryLookId = primaryLookIdOf(detail.manifest);
         this.hasSplitMeta = !!detail.manifest.split;
         const draftParts = detail.manifest.parts as { file: string; hash?: string; id: string }[];
         const draftThumbHash = detail.thumb && SHA256_HEX.test(detail.thumb) ? detail.thumb : undefined;
@@ -1469,7 +1480,7 @@ export class Studio {
         this.pack.restore(this.pendingCharacter, id);
         this.set({ draftAt: Date.now(), draftId: id, inspector: false, projectName: m.name, ...(ofProject ? { projectId: id } : {}) });
         const targetLook = lookId ?? readLastLook(this.activeUserId, id);
-        if (targetLook && targetLook !== 'main') this.switchLook(targetLook);
+        if (targetLook && targetLook !== this.primaryLookId()) this.switchLook(targetLook);
         this.rememberCurrentWork();
         if (loadedManifest) this.startBackgroundHydrate(seq, id, loadedManifest, undefined, true, targetLook);
       }).then(() => this.hintNoSplit());
@@ -1550,6 +1561,7 @@ export class Studio {
         loadedManifest = detail.manifest as { looks?: unknown; lookName?: string; split?: SplitMeta; voice?: unknown };
         this.pendingCharacter = (detail.manifest as { character?: unknown }).character;
         this.pendingLookName = (detail.manifest as { lookName?: string }).lookName ?? '';
+        this.pendingPrimaryLookId = primaryLookIdOf(detail.manifest);
         this.hasSplitMeta = !!detail.manifest.split;
         const projParts = detail.manifest.parts as { file: string; hash?: string; id: string }[];
         const projThumbHash = detail.thumb && SHA256_HEX.test(detail.thumb) ? detail.thumb : undefined;
@@ -1567,11 +1579,88 @@ export class Studio {
         this.pack.restore(this.pendingCharacter, id);
         this.set({ inspector: false, projectId: id, projectName: m.name });
         const targetLook = lookId ?? (version === undefined ? readLastLook(this.activeUserId, id) : undefined);
-        if (targetLook && targetLook !== 'main') this.switchLook(targetLook);
+        if (targetLook && targetLook !== this.primaryLookId()) this.switchLook(targetLook);
         this.rememberCurrentWork();
         if (loadedManifest) this.startBackgroundHydrate(seq, id, loadedManifest, version, false, targetLook);
       }).then(() => this.hintNoSplit());
     });
+
+  /**
+   * Opens one historical version of a single look (`形象`) on the currently open character without touching other looks,
+   * character name/profile, voice, lines, or touch settings.
+   */
+  openLookVersion = (id: string, lookId: string, version: number, opts?: { skipGuard?: boolean }): Promise<void> => {
+    const run = async (): Promise<void> => {
+      if (this.snap.projectId !== id || !this.snap.model) {
+        await this.openProject(id, undefined, lookId);
+        if (this.snap.projectId !== id || !this.snap.model) return;
+      }
+      if (this.pendingHydrate) await this.pendingHydrate;
+      const seq = ++this.loadSeq;
+      this.set({ loading: true, splitLoading: null });
+      this.say(t('loading'));
+      try {
+        const detail = await getProject(id, version, lookId);
+        if (seq !== this.loadSeq) return;
+        const projParts = detail.manifest.parts as { file: string; hash?: string; id: string }[];
+        const { entries, fetchedById, textures } = await this.fetchDecodedParts(id, projParts, version, false, lookId);
+        if (seq !== this.loadSeq) return;
+        const displayName = this.snap.projectName || detail.name;
+        const nextModel = layeredModel(displayName, entries, detail.manifest as unknown as PartManifest, { refine: false, textures });
+        this.rememberModelTextures(projParts, nextModel, fetchedById);
+        if (seq !== this.loadSeq) return;
+
+        const curModel = this.snap.model;
+        if (curModel && this.snap.lookId !== lookId) {
+          this.ensureLooks(curModel);
+          const from = this.lookSet.find((l) => l.id === this.snap.lookId);
+          const to = this.lookSet.find((l) => l.id === lookId);
+          if (from && to) {
+            this.userSwitchedLook = true;
+            from.model = curModel;
+            to.model = null;
+            this.set({ lookId });
+          }
+        }
+        this.showLook(nextModel, false);
+        this.rememberCurrentWork();
+
+        const isPrimary = lookId === this.primaryLookId();
+        if (isPrimary) {
+          this.hasSplitMeta = !!detail.manifest.split;
+          if (detail.manifest.split) {
+            const split = detail.manifest.split;
+            this.set({ splitLoading: { done: 0, total: 1 + split.layers.length } });
+            const splitTask = (async () => {
+              const ok = await this.readSplit(id, split, version, false, detail.manifest, seq, (done, total) => {
+                if (seq !== this.loadSeq || !this.snap.model) return;
+                this.set({ splitLoading: { done, total } });
+              }, lookId);
+              if (seq !== this.loadSeq || !this.snap.model) return;
+              this.set({
+                splitLoading: null,
+                ...(ok ? { splitReadyRev: this.snap.splitReadyRev + 1 } : {}),
+              });
+            })();
+            this.pendingHydrate = splitTask;
+            void splitTask.finally(() => {
+              if (this.pendingHydrate === splitTask) this.pendingHydrate = null;
+            });
+          } else {
+            this.pendingSplit = null;
+            this.heldSplit = null;
+          }
+        }
+        this.say(`${t('done')}: ${this.currentLookName() || displayName} v${version} (${nextModel.parts.length} ${t('parts')})`);
+      } catch (e) {
+        if (seq !== this.loadSeq) return;
+        this.say(`${t('failed')}: ${(e as Error).message}`);
+      } finally {
+        if (seq === this.loadSeq) this.set({ loading: false });
+      }
+    };
+    return opts?.skipGuard ? run() : this.guardUnsaved(run);
+  };
 
   removeProject = async (id: string): Promise<void> => {
     this.clearDraftTimer();

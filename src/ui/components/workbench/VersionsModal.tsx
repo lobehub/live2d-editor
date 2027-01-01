@@ -9,17 +9,17 @@ import { NameModal } from '../NameModal.tsx';
 
 const when = (iso: string, lang: Lang) => new Date(iso).toLocaleString(localeOf(lang));
 
-/** The saved versions of one project: open any of them, make an old one the current again, pin the ones to keep, add a note. */
-export function VersionsModal({ onClose, project }: { onClose: () => void; project: ProjectRow | null }) {
+/** The saved versions of one look: open any of them, make an old one the current again, pin the ones to keep, add a note. */
+export function VersionsModal({ lookId, onClose, project }: { lookId?: string; onClose: () => void; project: ProjectRow | null }) {
   return (
     <Modal footer={null} onCancel={onClose} open={project !== null} title={project ? `${project.name} · ${t('ver.title')}` : ''} width={460}>
-      {project && <VersionList onOpen={onClose} project={project} />}
+      {project && <VersionList lookId={lookId} onOpen={onClose} project={project} />}
     </Modal>
   );
 }
 
-/** The version timeline itself: shown in a dialog for any work, and inline in the panel for the work being edited. */
-export function VersionList({ maxHeight, onOpen, project, rev }: { maxHeight?: number; onOpen?: () => void; project: ProjectRow; rev?: number }) {
+/** The version timeline for a single look (`形象`): shown inline in the Settings panel and in the versions dialog. */
+export function VersionList({ lookId, maxHeight, onOpen, project, rev }: { lookId?: string; maxHeight?: number; onOpen?: () => void; project: ProjectRow; rev?: number }) {
   const studio = useStudio();
   const { lang, loading } = useSnapshot();
   const [rows, setRows] = useState<VersionRow[] | null>(null);
@@ -31,10 +31,10 @@ export function VersionList({ maxHeight, onOpen, project, rev }: { maxHeight?: n
   const load = useCallback(() => {
     if (!id) return;
     setError('');
-    listVersions(id).then(setRows, (e: Error) => { setError(e.message); setRows([]); });
-  }, [id, rev]);
+    listVersions(id, lookId).then(setRows, (e: Error) => { setError(e.message); setRows([]); });
+  }, [id, lookId, rev]);
   useEffect(() => { load(); }, [load]);
-  useEffect(() => { setRows(null); }, [id]);
+  useEffect(() => { setRows(null); }, [id, lookId]);
 
   const run = async (version: number, job: () => Promise<unknown>) => {
     if (busyVersion !== null) return;
@@ -57,14 +57,18 @@ export function VersionList({ maxHeight, onOpen, project, rev }: { maxHeight?: n
       <Flexbox data-testid="versions" gap={8} style={maxHeight ? { maxHeight, overflowY: 'auto' } : undefined}>
         {error && <Text type={'danger'}>{error}</Text>}
         {rows === null && <Text fontSize={12} type={'secondary'}>{t('proj.loading')}</Text>}
-        {rows?.map((v) => {
-          const current = v.version === project.version;
+        {rows !== null && rows.length === 0 && !error && (
+          <Text fontSize={12} type={'secondary'}>{t('ver.lookEmpty')}</Text>
+        )}
+        {rows?.map((v, idx) => {
+          const effectiveLookId = v.lookId ?? lookId;
+          const current = v.current ?? (lookId ? idx === 0 : v.version === project.version);
           const busy = busyVersion === v.version;
           const anyBusy = busyVersion !== null || loading;
           return (
-            <Flexbox align={'center'} data-version={v.version} gap={10} horizontal key={v.version} style={{ borderBottom: '1px solid rgba(128,128,128,.2)', paddingBottom: 8 }}>
+            <Flexbox align={'center'} data-version={v.version} gap={10} horizontal key={`${effectiveLookId ?? 'main'}-${v.version}`} style={{ borderBottom: '1px solid rgba(128,128,128,.2)', paddingBottom: 8 }}>
               <div style={{ background: '#fff', borderRadius: 6, flex: 'none', height: 56, overflow: 'hidden', width: 42 }}>
-                {v.thumb && <img alt="" loading="lazy" src={projectFileUrl(project.id, 'thumb.png', v.version)} style={{ height: '100%', objectFit: 'cover', objectPosition: 'top', width: '100%' }} />}
+                {v.thumb && <img alt="" loading="lazy" src={projectFileUrl(project.id, 'thumb.png', v.version, false, effectiveLookId)} style={{ height: '100%', objectFit: 'cover', objectPosition: 'top', width: '100%' }} />}
               </div>
               <Flexbox flex={1} gap={2} style={{ minWidth: 0 }}>
                 <Flexbox align={'center'} gap={6} horizontal>
@@ -75,7 +79,22 @@ export function VersionList({ maxHeight, onOpen, project, rev }: { maxHeight?: n
                 {v.note && <Text ellipsis fontSize={12}>{v.note}</Text>}
                 <Text fontSize={12} type={'secondary'}>{when(v.createdAt, lang)} · {t('proj.meta').replace('{n}', String(v.parts)).replace(' · {ago}', '')}</Text>
               </Flexbox>
-              <Button data-testid={`open-version-${v.version}`} disabled={anyBusy && !busy} loading={busy} onClick={() => { onOpen?.(); void studio.openProject(project.id, v.version); }} size={'small'}>{t('proj.open')}</Button>
+              <Button
+                data-testid={`open-version-${v.version}`}
+                disabled={anyBusy && !busy}
+                loading={busy}
+                onClick={() => {
+                  onOpen?.();
+                  if (effectiveLookId && studio.getSnapshot().projectId === project.id) {
+                    void studio.openLookVersion(project.id, effectiveLookId, v.version);
+                  } else {
+                    void studio.openProject(project.id, v.version, effectiveLookId);
+                  }
+                }}
+                size={'small'}
+              >
+                {t('proj.open')}
+              </Button>
               <DropdownMenu
                 items={[
                   ...(current ? [] : [{
@@ -84,16 +103,20 @@ export function VersionList({ maxHeight, onOpen, project, rev }: { maxHeight?: n
                     key: 'restore',
                     label: t('ver.restore'),
                     onClick: () => void run(v.version, async () => {
-                      const restored = await restoreVersion(project.id, v.version);
+                      const restored = await restoreVersion(project.id, v.version, effectiveLookId);
                       if (studio.getSnapshot().projectId === project.id) {
                         onOpen?.();
-                        void studio.openProject(project.id, restored?.version);
+                        if (effectiveLookId) {
+                          void studio.openLookVersion(project.id, effectiveLookId, restored?.lookVersion ?? restored?.version ?? v.version, { skipGuard: true });
+                        } else {
+                          void studio.openProject(project.id, restored?.version);
+                        }
                       }
                     }),
                   }]),
                   { disabled: anyBusy, icon: Pencil, key: 'note', label: t('ver.editNote'), onClick: () => setNoting(v) },
-                  { disabled: anyBusy, icon: v.pinned ? PinOff : Pin, key: 'pin', label: v.pinned ? t('ver.unpin') : t('ver.pin'), onClick: () => void run(v.version, () => pinVersion(project.id, v.version, !v.pinned)) },
-                  ...(current ? [] : [{ type: 'divider' as const }, { danger: true, disabled: anyBusy, icon: Trash2, key: 'delete', label: t('wb.delete'), onClick: () => void run(v.version, () => removeVersion(project.id, v.version)) }]),
+                  { disabled: anyBusy, icon: v.pinned ? PinOff : Pin, key: 'pin', label: v.pinned ? t('ver.unpin') : t('ver.pin'), onClick: () => void run(v.version, () => pinVersion(project.id, v.version, !v.pinned, effectiveLookId)) },
+                  ...(current ? [] : [{ type: 'divider' as const }, { danger: true, disabled: anyBusy, icon: Trash2, key: 'delete', label: t('wb.delete'), onClick: () => void run(v.version, () => removeVersion(project.id, v.version, effectiveLookId)) }]),
                 ]}
                 placement={'bottomRight'}
               >
@@ -109,7 +132,7 @@ export function VersionList({ maxHeight, onOpen, project, rev }: { maxHeight?: n
         initialNote={noting?.note ?? ''}
         note
         onClose={() => setNoting(null)}
-        onOk={(_name, note) => { const v = noting; setNoting(null); if (v) void run(v.version, () => noteVersion(project.id, v.version, note)); }}
+        onOk={(_name, note) => { const v = noting; setNoting(null); if (v) void run(v.version, () => noteVersion(project.id, v.version, note, v.lookId ?? lookId)); }}
         open={noting !== null}
         title={t('ver.editNote')}
       />

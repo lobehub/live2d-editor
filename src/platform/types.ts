@@ -52,19 +52,19 @@ export interface PlatformServices {
   projects: {
     deleteDraft(id: string): Promise<void>;
     deleteProject(id: string): Promise<void>;
-    fetchProjectFile(id: string, name: string, version?: number, draft?: boolean): Promise<Blob>;
+    fetchProjectFile(id: string, name: string, version?: number, draft?: boolean, lookId?: string): Promise<Blob>;
     getDraft(id: string): Promise<DraftDetail>;
-    getProject(id: string, version?: number): Promise<ProjectDetail>;
+    getProject(id: string, version?: number, lookId?: string): Promise<ProjectDetail>;
     listDrafts(): Promise<DraftRow[]>;
     listProjects(): Promise<ProjectRow[]>;
-    listVersions(id: string): Promise<VersionRow[]>;
+    listVersions(id: string, lookId?: string): Promise<VersionRow[]>;
     newProjectId(): string;
-    noteVersion(id: string, version: number, note: string): Promise<void>;
-    pinVersion(id: string, version: number, pinned: boolean): Promise<void>;
-    projectFileUrl(id: string, name: string, version?: number, draft?: boolean): string;
-    removeVersion(id: string, version: number): Promise<void>;
+    noteVersion(id: string, version: number, note: string, lookId?: string): Promise<void>;
+    pinVersion(id: string, version: number, pinned: boolean, lookId?: string): Promise<void>;
+    projectFileUrl(id: string, name: string, version?: number, draft?: boolean, lookId?: string): string;
+    removeVersion(id: string, version: number, lookId?: string): Promise<void>;
     renameProject(id: string, name: string): Promise<ProjectRow>;
-    restoreVersion(id: string, version: number): Promise<ProjectRow>;
+    restoreVersion(id: string, version: number, lookId?: string): Promise<ProjectRow>;
     saveDraft(input: SaveInput & { id: string }): Promise<DraftRow>;
     saveProject(input: SaveInput): Promise<ProjectRow>;
   };
