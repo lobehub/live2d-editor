@@ -1,7 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { clampFloatingPos, defaultExplodePanelPos, EXPLODE_PANEL_MARGIN } from '../src/ui/components/ExplodePanel.tsx';
-import { hasActiveViewOverlay } from '../src/ui/components/TopBar.tsx';
+import { hasActiveViewOverlay, voiceButtonState } from '../src/ui/components/TopBar.tsx';
 import { Studio } from '../src/ui/runtime.ts';
 
 describe('TopBar compact view helpers', () => {
@@ -19,6 +19,69 @@ describe('TopBar compact view helpers', () => {
     expect(studio.getSnapshot().stageBg).toBe('alpha');
     studio.setStageBg('dark');
     expect(studio.getSnapshot().stageBg).toBe('dark');
+  });
+
+  it('decouples stage voice button state from touch reactions', () => {
+    const model = {} as never;
+    expect(voiceButtonState({ model: null, voice: false }, false)).toEqual({
+      active: false,
+      disabled: true,
+      needsSetup: true,
+      tooltipKey: 'touch.noAudio',
+    });
+    expect(voiceButtonState({ model, voice: false }, false)).toEqual({
+      active: false,
+      disabled: false,
+      needsSetup: true,
+      tooltipKey: 'touch.noAudio',
+    });
+    expect(voiceButtonState({ model, voice: false }, true)).toEqual({
+      active: false,
+      disabled: false,
+      needsSetup: false,
+      tooltipKey: 'stage.voiceOff',
+    });
+    expect(voiceButtonState({ model, voice: true }, true)).toEqual({
+      active: true,
+      disabled: false,
+      needsSetup: false,
+      tooltipKey: 'stage.voiceOn',
+    });
+    // Losing recordings clears active state and falls back to setup
+    expect(voiceButtonState({ model, voice: true }, false)).toEqual({
+      active: false,
+      disabled: false,
+      needsSetup: true,
+      tooltipKey: 'touch.noAudio',
+    });
+  });
+
+  it('keeps Studio touch and voice toggles independent while syncing playback and mute', async () => {
+    const studio = new Studio();
+    const stopSpy = vi.spyOn(studio.pack, 'stop');
+    const playSpy = vi.spyOn(studio.pack, 'play').mockResolvedValue();
+
+    expect(studio.getSnapshot().touch).toBe(true);
+    expect(studio.getSnapshot().voice).toBe(false);
+
+    // Turning off touch leaves voice untouched and does not stop audio
+    studio.setVoice(true);
+    studio.setTouch(false);
+    expect(studio.getSnapshot().touch).toBe(false);
+    expect(studio.getSnapshot().voice).toBe(true);
+    expect(stopSpy).not.toHaveBeenCalled();
+
+    // Turning off voice stops audio without affecting touch
+    studio.setVoice(false);
+    expect(studio.getSnapshot().touch).toBe(false);
+    expect(studio.getSnapshot().voice).toBe(false);
+    expect(stopSpy).toHaveBeenCalledTimes(1);
+
+    // Explicitly playing a recorded voice line unmutes stage voice and plays it
+    await studio.playVoiceLine('v1');
+    expect(studio.getSnapshot().voice).toBe(true);
+    expect(studio.getSnapshot().touch).toBe(false);
+    expect(playSpy).toHaveBeenCalledWith('v1');
   });
 });
 

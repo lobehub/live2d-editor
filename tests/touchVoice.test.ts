@@ -5,14 +5,16 @@ import { expect, it, vi } from 'vitest';
 import { Controller } from '../src/core/controller.ts';
 import { voiceProgressMetrics } from '../src/ui/components/pack/VoiceProgressBar.tsx';
 import { setLang, t } from '../src/ui/i18n.ts';
-import { hasTouchAudio, PackDraft } from '../src/ui/packDraft.ts';
+import { hasTouchAudio, hasVoiceAudio, PackDraft } from '../src/ui/packDraft.ts';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 it('requires matching audio and prefers recorded touch lines', () => {
   const draft = new PackDraft(new Controller());
   draft.setTouchLines('head', 'mid', ['silent', 'spoken']);
+  expect(hasVoiceAudio(draft.get())).toBe(false);
   draft.addLine('unrelated', new Blob(['a']), 'ogg');
+  expect(hasVoiceAudio(draft.get())).toBe(true);
   expect(hasTouchAudio(draft.get())).toBe(false);
   draft.addLine('spoken', new Blob(['b']), 'ogg');
   expect(hasTouchAudio(draft.get())).toBe(true);

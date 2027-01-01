@@ -8,7 +8,7 @@ import { saveSignInIntent } from '../../lib/signInIntent.ts';
 import { hasVoiceLibrary, signInUrl } from '../../platform/index.ts';
 import { useAccount } from '../account.tsx';
 import { t } from '../i18n.ts';
-import { hasTouchAudio, usePack } from '../packDraft.ts';
+import { hasVoiceAudio, usePack } from '../packDraft.ts';
 import { STAGE_BGS, type Snapshot, type StageBg } from '../runtime.ts';
 import { useSlots } from '../slots.tsx';
 import { useSnapshot, useStudio } from '../store.tsx';
@@ -44,11 +44,32 @@ export function hasActiveViewOverlay(s: Pick<Snapshot, 'mesh'>): boolean {
   return s.mesh;
 }
 
+export interface VoiceButtonState {
+  active: boolean;
+  disabled: boolean;
+  needsSetup: boolean;
+  tooltipKey: 'stage.voiceOff' | 'stage.voiceOn' | 'touch.noAudio';
+}
+
+/** Independent stage voice toggle state; never gated by touch reaction state. */
+export function voiceButtonState(
+  s: Pick<Snapshot, 'model' | 'voice'>,
+  audioReady: boolean,
+): VoiceButtonState {
+  const active = audioReady && s.voice;
+  return {
+    active,
+    disabled: !s.model,
+    needsSetup: !audioReady,
+    tooltipKey: !audioReady ? 'touch.noAudio' : active ? 'stage.voiceOn' : 'stage.voiceOff',
+  };
+}
+
 export function TopBar() {
   const studio = useStudio();
   const s = useSnapshot();
   const booting = useBooting();
-  const audioReady = hasTouchAudio(usePack(studio.pack));
+  const audioReady = hasVoiceAudio(usePack(studio.pack));
   const [viewOpen, setViewOpen] = useState(false);
   const [setup, setSetup] = useState(false);
   const [applying, setApplying] = useState<{ done: number; id: VoicePresetId; total: number } | null>(null);
@@ -61,8 +82,8 @@ export function TopBar() {
         (done, total) => setApplying({ done, id, total }),
         () => studio.getSnapshot().modelId === modelId,
       );
-      if (hasTouchAudio(studio.pack.get())) {
-        studio.setTouchVoice(true);
+      if (hasVoiceAudio(studio.pack.get())) {
+        studio.setVoice(true);
         studio.say(t('touch.ready'));
       } else studio.say(t('touch.unmatched'));
       setSetup(false);
@@ -80,7 +101,7 @@ export function TopBar() {
   const showSaveSlot = canSave || showSignInSave;
   const saveState = saveButtonState(s);
   const viewActive = hasActiveViewOverlay(s);
-  const voiceActive = audioReady && s.touchVoice;
+  const voiceState = voiceButtonState(s, audioReady);
 
   if (booting) return <TopBarSkeleton />;
 
@@ -233,9 +254,9 @@ export function TopBar() {
         {slots.topBar}
       </div>
 
-      {/* Island 3: Direct touch & voice toggles + save status */}
+      {/* Island 3: Independent touch reaction & stage voice toggles + save status */}
       <div className={styles.topIsland} data-top-island="project">
-        <Tooltip title={t('touch.try')}>
+        <Tooltip title={s.touch ? t('touch.tryOn') : t('touch.tryOff')}>
           <Button
             aria-label={t('touch.try')}
             aria-pressed={s.touch}
@@ -250,16 +271,16 @@ export function TopBar() {
             variant={'text'}
           />
         </Tooltip>
-        <Tooltip title={audioReady ? t('touch.voice') : t('touch.noAudio')}>
+        <Tooltip title={t(voiceState.tooltipKey)}>
           <Button
             aria-label={t('touch.voice')}
-            aria-pressed={voiceActive}
-            data-active={voiceActive ? '' : undefined}
+            aria-pressed={voiceState.active}
+            data-active={voiceState.active ? '' : undefined}
             data-icon-only=""
-            data-testid="touch-voice"
-            disabled={!s.model || !s.touch}
-            icon={voiceActive ? Volume2 : VolumeX}
-            onClick={() => (audioReady ? studio.setTouchVoice(!s.touchVoice) : setSetup(true))}
+            data-testid="stage-voice"
+            disabled={voiceState.disabled}
+            icon={voiceState.active ? Volume2 : VolumeX}
+            onClick={() => (voiceState.needsSetup ? setSetup(true) : studio.setVoice(!s.voice))}
             shape={'round'}
             size={'small'}
             variant={'text'}
