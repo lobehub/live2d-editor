@@ -19,6 +19,7 @@ import { LooksPane } from './LooksPane.tsx';
 import { CharacterCard } from './pack/CharacterCard.tsx';
 import { CharacterPanel } from './pack/CharacterPanel.tsx';
 import { VoiceLibraryPane } from './pack/VoiceLibraryView.tsx';
+import { VoicePane } from './pack/VoicePane.tsx';
 import { useAccount } from '../account.tsx';
 import { type SplitSession as SplitSessionType, SplitSession, type SplitSessionOptions, type SplitSourceInput } from '../splitSession.ts';
 import type { TargetedRedrawPlan } from '../../core/qaAutoHeal.ts';
@@ -85,9 +86,8 @@ export function LeftPanel() {
   // the character list is a dialog opened from the character card (switch to another character)
   const [listOpen, setListOpen] = useState(false);
   const [panelOpen, setPanelOpen] = useState(false);
-  const [panelSection, setPanelSection] = useState<'info' | 'voice'>('info');
   useEffect(() => {
-    const open = () => { setPanelSection('voice'); setPanelOpen(true); };
+    const open = () => { setPanelOpen(false); setTab('voice'); };
     window.addEventListener('studio:edit-voice', open);
     return () => window.removeEventListener('studio:edit-voice', open);
   }, []);
@@ -341,7 +341,7 @@ export function LeftPanel() {
         onAiSplit={(url) => void openAi(url)}
         wb={wb}
       />
-      {!booting && <CharacterCard onEdit={() => { setPanelSection('info'); setPanelOpen(true); }} onPrefetch={() => prefetchWorks(wb.user?.id ?? null)} onSwitch={() => setListOpen(true)} />}
+      {!booting && <CharacterCard onEdit={() => setPanelOpen(true)} onPrefetch={() => prefetchWorks(wb.user?.id ?? null)} onSwitch={() => setListOpen(true)} />}
 
 
       {booting && <LeftSkeleton />}
@@ -354,6 +354,7 @@ export function LeftPanel() {
             { key: 'looks', label: t('looks.title') },
             { key: 'control', label: t('tab.control') },
             { key: 'split', label: t('tab.split') },
+            { key: 'voice', label: t('tab.voice') },
           ]}
           onChange={setTab}
           size={'small'}
@@ -457,6 +458,7 @@ export function LeftPanel() {
           <Button data-testid="split-export-psd" disabled={!s.model} icon={Layers} onClick={studio.exportPsd} size={'small'}>{t('exportPsdShort')}</Button>
         </PanelBlock>
       )}
+      {tab === 'voice' && <VoicePane />}
         </>
       )}
       <Modal destroyOnHidden footer={null} onCancel={() => setListOpen(false)} open={listOpen} title={t('chars.title')} width={'min(1040px, 94vw)'}>
@@ -476,7 +478,7 @@ export function LeftPanel() {
         target={wizard?.target ?? 'character'}
         wb={wb}
       />
-      <CharacterPanel initialSection={panelSection} onClose={() => setPanelOpen(false)} open={panelOpen} />
+      <CharacterPanel onClose={() => setPanelOpen(false)} open={panelOpen} />
       <Modal destroyOnHidden footer={null} onCancel={() => setGalleryOpen(false)} open={galleryOpen} title={t('tab.works')} width={720}>
         <CreationsPane onAiSplit={(item) => { setGalleryOpen(false); openAi(item); }} onClose={() => setGalleryOpen(false)} wb={wb} />
       </Modal>

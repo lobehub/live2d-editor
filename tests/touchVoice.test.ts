@@ -1,7 +1,13 @@
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { expect, it, vi } from 'vitest';
 import { Controller } from '../src/core/controller.ts';
 import { voiceProgressMetrics } from '../src/ui/components/pack/VoiceProgressBar.tsx';
+import { setLang, t } from '../src/ui/i18n.ts';
 import { hasTouchAudio, PackDraft } from '../src/ui/packDraft.ts';
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 it('requires matching audio and prefers recorded touch lines', () => {
   const draft = new PackDraft(new Controller());
@@ -82,4 +88,23 @@ it('ignores legacy persona fields when restoring saved character configs', () =>
   expect(cfg.id).toBe('legacy-girl');
   expect('persona' in cfg).toBe(false);
   expect('persona' in draft.get()).toBe(false);
+});
+
+it('hosts VoicePane in the LeftPanel voice tab instead of CharacterPanel', () => {
+  const leftPanel = readFileSync(resolve(ROOT, 'src/ui/components/LeftPanel.tsx'), 'utf8');
+  const charPanel = readFileSync(resolve(ROOT, 'src/ui/components/pack/CharacterPanel.tsx'), 'utf8');
+
+  expect(leftPanel).toContain("{ key: 'voice', label: t('tab.voice') }");
+  expect(leftPanel).toContain("{tab === 'voice' && <VoicePane />}");
+  expect(leftPanel).toMatch(/studio:edit-voice[\s\S]{0,120}setTab\('voice'\)|setTab\('voice'\)[\s\S]{0,120}studio:edit-voice/);
+
+  expect(charPanel).not.toContain('VoicePane');
+  expect(charPanel).not.toContain("key: 'voice'");
+
+  setLang('zh');
+  expect(t('tab.voice')).toBe('语音');
+  setLang('en');
+  expect(t('tab.voice')).toBe('Voice');
+  setLang('ja');
+  expect(t('tab.voice')).toBe('ボイス');
 });
