@@ -455,6 +455,104 @@ export const styles = createStaticStyles(({ css, cssVar }) => ({
     font-size: 10px;
     opacity: 0.78;
   `,
+  explodeGizmo: css`
+    position: fixed;
+    z-index: 18;
+    inset-block-end: 20px;
+    inset-inline-end: 344px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    align-items: center;
+    user-select: none;
+
+    @media (width <= 768px) {
+      inset-block-end: 74px;
+      inset-inline-end: 14px;
+    }
+  `,
+  explodeGizmoDial: css`
+    width: 116px;
+    height: 116px;
+    border-radius: 50%;
+    background: rgb(14 18 28 / 52%);
+    border: 1px solid rgb(255 255 255 / 11%);
+    box-shadow: 0 10px 28px rgb(0 0 0 / 28%), 0 1px 0 rgb(255 255 255 / 6%) inset;
+    backdrop-filter: blur(14px) saturate(140%);
+    -webkit-backdrop-filter: blur(14px) saturate(140%);
+    transition: background 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+
+    &:hover {
+      background: rgb(18 24 38 / 72%);
+      border-color: rgb(255 255 255 / 20%);
+      box-shadow: 0 12px 32px rgb(0 0 0 / 34%), 0 1px 0 rgb(255 255 255 / 10%) inset;
+    }
+
+    [data-dark='0'] & {
+      background: rgb(255 255 255 / 68%);
+      border-color: rgb(15 23 42 / 12%);
+      box-shadow: 0 8px 24px rgb(15 23 42 / 12%);
+
+      &:hover {
+        background: rgb(255 255 255 / 88%);
+        border-color: rgb(15 23 42 / 22%);
+      }
+    }
+  `,
+  explodeGizmoSvg: css`
+    display: block;
+    width: 100%;
+    height: 100%;
+    cursor: grab;
+    touch-action: none;
+
+    [data-dragging] & {
+      cursor: grabbing;
+    }
+  `,
+  explodeGizmoBar: css`
+    display: inline-flex;
+    gap: 5px;
+    align-items: center;
+    height: 22px;
+    padding: 0 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    color: rgb(226 232 240 / 88%);
+    background: rgb(14 18 28 / 68%);
+    border: 1px solid rgb(255 255 255 / 12%);
+    backdrop-filter: blur(10px);
+    white-space: nowrap;
+
+    [data-dark='0'] & {
+      color: rgb(15 23 42 / 84%);
+      background: rgb(255 255 255 / 82%);
+      border-color: rgb(15 23 42 / 12%);
+    }
+  `,
+  explodeGizmoStatus: css`
+    font-weight: 500;
+    line-height: 1;
+  `,
+  explodeGizmoReset: css`
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 16px;
+    height: 16px;
+    margin-inline-start: 2px;
+    padding: 0;
+    border: none;
+    border-radius: 50%;
+    background: rgb(148 163 184 / 20%);
+    color: inherit;
+    cursor: pointer;
+    transition: background 0.14s ease;
+
+    &:hover {
+      background: rgb(148 163 184 / 36%);
+    }
+  `,
   dock: css`
     display: none;
   `,

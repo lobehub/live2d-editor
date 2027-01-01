@@ -21,8 +21,11 @@ import {
   buildExplodeScene,
   explodeAxisWeights,
   explodeCameraPreset,
+  explodeViewAngles,
   hitTestExplodeStratum,
+  oppositeViewPole,
   type ExplodeScene,
+  type ExplodeViewPole,
 } from '../render/explode.ts';
 import { GLRenderer } from '../render/gl.ts';
 import { planPasses, type PassPlan } from '../render/passes.ts';
@@ -96,6 +99,8 @@ export interface Snapshot {
   explodeAxis: ExplodeAxis;
   /** active camera angle preset, or null when manually orbited */
   explodePreset: ExplodeCameraPreset | null;
+  /** active snapped 6-way orientation pole from the 3D viewport gizmo, or null */
+  explodeView: ExplodeViewPole | null;
   /** show glass slice plates, corner ticks, and 3D axis spine rail */
   explodeGuides: boolean;
   /** show smart floating stratum labels and axis tip pill */
@@ -242,7 +247,7 @@ export class Studio {
     if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && this.draftTimer) void this.flushDraft(); });
     const mode = readThemeMode();
     this.snap = {
-      lang: getLang(), theme: resolveTheme(mode), themeMode: mode, model: null, modelId: 0, toggles: { ...this.controller.toggles }, mesh: false, browOverlay: true, explode: false, explodeAmount: 0.62, explodeAxis: 'z', explodePreset: 'perspective', explodeGuides: true, explodeLabels: true, explodeHover: null, explodeFocus: null, framing: 'full', touch: true, voice: false, touchTier: 'mid', bubble: null, stageBg: 'grid',
+      lang: getLang(), theme: resolveTheme(mode), themeMode: mode, model: null, modelId: 0, toggles: { ...this.controller.toggles }, mesh: false, browOverlay: true, explode: false, explodeAmount: 0.62, explodeAxis: 'z', explodePreset: 'perspective', explodeView: null, explodeGuides: true, explodeLabels: true, explodeHover: null, explodeFocus: null, framing: 'full', touch: true, voice: false, touchTier: 'mid', bubble: null, stageBg: 'grid',
       expression: 'normal', playing: [], fps: 0, triangles: 0, loading: false, message: null, inspector: false, unsaved: false, loadRev: 0, splitCancelRev: 0, splitReadyRev: 0, splitLoading: null, projectId: null, projectName: '', draftId: null, draftAt: null, saving: null, projectsRev: 0, confirmLoad: false,
       hidden: this.hidden, opacity: this.opacity, solo: null, canUndo: false, canRedo: false, rev: 0, looks: [], lookId: 'main', lookName: '', paramResetRev: 0,
     };
@@ -498,12 +503,14 @@ export class Studio {
           this.animAxisWeights.z += (tw.z - this.animAxisWeights.z) * ease;
           if (this.orbitTarget) {
             const camEase = 1 - Math.exp(-Math.max(dt, 0.001) * 10);
-            this.orbit.yaw += (this.orbitTarget.yaw - this.orbit.yaw) * camEase;
-            this.orbit.pitch += (this.orbitTarget.pitch - this.orbit.pitch) * camEase;
-            if (
-              Math.abs(this.orbitTarget.yaw - this.orbit.yaw) < 0.002 &&
-              Math.abs(this.orbitTarget.pitch - this.orbit.pitch) < 0.002
-            ) {
+            const dYaw = Math.atan2(
+              Math.sin(this.orbitTarget.yaw - this.orbit.yaw),
+              Math.cos(this.orbitTarget.yaw - this.orbit.yaw),
+            );
+            const dPitch = this.orbitTarget.pitch - this.orbit.pitch;
+            this.orbit.yaw += dYaw * camEase;
+            this.orbit.pitch += dPitch * camEase;
+            if (Math.abs(dYaw) < 0.002 && Math.abs(dPitch) < 0.002) {
               this.orbit.yaw = this.orbitTarget.yaw;
               this.orbit.pitch = this.orbitTarget.pitch;
               this.orbitTarget = null;
@@ -693,9 +700,11 @@ export class Studio {
     }
     if (this.orbiting) {
       this.orbitTarget = null;
-      if (this.snap.explodePreset !== null) this.set({ explodePreset: null });
+      if (this.snap.explodePreset !== null || this.snap.explodeView !== null) {
+        this.set({ explodePreset: null, explodeView: null });
+      }
       this.orbit.yaw += (e.clientX - this.last.x) * 0.008;
-      this.orbit.pitch = Math.max(-1.25, Math.min(1.25, this.orbit.pitch + (e.clientY - this.last.y) * 0.008));
+      this.orbit.pitch = Math.max(-1.48, Math.min(1.48, this.orbit.pitch + (e.clientY - this.last.y) * 0.008));
       this.last = { x: e.clientX, y: e.clientY };
       return;
     }
@@ -2476,12 +2485,12 @@ export class Studio {
       this.orbit = { yaw: 0, pitch: 0 };
       const preset = this.snap.explodePreset ?? 'perspective';
       this.orbitTarget = explodeCameraPreset(this.snap.explodeAxis, preset);
-      this.set({ explode: true, explodePreset: preset, explodeHover: null, explodeFocus: null });
+      this.set({ explode: true, explodePreset: preset, explodeView: null, explodeHover: null, explodeFocus: null });
     } else {
       this.orbitTarget = null;
       this.lastExplodeScene = null;
       for (const l of this.explodeFrameListeners) l(null);
-      this.set({ explode: false, explodeHover: null, explodeFocus: null });
+      this.set({ explode: false, explodeView: null, explodeHover: null, explodeFocus: null });
     }
   };
   setExplodeAmount = (v: number): void => this.set({ explodeAmount: Math.max(0, Math.min(1, v)) });
@@ -2493,7 +2502,7 @@ export class Studio {
       this.orbit = { ...this.orbitTarget };
       this.orbitTarget = null;
     }
-    this.set({ explodeAxis: axis, explodePreset: preset });
+    this.set({ explodeAxis: axis, explodePreset: preset, explodeView: null });
   };
   setExplodePreset = (preset: ExplodeCameraPreset): void => {
     this.orbitTarget = explodeCameraPreset(this.snap.explodeAxis, preset);
@@ -2501,7 +2510,24 @@ export class Studio {
       this.orbit = { ...this.orbitTarget };
       this.orbitTarget = null;
     }
-    this.set({ explodePreset: preset });
+    this.set({ explodePreset: preset, explodeView: null });
+  };
+  /** Snaps the 3D viewport camera to look down a 3D editor axis pole (+X/-X/+Y/-Y/+Z/-Z); clicking the active pole flips to the opposite side. */
+  snapExplodeView = (pole: ExplodeViewPole): void => {
+    const nextPole = this.snap.explodeView === pole ? oppositeViewPole(pole) : pole;
+    const target = explodeViewAngles(nextPole);
+    this.orbitTarget = this.snap.explode ? target : null;
+    if (!this.snap.explode) this.orbit = target;
+    this.set({ explodeView: nextPole, explodePreset: null });
+  };
+  /** Incremental camera orbit driven by dragging the 3D viewport orientation gizmo. */
+  orbitExplodeBy = (dYaw: number, dPitch: number): void => {
+    this.orbitTarget = null;
+    this.orbit.yaw += dYaw;
+    this.orbit.pitch = Math.max(-1.48, Math.min(1.48, this.orbit.pitch + dPitch));
+    if (this.snap.explodePreset !== null || this.snap.explodeView !== null) {
+      this.set({ explodePreset: null, explodeView: null });
+    }
   };
   setExplodeGuides = (on: boolean): void => this.set({ explodeGuides: on });
   setExplodeLabels = (on: boolean): void => this.set({ explodeLabels: on });
@@ -2511,7 +2537,7 @@ export class Studio {
     this.orbitTarget = this.snap.explode ? target : null;
     if (!this.snap.explode) this.orbit = target;
     this.fitView();
-    this.set({ explodePreset: 'perspective', explodeFocus: null });
+    this.set({ explodePreset: 'perspective', explodeView: null, explodeFocus: null });
   };
   setTouch = (touch: boolean): void => this.set({ touch });
   setVoice = (voice: boolean): void => { if (!voice) this.pack.stop(); this.set({ voice }); };

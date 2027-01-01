@@ -4,6 +4,19 @@ import type { PassPlan } from './passes.ts';
 import type { Explode, ExplodeAxis, ExplodeAxisWeights, ExplodeCameraPreset, View } from './types.ts';
 
 export type ExplodeVec3 = [number, number, number];
+export type ExplodeViewPole = '+x' | '-x' | '+y' | '-y' | '+z' | '-z';
+
+export interface GizmoPoleState {
+  pole: ExplodeViewPole;
+  axis: ExplodeAxis;
+  positive: boolean;
+  label: string;
+  /** projected 2D position in unit sphere coordinates (-1..1, +y down) */
+  x: number;
+  y: number;
+  /** depth toward viewer (-1..1, +1 = facing camera) */
+  z: number;
+}
 
 export interface ExplodeStratum {
   /** 0-based order from backmost to frontmost in draw order */
@@ -89,6 +102,45 @@ export const EXPLODE_GROUP_HEX: Record<LayerGroup, string> = {
 };
 
 export const EXPLODE_AXES: readonly ExplodeAxis[] = ['z', 'x', 'y'];
+
+/** Opposite pole for Blender-style click-again flip (+Z <-> -Z, +X <-> -X, +Y <-> -Y). */
+export function oppositeViewPole(pole: ExplodeViewPole): ExplodeViewPole {
+  return (pole[0] === '+' ? `-${pole[1]}` : `+${pole[1]}`) as ExplodeViewPole;
+}
+
+/** Exact camera yaw/pitch to look straight down a 3D editor axis pole (+X Right, -X Left, +Y Top, -Y Bottom, +Z Front, -Z Back). */
+export function explodeViewAngles(pole: ExplodeViewPole): { yaw: number; pitch: number } {
+  switch (pole) {
+    case '+z': return { yaw: 0, pitch: 0 };
+    case '-z': return { yaw: Math.PI, pitch: 0 };
+    case '+x': return { yaw: -Math.PI / 2, pitch: 0 };
+    case '-x': return { yaw: Math.PI / 2, pitch: 0 };
+    case '+y': return { yaw: 0, pitch: -1.44 };
+    case '-y': return { yaw: 0, pitch: 1.44 };
+  }
+}
+
+const GIZMO_POLES: readonly { pole: ExplodeViewPole; axis: ExplodeAxis; positive: boolean; label: string; vec: ExplodeVec3 }[] = [
+  { pole: '+x', axis: 'x', positive: true, label: 'X', vec: [1, 0, 0] },
+  { pole: '-x', axis: 'x', positive: false, label: '-X', vec: [-1, 0, 0] },
+  // Canvas +Y is down, so standard 3D-editor +Y (Up) maps to world (0, -1, 0)
+  { pole: '+y', axis: 'y', positive: true, label: 'Y', vec: [0, -1, 0] },
+  { pole: '-y', axis: 'y', positive: false, label: '-Y', vec: [0, 1, 0] },
+  { pole: '+z', axis: 'z', positive: true, label: 'Z', vec: [0, 0, 1] },
+  { pole: '-z', axis: 'z', positive: false, label: '-Z', vec: [0, 0, -1] },
+];
+
+/** Projects the 6 XYZ orientation gizmo poles using the live camera rotation matrix, sorted back-to-front for painter rendering. */
+export function projectGizmoPoles(rot: Float32Array): GizmoPoleState[] {
+  const out: GizmoPoleState[] = GIZMO_POLES.map(({ pole, axis, positive, label, vec }) => {
+    const [vx, vy, vz] = vec;
+    const x = rot[0] * vx + rot[3] * vy + rot[6] * vz;
+    const y = rot[1] * vx + rot[4] * vy + rot[7] * vz;
+    const z = rot[2] * vx + rot[5] * vy + rot[8] * vz;
+    return { pole, axis, positive, label, x, y, z };
+  });
+  return out.sort((a, b) => a.z - b.z);
+}
 
 export function explodeAxisWeights(axis: ExplodeAxis): ExplodeAxisWeights {
   return {
