@@ -105,9 +105,9 @@ export function VoicePane() {
       <PanelBlock gap={8} padding={12}>
         <Text fontSize={12} type={'secondary'} weight={600}>{t('pack.genericTitle')}</Text>
         <Text fontSize={12} type={'secondary'}>{t('pack.genericHint')}</Text>
-        <Flexbox gap={6} horizontal>
-          <Button data-testid="apply-female" disabled={!!applying} icon={Download} loading={applying?.id === 'female'} onClick={() => void apply('female')} style={{ flex: 1 }}>{t('pack.applyFemale')}</Button>
-          <Button data-testid="apply-male" disabled={!!applying} icon={Download} loading={applying?.id === 'male'} onClick={() => void apply('male')} style={{ flex: 1 }}>{t('pack.applyMale')}</Button>
+        <Flexbox gap={6} horizontal wrap={'wrap'}>
+          <Button data-testid="apply-female" disabled={!!applying} icon={Download} loading={applying?.id === 'female'} onClick={() => void apply('female')} size={'small'} style={{ flex: '1 1 120px' }}>{t('pack.applyFemale')}</Button>
+          <Button data-testid="apply-male" disabled={!!applying} icon={Download} loading={applying?.id === 'male'} onClick={() => void apply('male')} size={'small'} style={{ flex: '1 1 120px' }}>{t('pack.applyMale')}</Button>
         </Flexbox>
         {applying && (
           <VoiceProgressBar
@@ -117,9 +117,9 @@ export function VoicePane() {
             total={applying.total}
           />
         )}
-        <Flexbox align={'center'} gap={8} horizontal>
-          <Text fontSize={12}>{t('pack.genVoice')}</Text>
-          <Segmented data-testid="gen-voice" onChange={(v) => pack.setVoicePreset(v === 'default' ? null : (v as VoicePresetId))} options={[{ label: t('pack.genVoice.default'), value: 'default' }, { label: t('pack.genVoice.female'), value: 'female' }, { label: t('pack.genVoice.male'), value: 'male' }]} size={'small'} value={preset ?? 'default'} />
+        <Flexbox gap={6}>
+          <Text fontSize={12} type={'secondary'}>{t('pack.genVoice')}</Text>
+          <Segmented block data-testid="gen-voice" onChange={(v) => pack.setVoicePreset(v === 'default' ? null : (v as VoicePresetId))} options={[{ label: t('pack.genVoice.default'), value: 'default' }, { label: t('pack.genVoice.female'), value: 'female' }, { label: t('pack.genVoice.male'), value: 'male' }]} size={'small'} value={preset ?? 'default'} />
         </Flexbox>
       </PanelBlock>
       {hasVoiceLibrary() && account.user && (
@@ -146,16 +146,16 @@ export function VoicePane() {
       <PanelBlock gap={8} padding={12}>
         <Text fontSize={12} type={'secondary'} weight={600}>{t('pack.voiceTitle')}</Text>
         <Text fontSize={12} type={'secondary'}>{t('pack.voiceHint')}</Text>
-        <InlineSignInBar messageKey="wb.signInInlineVoice" />
+        <InlineSignInBar intent={{ tab: 'voice' }} messageKey="wb.signInInlineVoice" />
         {!!billingError && <CreditNotice error={billingError} onRetry={lastAction.current ?? undefined} />}
         <TextArea autoSize={{ maxRows: 4, minRows: 2 }} data-testid="voice-text" onChange={(e) => setText(e.target.value)} placeholder={t('pack.linePlaceholder')} value={text} />
-        <Flexbox gap={6} horizontal>
-          <Button disabled={!clean || busy || !account.user} icon={busy ? Loader2 : Sparkles} loading={busy} onClick={generate} style={{ flex: 1 }} variant={'primary'}>{t('pack.generate')}</Button>
-          <Button icon={Upload} onClick={() => fileRef.current?.click()}>{t('pack.upload')}</Button>
+        <Flexbox gap={6} horizontal wrap={'wrap'}>
+          <Button disabled={!clean || busy || !account.user} icon={busy ? Loader2 : Sparkles} loading={busy} onClick={generate} size={'small'} style={{ flex: '1 1 120px' }} variant={'primary'}>{t('pack.generate')}</Button>
+          <Button icon={Upload} onClick={() => fileRef.current?.click()} size={'small'}>{t('pack.upload')}</Button>
         </Flexbox>
         <Flexbox gap={6}>
-          <Input onChange={(e) => pack.setSpeech({ ...p.speech, model: e.target.value.trim() || undefined })} placeholder={t('pack.model')} value={p.speech.model ?? ''} />
-          <Input onChange={(e) => pack.setSpeech({ ...p.speech, voice: e.target.value.trim() || undefined })} placeholder={t('pack.voice')} value={p.speech.voice ?? ''} />
+          <Input onChange={(e) => pack.setSpeech({ ...p.speech, model: e.target.value.trim() || undefined })} placeholder={t('pack.model')} size={'small'} value={p.speech.model ?? ''} />
+          <Input onChange={(e) => pack.setSpeech({ ...p.speech, voice: e.target.value.trim() || undefined })} placeholder={t('pack.voice')} size={'small'} value={p.speech.voice ?? ''} />
         </Flexbox>
         <input accept=".mp3,.ogg,.wav,audio/*" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) upload(f); e.target.value = ''; }} ref={fileRef} type="file" />
       </PanelBlock>

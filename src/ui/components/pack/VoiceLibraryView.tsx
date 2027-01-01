@@ -730,7 +730,7 @@ export function VoiceLibraryView({ compact = false, onClose, refreshKey = 0 }: V
     );
   }
 
-  // Compact Mode (CharacterPanel -> VoicePane)
+  // Compact Mode (LeftPanel voice tab -> VoicePane)
   if (compact) {
     if (items === null) {
       return (

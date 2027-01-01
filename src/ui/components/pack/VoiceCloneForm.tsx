@@ -878,7 +878,7 @@ export function VoiceCloneForm({
     [audition, auditionText.length],
   );
 
-  // Compact sidebar mode (CharacterPanel -> VoicePane)
+  // Compact sidebar mode (LeftPanel voice tab -> VoicePane)
   if (!studioMode) {
     return (
       <Flexbox
@@ -902,6 +902,7 @@ export function VoiceCloneForm({
         <Text fontSize={12} type={'secondary'}>{t('pack.cloneHint')}</Text>
         {!!billingError && <CreditNotice error={billingError} onRetry={lastAction.current ?? undefined} />}
         <Segmented
+          block
           data-testid="clone-provider"
           onChange={(v) => setCloneProvider(v as VoiceVendor)}
           options={CLONE_PROVIDERS.map(({ label, value }) => ({ label, value }))}
@@ -945,12 +946,14 @@ export function VoiceCloneForm({
           data-testid="clone-name"
           onChange={(e) => setCloneName(e.target.value)}
           placeholder={t('pack.cloneNamePh')}
+          size={'small'}
           value={cloneName}
         />
         <Input
           data-testid="clone-text"
           onChange={(e) => setCloneText(e.target.value)}
           placeholder={t('pack.cloneTextPh')}
+          size={'small'}
           value={cloneText}
         />
         <Flexbox align={'center'} gap={8} horizontal justify={'space-between'}>
@@ -975,14 +978,15 @@ export function VoiceCloneForm({
             />
           </Flexbox>
         )}
-        <Flexbox gap={6} horizontal>
+        <Flexbox gap={6} horizontal wrap={'wrap'}>
           <Button
             data-testid="clone-pick"
             disabled={cloning || decodingCloneAudio}
             icon={decodingCloneAudio ? Loader2 : Upload}
             loading={decodingCloneAudio}
             onClick={() => cloneFileRef.current?.click()}
-            style={{ flex: 1 }}
+            size={'small'}
+            style={{ flex: '1 1 120px' }}
           >
             {decodingCloneAudio
               ? t('pack.cloneDecoding')
@@ -996,6 +1000,8 @@ export function VoiceCloneForm({
             icon={cloning ? Loader2 : Mic}
             loading={cloning}
             onClick={() => void runCloneVoice()}
+            size={'small'}
+            style={{ flex: '1 1 96px' }}
             variant={'primary'}
           >
             {t('pack.cloneStart')}
