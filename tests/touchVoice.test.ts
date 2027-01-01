@@ -109,6 +109,9 @@ it('hosts CharacterPane, VoicePane, and TouchPane in LeftPanel tabs and retires 
 
   expect(charPane).toContain('data-testid="character-info-card"');
   expect(charPane).toContain('data-testid="char-id-toggle"');
+  expect(charPane).toContain('readOnly');
+  expect(charPane).not.toContain('pack.setId');
+  expect(charPane).toContain('studio.renameCharacter');
   expect(charPane).toContain('<PackExport />');
 
   expect(voicePane).not.toContain('VoiceCloneForm');

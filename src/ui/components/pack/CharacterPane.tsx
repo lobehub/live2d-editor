@@ -1,6 +1,6 @@
-import { Flexbox, Input, Segmented, Tag, Text, TextArea, Tooltip, createStaticStyles } from '@lobehub/ui';
+import { CopyButton, Flexbox, Input, Segmented, Tag, Text, TextArea, Tooltip, createStaticStyles } from '@lobehub/ui';
 import { ChevronRight } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { t } from '../../i18n.ts';
 import { usePack } from '../../packDraft.ts';
@@ -85,14 +85,51 @@ function Field({
   );
 }
 
-/** 角色信息: identity, framing, description, author, and collapsible pack ID */
+/** 角色信息: identity, framing, description, author, and collapsible read-only pack ID */
 export function InfoBlock() {
   const studio = useStudio();
   const pack = studio.pack;
   const p = usePack(pack);
-  useSnapshot();
+  const { modelId, projectId, projectName } = useSnapshot();
+  void projectName;
   const [showIdEdit, setShowIdEdit] = useState(false);
-  const who = packIdentity(p, studio.characterName());
+  const fallbackName = studio.characterName();
+  const who = packIdentity(p, fallbackName);
+  const syncedName = p.profile.name || fallbackName;
+  const targetKey = `${modelId}:${projectId ?? ''}`;
+  const [nameDraft, setNameDraft] = useState(() => syncedName);
+  const prevTargetKeyRef = useRef(targetKey);
+  const editingNameRef = useRef(false);
+  const dirtyNameRef = useRef(false);
+  const latestNameRef = useRef(nameDraft);
+  latestNameRef.current = nameDraft;
+
+  useEffect(() => {
+    const switched = prevTargetKeyRef.current !== targetKey;
+    prevTargetKeyRef.current = targetKey;
+    if (switched) {
+      editingNameRef.current = false;
+      dirtyNameRef.current = false;
+      setNameDraft(syncedName);
+      return;
+    }
+    if (!editingNameRef.current) {
+      setNameDraft(syncedName);
+      dirtyNameRef.current = false;
+    }
+  }, [syncedName, targetKey]);
+
+  const commitName = (endEditing: boolean) => {
+    if (endEditing) editingNameRef.current = false;
+    if (!dirtyNameRef.current) return;
+    dirtyNameRef.current = false;
+    const trimmed = latestNameRef.current.trim();
+    if (!trimmed) return;
+    void studio.renameCharacter(trimmed).catch((e: Error) => studio.say(e.message));
+  };
+  const commitNameRef = useRef(commitName);
+  commitNameRef.current = commitName;
+  useEffect(() => () => { commitNameRef.current(true); }, []);
 
   return (
     <PanelBlock data-testid="character-info-card" gap={10} padding={12}>
@@ -115,9 +152,19 @@ export function InfoBlock() {
           aria-label={t('pack.name')}
           data-testid="char-name"
           maxLength={40}
-          onChange={(e) => pack.setProfile({ name: e.target.value })}
+          onBlur={() => commitName(true)}
+          onChange={(e) => {
+            const next = e.target.value;
+            editingNameRef.current = true;
+            dirtyNameRef.current = true;
+            setNameDraft(next);
+            pack.setProfile({ name: next });
+          }}
+          onFocus={() => { editingNameRef.current = true; }}
+          onPressEnter={() => commitName(false)}
+          placeholder={fallbackName || t('proj.namePlaceholder')}
           size={'small'}
-          value={p.profile.name || who.name}
+          value={nameDraft}
         />
       </Field>
 
@@ -197,10 +244,13 @@ export function InfoBlock() {
         <Field hint={t('pack.idHint')} label={t('pack.id')}>
           <Input
             aria-label={t('pack.id')}
+            aria-readonly="true"
             className={charStyles.mono}
             data-testid="char-id"
-            onChange={(e) => pack.setId(e.target.value.toLowerCase())}
+            readOnly
             size={'small'}
+            style={{ color: 'var(--lobe-color-text-secondary)', cursor: 'default' }}
+            suffix={<CopyButton content={who.id} size={'small'} />}
             value={who.id}
           />
         </Field>
