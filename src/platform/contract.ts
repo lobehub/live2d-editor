@@ -141,7 +141,40 @@ export interface GeneratedImage {
 // ---- prototypes and the user's creations ------------------------------------------------------------------------------
 
 export type CharacterFraming = 'full' | 'half' | 'chibi';
+export type CharacterGender = 'girl' | 'boy' | 'chibi';
 export type CharacterArtStyle = 'cel' | 'semi_impasto' | 'korean_soft' | 'guofeng' | 'cyber' | 'retro' | 'watercolor';
+
+export type CommunityRecipeSort = 'hot' | 'new';
+
+/** A community-shared character generation recipe published by a creator for one-click remixing. */
+export interface CommunityRecipe {
+  artStyle: CharacterArtStyle;
+  authorId: string;
+  authorName: string;
+  coverUrl: string;
+  createdAt: string;
+  framing: CharacterFraming;
+  gender: CharacterGender;
+  id: string;
+  liked?: boolean;
+  likesCount: number;
+  modelId: string;
+  prompt: string;
+  remixCount: number;
+  tags: string[];
+  title: string;
+}
+
+export interface PublishRecipeInput {
+  artStyle: CharacterArtStyle;
+  coverBlob: Blob;
+  framing: CharacterFraming;
+  gender: CharacterGender;
+  modelId: string;
+  prompt: string;
+  tags: string[];
+  title: string;
+}
 
 export interface PrototypePromptOptions {
   artStyle?: CharacterArtStyle;
