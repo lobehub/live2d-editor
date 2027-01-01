@@ -90,28 +90,40 @@ it('ignores legacy persona fields when restoring saved character configs', () =>
   expect('persona' in draft.get()).toBe(false);
 });
 
-it('hosts VoicePane in the LeftPanel voice tab instead of CharacterPanel', () => {
+it('hosts VoicePane and TouchPane in LeftPanel tabs instead of CharacterPanel', () => {
   const leftPanel = readFileSync(resolve(ROOT, 'src/ui/components/LeftPanel.tsx'), 'utf8');
   const charPanel = readFileSync(resolve(ROOT, 'src/ui/components/pack/CharacterPanel.tsx'), 'utf8');
   const voicePane = readFileSync(resolve(ROOT, 'src/ui/components/pack/VoicePane.tsx'), 'utf8');
+  const touchPane = readFileSync(resolve(ROOT, 'src/ui/components/pack/TouchPane.tsx'), 'utf8');
 
   expect(leftPanel).toContain("{ key: 'voice', label: t('tab.voice') }");
+  expect(leftPanel).toContain("{ key: 'touch', label: t('tab.touch') }");
   expect(leftPanel).toContain("{tab === 'voice' && <VoicePane />}");
+  expect(leftPanel).toContain("{tab === 'touch' && <TouchPane />}");
   expect(leftPanel).toMatch(/studio:edit-voice[\s\S]{0,120}setTab\('voice'\)|setTab\('voice'\)[\s\S]{0,120}studio:edit-voice/);
   expect(leftPanel).toContain("mode === 'clone' ? 'clone' : 'list'");
 
   expect(charPanel).not.toContain('VoicePane');
+  expect(charPanel).not.toContain('TouchPane');
   expect(charPanel).not.toContain("key: 'voice'");
+  expect(charPanel).not.toContain("key: 'touch'");
 
   expect(voicePane).not.toContain('VoiceCloneForm');
   expect(voicePane).toContain("detail: { mode: 'clone' }");
   expect(voicePane).toContain('data-testid="voice-advanced-toggle"');
   expect(voicePane).toContain('data-testid="voice-lines-tab"');
 
+  expect(touchPane).toContain('data-testid="touch-stage-toggle"');
+  expect(touchPane).toContain('data-testid="touch-streak-toggle"');
+  expect(touchPane).toContain('data-testid="touch-canvas"');
+
   setLang('zh');
   expect(t('tab.voice')).toBe('语音');
+  expect(t('tab.touch')).toBe('触摸');
   setLang('en');
   expect(t('tab.voice')).toBe('Voice');
+  expect(t('tab.touch')).toBe('Touch');
   setLang('ja');
   expect(t('tab.voice')).toBe('ボイス');
+  expect(t('tab.touch')).toBe('タッチ');
 });

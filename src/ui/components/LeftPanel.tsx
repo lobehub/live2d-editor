@@ -18,6 +18,7 @@ import { LeftSkeleton, useBooting } from './LoadingSkeleton.tsx';
 import { LooksPane } from './LooksPane.tsx';
 import { CharacterCard } from './pack/CharacterCard.tsx';
 import { CharacterPanel } from './pack/CharacterPanel.tsx';
+import { TouchPane } from './pack/TouchPane.tsx';
 import { VoiceLibraryPane } from './pack/VoiceLibraryView.tsx';
 import { VoicePane } from './pack/VoicePane.tsx';
 import { useAccount } from '../account.tsx';
@@ -93,7 +94,10 @@ export function LeftPanel() {
   }, []);
   // the new-work dialog picks where creating begins; uploading goes straight to the file picker
   useEffect(() => {
-    const on = (e: Event) => setTab((e as CustomEvent<string>).detail);
+    const on = (e: Event) => {
+      setPanelOpen(false);
+      setTab((e as CustomEvent<string>).detail);
+    };
     const mark = (e: Event) => { target.current = (e as CustomEvent<string>).detail === 'look' ? 'look' : 'character'; };
     const upload = (e: Event) => { mark(e); aiRef.current?.click(); };
     const gallery = (e: Event) => { mark(e); setGalleryOpen(true); };
@@ -358,6 +362,7 @@ export function LeftPanel() {
             { key: 'control', label: t('tab.control') },
             { key: 'split', label: t('tab.split') },
             { key: 'voice', label: t('tab.voice') },
+            { key: 'touch', label: t('tab.touch') },
           ]}
           onChange={setTab}
           size={'small'}
@@ -462,6 +467,7 @@ export function LeftPanel() {
         </PanelBlock>
       )}
       {tab === 'voice' && <VoicePane />}
+      {tab === 'touch' && <TouchPane />}
         </>
       )}
       <Modal destroyOnHidden footer={null} onCancel={() => setListOpen(false)} open={listOpen} title={t('chars.title')} width={'min(1040px, 94vw)'}>
