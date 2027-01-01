@@ -131,6 +131,7 @@ export function VoicePane() {
 
   const runCloneVoice = async () => {
     if (!cloneFile || !account.user) return;
+    lastAction.current = () => { void runCloneVoice(); };
     const providerMeta = CLONE_PROVIDERS.find((item) => item.value === cloneProvider) ?? CLONE_PROVIDERS[0];
     const name = cloneName.trim() || p.profile.name.trim() || 'Character Voice';
     setBillingError(null);
@@ -153,6 +154,7 @@ export function VoicePane() {
       setCloneFile(null);
       setCloneText('');
       studio.say(t('pack.cloneDone').replace('{id}', res.voiceId));
+      void account.refreshBilling();
     } catch (e) {
       handleAiError(e);
     } finally {
