@@ -2169,6 +2169,8 @@ export class Studio {
     return true;
   };
   setFraming = (framing: Framing): void => { this.set({ framing }); this.fitView(); };
+  /** set the stage background directly (Grid, Alpha, Green, Dark) */
+  setStageBg = (stageBg: StageBg): void => this.set({ stageBg });
   /** the next stage background in the cycle Grid, Alpha, Green, Dark */
   cycleStageBg = (): void => this.set({ stageBg: STAGE_BGS[(STAGE_BGS.indexOf(this.snap.stageBg) + 1) % STAGE_BGS.length] });
   setThemeMode = (mode: ThemeMode): void => {

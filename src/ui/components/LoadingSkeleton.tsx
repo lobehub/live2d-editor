@@ -19,16 +19,22 @@ function Grid({ cells }: { cells: number }) {
   );
 }
 
-const TOPBAR_PILLS = [64, 78, 64, 68, 68, 72, 82];
+const TOPBAR_ISLANDS = [
+  [64, 24, 24],
+  [54, 62, 82],
+  [64, 58],
+];
 
-/** the top toolbar while loading: pill placeholders matching the rounded action buttons */
+/** the top toolbar while loading: three floating island placeholders matching the grouped top bar */
 export function TopBarSkeleton() {
   return (
     <Flexbox className={styles.top} data-testid="topbar-skeleton" data-top="" horizontal>
-      {TOPBAR_PILLS.map((w, i) => (
-        <PanelBlock key={i} padding={3} style={{ borderRadius: 999 }}>
-          <Skeleton height={20} radius={999} width={w} />
-        </PanelBlock>
+      {TOPBAR_ISLANDS.map((widths, idx) => (
+        <div className={styles.topIsland} key={idx}>
+          {widths.map((w, i) => (
+            <Skeleton height={22} key={i} radius={999} width={w} />
+          ))}
+        </div>
       ))}
     </Flexbox>
   );
