@@ -1,5 +1,5 @@
 import { ActionIcon, Button, DropdownMenu, Flexbox, Input, Segmented, Tag, Text, TextArea, createStaticStyles, cssVar } from '@lobehub/ui';
-import { AudioLines, Check, Download, Loader2, Mic, MoreHorizontal, Pause, Pencil, Play, Plus, Search, Square, Trash2, Volume2, X } from 'lucide-react';
+import { AudioLines, Check, Download, Loader2, Mic, MoreHorizontal, Pause, Pencil, Play, Plus, Search, Share2, Square, Store, Trash2, Volume2, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { isInsufficientCredits } from '../../../lib/billing.ts';
@@ -7,6 +7,7 @@ import { formatClipTime, generateVoiceSignatureBars } from '../../../lib/voiceCl
 import {
   deleteVoice,
   hasVoiceClone,
+  hasWorkshop,
   listVoices,
   NotSignedInError,
   renameVoice,
@@ -28,9 +29,21 @@ import { getAuditionPresets, VENDOR_LABEL } from './voiceStudioMeta.ts';
 import { acousticPulse, stageEnter } from './voiceStudioMotion.ts';
 
 const VOICES_CHANGED_EVENT = 'studio:voices-changed';
+export const OPEN_WORKSHOP_EVENT = 'studio:open-workshop';
+
+export interface OpenWorkshopDetail {
+  kind?: 'all' | 'character' | 'voice';
+  tab?: 'browse' | 'mine' | 'purchased' | 'upload';
+  uploadKind?: 'character' | 'voice';
+  voiceRecordId?: string;
+}
 
 export const notifyVoicesChanged = (): void => {
   if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(VOICES_CHANGED_EVENT));
+};
+
+export const openWorkshopModal = (detail: OpenWorkshopDetail): void => {
+  if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(OPEN_WORKSHOP_EVENT, { detail }));
 };
 
 const styles = createStaticStyles(({ css, cssVar }) => ({
@@ -876,20 +889,33 @@ export function VoiceLibraryView({ compact = false, initialMode = 'list', onClos
             <Text fontSize={11} type={'secondary'}>{t('voices.shortcutHint')}</Text>
           )}
         </Flexbox>
-        {canClone && (
-          <Button
-            data-testid="voices-new-clone"
-            icon={Mic}
-            onClick={() => {
-              stopAudio();
-              setMode('clone');
-            }}
-            size={'small'}
-            variant={'primary'}
-          >
-            {t('voices.newClone')}
-          </Button>
-        )}
+        <Flexbox align={'center'} gap={6} horizontal>
+          {hasWorkshop() && (
+            <Button
+              data-testid="voices-browse-community"
+              icon={Store}
+              onClick={() => openWorkshopModal({ kind: 'voice', tab: 'browse' })}
+              size={'small'}
+              variant={'outline'}
+            >
+              {t('voices.browseCommunity')}
+            </Button>
+          )}
+          {canClone && (
+            <Button
+              data-testid="voices-new-clone"
+              icon={Mic}
+              onClick={() => {
+                stopAudio();
+                setMode('clone');
+              }}
+              size={'small'}
+              variant={'primary'}
+            >
+              {t('voices.newClone')}
+            </Button>
+          )}
+        </Flexbox>
       </div>
 
       {/* Search + Filter + Sort Toolbar */}
@@ -1014,6 +1040,16 @@ export function VoiceLibraryView({ compact = false, initialMode = 'list', onClos
                         {item.name}
                       </Text>
                       <Tag size={'small'} style={{ flex: 'none', margin: 0 }}>{vendorLabel}</Tag>
+                      {item.sourceWorkshopId && (
+                        <Tag color={'purple'} size={'small'} style={{ flex: 'none', margin: 0 }}>
+                          {t('voices.fromCommunity')}
+                        </Tag>
+                      )}
+                      {item.visibility === 'workshop' && (
+                        <Tag color={'cyan'} size={'small'} style={{ flex: 'none', margin: 0 }}>
+                          {t('voices.publishedWorkshop')}
+                        </Tag>
+                      )}
                       {isActive && (
                         <Tag color={'green'} size={'small'} style={{ flex: 'none', margin: 0 }}>
                           {t('voices.inUse')}
@@ -1308,7 +1344,31 @@ export function VoiceLibraryView({ compact = false, initialMode = 'list', onClos
                       )
                     ) : <span />}
 
-                    <Flexbox align={'center'} gap={6} horizontal>
+                    <Flexbox align={'center'} gap={6} horizontal wrap={'wrap'}>
+                      {hasWorkshop() && !selectedItem.sourceWorkshopId && (
+                        selectedItem.visibility === 'workshop' ? (
+                          <Button
+                            data-testid={`voice-in-workshop-${selectedItem.id}`}
+                            icon={Store}
+                            onClick={() => openWorkshopModal({ tab: 'mine' })}
+                            size={'small'}
+                            variant={'outline'}
+                          >
+                            {t('voices.publishedWorkshop')}
+                          </Button>
+                        ) : (
+                          <Button
+                            data-testid={`voice-publish-workshop-${selectedItem.id}`}
+                            disabled={!selectedItem.sampleHash}
+                            icon={Share2}
+                            onClick={() => openWorkshopModal({ tab: 'upload', uploadKind: 'voice', voiceRecordId: selectedItem.id })}
+                            size={'small'}
+                            variant={'outline'}
+                          >
+                            {t('voices.publishWorkshop')}
+                          </Button>
+                        )
+                      )}
                       <Button
                         disabled={!selectedItem.sampleHash}
                         icon={Download}
