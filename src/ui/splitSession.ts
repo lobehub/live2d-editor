@@ -8,6 +8,7 @@ import {
   buildStandardizePrompt,
   fetchGeneratedBlob,
   generateImage,
+  isContentBlockedError,
   NotSignedInError,
   uploadReference,
 } from '../platform/index.ts';
@@ -147,6 +148,8 @@ export interface SplitSnapshot {
   /** Zero-GPU Phase 2 automatic enhancements added during the latest Nano Banana assembly. */
   enhancement: SplitEnhancementSummary | null;
   error: string;
+  /** Structured error code when initialization or analysis fails (e.g. `content_blocked`). */
+  errorCode: string | null;
   /** accessories found in the picture (ultra tier): each can be drawn as its own layer */
   extras: ExtraPart[];
   /** the ids of the chosen tier, in the order they are listed */
@@ -337,6 +340,7 @@ export class SplitSession {
       edgeCrop: null,
       enhancement: null,
       error: '',
+      errorCode: null,
       extras: [],
       ids: [],
       layers: [],
@@ -692,8 +696,16 @@ export class SplitSession {
         }
         return res;
       } catch (e) {
-        if (!this.disposed && !this.ctx) {
-          this.snap = { ...this.snap, analyzing: false, error: (e as Error).message, phase: 'error', sourceLoading: false };
+        const blocked = isContentBlockedError(e);
+        if (!this.disposed && (!this.ctx || blocked)) {
+          this.snap = {
+            ...this.snap,
+            analyzing: false,
+            error: (e as Error).message,
+            errorCode: blocked ? 'content_blocked' : null,
+            phase: 'error',
+            sourceLoading: false,
+          };
           this.refresh();
         }
         return null;
@@ -1538,6 +1550,14 @@ export class SplitSession {
         for (const id of batch.ids) this.patch(id, { error: e.message, status: 'error' });
         return;
       }
+      if (isContentBlockedError(e)) {
+        this.queue.length = 0;
+        this.abort.abort();
+        for (const id of batch.ids) this.patch(id, { error: e.message, status: 'error' });
+        this.snap = { ...this.snap, error: e.message, errorCode: 'content_blocked', phase: 'error' };
+        this.refresh();
+        return;
+      }
       if (isInsufficientCredits(e)) {
         this.pauseQueuedForBilling(e);
         const msg = (e as Error).message ?? String(e);
@@ -1606,7 +1626,15 @@ export class SplitSession {
           }
           break;
         } catch (e) {
-          if (signal.aborted || (e as Error).name === 'AbortError' || e instanceof NotSignedInError || isInsufficientCredits(e)) throw e;
+          if (
+            signal.aborted ||
+            (e as Error).name === 'AbortError' ||
+            e instanceof NotSignedInError ||
+            isInsufficientCredits(e) ||
+            isContentBlockedError(e)
+          ) {
+            throw e;
+          }
           if (!usedSafeFallback && isContentPolicyError(e)) {
             const fallback = safeFallbackPrompt(id, this.tier.id, this.chosenExtras(), this.activeUltraLayers());
             if (fallback && fallback !== prompt) {
@@ -1630,7 +1658,16 @@ export class SplitSession {
     } catch (e) {
       if ((e as Error).name === 'AbortError') return;
       const isAuth = e instanceof NotSignedInError;
+      const isBlocked = isContentBlockedError(e);
       const isBilling = isInsufficientCredits(e);
+      if (isBlocked) {
+        this.queue.length = 0;
+        this.abort.abort();
+        this.patch(id, { error: e.message, status: 'error' });
+        this.snap = { ...this.snap, error: e.message, errorCode: 'content_blocked', phase: 'error' };
+        this.refresh();
+        return;
+      }
       if (isAuth) {
         this.queue.length = 0;
         this.hooks.onAuthError();

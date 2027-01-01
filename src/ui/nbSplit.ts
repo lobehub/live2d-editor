@@ -1,4 +1,4 @@
-import { analyzeSplitParts, createImageTopic, detectFaceLayout, detectParts, fetchGeneratedBlob, generateImage, uploadReference } from '../platform/index.ts';
+import { analyzeSplitParts, createImageTopic, detectFaceLayout, detectParts, fetchGeneratedBlob, generateImage, isContentBlockedError, uploadReference } from '../platform/index.ts';
 import { applyCommercialStage2, type CommercialStage2Stats } from '../core/commercialSplit.ts';
 import {
   appendSingleLayerOutpaintAddendum,
@@ -1394,7 +1394,8 @@ export async function analyzeArtwork(ctx: SplitCtx): Promise<SplitArtworkAnalysi
     const fb = fallbackSplitAnalysis(ctx.local.layout, ctx.raw.width, ctx.raw.height, extras);
     const edgeCrop = mergeEdgeCropWithSuitability(ctx.edgeCrop, fb.suitability);
     return { ...fb, edgeCrop };
-  } catch {
+  } catch (e) {
+    if (isContentBlockedError(e)) throw e;
     const fb = fallbackSplitAnalysis(ctx.local.layout, ctx.raw.width, ctx.raw.height, []);
     const edgeCrop = mergeEdgeCropWithSuitability(ctx.edgeCrop, fb.suitability);
     return { ...fb, edgeCrop };
