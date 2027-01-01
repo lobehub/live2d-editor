@@ -92,12 +92,14 @@ it('ignores legacy persona fields when restoring saved character configs', () =>
 
 it('hosts CharacterPane, VoicePane, and TouchPane in LeftPanel tabs and retires CharacterPanel', () => {
   const leftPanel = readFileSync(resolve(ROOT, 'src/ui/components/LeftPanel.tsx'), 'utf8');
+  const charCard = readFileSync(resolve(ROOT, 'src/ui/components/pack/CharacterCard.tsx'), 'utf8');
   const charPane = readFileSync(resolve(ROOT, 'src/ui/components/pack/CharacterPane.tsx'), 'utf8');
   const voicePane = readFileSync(resolve(ROOT, 'src/ui/components/pack/VoicePane.tsx'), 'utf8');
   const touchPane = readFileSync(resolve(ROOT, 'src/ui/components/pack/TouchPane.tsx'), 'utf8');
 
   expect(existsSync(resolve(ROOT, 'src/ui/components/pack/CharacterPanel.tsx'))).toBe(false);
   expect(leftPanel).not.toContain('CharacterPanel');
+  expect(charCard).not.toContain('open-character-panel');
   expect(leftPanel).toContain("{ key: 'character', label: t('tab.character') }");
   expect(leftPanel).toContain("{ key: 'voice', label: t('tab.voice') }");
   expect(leftPanel).toContain("{ key: 'touch', label: t('tab.touch') }");
