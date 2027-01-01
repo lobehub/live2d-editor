@@ -120,6 +120,12 @@ export class PackDraft {
     this.listeners.forEach((l) => l());
   };
   setProfile = (patch: Partial<Profile>): void => this.set({ profile: { ...this.state.profile, ...patch } });
+  /** keeps profile.name aligned with an explicit project rename without marking a clean project unsaved */
+  syncProfileName = (name: string): void => {
+    if (this.state.profile.name === name) return;
+    this.state = { ...this.state, profile: { ...this.state.profile, name } };
+    this.listeners.forEach((l) => l());
+  };
 
   /** a different character was opened: her voice and touch do not carry over */
   reset = (): void => { this.stop(); this.state = empty(); this.listeners.forEach((l) => l()); };

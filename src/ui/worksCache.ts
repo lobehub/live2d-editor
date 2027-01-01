@@ -32,6 +32,16 @@ export function removeWorkFromCache(userId: string | null, id: string): void {
   };
 }
 
+/** Updates a renamed character in the cached list immediately so the switcher reflects the new name without flashing the old one. */
+export function renameWorkInCache(userId: string | null, id: string, name: string): void {
+  if (!userId || !cached || cached.userId !== userId) return;
+  cached = {
+    drafts: cached.drafts.map((d) => (d.id === id ? { ...d, name } : d)),
+    items: cached.items.map((p) => (p.id === id ? { ...p, name } : p)),
+    userId: cached.userId,
+  };
+}
+
 /** Clears the cached character list (e.g. on sign-out or tests). */
 export function clearWorksCache(): void {
   cached = null;

@@ -12,7 +12,7 @@ import { packIdentity } from './PackExport.tsx';
 /** the character on the stage, as a small card under the title: her picture, her name, and the button that opens the character panel */
 export function CharacterCard({ onEdit, onPrefetch, onSwitch }: { onEdit: () => void; onPrefetch?: () => void; onSwitch: () => void }) {
   const studio = useStudio();
-  const { model, modelId, looks, lookId } = useSnapshot();
+  const { model, modelId, looks, lookId, lookName, projectName } = useSnapshot();
   const p = usePack(studio.pack);
   const [thumb, setThumb] = useState('');
   useEffect(() => {
@@ -24,6 +24,8 @@ export function CharacterCard({ onEdit, onPrefetch, onSwitch }: { onEdit: () => 
     return () => { gone = true; if (url) URL.revokeObjectURL(url); };
   }, [modelId, looks.length]); // eslint-disable-line react-hooks/exhaustive-deps
   void lookId;
+  void lookName;
+  void projectName;
   if (!model) return null;
   const who = packIdentity(p, studio.characterName());
   return (
@@ -37,7 +39,7 @@ export function CharacterCard({ onEdit, onPrefetch, onSwitch }: { onEdit: () => 
           <Text ellipsis fontSize={13} weight={600}>{who.name}</Text>
           {/* the look on the stage: the first look is the default one */}
           <Flexbox horizontal>
-            <Tag data-testid="current-look-tag" size={'small'} style={{ maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{looks.length === 0 || looks[0].id === lookId ? t('looks.defaultTag') : studio.currentLookName()}</Tag>
+            <Tag data-testid="current-look-tag" size={'small'} style={{ maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{studio.currentLookName() || t('looks.defaultTag')}</Tag>
           </Flexbox>
         </Flexbox>
         <Flexbox gap={2} horizontal style={{ flex: 'none' }}>
