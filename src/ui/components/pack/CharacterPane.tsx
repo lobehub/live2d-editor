@@ -68,16 +68,3 @@ export function InfoBlock() {
     </>
   );
 }
-
-/** 人设: who she is, in words; the touch lines are written from it */
-export function PersonaBlock() {
-  const pack = useStudio().pack;
-  const p = usePack(pack);
-  return (
-      <PanelBlock gap={8} padding={12}>
-        <Text fontSize={12} type={'secondary'} weight={600}>{t('pack.personaTitle')}</Text>
-        <Text fontSize={12} type={'secondary'}>{t('pack.personaHint')}</Text>
-        <TextArea autoSize={{ maxRows: 10, minRows: 4 }} data-testid="persona" onChange={(e) => pack.setPersona(e.target.value)} placeholder={t('pack.personaPlaceholder')} value={p.persona} />
-      </PanelBlock>
-  );
-}

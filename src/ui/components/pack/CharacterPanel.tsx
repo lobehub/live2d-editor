@@ -1,19 +1,18 @@
 import { Flexbox, Modal, Text } from '@lobehub/ui';
-import { Fingerprint, Mic, PackageOpen, Pointer, ScrollText } from 'lucide-react';
+import { Fingerprint, Mic, PackageOpen, Pointer } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
 import { t } from '../../i18n.ts';
 import { projectThumbnail } from '../../model.ts';
 import { usePack } from '../../packDraft.ts';
 import { useSnapshot, useStudio } from '../../store.tsx';
-import { InfoBlock, PersonaBlock } from './CharacterPane.tsx';
+import { InfoBlock } from './CharacterPane.tsx';
 import { PackExport, packIdentity } from './PackExport.tsx';
 import { TouchPane } from './TouchPane.tsx';
 import { VoicePane } from './VoicePane.tsx';
 
 const SECTIONS = [
   { icon: Fingerprint, key: 'info' },
-  { icon: ScrollText, key: 'persona' },
   { icon: Mic, key: 'voice' },
   { icon: Pointer, key: 'touch' },
   { icon: PackageOpen, key: 'export' },
@@ -68,7 +67,6 @@ export function CharacterPanel({ onClose, open, initialSection = 'info' }: { onC
         </Flexbox>
         <Flexbox gap={8} padding={12} style={{ flex: 1, minWidth: 0, overflowY: 'auto' }}>
           {section === 'info' && <InfoBlock />}
-          {section === 'persona' && <PersonaBlock />}
           {section === 'voice' && <VoicePane />}
           {section === 'touch' && <TouchPane />}
           {section === 'export' && <PackExport />}

@@ -8,7 +8,7 @@ export type CreateTarget = 'character' | 'look';
 
 /**
  * Where creating begins: the same ways for a new character (replaces what is on the stage) and for a new look of the character on the stage
- * (the result is added to her; her persona, lines and touch settings stay).
+ * (the result is added to her; her voice, lines and touch settings stay).
  */
 export function CreateModal({ onClose, open, target, wb }: { onClose: () => void; open: boolean; target: CreateTarget; wb: Workbench }) {
   return (

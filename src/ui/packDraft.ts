@@ -2,12 +2,10 @@ import { useSyncExternalStore } from 'react';
 
 import { TOUCH_TIERS, TOUCH_ZONE_IDS, buildCharacterPack, type CharacterPackInput, type PackTouch, type Rect, type TouchZoneId } from '../core/characterPack.ts';
 import type { Controller } from '../core/controller.ts';
-import { buildLinesPrompt, LINES_SCHEMA, parseGeneratedLines } from '../core/lineGen.ts';
 import { VOICE_PRESETS, presetBase, type VoicePresetId } from '../core/voicePresets.ts';
 import { PRESET_STREAK, PRESET_TOUCH, PRESET_VOICE_LINES } from '../core/presetLines.ts';
 import { autoZones } from '../core/touchZones.ts';
-import { askAssistant, synthesizeSpeech, type SpeechOptions } from '../platform/index.ts';
-import { getLang } from './i18n.ts';
+import { synthesizeSpeech, type SpeechOptions } from '../platform/index.ts';
 import { canvasToPngBytes } from './imageio.ts';
 import type { Model } from './model.ts';
 import { projectThumbnail } from './model.ts';
@@ -27,9 +25,6 @@ export interface PackState {
   streak: Record<StreakKind, string[]>;
   zones: Partial<Record<TouchZoneId, Rect[]>>;
   playing: string | null;
-  /** who she is, in the user's words: the touch lines are written from it */
-  persona: string;
-  generating: boolean;
   /** who she is in the pack: shown in LobePet's list and written to pack.json */
   profile: Profile;
 }
@@ -39,7 +34,6 @@ export interface Profile { author: string; description: string; framing: '' | 'f
 /** what is kept with a work so she comes back as she was left (the recordings are not: the work store holds pictures only) */
 export interface CharacterConfig {
   id: string;
-  persona: string;
   profile: Profile;
   speech: SpeechOptions;
   streak: Record<StreakKind, string[]>;
@@ -50,7 +44,7 @@ export interface CharacterConfig {
 /** LobePet's own touch lines to start from: every zone and tier is filled, so nothing is missing and the user edits what she says */
 const presetTouch = (): PackState['touchLines'] => Object.fromEntries(Object.entries(PRESET_TOUCH).map(([z, tiers]) => [z, { high: [...tiers.high], low: [...tiers.low], mid: [...tiers.mid] }]));
 const emptyProfile = (): Profile => ({ author: '', description: '', framing: '', gender: '', name: '' });
-const empty = (): PackState => ({ generating: false, id: '', lines: [], persona: '', playing: null, profile: emptyProfile(), speech: {}, streak: { angry: [...PRESET_STREAK.angry], annoyed: [...PRESET_STREAK.annoyed] }, touchLines: presetTouch(), zones: {} });
+const empty = (): PackState => ({ id: '', lines: [], playing: null, profile: emptyProfile(), speech: {}, streak: { angry: [...PRESET_STREAK.angry], annoyed: [...PRESET_STREAK.annoyed] }, touchLines: presetTouch(), zones: {} });
 
 export const slugId = (name: string): string => {
   const s = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
@@ -67,7 +61,7 @@ export class PackDraft {
 
   /** called when something kept with the work was edited (not when she was opened), so the work can be autosaved */
   onEdit: (() => void) | null = null;
-  private static readonly KEPT: (keyof PackState)[] = ['id', 'lines', 'persona', 'profile', 'speech', 'streak', 'touchLines', 'zones'];
+  private static readonly KEPT: (keyof PackState)[] = ['id', 'lines', 'profile', 'speech', 'streak', 'touchLines', 'zones'];
 
   constructor(private controller: Controller) {}
 
@@ -81,8 +75,8 @@ export class PackDraft {
 
   /** the part of her that is kept with the work */
   config = (): CharacterConfig => {
-    const { id, persona, profile, speech, streak, touchLines, zones } = this.state;
-    return { id, persona, profile, speech, streak, touchLines, zones };
+    const { id, profile, speech, streak, touchLines, zones } = this.state;
+    return { id, profile, speech, streak, touchLines, zones };
   };
 
   /** puts back what `config` kept; anything missing or of the wrong shape stays at its preset */
@@ -107,7 +101,6 @@ export class PackDraft {
     this.state = {
       ...base,
       id: str(c.id),
-      persona: str(c.persona),
       profile: { author: str(pr.author), description: str(pr.description), framing: pr.framing === 'full' || pr.framing === 'half' ? pr.framing : '', gender: pr.gender === 'female' || pr.gender === 'male' ? pr.gender : '', name: str(pr.name) },
       speech: { ...(typeof sp.credit === 'string' ? { credit: sp.credit } : {}), ...(typeof sp.provider === 'string' ? { provider: sp.provider } : {}), ...(typeof sp.model === 'string' ? { model: sp.model } : {}), ...(typeof sp.voice === 'string' ? { voice: sp.voice } : {}) },
       streak: { angry: lines(c.streak?.angry) ?? base.streak.angry, annoyed: lines(c.streak?.annoyed) ?? base.streak.annoyed },
@@ -133,23 +126,6 @@ export class PackDraft {
 
   setSpeech = (speech: SpeechOptions): void => this.set({ speech });
   setId = (id: string): void => this.set({ id });
-  setPersona = (persona: string): void => this.set({ persona });
-
-  /** Writes the touch lines from the persona with a LobeHub text model, replacing the lines now there (the user edits them after). */
-  generateTouchLines = async (name: string): Promise<void> => {
-    const persona = this.state.persona.trim();
-    if (!persona) return;
-    this.set({ generating: true });
-    try {
-      const data = await askAssistant([{ content: buildLinesPrompt(persona, name, getLang()), role: 'system' }, { content: persona, role: 'user' }], LINES_SCHEMA);
-      const got = parseGeneratedLines(data);
-      const touchLines = { ...this.state.touchLines };
-      for (const [z, tiers] of Object.entries(got.touch)) touchLines[z as TouchZoneId] = { ...touchLines[z as TouchZoneId], ...tiers };
-      this.set({ streak: { angry: got.streak.angry.length ? got.streak.angry : this.state.streak.angry, annoyed: got.streak.annoyed.length ? got.streak.annoyed : this.state.streak.annoyed }, touchLines });
-    } finally {
-      this.set({ generating: false });
-    }
-  };
 
   /** every line LobePet may say for her that has no recording yet: her touch lines first, then the preset everyday lines */
   missingLines = (): { preset: string[]; touch: string[] } => {
@@ -251,7 +227,8 @@ export class PackDraft {
     try { await el.play(); tick(); } catch { done(); }
   };
   stop = (): void => {
-    cancelAnimationFrame(this.raf);
+    if (this.raf && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(this.raf);
+    this.raf = 0;
     this.audio?.pause();
     this.audio = null;
     this.controller.speechLevel = 0;
@@ -323,13 +300,11 @@ export class PackDraft {
     const lines = await Promise.all(this.state.lines.map(async (l, i) => ({ bytes: new Uint8Array(await l.blob.arrayBuffer()), file: `line-${String(i + 1).padStart(3, '0')}.${l.ext}`, text: l.text })));
     const { credit: presetCredit, model, voice } = this.state.speech;
     const desc = (meta.description ?? this.state.profile.description).trim().slice(0, 200);
-    const persona = this.state.persona.trim().slice(0, 1000);
     return {
       ...(meta.author ? { author: meta.author } : {}),
       ...(meta.license?.trim() ? { license: meta.license.trim() } : {}),
       ...(meta.version?.trim() ? { version: meta.version.trim() } : {}),
       ...(desc ? { description: desc } : {}),
-      ...(persona ? { persona } : {}),
       ...(this.state.profile.gender ? { gender: this.state.profile.gender } : {}),
       ...(this.state.profile.framing ? { framing: this.state.profile.framing } : {}),
       id: meta.id,
