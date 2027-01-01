@@ -352,6 +352,10 @@ export class PackDraft {
   }
 }
 
+export function hasVoiceAudio(state: PackState): boolean {
+  return state.lines.length > 0;
+}
+
 export function hasTouchAudio(state: PackState): boolean {
   const recorded = new Set(state.lines.map((line) => line.text.trim()).filter(Boolean));
   const matches = (lines: string[]) => lines.some((text) => recorded.has(text.trim()));

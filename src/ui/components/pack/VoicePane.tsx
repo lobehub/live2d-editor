@@ -428,7 +428,7 @@ export function VoicePane() {
                     <ActionIcon
                       aria-label={isPlaying ? t('pack.cloneStop') : t('pack.play')}
                       icon={isPlaying ? Square : Play}
-                      onClick={() => (isPlaying ? pack.stop() : void pack.play(l.id))}
+                      onClick={() => (isPlaying ? pack.stop() : void studio.playVoiceLine(l.id))}
                       size={'small'}
                       title={isPlaying ? t('pack.cloneStop') : t('pack.play')}
                     />

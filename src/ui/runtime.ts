@@ -77,8 +77,8 @@ export interface Snapshot {
   framing: Framing;
   /** 试触摸: a click on her is a touch (her reaction and line), not just a hop */
   touch: boolean;
-  /** a touch also plays the recording of the line she says; off until the user turns it on */
-  touchVoice: boolean;
+  /** master toggle for stage character audio; independent of touch reactions */
+  voice: boolean;
   /** which favour tier the touch lines are tried at */
   touchTier: Tier;
   /** what she just said to a touch */
@@ -207,7 +207,7 @@ export class Studio {
     if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && this.draftTimer) void this.flushDraft(); });
     const mode = readThemeMode();
     this.snap = {
-      lang: getLang(), theme: resolveTheme(mode), themeMode: mode, model: null, modelId: 0, toggles: { ...this.controller.toggles }, mesh: false, browOverlay: true, explode: false, explodeAmount: 0.6, framing: 'full', touch: true, touchVoice: false, touchTier: 'mid', bubble: null, stageBg: 'grid',
+      lang: getLang(), theme: resolveTheme(mode), themeMode: mode, model: null, modelId: 0, toggles: { ...this.controller.toggles }, mesh: false, browOverlay: true, explode: false, explodeAmount: 0.6, framing: 'full', touch: true, voice: false, touchTier: 'mid', bubble: null, stageBg: 'grid',
       expression: 'normal', playing: [], fps: 0, triangles: 0, loading: false, message: null, inspector: false, unsaved: false, loadRev: 0, splitCancelRev: 0, splitReadyRev: 0, splitLoading: null, projectId: null, projectName: '', draftId: null, draftAt: null, saving: null, projectsRev: 0, confirmLoad: false,
       hidden: this.hidden, opacity: this.opacity, solo: null, canUndo: false, canRedo: false, rev: 0, looks: [], lookId: 'main', lookName: '', paramResetRev: 0,
     };
@@ -2338,7 +2338,11 @@ export class Studio {
   setExplodeAmount = (v: number): void => this.set({ explodeAmount: Math.max(0, Math.min(1, v)) });
   resetOrbit = (): void => { this.orbit = { yaw: 0.6, pitch: 0.08 }; };
   setTouch = (touch: boolean): void => this.set({ touch });
-  setTouchVoice = (touchVoice: boolean): void => { if (!touchVoice) this.pack.stop(); this.set({ touchVoice }); };
+  setVoice = (voice: boolean): void => { if (!voice) this.pack.stop(); this.set({ voice }); };
+  playVoiceLine = async (id: string): Promise<void> => {
+    if (!this.snap.voice) this.set({ voice: true });
+    await this.pack.play(id);
+  };
   setTouchTier = (touchTier: Tier): void => this.set({ touchTier });
   private taps: number[] = [];
   private exprTimer: ReturnType<typeof setTimeout> | null = null;
@@ -2367,10 +2371,10 @@ export class Studio {
     this.set({ expression: re.expression });
     if (this.exprTimer) clearTimeout(this.exprTimer);
     this.exprTimer = setTimeout(() => { if (this.snap.expression === re.expression) this.setExpression('normal'); }, 2600);
-    const text = this.pack.touchLine(zone, this.snap.touchTier, re.kind, this.snap.touchVoice);
+    const text = this.pack.touchLine(zone, this.snap.touchTier, re.kind, this.snap.voice);
     if (text) {
       this.set({ bubble: { key: now, text } });
-      if (this.snap.touchVoice) this.pack.playText(text);
+      if (this.snap.voice) this.pack.playText(text);
       if (this.bubbleTimer) clearTimeout(this.bubbleTimer);
       this.bubbleTimer = setTimeout(() => this.set({ bubble: null }), 3500);
     }
