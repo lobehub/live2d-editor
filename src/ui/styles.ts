@@ -122,20 +122,12 @@ export const styles = createStaticStyles(({ css, cssVar }) => ({
     inset-inline: 344px;
     display: flex;
     flex-wrap: nowrap;
-    gap: 4px;
+    gap: 8px;
     align-items: center;
     justify-content: safe center;
     overflow-x: auto;
     overflow-y: hidden;
     padding-block: 2px;
-    /* buttons keep a solid backing so they stay readable on the Alpha, Green and Dark stage backgrounds */
-    button {
-      padding-inline: 8px;
-      white-space: nowrap;
-    }
-    button:not([data-primary]) {
-      background: ${cssVar.colorBgContainer};
-    }
     scrollbar-width: none;
 
     &::-webkit-scrollbar {
@@ -145,6 +137,88 @@ export const styles = createStaticStyles(({ css, cssVar }) => ({
     > * {
       flex: none;
     }
+  `,
+  topIsland: css`
+    display: inline-flex;
+    flex: none;
+    gap: 2px;
+    align-items: center;
+    padding: 4px;
+    border: 1px solid ${cssVar.colorBorderSecondary};
+    border-radius: 999px;
+    background: ${cssVar.colorBgContainer};
+    box-shadow: ${cssVar.boxShadowSecondary};
+
+    /* unify button chrome inside a floating island — including host-injected slots like WorkshopButton */
+    button {
+      white-space: nowrap;
+    }
+    button:not([data-icon-only]) {
+      padding-inline: 8px;
+    }
+    button[data-icon-only] {
+      width: 28px;
+      min-width: 28px;
+      padding-inline: 0;
+    }
+    button:not([data-primary]) {
+      border-color: transparent;
+      background: transparent;
+      box-shadow: none;
+    }
+    button:not([data-primary]):not(:disabled):hover {
+      background: ${cssVar.colorFillTertiary};
+    }
+    button[data-active]:not([data-primary]) {
+      background: ${cssVar.colorFillSecondary};
+      color: ${cssVar.colorText};
+    }
+    button[data-saved] {
+      color: ${cssVar.colorTextTertiary};
+    }
+  `,
+  topSep: css`
+    flex: none;
+    width: 1px;
+    height: 16px;
+    margin-inline: 2px;
+    background: ${cssVar.colorBorderSecondary};
+  `,
+  topDot: css`
+    position: absolute;
+    inset-block-start: 4px;
+    inset-inline-end: 4px;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: ${cssVar.colorPrimary};
+    box-shadow: 0 0 0 2px ${cssVar.colorBgContainer};
+    pointer-events: none;
+  `,
+  topPopRow: css`
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    justify-content: space-between;
+    padding: 4px 6px;
+    border-radius: ${cssVar.borderRadiusSM};
+    cursor: pointer;
+
+    &:hover {
+      background: ${cssVar.colorFillTertiary};
+    }
+  `,
+  topPopSub: css`
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px;
+    border-radius: ${cssVar.borderRadiusSM};
+    background: ${cssVar.colorFillQuaternary};
+  `,
+  topPopDivider: css`
+    height: 1px;
+    background: ${cssVar.colorBorderSecondary};
   `,
   dock: css`
     display: none;
