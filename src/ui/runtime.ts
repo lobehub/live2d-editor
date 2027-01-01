@@ -175,8 +175,8 @@ export class Studio {
   private savedCanvases = new WeakSet<HTMLCanvasElement>();
   /** Verified server SHA-256 hashes for raw split/voice blobs fetched from projects/drafts. */
   private blobHashes = new WeakMap<Blob, string>();
-  /** Cached thumbnail blob (and optional hash) per immutable Model instance. */
-  private modelThumbs = new WeakMap<Model, { blob: Blob; hash?: string }>();
+  /** Cached thumbnail blob and/or verified server hash per immutable Model instance. */
+  private modelThumbs = new WeakMap<Model, { blob?: Blob; hash?: string; source?: { draft: boolean; id: string; name: string; version?: number } }>();
   private raf = 0;
   private snap: Snapshot;
   private msgId = 0;
@@ -254,8 +254,9 @@ export class Studio {
     parts: { hash?: string; id: string }[],
     model: Model,
     fetchedById?: Map<string, { blob?: Blob; hash?: string; raw: RawImage }>,
-  ): void {
+  ): boolean {
     const partById = new Map(model.parts.map((p) => [p.id, p]));
+    let matchedSaved = 0;
     for (const p of parts) {
       const canvas = model.textures.get(p.id);
       if (!canvas) continue;
@@ -273,8 +274,12 @@ export class Studio {
       if (blob) {
         this.textureBlobs.set(canvas, { blob, ...(validHash ? { hash: validHash } : {}) });
       }
-      if (validHash) this.savedCanvases.add(canvas);
+      if (validHash) {
+        this.savedCanvases.add(canvas);
+        matchedSaved++;
+      }
     }
+    return model.parts.length > 0 && matchedSaved === model.parts.length;
   }
   private async fetchDecodedParts(
     id: string,
@@ -766,9 +771,14 @@ export class Studio {
     for (const l of list) {
       try {
         const lookParts = l.parts as { file: string; hash?: string; id: string }[];
+        const rawLookThumb = (l as { thumb?: unknown }).thumb;
+        const lookThumbHash = typeof rawLookThumb === 'string' && SHA256_HEX.test(rawLookThumb) ? rawLookThumb : undefined;
         const { entries, fetchedById, textures } = await this.fetchDecodedParts(id, lookParts, version, draft);
         const model = layeredModel(l.name, entries, l as unknown as PartManifest, { refine: false, textures });
-        this.rememberModelTextures(lookParts, model, fetchedById);
+        const allUnmodified = this.rememberModelTextures(lookParts, model, fetchedById);
+        if (allUnmodified && lookThumbHash) {
+          this.modelThumbs.set(model, { hash: lookThumbHash, source: { draft, id, name: `${l.id}-thumb.png`, version } });
+        }
         out.push({ id: l.id, model, name: l.name });
       } catch (e) {
         console.warn('[live2d-studio] a look could not be read', e);
@@ -919,6 +929,24 @@ export class Studio {
     return this.lookSet.map((l) => ({ id: l.id, model: l.model ?? m, name: l.name }));
   }
 
+  /** Resolves a model's thumbnail blob + optional verified hash, reusing the stored server thumbnail when pixels did not change. */
+  private async resolveModelThumb(model: Model, size?: number): Promise<{ blob: Blob; hash?: string }> {
+    const cached = this.modelThumbs.get(model);
+    if (cached?.blob) return { blob: cached.blob, ...(cached.hash ? { hash: cached.hash } : {}) };
+    if (cached?.hash && cached.source) {
+      try {
+        const blob = await fetchProjectFile(cached.source.id, cached.source.name, cached.source.version, cached.source.draft);
+        this.modelThumbs.set(model, { blob, hash: cached.hash, source: cached.source });
+        return { blob, hash: cached.hash };
+      } catch {
+        // Fall through to regenerate thumbnail if remote fetch fails
+      }
+    }
+    const blob = await projectThumbnail(model, size);
+    this.modelThumbs.set(model, { blob });
+    return { blob };
+  }
+
   /** The pictures and manifest a save keeps for the work on the stage: the first look as the project's own parts, the other looks beside them. */
   private async compose(name: string): Promise<{ files: SaveFile[]; manifest: never; thumb: Blob; thumbHash?: string }> {
     if (this.pendingHydrate) await this.pendingHydrate;
@@ -939,10 +967,8 @@ export class Studio {
     for (const l of all.slice(1)) {
       files.push(...(await png(l.model, `${l.id}-`)));
       const thumbFile = `${l.id}-thumb.png`;
-      const cachedLookThumb = this.modelThumbs.get(l.model);
-      const lookThumbBlob = cachedLookThumb?.blob ?? await projectThumbnail(l.model, 240);
-      if (!cachedLookThumb) this.modelThumbs.set(l.model, { blob: lookThumbBlob });
-      files.push({ blob: lookThumbBlob, ...(cachedLookThumb?.hash ? { hash: cachedLookThumb.hash } : {}), name: thumbFile });
+      const lookThumb = await this.resolveModelThumb(l.model, 240);
+      files.push({ blob: lookThumb.blob, ...(lookThumb.hash ? { hash: lookThumb.hash } : {}), name: thumbFile });
       looks.push({ ...projectManifest(l.model), id: l.id, name: l.name, parts: projectManifest(l.model).parts.map((p) => ({ ...p, file: `${l.id}-${p.file}` })), thumb: thumbFile });
     }
     const sp = this.splitFiles();
@@ -962,14 +988,9 @@ export class Studio {
     if (rawSource) {
       thumb = await blobThumbnail(rawSource).catch(() => projectThumbnail(first));
     } else {
-      const cachedThumb = this.modelThumbs.get(first);
-      if (cachedThumb) {
-        thumb = cachedThumb.blob;
-        thumbHash = cachedThumb.hash;
-      } else {
-        thumb = await projectThumbnail(first);
-        this.modelThumbs.set(first, { blob: thumb });
-      }
+      const resolved = await this.resolveModelThumb(first);
+      thumb = resolved.blob;
+      thumbHash = resolved.hash;
     }
     return { files, manifest: manifest as never, thumb, ...(thumbHash ? { thumbHash } : {}) };
   }
@@ -978,6 +999,13 @@ export class Studio {
   saveProject = async (name: string, note = ''): Promise<boolean> => {
     const m = this.snap.model;
     if (!m || this.activeSave) return false;
+    // Wait for an in-flight rename triggered by input blur before saving so we never overwrite the new name with a stale snapshot.
+    if (this.activeRename) {
+      const prevName = this.snap.projectName;
+      await this.activeRename.catch(() => undefined);
+      if (this.snap.model !== m || this.activeSave) return false;
+      if (name === prevName && this.snap.projectName) name = this.snap.projectName;
+    }
     // Coalesce with an in-flight autosave so manual clicks never launch duplicate parallel uploads of the same model.
     if (this.activeDraft) {
       await this.activeDraft;
@@ -1194,6 +1222,7 @@ export class Studio {
   private draftRetryCount = 0;
   private activeSave: Promise<unknown> | null = null;
   private activeDraft: Promise<void> | null = null;
+  private activeRename: Promise<unknown> | null = null;
   private flushAfterSave = false;
   /** ids deleted in this session; guards against in-flight saves/autosaves resurrecting a character after deletion */
   private deletedIds = new Set<string>();
@@ -1425,9 +1454,13 @@ export class Studio {
         this.pendingLookName = (detail.manifest as { lookName?: string }).lookName ?? '';
         this.hasSplitMeta = !!detail.manifest.split;
         const draftParts = detail.manifest.parts as { file: string; hash?: string; id: string }[];
+        const draftThumbHash = detail.thumb && SHA256_HEX.test(detail.thumb) ? detail.thumb : undefined;
         const { entries, fetchedById, textures } = await this.fetchDecodedParts(id, draftParts, undefined, true);
         const model = layeredModel(detail.name, entries, detail.manifest as unknown as PartManifest, { refine: false, textures });
-        this.rememberModelTextures(draftParts, model, fetchedById);
+        const allUnmodified = this.rememberModelTextures(draftParts, model, fetchedById);
+        if (allUnmodified && draftThumbHash) {
+          this.modelThumbs.set(model, { hash: draftThumbHash, source: { draft: true, id, name: 'thumb.png' } });
+        }
         return model;
       }, false, false, (m) => {
         const seq = this.loadSeq;
@@ -1519,9 +1552,13 @@ export class Studio {
         this.pendingLookName = (detail.manifest as { lookName?: string }).lookName ?? '';
         this.hasSplitMeta = !!detail.manifest.split;
         const projParts = detail.manifest.parts as { file: string; hash?: string; id: string }[];
+        const projThumbHash = detail.thumb && SHA256_HEX.test(detail.thumb) ? detail.thumb : undefined;
         const { entries, fetchedById, textures } = await this.fetchDecodedParts(id, projParts, version, false);
         const model = layeredModel(detail.name, entries, detail.manifest as unknown as PartManifest, { refine: false, textures });
-        this.rememberModelTextures(projParts, model, fetchedById);
+        const allUnmodified = this.rememberModelTextures(projParts, model, fetchedById);
+        if (allUnmodified && projThumbHash) {
+          this.modelThumbs.set(model, { hash: projThumbHash, source: { draft: false, id, name: 'thumb.png', version } });
+        }
         return model;
       }, false, true, (m) => {
         const seq = this.loadSeq;
@@ -1561,20 +1598,28 @@ export class Studio {
   /** Renames a saved project and keeps the active stage, model name, pack profile name, and works cache in sync. */
   renameProject = async (id: string, name: string): Promise<ProjectRow> => {
     const trimmed = name.trim();
-    const row = await renamePlatformProject(id, trimmed);
-    const nextName = row.name || trimmed;
-    renameWorkInCache(this.activeUserId, id, nextName);
-    if (this.snap.projectId === id || this.snap.draftId === id) {
-      const primary = this.characterModel();
-      if (primary) primary.name = nextName;
-      if (this.snap.model && this.snap.model === primary) this.snap.model.name = nextName;
-      if (this.pack.get().profile.name.trim()) this.pack.syncProfileName(nextName);
-      this.set({ projectName: nextName, projectsRev: this.snap.projectsRev + 1 });
-      if (this.snap.draftId === id || this.snap.unsaved) this.scheduleDraft();
-    } else {
-      this.touchProjects();
+    const job = (async (): Promise<ProjectRow> => {
+      const row = await renamePlatformProject(id, trimmed);
+      const nextName = row.name || trimmed;
+      renameWorkInCache(this.activeUserId, id, nextName);
+      if (this.snap.projectId === id || this.snap.draftId === id) {
+        const primary = this.characterModel();
+        if (primary) primary.name = nextName;
+        if (this.snap.model && this.snap.model === primary) this.snap.model.name = nextName;
+        if (this.pack.get().profile.name.trim()) this.pack.syncProfileName(nextName);
+        this.set({ projectName: nextName, projectsRev: this.snap.projectsRev + 1 });
+        if (this.snap.draftId === id || this.snap.unsaved) this.scheduleDraft();
+      } else {
+        this.touchProjects();
+      }
+      return row;
+    })();
+    this.activeRename = job;
+    try {
+      return await job;
+    } finally {
+      if (this.activeRename === job) this.activeRename = null;
     }
-    return row;
   };
 
   /** Renames the active character from the character panel, syncing saved project name and draft/model name. */
@@ -1583,8 +1628,13 @@ export class Studio {
     if (!trimmed) return;
     if (this.snap.projectId) {
       if (trimmed !== this.snap.projectName) {
-        const row = await this.renameProject(this.snap.projectId, trimmed);
-        this.pack.syncProfileName(row.name || trimmed);
+        try {
+          const row = await this.renameProject(this.snap.projectId, trimmed);
+          this.pack.syncProfileName(row.name || trimmed);
+        } catch (e) {
+          this.pack.syncProfileName(this.snap.projectName);
+          throw e;
+        }
       } else {
         this.pack.syncProfileName(trimmed);
       }
