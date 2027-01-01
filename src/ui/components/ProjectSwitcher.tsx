@@ -4,7 +4,7 @@ import { Check, MoreHorizontal, Pencil, Plus, Search, Trash2 } from 'lucide-reac
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 
 import { cachedSamples, fetchSamples, type SampleEntry } from '../../lib/samples.ts';
-import { type DraftRow, getProject, type ProjectDetail, listDrafts, listProjects, type ProjectRow, projectFileUrl, renameProject } from '../../platform/index.ts';
+import { type DraftRow, getProject, type ProjectDetail, listDrafts, listProjects, type ProjectRow, projectFileUrl } from '../../platform/index.ts';
 import { t } from '../i18n.ts';
 import { usePack } from '../packDraft.ts';
 import { packIdentity } from './pack/PackExport.tsx';
@@ -408,7 +408,7 @@ export function WorksPane({ cards = false, onEdit, onNew, onPicked, wb }: { card
       <NameModal
         initial={renaming?.name ?? ''}
         onClose={() => setRenaming(null)}
-        onOk={async (n) => { const p = renaming; setRenaming(null); if (p) { await renameProject(p.id, n).catch((e: Error) => studio.say(e.message)); studio.touchProjects(); } }}
+        onOk={async (n) => { const p = renaming; setRenaming(null); if (p) { await studio.renameProject(p.id, n).catch((e: Error) => studio.say(e.message)); } }}
         open={renaming !== null}
         title={t('proj.rename')}
       />

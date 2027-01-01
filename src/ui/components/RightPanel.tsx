@@ -16,7 +16,7 @@ import { PARAMS } from '../../core/params.ts';
 import { DEFAULT_SETTINGS, type PhysicsSettings } from '../../core/physics.ts';
 import type { BlendMode, ParamDef, RigPart } from '../../core/types.ts';
 import { isInsufficientCredits } from '../../lib/billing.ts';
-import { listProjects, NotSignedInError, type ProjectRow, renameProject } from '../../platform/index.ts';
+import { listProjects, NotSignedInError, type ProjectRow } from '../../platform/index.ts';
 import { useAccount } from '../account.tsx';
 import { CreditNotice } from './workbench/CreditNotice.tsx';
 import { InlineSignInBar } from './workbench/Gate.tsx';
@@ -491,9 +491,8 @@ function SettingsTab({ onPaintPart }: { onPaintPart: (id: string) => void }) {
   const saveName = async () => {
     if (!project || !trimmed || trimmed === project.name || renaming) return;
     setRenaming(true);
-    await renameProject(project.id, trimmed).catch((e: Error) => studio.say(e.message));
+    await studio.renameProject(project.id, trimmed).catch((e: Error) => studio.say(e.message));
     setRenaming(false);
-    studio.touchProjects();
   };
   const currentId = s.projectId ?? s.draftId ?? undefined;
   const rows = [

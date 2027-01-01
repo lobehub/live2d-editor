@@ -25,7 +25,7 @@ import { forgetLastWork, readLastLook, readLastWork, writeLastWork } from './las
 import { readThemeMode, rememberThemeMode, resolveTheme, type Theme, type ThemeMode } from './themeMode.ts';
 import { blobToRaw, downloadBytes } from './imageio.ts';
 import { canvasToPngBytes } from './imageio.ts';
-import { deleteDraft, deleteProject, fetchProjectFile, getDraft, listDrafts, listProjects, getProject, newProjectId, ProjectError, saveDraft, saveProject, type SaveFile, type SplitMeta } from '../platform/index.ts';
+import { deleteDraft, deleteProject, fetchProjectFile, getDraft, listDrafts, listProjects, getProject, newProjectId, ProjectError, renameProject as renamePlatformProject, saveDraft, saveProject, type ProjectRow, type SaveFile, type SplitMeta } from '../platform/index.ts';
 
 const SHA256_HEX = /^[a-f0-9]{64}$/;
 
@@ -49,7 +49,7 @@ async function mapConcurrent<T, R>(items: readonly T[], limit: number, fn: (item
 import { fetchSamples, layoutHintOf, readSampleSplit, splitCropsOf, splitSourceFrameOf, type SplitLayoutHint } from '../lib/samples.ts';
 import type { CloseupGeom, Rect } from '../lib/splitPlan.ts';
 import { PackDraft, type Tier } from './packDraft.ts';
-import { clearWorksCache, removeWorkFromCache, writeWorksCache } from './worksCache.ts';
+import { clearWorksCache, removeWorkFromCache, renameWorkInCache, writeWorksCache } from './worksCache.ts';
 import { blobThumbnail, compositeRestParts, makeModel, exportPartsPsd, exportPartsZip, projectManifest, projectThumbnail, exportRigJson, importLayered, layeredModel, loadLayeredFromUrl, rebuildFromLayout, splitLocal, type Model } from './model.ts';
 
 export type { Theme } from './themeMode.ts';
@@ -124,6 +124,8 @@ export interface Snapshot {
   /** the looks of the character when she has more than the one she is made of, and the one on the stage */
   looks: { id: string; name: string }[];
   lookId: string;
+  /** custom name of the primary look (empty when using the default label) */
+  lookName: string;
   /** bumps when parameters are explicitly reset so slider UIs clear any transient drag state immediately */
   paramResetRev: number;
 }
@@ -207,7 +209,7 @@ export class Studio {
     this.snap = {
       lang: getLang(), theme: resolveTheme(mode), themeMode: mode, model: null, modelId: 0, toggles: { ...this.controller.toggles }, mesh: false, browOverlay: true, explode: false, explodeAmount: 0.6, framing: 'full', touch: true, touchVoice: false, touchTier: 'mid', bubble: null, stageBg: 'grid',
       expression: 'normal', playing: [], fps: 0, triangles: 0, loading: false, message: null, inspector: false, unsaved: false, loadRev: 0, splitCancelRev: 0, splitReadyRev: 0, splitLoading: null, projectId: null, projectName: '', draftId: null, draftAt: null, saving: null, projectsRev: 0, confirmLoad: false,
-      hidden: this.hidden, opacity: this.opacity, solo: null, canUndo: false, canRedo: false, rev: 0, looks: [], lookId: 'main', paramResetRev: 0,
+      hidden: this.hidden, opacity: this.opacity, solo: null, canUndo: false, canRedo: false, rev: 0, looks: [], lookId: 'main', lookName: '', paramResetRev: 0,
     };
   }
 
@@ -743,7 +745,7 @@ export class Studio {
       this.pendingLooks = [];
       this.pendingLookName = '';
     }
-    this.set({ lookId: 'main', looks: [] });
+    this.set({ lookId: 'main', lookName: clearPending ? '' : this.pendingLookName, looks: [] });
   }
   private publishLooks(): void {
     this.set({ looks: this.lookSet.length > 1 ? this.lookSet.map((l) => ({ id: l.id, name: l.name })) : [] });
@@ -756,7 +758,7 @@ export class Studio {
   /** Reads the other looks a saved work holds (one that cannot be read is left out: the work still opens). */
   private async readLooks(id: string, manifest: unknown, version: number | undefined, draft: boolean): Promise<{ id: string; model: Model; name: string }[]> {
     this.pendingLooks = [];
-    this.pendingLookName = (manifest as { lookName?: string }).lookName ?? '';
+    if (!this.pendingLookName) this.pendingLookName = (manifest as { lookName?: string }).lookName ?? '';
     const list = (manifest as { looks?: (PartManifest & { id: string; name: string })[] }).looks;
     if (!Array.isArray(list)) return [];
     const out: ({ id: string; model: Model; name: string } | null)[] = [];
@@ -857,11 +859,23 @@ export class Studio {
     }
   }
   renameLook = (id: string, name: string): void => {
+    const trimmed = name.trim();
+    if (!trimmed || !this.snap.model) return;
+    if (this.lookSet.length === 0) {
+      if (id !== 'main') return;
+      if (this.snap.lookName === trimmed) return;
+      this.pendingLookName = trimmed;
+      this.set({ lookName: trimmed, unsaved: true });
+      this.scheduleDraft();
+      return;
+    }
     const l = this.lookSet.find((x) => x.id === id);
-    if (!l || !name.trim()) return;
-    l.name = name.trim();
+    if (!l || l.name === trimmed) return;
+    l.name = trimmed;
+    const isPrimary = this.lookSet[0]?.id === id;
+    if (isPrimary) this.pendingLookName = trimmed;
     this.publishLooks();
-    this.set({ unsaved: true });
+    this.set({ ...(isPrimary ? { lookName: trimmed } : {}), unsaved: true });
     this.scheduleDraft();
   };
   removeLook = (id: string): void => {
@@ -873,22 +887,35 @@ export class Studio {
     if (id === this.snap.lookId) this.switchLook(this.lookSet[i === 0 ? 1 : 0].id);
     this.lookSet = this.lookSet.filter((l) => l.id !== id);
     if (this.activeSplitLookId === id) this.invalidateActiveSplit(true);
+    let nextLookName: string | undefined;
+    if (i === 0 && this.lookSet[0]) {
+      this.pendingLookName = this.lookSet[0].name;
+      nextLookName = this.lookSet[0].name;
+    }
     this.publishLooks();
-    this.set({ unsaved: true });
+    this.set({ ...(nextLookName !== undefined ? { lookName: nextLookName } : {}), unsaved: true });
     this.rememberCurrentWork();
     this.scheduleDraft();
   };
-  /** the name she goes by when she has none of her own: that of the model her project is made of, whichever look is on the stage */
   /** her own picture: the model her project is made of, whichever look is on the stage */
   characterModel = (): Model | null => this.looksWithModels()[0]?.model ?? null;
-  /** the name of the look on the stage, when she has several */
-  currentLookName = (): string => (this.snap.looks.length ? (this.snap.looks.find((l) => l.id === this.snap.lookId)?.name ?? '') : '');
-  characterName = (): string => this.looksWithModels()[0]?.model.name ?? '';
+  /** the name of the look on the stage (custom name if renamed, or empty when on the default unnamed look) */
+  currentLookName = (): string => {
+    if (this.snap.looks.length) {
+      const cur = this.snap.looks.find((l) => l.id === this.snap.lookId);
+      if (!cur) return '';
+      if (cur.id === this.snap.looks[0].id && !this.snap.lookName && cur.name === t('looks.main')) return '';
+      return cur.name;
+    }
+    return this.snap.lookName;
+  };
+  /** the name she goes by when she has none of her own: the project's name, or that of her primary model */
+  characterName = (): string => this.snap.projectName || this.looksWithModels()[0]?.model.name || '';
   /** the models of all looks, the one on the stage included, in order */
   looksWithModels(): { id: string; model: Model; name: string }[] {
     const m = this.snap.model;
     if (!m) return [];
-    if (this.lookSet.length === 0) return [{ id: 'main', model: m, name: this.snap.projectName || m.name }];
+    if (this.lookSet.length === 0) return [{ id: 'main', model: m, name: this.snap.lookName || t('looks.main') }];
     return this.lookSet.map((l) => ({ id: l.id, model: l.model ?? m, name: l.name }));
   }
 
@@ -927,7 +954,7 @@ export class Studio {
         return hash ? { ...v, hash } : v;
       }),
     );
-    const manifest = { ...projectManifest({ ...first, name }), ...(sp.meta ? { split: sp.meta } : {}), ...(sp.crops ? { splitCrops: sp.crops } : {}), ...(sp.sourceFrame ? { splitSourceFrame: sp.sourceFrame } : {}), ...this.characterOf(), ...(voice.manifest.length ? { voice: voice.manifest } : {}), ...(looks.length ? { lookName: all[0].name, looks } : {}) };
+    const manifest = { ...projectManifest({ ...first, name }), ...(sp.meta ? { split: sp.meta } : {}), ...(sp.crops ? { splitCrops: sp.crops } : {}), ...(sp.sourceFrame ? { splitSourceFrame: sp.sourceFrame } : {}), ...this.characterOf(), ...(voice.manifest.length ? { voice: voice.manifest } : {}), ...(looks.length ? { lookName: all[0].name, looks } : this.snap.lookName ? { lookName: this.snap.lookName } : {}) };
     // Before any AI layer has landed (saving at 0/N when generation begins), use the clean original artwork as cover instead of the rough local cut.
     const rawSource = sp.meta?.layers.length === 0 ? sp.files.find((f) => f.name === 'split-source.png')?.blob : undefined;
     let thumb: Blob;
@@ -1529,6 +1556,25 @@ export class Studio {
     // Refresh character lists right away instead of blocking behind downloading the next character on stage.
     this.set({ projectsRev: this.snap.projectsRev + 1 });
     if (wasOnStage) void this.afterRemoval(id, this.modelId);
+  };
+
+  /** Renames a saved project and keeps the active stage, model name, pack profile name, and works cache in sync. */
+  renameProject = async (id: string, name: string): Promise<ProjectRow> => {
+    const trimmed = name.trim();
+    const row = await renamePlatformProject(id, trimmed);
+    const nextName = row.name || trimmed;
+    renameWorkInCache(this.activeUserId, id, nextName);
+    if (this.snap.projectId === id || this.snap.draftId === id) {
+      const primary = this.characterModel();
+      if (primary) primary.name = nextName;
+      if (this.snap.model && this.snap.model === primary) this.snap.model.name = nextName;
+      if (this.pack.get().profile.name.trim()) this.pack.syncProfileName(nextName);
+      this.set({ projectName: nextName, projectsRev: this.snap.projectsRev + 1 });
+      if (this.snap.draftId === id || this.snap.unsaved) this.scheduleDraft();
+    } else {
+      this.touchProjects();
+    }
+    return row;
   };
 
   /** Tells the lists a project changed (a version was added, restored or removed). */

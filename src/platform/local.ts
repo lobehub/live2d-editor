@@ -138,9 +138,17 @@ export function createLocalPlatform({ db = memoryDb(), ai = {} }: LocalPlatformO
     async renameProject(id, name) {
       const p = await load(id);
       const cur = versionOf(p);
+      const rawManifest = cur.manifest as unknown as Record<string, unknown>;
+      const rawChar = rawManifest.character as { profile?: { name?: unknown } } | undefined;
+      const hasProfileName = typeof rawChar?.profile?.name === 'string' && rawChar.profile.name.trim().length > 0;
+      const nextManifest = {
+        ...rawManifest,
+        name,
+        ...(hasProfileName ? { character: { ...rawChar, profile: { ...rawChar!.profile, name } } } : {}),
+      } as unknown as StoredVersion['manifest'];
       p.name = name;
       p.updatedAt = new Date().toISOString();
-      p.versions.push({ ...cur, auto: false, createdAt: p.updatedAt, note: 'Renamed', pinned: false, version: cur.version + 1 });
+      p.versions.push({ ...cur, auto: false, createdAt: p.updatedAt, manifest: nextManifest, note: 'Renamed', pinned: false, version: cur.version + 1 });
       await db.put('projects', id, p);
       return rowOf(p);
     },
