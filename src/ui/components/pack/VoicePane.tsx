@@ -13,7 +13,7 @@ import {
   exportTrimmedCloneWav,
   isSupportedCloneMediaFile,
 } from '../../../lib/voiceCloneAudio.ts';
-import { cloneVoice, hasVoiceClone, NotSignedInError } from '../../../platform/index.ts';
+import { cloneVoice, hasVoiceClone, hasVoiceLibrary, NotSignedInError, saveVoice } from '../../../platform/index.ts';
 import { useAccount } from '../../account.tsx';
 import { t } from '../../i18n.ts';
 import type { VoicePresetId } from '../../../core/voicePresets.ts';
@@ -23,6 +23,7 @@ import { PanelBlock } from '../PanelBlock.tsx';
 import { CreditNotice } from '../workbench/CreditNotice.tsx';
 import { InlineSignInBar } from '../workbench/Gate.tsx';
 import { VoiceCloneTrimmer } from './VoiceCloneTrimmer.tsx';
+import { notifyVoicesChanged, VoiceLibraryView } from './VoiceLibraryView.tsx';
 import { VoiceProgressBar } from './VoiceProgressBar.tsx';
 
 const extOf = (name: string): 'mp3' | 'ogg' | 'wav' | null => {
@@ -178,6 +179,22 @@ export function VoicePane() {
         provider: res.provider,
         voice: res.voiceId,
       });
+      if (hasVoiceLibrary()) {
+        try {
+          await saveVoice({
+            model: res.model ?? providerMeta.model,
+            name: res.name,
+            provider: res.provider,
+            sampleAudio: exported.blob,
+            sampleSec: exported.durationSec,
+            sourceVendor: cloneProvider,
+            voiceId: res.voiceId,
+          });
+          notifyVoicesChanged();
+        } catch {
+          // Saving into personal voice library is best-effort; cloning already succeeded.
+        }
+      }
       setDecodedCloneAudio(null);
       setCloneRange(null);
       setCloneText('');
@@ -212,6 +229,21 @@ export function VoicePane() {
           <Segmented data-testid="gen-voice" onChange={(v) => pack.setVoicePreset(v === 'default' ? null : (v as VoicePresetId))} options={[{ label: t('pack.genVoice.default'), value: 'default' }, { label: t('pack.genVoice.female'), value: 'female' }, { label: t('pack.genVoice.male'), value: 'male' }]} size={'small'} value={preset ?? 'default'} />
         </Flexbox>
       </PanelBlock>
+      {hasVoiceLibrary() && account.user && (
+        <PanelBlock gap={8} padding={12}>
+          <Flexbox align={'center'} gap={6} horizontal justify={'space-between'}>
+            <Text fontSize={12} type={'secondary'} weight={600}>{t('voices.title')}</Text>
+            <Button
+              onClick={() => window.dispatchEvent(new CustomEvent('studio:voices'))}
+              size={'small'}
+              type={'text'}
+            >
+              {t('voices.manage')}
+            </Button>
+          </Flexbox>
+          <VoiceLibraryView compact />
+        </PanelBlock>
+      )}
       {hasVoiceClone() && (
         <PanelBlock
           gap={8}

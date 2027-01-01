@@ -6,8 +6,8 @@ export interface LocalDb {
   put(store: Store, key: string, value: unknown): Promise<void>;
 }
 
-export type Store = 'blobs' | 'drafts' | 'gallery' | 'projects';
-const STORES: Store[] = ['blobs', 'drafts', 'gallery', 'projects'];
+export type Store = 'blobs' | 'drafts' | 'gallery' | 'projects' | 'voices';
+const STORES: Store[] = ['blobs', 'drafts', 'gallery', 'projects', 'voices'];
 
 /** In memory only; used by tests and when IndexedDB is not available. */
 export const memoryDb = (): LocalDb => {
@@ -23,8 +23,11 @@ export const memoryDb = (): LocalDb => {
 /** The browser's IndexedDB: everything stays on this device. */
 export const indexedDb = (name = 'live2d-studio-local'): LocalDb => {
   const opened = new Promise<IDBDatabase>((ok, bad) => {
-    const req = indexedDB.open(name, 1);
-    req.onupgradeneeded = () => STORES.forEach((s) => req.result.createObjectStore(s));
+    const req = indexedDB.open(name, 2);
+    req.onupgradeneeded = () =>
+      STORES.forEach((s) => {
+        if (!req.result.objectStoreNames.contains(s)) req.result.createObjectStore(s);
+      });
     req.onsuccess = () => ok(req.result);
     req.onerror = () => bad(req.error);
   });

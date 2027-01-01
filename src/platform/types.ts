@@ -6,8 +6,8 @@
 import type { ModelPricing } from '../lib/imageCost.ts';
 import type { DetectedFaceLayout, DetectedPart, SplitArtworkAnalysis } from '../lib/splitPlan.ts';
 import type {
-  AccountBilling, CloneVoiceInput, CloneVoiceResult, DraftDetail, DraftRow, GalleryItem, GenerateRequest, GeneratedImage, ProjectDetail, ProjectRow, SaveInput,
-  SessionInfo, SpeechOptions, StorePublishInput, StorePublishResult, StoreSubmission, SubmitInput, VersionRow, WorkshopItem, WorkshopTerms,
+  AccountBilling, CloneVoiceInput, CloneVoiceResult, DraftDetail, DraftRow, GalleryItem, GenerateRequest, GeneratedImage, ProjectDetail, ProjectRow, SaveInput, SaveVoiceInput,
+  SessionInfo, SpeechOptions, StorePublishInput, StorePublishResult, StoreSubmission, SubmitInput, VersionRow, VoiceLibraryItem, WorkshopItem, WorkshopTerms,
 } from './contract.ts';
 
 export interface PlatformServices {
@@ -65,6 +65,14 @@ export interface PlatformServices {
     restoreVersion(id: string, version: number): Promise<ProjectRow>;
     saveDraft(input: SaveInput & { id: string }): Promise<DraftRow>;
     saveProject(input: SaveInput): Promise<ProjectRow>;
+  };
+  /** Personal voice library (reusable cloned voices with sample auditioning). */
+  voices?: {
+    deleteVoice(id: string): Promise<void>;
+    listVoices(): Promise<VoiceLibraryItem[]>;
+    renameVoice(id: string, name: string): Promise<VoiceLibraryItem>;
+    saveVoice(input: SaveVoiceInput): Promise<VoiceLibraryItem>;
+    voiceSampleUrl(id: string): string;
   };
   /** Publishing to a community workshop; leave out to hide the entry. */
   workshop?: {

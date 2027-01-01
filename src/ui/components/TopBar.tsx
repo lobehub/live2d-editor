@@ -1,11 +1,11 @@
 import { Button, Flexbox, Modal, Popover, Slider, Text } from '@lobehub/ui';
 import { ToggleButton } from './ToggleButton.tsx';
-import { Box, Camera, Check, Crop, Grid3x3, Hand, Volume2, Images, LogIn, Scan, Layers, RotateCcw, Save } from 'lucide-react';
+import { AudioLines, Box, Camera, Check, Crop, Grid3x3, Hand, Volume2, Images, LogIn, Scan, Layers, RotateCcw, Save } from 'lucide-react';
 import { useState } from 'react';
 
 import type { VoicePresetId } from '../../core/voicePresets.ts';
 import { saveSignInIntent } from '../../lib/signInIntent.ts';
-import { signInUrl } from '../../platform/index.ts';
+import { hasVoiceLibrary, signInUrl } from '../../platform/index.ts';
 import { useAccount } from '../account.tsx';
 import { TopBarSkeleton, useBooting } from './LoadingSkeleton.tsx';
 import { NameModal } from './NameModal.tsx';
@@ -144,6 +144,11 @@ export function TopBar() {
       <Button data-testid="gallery-open" icon={Images} onClick={() => window.dispatchEvent(new CustomEvent('studio:gallery'))} shape={'round'} size={'small'} variant={'outline'}>
         {t('tab.works')}
       </Button>
+      {hasVoiceLibrary() && (
+        <Button data-testid="voices-open" icon={AudioLines} onClick={() => window.dispatchEvent(new CustomEvent('studio:voices'))} shape={'round'} size={'small'} variant={'outline'}>
+          {t('tab.voices')}
+        </Button>
+      )}
       {slots.topBar}
       <Button data-testid="snapshot" disabled={!s.model} icon={Camera} onClick={() => void studio.takeSnapshot()} shape={'round'} size={'small'} variant={'outline'}>
         {t('snapshot')}

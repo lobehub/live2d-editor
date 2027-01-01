@@ -24,6 +24,9 @@ export const hasWorkshop = (): boolean => !!platform().workshop;
 /** Whether the platform supports cloning a custom voice from reference audio. */
 export const hasVoiceClone = (): boolean => typeof platform().ai.cloneVoice === 'function';
 
+/** Whether the platform provides a personal voice library. */
+export const hasVoiceLibrary = (): boolean => !!platform().voices;
+
 export const getPlatform = (): PlatformServices => platform();
 
 export * from './contract.ts';
@@ -87,6 +90,16 @@ export const deleteGalleryItem: PlatformServices['gallery']['deleteGalleryItem']
 export const fetchGalleryBlob: PlatformServices['gallery']['fetchGalleryBlob'] = ((...args: never[]) => (platform().gallery.fetchGalleryBlob as (...a: never[]) => unknown)(...args)) as never;
 export const galleryFileUrl: PlatformServices['gallery']['galleryFileUrl'] = ((...args: never[]) => (platform().gallery.galleryFileUrl as (...a: never[]) => unknown)(...args)) as never;
 export const listGallery: PlatformServices['gallery']['listGallery'] = ((...args: never[]) => (platform().gallery.listGallery as (...a: never[]) => unknown)(...args)) as never;
+// voices
+export const deleteVoice = (id: string): Promise<void> => platform().voices!.deleteVoice(id);
+export const listVoices = (): Promise<Awaited<ReturnType<NonNullable<PlatformServices['voices']>['listVoices']>>> =>
+  platform().voices?.listVoices() ?? Promise.resolve([]);
+export const renameVoice = (id: string, name: string): ReturnType<NonNullable<PlatformServices['voices']>['renameVoice']> =>
+  platform().voices!.renameVoice(id, name);
+export const saveVoice = (
+  input: Parameters<NonNullable<PlatformServices['voices']>['saveVoice']>[0],
+): ReturnType<NonNullable<PlatformServices['voices']>['saveVoice']> => platform().voices!.saveVoice(input);
+export const voiceSampleUrl = (id: string): string => platform().voices?.voiceSampleUrl(id) ?? '';
 // workshop
 export const getTerms: NonNullable<PlatformServices['workshop']>['getTerms'] = ((...args: never[]) => (platform().workshop!.getTerms as (...a: never[]) => unknown)(...args)) as never;
 export const listMine: NonNullable<PlatformServices['workshop']>['listMine'] = ((...args: never[]) => (platform().workshop!.listMine as (...a: never[]) => unknown)(...args)) as never;

@@ -1,5 +1,5 @@
 export interface SignInIntent {
-  modal?: 'create' | 'gallery' | 'generate';
+  modal?: 'create' | 'gallery' | 'generate' | 'voices';
   prompt?: string;
   quality?: '1K' | '2K' | '4K';
   ratio?: string;

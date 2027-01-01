@@ -216,6 +216,38 @@ export interface CloneVoiceResult {
   voiceId: string;
 }
 
+export type VoiceVendor = 'elevenlabs' | 'fishaudio' | 'minimax';
+
+export interface VoiceLibraryItem {
+  createdAt: string;
+  description: string;
+  id: string;
+  model: string;
+  name: string;
+  provider: string;
+  sampleBytes: number;
+  sampleHash: string | null;
+  sampleSec: number;
+  sourceVendor: VoiceVendor;
+  tags: string[];
+  updatedAt: string;
+  visibility: 'private' | 'workshop';
+  voiceId: string;
+}
+
+export interface SaveVoiceInput {
+  description?: string;
+  model: string;
+  name: string;
+  provider: string;
+  /** Optional trimmed reference WAV/MP3 blob kept for in-library auditioning and future rebuilds. */
+  sampleAudio?: Blob;
+  sampleSec?: number;
+  sourceVendor: VoiceVendor;
+  tags?: string[];
+  voiceId: string;
+}
+
 /** Reads one line aloud with a LobeHub text-to-speech model; returns the audio and its file type. */
 
 export interface ProjectRow {
