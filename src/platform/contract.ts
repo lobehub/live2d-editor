@@ -357,6 +357,8 @@ export interface StorePublishInput {
   id: string;
   license: string;
   name: string;
+  /** 0 = free; paid USD price in cents ($1.99–$500.00) */
+  priceCents?: number;
   /** x.y.z, higher than any version already submitted under this id */
   version: string;
   /** the .lobepet.zip */
@@ -376,6 +378,7 @@ export interface StorePublishResult {
 export interface StoreSubmission {
   id: string;
   name: string;
+  priceCents?: number;
   versions: { createdAt: string; reviewNotes: string | null; reviewStatus: StoreReviewState; version: string }[];
 }
 
