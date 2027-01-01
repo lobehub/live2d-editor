@@ -322,5 +322,6 @@ export const styles = createStaticStyles(({ css, cssVar }) => ({
     position: sticky;
     z-index: 2;
     inset-block-start: 0;
+    flex-shrink: 0;
   `,
 }));
