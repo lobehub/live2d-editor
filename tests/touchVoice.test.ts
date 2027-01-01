@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, it, vi } from 'vitest';
@@ -90,23 +90,26 @@ it('ignores legacy persona fields when restoring saved character configs', () =>
   expect('persona' in draft.get()).toBe(false);
 });
 
-it('hosts VoicePane and TouchPane in LeftPanel tabs instead of CharacterPanel', () => {
+it('hosts CharacterPane, VoicePane, and TouchPane in LeftPanel tabs and retires CharacterPanel', () => {
   const leftPanel = readFileSync(resolve(ROOT, 'src/ui/components/LeftPanel.tsx'), 'utf8');
-  const charPanel = readFileSync(resolve(ROOT, 'src/ui/components/pack/CharacterPanel.tsx'), 'utf8');
+  const charPane = readFileSync(resolve(ROOT, 'src/ui/components/pack/CharacterPane.tsx'), 'utf8');
   const voicePane = readFileSync(resolve(ROOT, 'src/ui/components/pack/VoicePane.tsx'), 'utf8');
   const touchPane = readFileSync(resolve(ROOT, 'src/ui/components/pack/TouchPane.tsx'), 'utf8');
 
+  expect(existsSync(resolve(ROOT, 'src/ui/components/pack/CharacterPanel.tsx'))).toBe(false);
+  expect(leftPanel).not.toContain('CharacterPanel');
+  expect(leftPanel).toContain("{ key: 'character', label: t('tab.character') }");
   expect(leftPanel).toContain("{ key: 'voice', label: t('tab.voice') }");
   expect(leftPanel).toContain("{ key: 'touch', label: t('tab.touch') }");
+  expect(leftPanel).toContain("{tab === 'character' && <CharacterPane />}");
   expect(leftPanel).toContain("{tab === 'voice' && <VoicePane />}");
   expect(leftPanel).toContain("{tab === 'touch' && <TouchPane />}");
   expect(leftPanel).toMatch(/studio:edit-voice[\s\S]{0,120}setTab\('voice'\)|setTab\('voice'\)[\s\S]{0,120}studio:edit-voice/);
   expect(leftPanel).toContain("mode === 'clone' ? 'clone' : 'list'");
 
-  expect(charPanel).not.toContain('VoicePane');
-  expect(charPanel).not.toContain('TouchPane');
-  expect(charPanel).not.toContain("key: 'voice'");
-  expect(charPanel).not.toContain("key: 'touch'");
+  expect(charPane).toContain('data-testid="character-info-card"');
+  expect(charPane).toContain('data-testid="char-id-toggle"');
+  expect(charPane).toContain('<PackExport />');
 
   expect(voicePane).not.toContain('VoiceCloneForm');
   expect(voicePane).toContain("detail: { mode: 'clone' }");
@@ -118,12 +121,15 @@ it('hosts VoicePane and TouchPane in LeftPanel tabs instead of CharacterPanel', 
   expect(touchPane).toContain('data-testid="touch-canvas"');
 
   setLang('zh');
+  expect(t('tab.character')).toBe('角色');
   expect(t('tab.voice')).toBe('语音');
   expect(t('tab.touch')).toBe('触摸');
   setLang('en');
+  expect(t('tab.character')).toBe('Info');
   expect(t('tab.voice')).toBe('Voice');
   expect(t('tab.touch')).toBe('Touch');
   setLang('ja');
+  expect(t('tab.character')).toBe('キャラ');
   expect(t('tab.voice')).toBe('ボイス');
   expect(t('tab.touch')).toBe('タッチ');
 });

@@ -127,7 +127,7 @@ function StorePublish({
   };
   return (
     <>
-      <Button block data-testid="publish-pack" disabled={disabled} icon={Store} onClick={() => { setResult(null); setOpen(true); }}>{t('pack.publish')}</Button>
+      <Button block data-testid="publish-pack" disabled={disabled} icon={Store} onClick={() => { setResult(null); setOpen(true); }} size={'small'}>{t('pack.publish')}</Button>
       <Modal footer={null} onCancel={() => setOpen(false)} open={open} title={t('pack.publish.title')} width={500}>
         <Flexbox gap={10}>
           <Text fontSize={12} type={'secondary'}>{t('pack.publishHint')}</Text>
@@ -267,7 +267,7 @@ export function PackExport() {
           name={who.name}
         />
       )}
-      <Button block data-testid="export-pack" disabled={disabled} icon={PackageOpen} onClick={() => void studio.exportPack({ ...who, ...(author ? { author } : {}) }, lookIds)} variant={'primary'}>{t('pack.export')}</Button>
+      <Button block data-testid="export-pack" disabled={disabled} icon={PackageOpen} onClick={() => void studio.exportPack({ ...who, ...(author ? { author } : {}) }, lookIds)} size={'small'} variant={'primary'}>{t('pack.export')}</Button>
     </PanelBlock>
   );
 }
