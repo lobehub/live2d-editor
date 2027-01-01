@@ -32,6 +32,7 @@ import { useAccount } from '../../account.tsx';
 import { t } from '../../i18n.ts';
 import { shrinkForUpload } from '../../refImage.ts';
 import { useSnapshot, useStudio } from '../../store.tsx';
+import type { VisualCharacterPreset } from './characterPresets.ts';
 
 export type Phase = 'idle' | 'generating' | 'loading' | 'error';
 
@@ -86,6 +87,8 @@ export function useWorkbench(active: boolean) {
   const [artStyle, setArtStyle] = useState<CharacterArtStyle>('cel');
   const [rigFriendly, setRigFriendly] = useState(true);
   const [imageCount, setImageCount] = useState<1 | 2 | 4>(1);
+  const [activePresetId, setActivePresetId] = useState<string | null>(null);
+  const [activePresetMode, setActivePresetMode] = useState<'full' | 'style' | null>(null);
   const [polishing, setPolishing] = useState(false);
   const [polishError, setPolishError] = useState('');
   const [polishUndo, setPolishUndo] = useState<string | null>(null);
@@ -216,6 +219,33 @@ export function useWorkbench(active: boolean) {
   const appendTrait = useCallback((trait: string) => {
     setDescription((cur) => appendCharacterTrait(cur, trait, lang === 'zh' || lang === 'ja' ? '，' : ', '));
   }, [lang]);
+
+  const applyPreset = useCallback((preset: VisualCharacterPreset, mode: 'full' | 'style') => {
+    setFraming(preset.framing);
+    setArtStyle(preset.artStyle);
+    const ratioEnum = selectedModel.parameters?.aspectRatio?.enum;
+    if (!ratioEnum || ratioEnum.map(String).includes(preset.recommendedRatio)) {
+      setModelParam('aspectRatio', preset.recommendedRatio);
+    }
+    if (mode === 'full') {
+      restoredPromptRef.current = true;
+      setDescription(t(preset.promptKey));
+      setPolishUndo(null);
+      setPolishError('');
+    }
+    setActivePresetId(preset.id);
+    setActivePresetMode(mode);
+    studio.say(
+      mode === 'full'
+        ? t('wb.preset.appliedFull').replace('{name}', t(preset.nameKey))
+        : t('wb.preset.appliedStyle').replace('{style}', t(`wb.style.${preset.artStyle}`)),
+    );
+  }, [selectedModel.parameters, setModelParam, studio]);
+
+  const clearActivePreset = useCallback(() => {
+    setActivePresetId(null);
+    setActivePresetMode(null);
+  }, []);
 
   const addReference = useCallback(async (file: Blob, mode: ReferenceMode = 'style', replaceAll = false) => {
     setReferenceError('');
@@ -437,12 +467,16 @@ export function useWorkbench(active: boolean) {
   const totalCredits = creditsPerImage !== undefined ? creditsPerImage * imageCount : undefined;
 
   return {
+    activePresetId,
+    activePresetMode,
     activePricing,
     addReference,
     appendTrait,
+    applyPreset,
     artStyle,
     busy: phase === 'generating' || phase === 'loading',
     candidates,
+    clearActivePreset,
     clearReferences,
     creditsPerImage,
     description,
