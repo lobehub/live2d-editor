@@ -173,7 +173,7 @@ export const styles = createStaticStyles(({ css, cssVar }) => ({
       background: ${cssVar.colorFillSecondary};
       color: ${cssVar.colorText};
     }
-    button[aria-pressed='false']:not([data-primary]) {
+    button[data-icon-only][aria-pressed='false']:not([data-primary]) {
       color: ${cssVar.colorTextTertiary};
     }
     button[data-saved] {
@@ -222,6 +222,36 @@ export const styles = createStaticStyles(({ css, cssVar }) => ({
   topPopDivider: css`
     height: 1px;
     background: ${cssVar.colorBorderSecondary};
+  `,
+  explodeHud: css`
+    position: fixed;
+    z-index: 18;
+    inset-block-start: 0;
+    inset-inline-start: 0;
+    width: min(280px, calc(100vw - 24px));
+    border: 1px solid ${cssVar.colorBorderSecondary};
+    border-radius: ${cssVar.borderRadiusLG};
+    background: ${cssVar.colorBgElevated};
+    box-shadow: ${cssVar.boxShadowSecondary};
+    user-select: none;
+
+    &[data-dragging] {
+      border-color: ${cssVar.colorBorder};
+    }
+  `,
+  explodeHudHeader: css`
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px 8px 6px 12px;
+    border-bottom: 1px solid ${cssVar.colorBorderSecondary};
+    cursor: grab;
+    touch-action: none;
+
+    [data-dragging] & {
+      cursor: grabbing;
+    }
   `,
   dock: css`
     display: none;
