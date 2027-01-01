@@ -1,22 +1,25 @@
-import { Button, createStaticStyles, cssVar, Flexbox, Input, Segmented, Select, Slider, Switch, Tag, Text, TextArea, Tooltip } from '@lobehub/ui';
+import { Button, createStaticStyles, cssVar, Flexbox, Input, Modal, Segmented, Select, Slider, Switch, Tag, Text, TextArea, Tooltip } from '@lobehub/ui';
 import {
   ChevronDown,
   ChevronUp,
   Dices,
   Download,
+  Heart,
   ImagePlus,
   LayoutGrid,
   Loader2,
   Paintbrush,
   RotateCcw,
   ScanFace,
+  Share2,
   Sparkles,
+  Trash2,
   Upload,
   Wand2,
   X,
   ZoomIn,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { creditsUrl, formatBalanceUsd, isInsufficientCredits, plansUrl } from '../../../lib/billing.ts';
 import {
@@ -38,17 +41,23 @@ import {
 import {
   type CharacterArtStyle,
   type CharacterFraming,
+  type CharacterGender,
+  type CommunityRecipe,
+  type CommunityRecipeSort,
+  deleteCommunityRecipe,
   fetchGalleryBlob,
   generatedImageUrl,
+  hasCommunityRecipes,
   type ImageModelOption,
+  listCommunityRecipes,
+  toggleLikeCommunityRecipe,
 } from '../../../platform/index.ts';
 import { useAccount } from '../../account.tsx';
 import { t } from '../../i18n.ts';
 import { ArtworkPickerModal } from './ArtworkPicker.tsx';
 import {
-  findVisualPreset,
-  PRESET_CATEGORIES,
-  type PresetCategory,
+  PRESET_GENDER_FILTERS,
+  type PresetGenderFilter,
   VISUAL_CHARACTER_PRESETS,
 } from './characterPresets.ts';
 import { CreditNotice } from './CreditNotice.tsx';
@@ -56,7 +65,7 @@ import { Gate } from './Gate.tsx';
 import type { Workbench } from './useWorkbench.ts';
 
 type StageBackdrop = 'white' | 'grid' | 'dark';
-type StageMode = 'presets' | 'preview';
+type StageMode = 'presets' | 'community' | 'preview';
 
 const styles = createStaticStyles(({ css }) => ({
   activeRecipe: css`
@@ -72,8 +81,8 @@ const styles = createStaticStyles(({ css }) => ({
     border-radius: 4px;
     object-fit: cover;
     object-position: top center;
-    /* lobe-design-ignore LOBE-RAW-COLOR: white studio paper backing for character thumbnail */
-    background: #ffffff;
+    /* lobe-design-ignore LOBE-RAW-COLOR: studio paper backing for character thumbnail */
+    background: #eceef2;
   `,
   canvasArea: css`
     position: relative;
@@ -209,6 +218,22 @@ const styles = createStaticStyles(({ css }) => ({
       display: none;
     }
   `,
+  likeBtn: css`
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    border: 0;
+    padding: 2px 6px;
+    border-radius: 999px;
+    background: ${cssVar.colorBgMask};
+    color: ${cssVar.colorTextLightSolid};
+    font-size: 11px;
+    cursor: pointer;
+  `,
+  likeBtnActive: css`
+    background: ${cssVar.colorError};
+    color: ${cssVar.colorTextLightSolid};
+  `,
   presetActions: css`
     position: absolute;
     left: 0;
@@ -283,9 +308,6 @@ const styles = createStaticStyles(({ css }) => ({
     }
   `,
   presetFramingBadge: css`
-    position: absolute;
-    top: 8px;
-    left: 8px;
     padding: 2px 6px;
     border-radius: 4px;
     background: ${cssVar.colorBgMask};
@@ -319,9 +341,19 @@ const styles = createStaticStyles(({ css }) => ({
   presetThumbWrap: css`
     position: relative;
     aspect-ratio: 3 / 4;
-    /* lobe-design-ignore LOBE-RAW-COLOR: white studio paper backing for Live2D preset character cards */
-    background: #ffffff;
+    /* lobe-design-ignore LOBE-RAW-COLOR: soft neutral studio backdrop for Live2D preset character cards */
+    background: #eceef2;
     overflow: hidden;
+  `,
+  presetTopOverlay: css`
+    position: absolute;
+    top: 8px;
+    left: 8px;
+    right: 8px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
   `,
   refCard: css`
     position: relative;
@@ -622,27 +654,129 @@ function ModelOptionRow({ model }: { model: ImageModelOption }) {
   );
 }
 
+function ShareRecipeModal({
+  defaultFraming,
+  onClose,
+  onPublish,
+  open,
+  publishing,
+}: {
+  defaultFraming: CharacterFraming;
+  onClose: () => void;
+  onPublish: (input: { gender: CharacterGender; tags: string[]; title: string }) => Promise<void>;
+  open: boolean;
+  publishing: boolean;
+}) {
+  const [title, setTitle] = useState('');
+  const [gender, setGender] = useState<CharacterGender>(defaultFraming === 'chibi' ? 'chibi' : 'girl');
+  const [tagsText, setTagsText] = useState('');
+  const [err, setErr] = useState('');
+
+  useEffect(() => {
+    if (open) {
+      setGender(defaultFraming === 'chibi' ? 'chibi' : 'girl');
+      setErr('');
+    }
+  }, [defaultFraming, open]);
+
+  const submit = async () => {
+    const cleanTitle = title.trim();
+    if (!cleanTitle) return;
+    setErr('');
+    const tags = tagsText
+      .split(/[,，、\s]+/)
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .slice(0, 4);
+    try {
+      await onPublish({ gender, tags, title: cleanTitle });
+      setTitle('');
+      setTagsText('');
+      onClose();
+    } catch (e) {
+      setErr((e as Error).message);
+    }
+  };
+
+  return (
+    <Modal footer={null} onCancel={onClose} open={open} title={t('wb.community.shareTitle')} width={420}>
+      <Flexbox gap={12}>
+        <Text fontSize={12} type={'secondary'}>{t('wb.community.shareHint')}</Text>
+        <Flexbox gap={6}>
+          <Text fontSize={12} weight={500}>{t('wb.community.nameLabel')}</Text>
+          <Input
+            id="wb-share-title"
+            maxLength={40}
+            onChange={(e) => setTitle(e.target.value)}
+            placeholder={t('wb.community.namePh')}
+            value={title}
+          />
+        </Flexbox>
+        <Flexbox gap={6}>
+          <Text fontSize={12} weight={500}>{t('wb.community.genderLabel')}</Text>
+          <Segmented
+            block
+            onChange={(v) => setGender(v as CharacterGender)}
+            options={[
+              { label: t('wb.preset.gender.girl'), value: 'girl' },
+              { label: t('wb.preset.gender.boy'), value: 'boy' },
+              { label: t('wb.preset.gender.chibi'), value: 'chibi' },
+            ]}
+            value={gender}
+          />
+        </Flexbox>
+        <Flexbox gap={6}>
+          <Text fontSize={12} weight={500}>{t('wb.community.tagsLabel')}</Text>
+          <Input
+            id="wb-share-tags"
+            maxLength={80}
+            onChange={(e) => setTagsText(e.target.value)}
+            placeholder={t('wb.community.tagsPh')}
+            value={tagsText}
+          />
+        </Flexbox>
+        {err && <Text fontSize={12} type={'danger'}>{err}</Text>}
+        <Button
+          block
+          disabled={!title.trim() || publishing}
+          id="wb-share-submit"
+          loading={publishing}
+          onClick={() => void submit()}
+          variant={'primary'}
+        >
+          {publishing ? t('wb.community.publishing') : t('wb.community.submit')}
+        </Button>
+      </Flexbox>
+    </Modal>
+  );
+}
+
 /**
- * Professional Live2D Character Creation Workbench (Option A):
- * - Left console (4 airy zones): character prompt + active preset indicator + AI polish, framing & art style + rig toggle,
- *   lightweight multi-reference bar, and model/batch/schema settings above a pinned CTA.
- * - Right stage (dual-mode): visual Liblib-style Character Preset Gallery when empty (with one-click "Remix" & "Style only"),
- *   auto-switching to the calm inspection stage + unified bottom dock when generating or reviewing candidates.
+ * Professional Live2D Character Creation Workbench:
+ * - Left console (4 airy zones): character prompt + active recipe badge + AI polish, framing & art style + rig toggle,
+ *   lightweight multi-reference bar (supports auto-attached preset/community cover as style reference), and model/batch/schema settings.
+ * - Right stage (multi-mode): 9 commercial-grade Official Live2D Presets + Community Remix Hub + calm Inspection Stage & unified dock.
  */
 export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => void; wb: Workbench }) {
   const [picking, setPicking] = useState(false);
+  const [sharingModal, setSharingModal] = useState(false);
   const [showMoreParams, setShowMoreParams] = useState(false);
   const [backdrop, setBackdrop] = useState<StageBackdrop>('white');
   const [zoomFace, setZoomFace] = useState(false);
   const [compareGrid, setCompareGrid] = useState(false);
   const [stageMode, setStageMode] = useState<StageMode>(() => (wb.candidates.length > 0 ? 'preview' : 'presets'));
-  const [presetCategory, setPresetCategory] = useState<PresetCategory>('all');
+  const [genderFilter, setGenderFilter] = useState<PresetGenderFilter>('all');
+  const [communitySort, setCommunitySort] = useState<CommunityRecipeSort>('hot');
+  const [communityItems, setCommunityItems] = useState<CommunityRecipe[]>([]);
+  const [communityLoading, setCommunityLoading] = useState(false);
+  const [communityError, setCommunityError] = useState('');
   const localFileRef = useRef<HTMLInputElement>(null);
   const account = useAccount();
+  const communityEnabled = hasCommunityRecipes();
 
   const {
     activePresetId,
-    activePresetMode,
+    activeRecipe,
     artStyle,
     busy,
     candidates,
@@ -667,8 +801,10 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
     rigFriendly,
     selectedCandidate,
     selectedModel,
+    sharing,
     status,
     totalCredits,
+    user,
   } = wb;
 
   // Auto-switch right stage to Preview when generation starts or errors
@@ -677,6 +813,49 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
       setStageMode('preview');
     }
   }, [phase]);
+
+  const loadCommunity = useCallback(async () => {
+    if (!communityEnabled) return;
+    setCommunityLoading(true);
+    setCommunityError('');
+    try {
+      const items = await listCommunityRecipes({
+        gender: genderFilter === 'all' ? undefined : genderFilter,
+        sort: communitySort,
+      });
+      setCommunityItems(items);
+    } catch (e) {
+      setCommunityError((e as Error).message);
+    } finally {
+      setCommunityLoading(false);
+    }
+  }, [communityEnabled, communitySort, genderFilter]);
+
+  useEffect(() => {
+    if (stageMode === 'community' && communityEnabled) {
+      void loadCommunity();
+    }
+  }, [communityEnabled, loadCommunity, stageMode]);
+
+  const handleToggleLike = async (id: string) => {
+    try {
+      const next = await toggleLikeCommunityRecipe(id);
+      setCommunityItems((prev) =>
+        prev.map((item) => (item.id === id ? { ...item, liked: next.liked, likesCount: next.likesCount } : item)),
+      );
+    } catch {
+      // ignore unauthenticated or transient like error
+    }
+  };
+
+  const handleDeleteRecipe = async (id: string) => {
+    try {
+      await deleteCommunityRecipe(id);
+      setCommunityItems((prev) => prev.filter((item) => item.id !== id));
+    } catch {
+      // ignore
+    }
+  };
 
   const allParams = useMemo(() => visibleImageParams(selectedModel.parameters), [selectedModel.parameters]);
   const primaryParams = useMemo(() => allParams.filter((p) => !p.advanced), [allParams]);
@@ -705,10 +884,9 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
   const styleByKey = useMemo(() => new Map(CHARACTER_ART_STYLES.map((s) => [s.id, s])), []);
   const styleOptions = CHARACTER_ART_STYLES.map((preset) => ({ label: t(preset.labelKey), value: preset.id }));
   const framingOptions = CHARACTER_FRAMINGS.map((f) => ({ label: t(`wb.framing.${f}`), value: f }));
-  const activePreset = findVisualPreset(activePresetId);
-  const filteredPresets = presetCategory === 'all'
+  const filteredPresets = genderFilter === 'all'
     ? VISUAL_CHARACTER_PRESETS
-    : VISUAL_CHARACTER_PRESETS.filter((p) => p.category === presetCategory);
+    : VISUAL_CHARACTER_PRESETS.filter((p) => p.gender === genderFilter);
 
   const frame = estimatePreviewAspectRatio(modelParams);
   const requiredUsd = totalCredits !== undefined ? totalCredits / CREDITS_PER_DOLLAR : undefined;
@@ -730,6 +908,17 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
 
   const canvasBackdropClass =
     backdrop === 'white' ? styles.whiteCanvas : backdrop === 'grid' ? styles.checkerBg : styles.darkCanvas;
+
+  const modeOptions = [
+    { label: `${t('wb.stage.modePresets')} (${VISUAL_CHARACTER_PRESETS.length})`, value: 'presets' },
+    ...(communityEnabled ? [{ label: t('wb.stage.modeCommunity'), value: 'community' }] : []),
+    {
+      label: candidates.length > 0
+        ? `${t('wb.stage.modePreview')} (${candidates.length})`
+        : t('wb.stage.modePreview'),
+      value: 'preview',
+    },
+  ];
 
   return (
     <Gate flush intent={{ modal: 'generate' }} wb={wb}>
@@ -765,7 +954,7 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
                 </Flexbox>
               </Flexbox>
 
-              {activePreset && (
+              {activeRecipe && (
                 <Flexbox
                   align={'center'}
                   className={styles.activeRecipe}
@@ -773,11 +962,11 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
                   gap={8}
                   horizontal
                 >
-                  <img alt="" className={styles.activeRecipeThumb} src={activePreset.cover} />
+                  <img alt="" className={styles.activeRecipeThumb} src={activeRecipe.cover} />
                   <Flexbox gap={2} style={{ flex: 1, minWidth: 0 }}>
-                    <Text ellipsis fontSize={12} weight={600}>{t(activePreset.nameKey)}</Text>
+                    <Text ellipsis fontSize={12} weight={600}>{activeRecipe.name}</Text>
                     <Text ellipsis fontSize={11} type={'secondary'}>
-                      {activePresetMode === 'style' ? t('wb.preset.modeStyleBadge') : t('wb.preset.modeFullBadge')}
+                      {activeRecipe.mode === 'style' ? t('wb.preset.modeStyleBadge') : t('wb.preset.modeFullBadge')}
                     </Text>
                   </Flexbox>
                   <Button
@@ -1115,7 +1304,7 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
           </Flexbox>
         </div>
 
-        {/* Right Stage: Dual-mode (Visual Character Preset Gallery <-> Inspection Stage) */}
+        {/* Right Stage: Multi-mode (Official Presets | Community Hub | Inspection Stage) */}
         <div className={styles.stage}>
           {/* Top Stage Bar */}
           <Flexbox align={'center'} className={styles.stageBar} gap={12} horizontal justify={'space-between'}>
@@ -1123,15 +1312,7 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
               <div data-testid="wb-stage-mode" style={{ flex: 'none' }}>
                 <Segmented
                   onChange={(v) => setStageMode(v as StageMode)}
-                  options={[
-                    { label: `${t('wb.stage.modePresets')} (${VISUAL_CHARACTER_PRESETS.length})`, value: 'presets' },
-                    {
-                      label: candidates.length > 0
-                        ? `${t('wb.stage.modePreview')} (${candidates.length})`
-                        : t('wb.stage.modePreview'),
-                      value: 'preview',
-                    },
-                  ]}
+                  options={modeOptions}
                   size={'small'}
                   value={stageMode}
                 />
@@ -1147,6 +1328,16 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
               <Text ellipsis fontSize={12} type={'secondary'}>
                 {t('wb.stage.presetHint')}
               </Text>
+            ) : stageMode === 'community' ? (
+              <Segmented
+                onChange={(v) => setCommunitySort(v as CommunityRecipeSort)}
+                options={[
+                  { label: t('wb.community.sortHot'), value: 'hot' },
+                  { label: t('wb.community.sortNew'), value: 'new' },
+                ]}
+                size={'small'}
+                value={communitySort}
+              />
             ) : (
               <Flexbox align={'center'} gap={8} horizontal style={{ flex: 'none' }}>
                 <div data-testid="wb-stage-bg">
@@ -1194,15 +1385,15 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
           {stageMode === 'presets' ? (
             <Flexbox className={styles.presetGallery} data-testid="wb-preset-gallery" gap={16}>
               <Flexbox data-testid="wb-preset-filters" gap={6} horizontal wrap={'wrap'}>
-                {PRESET_CATEGORIES.map((cat) => {
-                  const on = presetCategory === cat.id;
+                {PRESET_GENDER_FILTERS.map((cat) => {
+                  const on = genderFilter === cat.id;
                   return (
                     <button
                       aria-pressed={on}
                       className={[styles.presetCatBtn, on ? styles.presetCatBtnActive : ''].filter(Boolean).join(' ')}
                       data-preset-cat={cat.id}
                       key={cat.id}
-                      onClick={() => setPresetCategory(cat.id)}
+                      onClick={() => setGenderFilter(cat.id)}
                       type="button"
                     >
                       {t(cat.labelKey)}
@@ -1226,9 +1417,11 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
                           src={preset.cover}
                           style={{ display: 'block', height: '100%', objectFit: 'cover', objectPosition: 'top center', width: '100%' }}
                         />
-                        <span className={styles.presetFramingBadge}>
-                          {t(`wb.framing.${preset.framing}`)}
-                        </span>
+                        <div className={styles.presetTopOverlay}>
+                          <span className={styles.presetFramingBadge}>
+                            {t(`wb.framing.${preset.framing}`)}
+                          </span>
+                        </div>
                         <div
                           className={[styles.presetActions, selected ? styles.presetActionsVisible : ''].filter(Boolean).join(' ')}
                           data-preset-actions=""
@@ -1266,6 +1459,127 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
                   );
                 })}
               </div>
+            </Flexbox>
+          ) : stageMode === 'community' ? (
+            <Flexbox className={styles.presetGallery} data-testid="wb-community-gallery" gap={16}>
+              <Flexbox gap={6} horizontal wrap={'wrap'}>
+                {PRESET_GENDER_FILTERS.map((cat) => {
+                  const on = genderFilter === cat.id;
+                  return (
+                    <button
+                      aria-pressed={on}
+                      className={[styles.presetCatBtn, on ? styles.presetCatBtnActive : ''].filter(Boolean).join(' ')}
+                      key={cat.id}
+                      onClick={() => setGenderFilter(cat.id)}
+                      type="button"
+                    >
+                      {t(cat.labelKey)}
+                    </button>
+                  );
+                })}
+              </Flexbox>
+
+              {communityLoading ? (
+                <Flexbox align={'center'} gap={8} justify={'center'} style={{ flex: 1, minHeight: 240 }}>
+                  <Loader2 size={24} style={{ color: cssVar.colorTextSecondary }} />
+                </Flexbox>
+              ) : communityError ? (
+                <Flexbox align={'center'} gap={8} justify={'center'} style={{ flex: 1, minHeight: 240 }}>
+                  <Text fontSize={12} type={'danger'}>{communityError}</Text>
+                  <Button onClick={() => void loadCommunity()} size={'small'}>{t('account.retry')}</Button>
+                </Flexbox>
+              ) : communityItems.length === 0 ? (
+                <Flexbox align={'center'} gap={8} justify={'center'} style={{ flex: 1, minHeight: 280, textAlign: 'center' }}>
+                  <ImagePlus size={28} style={{ opacity: 0.45 }} />
+                  <Text fontSize={13} weight={500}>{t('wb.community.emptyTitle')}</Text>
+                  <Text fontSize={12} style={{ maxWidth: 320 }} type={'secondary'}>{t('wb.community.emptySub')}</Text>
+                  <Button onClick={() => setStageMode('presets')} size={'small'}>
+                    {t('wb.stage.modePresets')}
+                  </Button>
+                </Flexbox>
+              ) : (
+                <div className={styles.presetGrid}>
+                  {communityItems.map((item) => {
+                    const selected = activePresetId === item.id;
+                    const isMine = Boolean(user && item.authorId === user.id);
+                    return (
+                      <div
+                        className={[styles.presetCard, selected ? styles.presetCardActive : ''].filter(Boolean).join(' ')}
+                        data-community-id={item.id}
+                        key={item.id}
+                      >
+                        <div className={styles.presetThumbWrap}>
+                          <img
+                            alt={item.title}
+                            loading="lazy"
+                            src={item.coverUrl}
+                            style={{ display: 'block', height: '100%', objectFit: 'cover', objectPosition: 'top center', width: '100%' }}
+                          />
+                          <div className={styles.presetTopOverlay}>
+                            <span className={styles.presetFramingBadge}>
+                              {t(`wb.framing.${item.framing}`)}
+                            </span>
+                            <Flexbox align={'center'} gap={4} horizontal>
+                              <button
+                                className={[styles.likeBtn, item.liked ? styles.likeBtnActive : ''].filter(Boolean).join(' ')}
+                                onClick={() => void handleToggleLike(item.id)}
+                                type="button"
+                              >
+                                <Heart fill={item.liked ? 'currentColor' : 'none'} size={11} />
+                                <span>{item.likesCount}</span>
+                              </button>
+                              {isMine && (
+                                <button
+                                  aria-label={t('wb.community.delete')}
+                                  className={styles.likeBtn}
+                                  onClick={() => void handleDeleteRecipe(item.id)}
+                                  title={t('wb.community.delete')}
+                                  type="button"
+                                >
+                                  <Trash2 size={11} />
+                                </button>
+                              )}
+                            </Flexbox>
+                          </div>
+                          <div
+                            className={[styles.presetActions, selected ? styles.presetActionsVisible : ''].filter(Boolean).join(' ')}
+                            data-preset-actions=""
+                          >
+                            <Button
+                              block
+                              onClick={() => wb.applyCommunityRecipe(item, 'full')}
+                              size={'small'}
+                              variant={'primary'}
+                            >
+                              {t('wb.preset.applyFull')}
+                            </Button>
+                            <Button
+                              onClick={() => wb.applyCommunityRecipe(item, 'style')}
+                              size={'small'}
+                            >
+                              {t('wb.preset.applyStyle')}
+                            </Button>
+                          </div>
+                        </div>
+                        <div className={styles.presetMeta}>
+                          <Flexbox align={'center'} gap={6} horizontal justify={'space-between'}>
+                            <Text ellipsis fontSize={13} weight={600}>{item.title}</Text>
+                            <Text fontSize={11} style={{ color: cssVar.colorPrimary, flex: 'none' }} weight={500}>
+                              {t(`wb.style.${item.artStyle}`)}
+                            </Text>
+                          </Flexbox>
+                          <Flexbox align={'center'} gap={6} horizontal justify={'space-between'}>
+                            <Text ellipsis fontSize={11} type={'secondary'}>{item.authorName}</Text>
+                            <Text fontSize={11} style={{ flex: 'none' }} type={'secondary'}>
+                              {t('wb.community.remixCount').replace('{n}', String(item.remixCount))}
+                            </Text>
+                          </Flexbox>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </Flexbox>
           ) : (
             <>
@@ -1391,6 +1705,18 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
                           {t('wb.refineThis')}
                         </Button>
                       )}
+                      {communityEnabled && (
+                        <Tooltip title={t('wb.community.shareTitle')}>
+                          <Button
+                            disabled={busy || sharing}
+                            icon={Share2}
+                            id="wb-share-community"
+                            onClick={() => setSharingModal(true)}
+                          >
+                            {t('wb.community.shareBtn')}
+                          </Button>
+                        </Tooltip>
+                      )}
                       <Tooltip title={t('wb.useThis')}>
                         <Button disabled={busy} icon={ScanFace} id="wb-use" loading={phase === 'loading'} onClick={() => void wb.rig(image)}>
                           {t('wb.useThisShort')}
@@ -1407,6 +1733,19 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
           )}
         </div>
       </div>
+
+      {communityEnabled && (
+        <ShareRecipeModal
+          defaultFraming={selectedCandidate?.framing ?? framing}
+          onClose={() => setSharingModal(false)}
+          onPublish={async (input) => {
+            const published = await wb.shareCandidateToCommunity(input, selectedCandidate);
+            setCommunityItems((prev) => [published, ...prev]);
+          }}
+          open={sharingModal}
+          publishing={sharing}
+        />
+      )}
     </Gate>
   );
 }

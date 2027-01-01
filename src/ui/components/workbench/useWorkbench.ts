@@ -18,6 +18,8 @@ import {
   buildPrototypePrompt,
   type CharacterArtStyle,
   type CharacterFraming,
+  type CharacterGender,
+  type CommunityRecipe,
   fetchGeneratedBlob,
   fetchImagePricing,
   generateImages,
@@ -25,7 +27,9 @@ import {
   type ImageModelOption,
   listImageModels,
   NotSignedInError,
+  publishCommunityRecipe,
   type ReferenceMode,
+  remixCommunityRecipe,
   uploadReference,
 } from '../../../platform/index.ts';
 import { useAccount } from '../../account.tsx';
@@ -37,11 +41,21 @@ import type { VisualCharacterPreset } from './characterPresets.ts';
 export type Phase = 'idle' | 'generating' | 'loading' | 'error';
 
 export interface ReferenceItem {
+  /** True when auto-attached from a preset / community cover via "Lock style", so switching presets replaces it cleanly. */
+  autoPresetStyle?: boolean;
   blob: Blob;
   id: string;
   mode: ReferenceMode;
   preview: string;
   url?: string;
+}
+
+export interface ActiveRecipeBanner {
+  cover: string;
+  id: string;
+  mode: 'full' | 'style';
+  name: string;
+  source: 'official' | 'community';
 }
 
 export interface SessionCandidate extends GeneratedImage {
@@ -87,8 +101,8 @@ export function useWorkbench(active: boolean) {
   const [artStyle, setArtStyle] = useState<CharacterArtStyle>('cel');
   const [rigFriendly, setRigFriendly] = useState(true);
   const [imageCount, setImageCount] = useState<1 | 2 | 4>(1);
-  const [activePresetId, setActivePresetId] = useState<string | null>(null);
-  const [activePresetMode, setActivePresetMode] = useState<'full' | 'style' | null>(null);
+  const [activeRecipe, setActiveRecipe] = useState<ActiveRecipeBanner | null>(null);
+  const [sharing, setSharing] = useState(false);
   const [polishing, setPolishing] = useState(false);
   const [polishError, setPolishError] = useState('');
   const [polishUndo, setPolishUndo] = useState<string | null>(null);
@@ -220,6 +234,38 @@ export function useWorkbench(active: boolean) {
     setDescription((cur) => appendCharacterTrait(cur, trait, lang === 'zh' || lang === 'ja' ? '，' : ', '));
   }, [lang]);
 
+  const attachCoverAsStyleRef = useCallback(async (coverUrl: string) => {
+    if (!referenceCap) return;
+    try {
+      const res = await fetch(coverUrl);
+      if (!res.ok) return;
+      const raw = await res.blob();
+      const blob = await shrinkForUpload(raw);
+      const item: ReferenceItem = {
+        autoPresetStyle: true,
+        blob,
+        id: `ref_${++refSeq}`,
+        mode: 'style',
+        preview: URL.createObjectURL(blob),
+      };
+      setReferences((prev) => {
+        const kept: ReferenceItem[] = [];
+        for (const r of prev) {
+          if (r.autoPresetStyle) URL.revokeObjectURL(r.preview);
+          else kept.push(r);
+        }
+        const limit = Math.max(1, maxReferences || 1);
+        if (kept.length >= limit) {
+          const dropped = kept.pop();
+          if (dropped) URL.revokeObjectURL(dropped.preview);
+        }
+        return [item, ...kept];
+      });
+    } catch {
+      // non-fatal: style keywords still apply cleanly even if cover fetch fails
+    }
+  }, [maxReferences, referenceCap]);
+
   const applyPreset = useCallback((preset: VisualCharacterPreset, mode: 'full' | 'style') => {
     setFraming(preset.framing);
     setArtStyle(preset.artStyle);
@@ -233,19 +279,74 @@ export function useWorkbench(active: boolean) {
       setPolishUndo(null);
       setPolishError('');
     }
-    setActivePresetId(preset.id);
-    setActivePresetMode(mode);
+    setActiveRecipe({
+      cover: preset.cover,
+      id: preset.id,
+      mode,
+      name: t(preset.nameKey),
+      source: 'official',
+    });
+    if (mode === 'style') void attachCoverAsStyleRef(preset.cover);
     studio.say(
       mode === 'full'
         ? t('wb.preset.appliedFull').replace('{name}', t(preset.nameKey))
         : t('wb.preset.appliedStyle').replace('{style}', t(`wb.style.${preset.artStyle}`)),
     );
-  }, [selectedModel.parameters, setModelParam, studio]);
+  }, [attachCoverAsStyleRef, selectedModel.parameters, setModelParam, studio]);
+
+  const applyCommunityRecipe = useCallback((recipe: CommunityRecipe, mode: 'full' | 'style') => {
+    setFraming(recipe.framing);
+    setArtStyle(recipe.artStyle);
+    if (mode === 'full') {
+      restoredPromptRef.current = true;
+      setDescription(recipe.prompt);
+      setPolishUndo(null);
+      setPolishError('');
+    }
+    setActiveRecipe({
+      cover: recipe.coverUrl,
+      id: recipe.id,
+      mode,
+      name: recipe.title,
+      source: 'community',
+    });
+    if (mode === 'style') void attachCoverAsStyleRef(recipe.coverUrl);
+    void remixCommunityRecipe(recipe.id).catch(() => undefined);
+    studio.say(
+      mode === 'full'
+        ? t('wb.preset.appliedFull').replace('{name}', recipe.title)
+        : t('wb.preset.appliedStyle').replace('{style}', t(`wb.style.${recipe.artStyle}`)),
+    );
+  }, [attachCoverAsStyleRef, studio]);
 
   const clearActivePreset = useCallback(() => {
-    setActivePresetId(null);
-    setActivePresetMode(null);
+    setActiveRecipe(null);
   }, []);
+
+  const shareCandidateToCommunity = useCallback(async (
+    input: { gender: CharacterGender; tags: string[]; title: string },
+    cand: SessionCandidate | null = selectedCandidate,
+  ): Promise<CommunityRecipe> => {
+    if (!cand) throw new Error('No generated artwork selected');
+    setSharing(true);
+    try {
+      const coverBlob = await fetchGeneratedBlob(cand.url);
+      const published = await publishCommunityRecipe({
+        artStyle: cand.artStyle,
+        coverBlob,
+        framing: cand.framing,
+        gender: input.gender,
+        modelId: selectedModel.id,
+        prompt: cand.prompt || description.trim(),
+        tags: input.tags,
+        title: input.title,
+      });
+      studio.say(t('wb.community.published'));
+      return published;
+    } finally {
+      setSharing(false);
+    }
+  }, [description, selectedCandidate, selectedModel.id, studio]);
 
   const addReference = useCallback(async (file: Blob, mode: ReferenceMode = 'style', replaceAll = false) => {
     setReferenceError('');
@@ -467,11 +568,13 @@ export function useWorkbench(active: boolean) {
   const totalCredits = creditsPerImage !== undefined ? creditsPerImage * imageCount : undefined;
 
   return {
-    activePresetId,
-    activePresetMode,
+    activePresetId: activeRecipe?.id ?? null,
+    activePresetMode: activeRecipe?.mode ?? null,
     activePricing,
+    activeRecipe,
     addReference,
     appendTrait,
+    applyCommunityRecipe,
     applyPreset,
     artStyle,
     busy: phase === 'generating' || phase === 'loading',
@@ -528,6 +631,8 @@ export function useWorkbench(active: boolean) {
     setReferenceItemMode,
     setReferenceMode,
     setRigFriendly,
+    shareCandidateToCommunity,
+    sharing,
     status,
     totalCredits,
     undoPolish,

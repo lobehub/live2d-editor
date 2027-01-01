@@ -24,6 +24,9 @@ export const hasWorkshop = (): boolean => !!platform().workshop;
 /** Whether the platform supports cloning a custom voice from reference audio. */
 export const hasVoiceClone = (): boolean => typeof platform().ai.cloneVoice === 'function';
 
+/** Whether the platform provides a community character recipe feed & publishing flow. */
+export const hasCommunityRecipes = (): boolean => !!platform().recipes;
+
 /** Whether the platform provides a personal voice library. */
 export const hasVoiceLibrary = (): boolean => !!platform().voices;
 
@@ -128,6 +131,28 @@ export const submitItem: NonNullable<PlatformServices['workshop']>['submitItem']
 export const withdrawItem: NonNullable<PlatformServices['workshop']>['withdrawItem'] = ((...args: never[]) => (platform().workshop!.withdrawItem as (...a: never[]) => unknown)(...args)) as never;
 export const workshopFileUrl: NonNullable<PlatformServices['workshop']>['workshopFileUrl'] = ((...args: never[]) => (platform().workshop!.workshopFileUrl as (...a: never[]) => unknown)(...args)) as never;
 export const generatedImageUrl: PlatformServices['ai']['generatedImageUrl'] = ((...args: never[]) => (platform().ai.generatedImageUrl as (...a: never[]) => unknown)(...args)) as never;
+
+// community character recipes
+export const listCommunityRecipes = (
+  opts?: Parameters<NonNullable<PlatformServices['recipes']>['listRecipes']>[0],
+): ReturnType<NonNullable<PlatformServices['recipes']>['listRecipes']> =>
+  platform().recipes?.listRecipes(opts) ?? Promise.resolve([]);
+export const publishCommunityRecipe = (
+  input: Parameters<NonNullable<PlatformServices['recipes']>['publishRecipe']>[0],
+): ReturnType<NonNullable<PlatformServices['recipes']>['publishRecipe']> => {
+  const fn = platform().recipes?.publishRecipe;
+  if (!fn) return Promise.reject(new Error('Community recipes are not available on this platform'));
+  return fn(input);
+};
+export const remixCommunityRecipe = (id: string): Promise<void> =>
+  platform().recipes?.remixRecipe(id) ?? Promise.resolve();
+export const toggleLikeCommunityRecipe = (id: string): Promise<{ liked: boolean; likesCount: number }> => {
+  const fn = platform().recipes?.toggleLikeRecipe;
+  if (!fn) return Promise.reject(new Error('Community recipes are not available on this platform'));
+  return fn(id);
+};
+export const deleteCommunityRecipe = (id: string): Promise<void> =>
+  platform().recipes?.deleteRecipe(id) ?? Promise.resolve();
 
 // store
 export const publishToStore: NonNullable<PlatformServices['store']>['publish'] = (input, opts) => platform().store!.publish(input, opts);

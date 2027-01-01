@@ -8,6 +8,8 @@ import {
 } from '../src/lib/characterPrompt.ts';
 import { buildImageGenerateParams } from '../src/lib/imageModels.ts';
 import { buildPrototypePrompt, descriptionFromPrompt } from '../src/platform/contract.ts';
+import { PRESET_GENDER_FILTERS, VISUAL_CHARACTER_PRESETS } from '../src/ui/components/workbench/characterPresets.ts';
+import { t } from '../src/ui/i18n.ts';
 
 describe('structured character prompt builder & AI polish', () => {
   it('preserves full backwards compatibility for default calls and descriptionFromPrompt', () => {
@@ -74,5 +76,24 @@ describe('structured character prompt builder & AI polish', () => {
       aspectRatio: '3:4',
       imageUrls: ['https://a.test/1.png', 'https://a.test/2.png'],
     });
+  });
+
+  it('provides 9 commercial character presets covering girl, boy, and chibi with valid i18n keys', () => {
+    expect(VISUAL_CHARACTER_PRESETS).toHaveLength(9);
+    expect(PRESET_GENDER_FILTERS.map((f) => f.id)).toEqual(['all', 'girl', 'boy', 'chibi']);
+    const ids = new Set<string>();
+    const genders = new Set<string>();
+    for (const preset of VISUAL_CHARACTER_PRESETS) {
+      expect(ids.has(preset.id)).toBe(false);
+      ids.add(preset.id);
+      genders.add(preset.gender);
+      expect(preset.cover).toBeTruthy();
+      expect(CHARACTER_ART_STYLES.some((s) => s.id === preset.artStyle)).toBe(true);
+      expect(CHARACTER_FRAMINGS).toContain(preset.framing);
+      expect(t(preset.nameKey)).not.toBe(preset.nameKey);
+      expect(t(preset.promptKey)).not.toBe(preset.promptKey);
+      expect(t(preset.tagsKey)).not.toBe(preset.tagsKey);
+    }
+    expect(genders).toEqual(new Set(['girl', 'boy', 'chibi']));
   });
 });

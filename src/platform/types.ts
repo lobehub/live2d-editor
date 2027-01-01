@@ -6,7 +6,7 @@
 import type { ModelPricing } from '../lib/imageCost.ts';
 import type { DetectedFaceLayout, DetectedPart, SplitArtworkAnalysis } from '../lib/splitPlan.ts';
 import type {
-  AccountBilling, CloneVoiceInput, CloneVoiceResult, DraftDetail, DraftRow, GalleryItem, GenerateRequest, GeneratedImage, ImageModelOption, ProjectDetail, ProjectRow, SaveInput, SaveVoiceInput,
+  AccountBilling, CharacterGender, CloneVoiceInput, CloneVoiceResult, CommunityRecipe, CommunityRecipeSort, DraftDetail, DraftRow, GalleryItem, GenerateRequest, GeneratedImage, ImageModelOption, ProjectDetail, ProjectRow, PublishRecipeInput, SaveInput, SaveVoiceInput,
   SessionInfo, SpeechOptions, StorePublishInput, StorePublishResult, StoreSubmission, SubmitInput, UpdateVoiceInput, VersionRow, VoiceLibraryItem, WorkshopItem, WorkshopTerms,
 } from './contract.ts';
 
@@ -78,6 +78,14 @@ export interface PlatformServices {
     saveVoice(input: SaveVoiceInput): Promise<VoiceLibraryItem>;
     updateVoice?(id: string, patch: UpdateVoiceInput): Promise<VoiceLibraryItem>;
     voiceSampleUrl(id: string): string;
+  };
+  /** Community character generation recipes (discover, publish, like, and one-click remix). */
+  recipes?: {
+    deleteRecipe(id: string): Promise<void>;
+    listRecipes(opts?: { gender?: CharacterGender; mine?: boolean; sort?: CommunityRecipeSort }): Promise<CommunityRecipe[]>;
+    publishRecipe(input: PublishRecipeInput): Promise<CommunityRecipe>;
+    remixRecipe(id: string): Promise<void>;
+    toggleLikeRecipe(id: string): Promise<{ liked: boolean; likesCount: number }>;
   };
   /** Publishing to a community workshop; leave out to hide the entry. */
   workshop?: {
