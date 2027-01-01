@@ -145,6 +145,29 @@ const Thumb = memo(function Thumb({
   );
 });
 
+export interface LayerVisibilitySummary {
+  hasOverride: boolean;
+  hiddenCount: number;
+  soloId: string | null;
+}
+
+/** Summarizes active visibility overrides (hidden layers and/or solo mode) across the model's layers. */
+export function summarizeLayerVisibility(
+  partIds: readonly string[],
+  hidden: ReadonlySet<string>,
+  solo: string | null,
+): LayerVisibilitySummary {
+  let hiddenCount = 0;
+  for (const id of partIds) {
+    if (hidden.has(id)) hiddenCount++;
+  }
+  return {
+    hasOverride: hidden.size > 0 || solo !== null,
+    hiddenCount,
+    soloId: solo,
+  };
+}
+
 function layerName(rp: RigPart): string {
   if (partLabel(rp.id) !== rp.id) return partLabel(rp.id);
   if (getLang() === 'zh' && rp.nameZh) return rp.nameZh;
@@ -181,6 +204,14 @@ function LayersTab({ onPaintPart }: { onPaintPart: (id: string) => void }) {
     return items;
   }, [filter, previewId, s.lang, s.model, s.modelId]);
   const options = (['all', ...LAYER_GROUPS] as const).map((f) => ({ label: t(`filter.${f}`), value: f }));
+  const vis = summarizeLayerVisibility(existingIds, s.hidden, s.solo);
+  const soloPart = vis.soloId ? parts.find((rp) => rp.id === vis.soloId) ?? null : null;
+  const effectiveHiddenCount = vis.hiddenCount || s.hidden.size;
+  const visibilitySummary = vis.soloId
+    ? (soloPart ? t('layers.soloActive').replace('{name}', layerName(soloPart)) : t('layers.soloFallback'))
+    : effectiveHiddenCount > 0
+      ? t('layers.hiddenCount').replace('{count}', String(effectiveHiddenCount))
+      : t('layers.allVisible');
   return (
     <Flexbox gap={8}>
       <PanelBlock gap={8} padding={'8px 10px'}>
@@ -196,6 +227,32 @@ function LayersTab({ onPaintPart }: { onPaintPart: (id: string) => void }) {
           </Flexbox>
         </Flexbox>
         <Segmented block data-filters onChange={(v) => setFilter(v as LayerGroup | 'all')} options={options} size={'small'} value={filter} />
+        {parts.length > 0 && (
+          <Flexbox
+            align={'center'}
+            data-testid="layers-visibility-bar"
+            gap={6}
+            horizontal
+            justify={'space-between'}
+            style={{ borderBlockStart: '1px solid var(--lobe-color-border-secondary, rgba(128,128,128,.2))', paddingBlockStart: 8 }}
+          >
+            <Text ellipsis fontSize={12} type={vis.hasOverride ? undefined : 'secondary'}>
+              {visibilitySummary}
+            </Text>
+            <Button
+              data-testid="layers-reset-visibility"
+              disabled={!vis.hasOverride}
+              icon={Eye}
+              onClick={() => studio.resetLayerVisibility()}
+              size={'small'}
+              style={{ flexShrink: 0 }}
+              title={t('layers.resetVisibilityTip')}
+              variant={vis.hasOverride ? 'outline' : 'text'}
+            >
+              {t('layers.showAll')}
+            </Button>
+          </Flexbox>
+        )}
       </PanelBlock>
       {hasBrows && (
         <PanelBlock align={'center'} horizontal justify={'space-between'} padding={'8px 12px'}>
