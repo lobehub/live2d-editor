@@ -1,5 +1,5 @@
-import { ActionIcon, Flexbox, Tag, Text } from '@lobehub/ui';
-import { Pencil, Plus, Repeat2 } from 'lucide-react';
+import { ActionIcon, Flexbox, Tag, Text, cssVar } from '@lobehub/ui';
+import { Plus, Repeat2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
 import { t } from '../../i18n.ts';
@@ -9,8 +9,8 @@ import { useSnapshot, useStudio } from '../../store.tsx';
 import { PanelBlock } from '../PanelBlock.tsx';
 import { packIdentity } from './PackExport.tsx';
 
-/** the character on the stage, as a small card under the title: her picture, her name, and the button that opens the character panel */
-export function CharacterCard({ onEdit, onPrefetch, onSwitch }: { onEdit: () => void; onPrefetch?: () => void; onSwitch: () => void }) {
+/** the character on the stage, as a small card under the title: her picture, her name, switch trigger, and quick-create button */
+export function CharacterCard({ onPrefetch, onSwitch }: { onPrefetch?: () => void; onSwitch: () => void }) {
   const studio = useStudio();
   const { model, modelId, looks, lookId, lookName, projectName } = useSnapshot();
   const p = usePack(studio.pack);
@@ -32,7 +32,7 @@ export function CharacterCard({ onEdit, onPrefetch, onSwitch }: { onEdit: () => 
     <PanelBlock clickable data-testid="character-card" gap={8} onClick={onSwitch} onFocus={onPrefetch} onMouseEnter={onPrefetch} padding={8} style={{ cursor: 'pointer' }} title={t('chars.switch')}>
       <Flexbox align={'center'} gap={8} horizontal>
         <Repeat2 aria-hidden data-testid="open-character-list" size={16} style={{ flex: 'none', opacity: 0.6 }} />
-        <div style={{ background: 'var(--lobe-color-fill-secondary, #8882)', borderRadius: '50%', flex: 'none', height: 40, overflow: 'hidden', width: 40 }}>
+        <div style={{ background: cssVar.colorFillSecondary, borderRadius: '50%', flex: 'none', height: 40, overflow: 'hidden', width: 40 }}>
           {thumb && <img alt="" draggable={false} src={thumb} style={{ display: 'block', height: '100%', objectFit: 'cover', width: '100%' }} />}
         </div>
         <Flexbox flex={1} style={{ minWidth: 0 }}>
@@ -42,10 +42,7 @@ export function CharacterCard({ onEdit, onPrefetch, onSwitch }: { onEdit: () => 
             <Tag data-testid="current-look-tag" size={'small'} style={{ maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{studio.currentLookName() || t('looks.defaultTag')}</Tag>
           </Flexbox>
         </Flexbox>
-        <Flexbox gap={2} horizontal style={{ flex: 'none' }}>
-          <ActionIcon aria-label={t('create.character')} data-testid="new-character" icon={Plus} onClick={(e) => { e.stopPropagation(); window.dispatchEvent(new CustomEvent('studio:create', { detail: 'character' })); }} size={'small'} title={t('create.character')} />
-          <ActionIcon aria-label={t('pack.editShort')} data-testid="open-character-panel" icon={Pencil} onClick={(e) => { e.stopPropagation(); onEdit(); }} size={'small'} title={t('pack.editShort')} />
-        </Flexbox>
+        <ActionIcon aria-label={t('create.character')} data-testid="new-character" icon={Plus} onClick={(e) => { e.stopPropagation(); window.dispatchEvent(new CustomEvent('studio:create', { detail: 'character' })); }} size={'small'} style={{ flex: 'none' }} title={t('create.character')} />
       </Flexbox>
     </PanelBlock>
   );

@@ -360,7 +360,7 @@ export function LeftPanel() {
         onAiSplit={(url) => void openAi(url)}
         wb={wb}
       />
-      {!booting && <CharacterCard onEdit={() => setTab('character')} onPrefetch={() => prefetchWorks(wb.user?.id ?? null)} onSwitch={() => setListOpen(true)} />}
+      {!booting && <CharacterCard onPrefetch={() => prefetchWorks(wb.user?.id ?? null)} onSwitch={() => setListOpen(true)} />}
 
 
       {booting && <LeftSkeleton />}
