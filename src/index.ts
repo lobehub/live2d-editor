@@ -16,7 +16,7 @@ export { type Account, useAccount } from './ui/account.tsx';
 export { configureEditor, configuredAgentSplitUrl, type EditorConfig } from './config.ts';
 export { extractImportFileName, normalizeImportUrl, parseImportParams, stripImportParams, type ImportUrlRequest } from './lib/importUrl.ts';
 export * from './platform/contract.ts';
-export { getPlatform, hasStore, hasWorkshop, setPlatform } from './platform/index.ts';
+export { getPlatform, hasStore, hasVoiceClone, hasWorkshop, setPlatform } from './platform/index.ts';
 export type { PlatformServices } from './platform/types.ts';
 export { sniffAudioType, sniffFileType, sniffImageType, withRealType } from './lib/imageType.ts';
 export { CREDITS_PER_DOLLAR, type ModelPricing } from './lib/imageCost.ts';

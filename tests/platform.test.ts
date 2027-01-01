@@ -1,7 +1,7 @@
 import { execSync } from 'node:child_process';
 import { afterEach, describe, expect, it } from 'vitest';
 import { nextVersion } from '../src/core/storeVersion.ts';
-import { getPlatform, hasStore, listMyStore, listProjects, publishToStore, setPlatform, signInUrl } from '../src/platform/index.ts';
+import { cloneVoice, getPlatform, hasStore, hasVoiceClone, listMyStore, listProjects, publishToStore, setPlatform, signInUrl } from '../src/platform/index.ts';
 import { createLocalPlatform } from '../src/platform/local.ts';
 
 const base = createLocalPlatform();
@@ -43,6 +43,39 @@ describe('platform seam', () => {
     expect(out.version?.reviewStatus).toBe('pending');
     expect(calls).toEqual(['a@1.0.0']);
     expect((await listMyStore())[0].id).toBe('a');
+  });
+
+  it('exposes voice cloning only when the platform provides ai.cloneVoice', async () => {
+    expect(hasVoiceClone()).toBe(false);
+    await expect(
+      cloneVoice({ audio: new Blob([new Uint8Array([1, 2, 3])], { type: 'audio/mpeg' }), name: 'Hero' }),
+    ).rejects.toThrow(/not available/i);
+
+    setPlatform({
+      ...base,
+      ai: {
+        ...base.ai,
+        cloneVoice: async (input) => ({
+          model: input.model ?? 'speech-2.8-turbo',
+          name: input.name,
+          provider: input.provider ?? 'minimax',
+          voiceId: 'lobe0_1234567890abcdef',
+        }),
+      },
+    });
+    expect(hasVoiceClone()).toBe(true);
+    await expect(
+      cloneVoice({
+        audio: new Blob([new Uint8Array([1, 2, 3])], { type: 'audio/mpeg' }),
+        name: 'Hero',
+        provider: 'minimax',
+      }),
+    ).resolves.toEqual({
+      model: 'speech-2.8-turbo',
+      name: 'Hero',
+      provider: 'minimax',
+      voiceId: 'lobe0_1234567890abcdef',
+    });
   });
 
   it('suggests the next version after the highest submitted one', () => {
