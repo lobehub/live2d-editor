@@ -5,9 +5,13 @@ import {
   buildExplodeScene,
   explodeAxisWeights,
   explodeCameraPreset,
+  explodeRotation,
+  explodeViewAngles,
   hitTestExplodeStratum,
+  oppositeViewPole,
   pickLabeledStrata,
   projectExplodePoint,
+  projectGizmoPoles,
   sortExplodeStrata,
 } from '../src/render/explode.ts';
 import { planPasses } from '../src/render/passes.ts';
@@ -194,11 +198,37 @@ describe('Studio 3D explode state controls', () => {
     studio.setExplodeFocus('face');
     expect(studio.getSnapshot().explodeFocus).toBe('face');
 
+    // Blender-style 6-view gizmo snapping + click-again opposite flip
+    studio.snapExplodeView('+x');
+    expect(studio.getSnapshot().explodeView).toBe('+x');
+    expect(studio.getSnapshot().explodePreset).toBeNull();
+    studio.snapExplodeView('+x');
+    expect(studio.getSnapshot().explodeView).toBe('-x');
+    studio.snapExplodeView('+y');
+    expect(studio.getSnapshot().explodeView).toBe('+y');
+
+    // Dragging gizmo clears snapped view
+    studio.orbitExplodeBy(0.2, -0.1);
+    expect(studio.getSnapshot().explodeView).toBeNull();
+
     studio.resetOrbit();
     expect(studio.getSnapshot().explodePreset).toBe('perspective');
+    expect(studio.getSnapshot().explodeView).toBeNull();
     expect(studio.getSnapshot().explodeFocus).toBeNull();
 
     studio.setExplode(false);
     expect(studio.getSnapshot().explode).toBe(false);
+  });
+
+  it('projects 3D orientation gizmo poles so the snapped pole always faces directly toward the viewer', () => {
+    for (const pole of ['+x', '-x', '+y', '-y', '+z', '-z'] as const) {
+      expect(oppositeViewPole(oppositeViewPole(pole))).toBe(pole);
+      const { yaw, pitch } = explodeViewAngles(pole);
+      const poles = projectGizmoPoles(explodeRotation(yaw, pitch));
+      // Sorted back-to-front: the last pole is the closest to the camera
+      const frontmost = poles[poles.length - 1];
+      expect(frontmost.pole).toBe(pole);
+      expect(frontmost.z).toBeGreaterThan(0.95);
+    }
   });
 });

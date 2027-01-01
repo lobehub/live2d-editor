@@ -798,8 +798,35 @@ export class GLRenderer implements MeshRenderer {
     const [ar, ag, ab] = EXPLODE_AXIS_RGB[scene.axis];
     const baseRgb: [number, number, number] = darkStage ? [0.75, 0.80, 0.90] : [0.18, 0.24, 0.34];
 
-    // 1. Subtle pivot reference frame at z = 0 (corner ticks around the rest character bounds)
+    // 0. Subtle 3D studio perspective floor grid under the character's feet (Blender / C4D viewport grounding)
     const { x, y, w, h } = scene.bounds;
+    const floorY = y + h * 1.02;
+    const gridHalf = Math.max(w, h) * 0.62;
+    const gridSteps = 8;
+    const gridStep = (gridHalf * 2) / gridSteps;
+    const gridBaseA = (darkStage ? 0.13 : 0.14) * fade;
+    for (let i = -gridSteps / 2; i <= gridSteps / 2; i++) {
+      const off = i * gridStep;
+      const radialFade = Math.max(0.18, 1 - (Math.abs(i) / (gridSteps / 2)) * 0.78);
+      const isCenter = i === 0;
+      // Lines parallel to Z axis (at x = cx + off)
+      const zColMid: [number, number, number, number] = isCenter
+        ? [...EXPLODE_AXIS_RGB.z, 0.34 * fade]
+        : [baseRgb[0], baseRgb[1], baseRgb[2], gridBaseA * radialFade];
+      const zColEdge: [number, number, number, number] = [zColMid[0], zColMid[1], zColMid[2], 0];
+      pushSeg([scene.cx + off, floorY, -gridHalf], [scene.cx + off, floorY, 0], zColEdge, zColMid);
+      pushSeg([scene.cx + off, floorY, 0], [scene.cx + off, floorY, gridHalf], zColMid, zColEdge);
+
+      // Lines parallel to X axis (at z = off)
+      const xColMid: [number, number, number, number] = isCenter
+        ? [...EXPLODE_AXIS_RGB.x, 0.34 * fade]
+        : [baseRgb[0], baseRgb[1], baseRgb[2], gridBaseA * radialFade];
+      const xColEdge: [number, number, number, number] = [xColMid[0], xColMid[1], xColMid[2], 0];
+      pushSeg([scene.cx - gridHalf, floorY, off], [scene.cx, floorY, off], xColEdge, xColMid);
+      pushSeg([scene.cx, floorY, off], [scene.cx + gridHalf, floorY, off], xColMid, xColEdge);
+    }
+
+    // 1. Subtle pivot reference frame at z = 0 (corner ticks around the rest character bounds)
     const tc = Math.min(w, h) * 0.08;
     const refCol: [number, number, number, number] = [baseRgb[0], baseRgb[1], baseRgb[2], 0.20 * fade];
     const corners: [number, number, number, number][] = [
