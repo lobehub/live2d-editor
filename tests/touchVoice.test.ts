@@ -93,13 +93,20 @@ it('ignores legacy persona fields when restoring saved character configs', () =>
 it('hosts VoicePane in the LeftPanel voice tab instead of CharacterPanel', () => {
   const leftPanel = readFileSync(resolve(ROOT, 'src/ui/components/LeftPanel.tsx'), 'utf8');
   const charPanel = readFileSync(resolve(ROOT, 'src/ui/components/pack/CharacterPanel.tsx'), 'utf8');
+  const voicePane = readFileSync(resolve(ROOT, 'src/ui/components/pack/VoicePane.tsx'), 'utf8');
 
   expect(leftPanel).toContain("{ key: 'voice', label: t('tab.voice') }");
   expect(leftPanel).toContain("{tab === 'voice' && <VoicePane />}");
   expect(leftPanel).toMatch(/studio:edit-voice[\s\S]{0,120}setTab\('voice'\)|setTab\('voice'\)[\s\S]{0,120}studio:edit-voice/);
+  expect(leftPanel).toContain("mode === 'clone' ? 'clone' : 'list'");
 
   expect(charPanel).not.toContain('VoicePane');
   expect(charPanel).not.toContain("key: 'voice'");
+
+  expect(voicePane).not.toContain('VoiceCloneForm');
+  expect(voicePane).toContain("detail: { mode: 'clone' }");
+  expect(voicePane).toContain('data-testid="voice-advanced-toggle"');
+  expect(voicePane).toContain('data-testid="voice-lines-tab"');
 
   setLang('zh');
   expect(t('tab.voice')).toBe('语音');

@@ -82,7 +82,7 @@ export function LeftPanel() {
   const [agentSplitOpen, setAgentSplitOpen] = useState<CreateTarget | null>(null);
   // the gallery is a dialog opened from the top bar, next to the workshop
   const [galleryOpen, setGalleryOpen] = useState(false);
-  const [voicesOpen, setVoicesOpen] = useState(false);
+  const [voicesModal, setVoicesModal] = useState<'clone' | 'list' | null>(null);
   // the character list is a dialog opened from the character card (switch to another character)
   const [listOpen, setListOpen] = useState(false);
   const [panelOpen, setPanelOpen] = useState(false);
@@ -97,7 +97,10 @@ export function LeftPanel() {
     const mark = (e: Event) => { target.current = (e as CustomEvent<string>).detail === 'look' ? 'look' : 'character'; };
     const upload = (e: Event) => { mark(e); aiRef.current?.click(); };
     const gallery = (e: Event) => { mark(e); setGalleryOpen(true); };
-    const voices = () => setVoicesOpen(true);
+    const voices = (e: Event) => {
+      const mode = (e as CustomEvent<{ mode?: 'clone' | 'list' } | undefined>).detail?.mode;
+      setVoicesModal(mode === 'clone' ? 'clone' : 'list');
+    };
     const layered = (e: Event) => { mark(e); layerRef.current?.click(); };
     const agentSplit = (e: Event) => {
       const next: CreateTarget = (e as CustomEvent<string>).detail === 'look' ? 'look' : 'character';
@@ -137,7 +140,7 @@ export function LeftPanel() {
     if (!intent) return;
     if (intent.modal === 'generate') window.dispatchEvent(new CustomEvent('studio:newwork', { detail: 'character' }));
     else if (intent.modal === 'gallery') setGalleryOpen(true);
-    else if (intent.modal === 'voices') setVoicesOpen(true);
+    else if (intent.modal === 'voices') setVoicesModal('list');
     else if (intent.modal === 'create') setCreateOpen('character');
     else if (intent.tab === 'assistant') window.dispatchEvent(new CustomEvent('studio:right-tab', { detail: 'assistant' }));
     else if (intent.tab) setTab(intent.tab);
@@ -482,8 +485,8 @@ export function LeftPanel() {
       <Modal destroyOnHidden footer={null} onCancel={() => setGalleryOpen(false)} open={galleryOpen} title={t('tab.works')} width={720}>
         <CreationsPane onAiSplit={(item) => { setGalleryOpen(false); openAi(item); }} onClose={() => setGalleryOpen(false)} wb={wb} />
       </Modal>
-      <Modal destroyOnHidden footer={null} onCancel={() => setVoicesOpen(false)} open={voicesOpen} styles={{ body: { padding: 0 } }} title={t('voices.studioTitle')} width={'min(920px, 94vw)'}>
-        <VoiceLibraryPane onClose={() => setVoicesOpen(false)} wb={wb} />
+      <Modal destroyOnHidden footer={null} onCancel={() => setVoicesModal(null)} open={voicesModal !== null} styles={{ body: { padding: 0 } }} title={t('voices.studioTitle')} width={'min(920px, 94vw)'}>
+        <VoiceLibraryPane initialMode={voicesModal ?? 'list'} onClose={() => setVoicesModal(null)} wb={wb} />
       </Modal>
 
       {(s.model || s.unsaved) && (
