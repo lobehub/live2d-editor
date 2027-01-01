@@ -6,7 +6,7 @@
 import type { ModelPricing } from '../lib/imageCost.ts';
 import type { DetectedFaceLayout, DetectedPart, SplitArtworkAnalysis } from '../lib/splitPlan.ts';
 import type {
-  AccountBilling, CloneVoiceInput, CloneVoiceResult, DraftDetail, DraftRow, GalleryItem, GenerateRequest, GeneratedImage, ProjectDetail, ProjectRow, SaveInput, SaveVoiceInput,
+  AccountBilling, CloneVoiceInput, CloneVoiceResult, DraftDetail, DraftRow, GalleryItem, GenerateRequest, GeneratedImage, ImageModelOption, ProjectDetail, ProjectRow, SaveInput, SaveVoiceInput,
   SessionInfo, SpeechOptions, StorePublishInput, StorePublishResult, StoreSubmission, SubmitInput, UpdateVoiceInput, VersionRow, VoiceLibraryItem, WorkshopItem, WorkshopTerms,
 } from './contract.ts';
 
@@ -33,6 +33,8 @@ export interface PlatformServices {
     /** Optional server-proxied fetch for importing a remote layered `.zip` / `.psd` / `.png` (e.g. exported by a LobeHub Agent). */
     fetchImportFile?(url: string): Promise<{ blob: Blob; name: string }>;
     fetchImagePricing(): Promise<ModelPricing | null>;
+    /** Optional list of enabled image-generation models on the signed-in account, with schemas & live pricing. */
+    listImageModels?(): Promise<ImageModelOption[]>;
     /** A link an image tag can show for a generated picture's address. */
     generatedImageUrl(url: string): string;
     generateImage(req: GenerateRequest, opts?: { onStatus?: (s: string) => void; signal?: AbortSignal }): Promise<GeneratedImage>;

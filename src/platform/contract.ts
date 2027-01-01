@@ -1,3 +1,5 @@
+import type { ModelPricing } from '../lib/imageCost.ts';
+
 /**
  * What a platform and the editor agree on: the records they exchange, the errors the editor reacts to, and the small pure
  * helpers both sides use. The editor imports only from here; a platform (the LobeHub one lives in a separate repository)
@@ -53,8 +55,35 @@ export class BillingError extends Error {
   }
 }
 
-/** The model this studio is built around: Nano Banana 3 hosted by LobeHub. It is the default and the only one offered. */
+/** The default model this studio is built around (and the model used for layer splitting): Nano Banana 3 hosted by LobeHub. */
 export const DEFAULT_MODEL = { model: 'gemini-nano-banana-3:image', provider: 'lobehub' } as const;
+
+export interface ImageModelParamConstraint {
+  default?: unknown;
+  description?: string;
+  enum?: (string | number)[];
+  max?: number;
+  /** Reference media: how many files the model accepts (`imageUrls`). */
+  maxCount?: number;
+  maxLength?: number;
+  min?: number;
+  minLength?: number;
+  required?: boolean;
+  step?: number;
+}
+
+/** Parameter schema reported by LobeHub's enabled image models (e.g. `{ aspectRatio: { enum: [...] }, resolution: { enum: [...] } }`). */
+export type ImageModelParamsSchema = Record<string, ImageModelParamConstraint>;
+
+/** An image-generation model available on the user's account. */
+export interface ImageModelOption {
+  displayName: string;
+  id: string;
+  parameters?: ImageModelParamsSchema;
+  pricing?: ModelPricing | null;
+  providerId: string;
+  providerName?: string;
+}
 
 export class NotSignedInError extends Error {
   constructor() {
@@ -86,10 +115,18 @@ export interface GenerationAsset {
 export interface GenerateRequest {
   /** reference images, as URLs LobeHub can read (earlier results work) */
   imageUrls?: string[];
+  /** single reference image URL for models whose schema uses `imageUrl` */
+  imageUrl?: string;
+  /** target image model id; defaults to `DEFAULT_MODEL.model` */
+  model?: string;
+  /** extra schema-driven parameters (e.g. `size`, `quality`, `width`, `height`, `cfg`, `steps`, `seed`, `outputFormat`) */
+  params?: Record<string, unknown>;
   prompt: string;
+  /** target provider id; defaults to `DEFAULT_MODEL.provider` */
+  provider?: string;
   /** e.g. `3:4`, `2:3`, `1:1` */
   aspectRatio?: string;
-  resolution?: '1K' | '2K' | '4K';
+  resolution?: string;
   /** put the image in this generation topic instead of opening a new one (a batch of layers shares one) */
   topicId?: string;
 }
