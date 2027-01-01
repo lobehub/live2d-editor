@@ -222,10 +222,10 @@ const styles = createStaticStyles(({ css, cssVar }) => ({
   `,
   rowCompact: css`
     display: flex;
-    gap: 8px;
+    gap: 6px;
     align-items: center;
 
-    padding: 8px 12px;
+    padding: 6px 8px;
     border: 1px solid ${cssVar.colorBorderSecondary};
     border-radius: ${cssVar.borderRadius};
 
@@ -362,18 +362,22 @@ interface ActiveTrack {
 export interface VoiceLibraryViewProps {
   /** Compact mode renders inside VoicePane without studio chrome or inspector split. */
   compact?: boolean;
+  initialMode?: 'clone' | 'list';
   onClose?: () => void;
   refreshKey?: number;
 }
 
-export function VoiceLibraryView({ compact = false, onClose, refreshKey = 0 }: VoiceLibraryViewProps) {
+export function VoiceLibraryView({ compact = false, initialMode = 'list', onClose, refreshKey = 0 }: VoiceLibraryViewProps) {
   const studio = useStudio();
   const account = useAccount();
   const s = useSnapshot();
   const pack = studio.pack;
   const p = usePack(pack);
 
-  const [mode, setMode] = useState<'clone' | 'list'>('list');
+  const [mode, setMode] = useState<'clone' | 'list'>(initialMode);
+  useEffect(() => {
+    setMode(initialMode);
+  }, [initialMode]);
   const [items, setItems] = useState<VoiceLibraryItem[] | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [error, setError] = useState('');
@@ -742,7 +746,7 @@ export function VoiceLibraryView({ compact = false, onClose, refreshKey = 0 }: V
     }
 
     return (
-      <Flexbox data-testid="voice-library-compact" gap={6}>
+      <Flexbox data-testid="voice-library-compact" gap={6} style={items.length > 3 ? { maxHeight: 176, overflowY: 'auto' } : undefined}>
         {error && <Text fontSize={12} type={'danger'}>{error}</Text>}
         {!items.length && !error && <Text fontSize={12} type={'secondary'}>{t('voices.emptyCompact')}</Text>}
         {items.map((item) => {
@@ -1383,15 +1387,17 @@ export function VoiceLibraryView({ compact = false, onClose, refreshKey = 0 }: V
 }
 
 export function VoiceLibraryPane({
+  initialMode = 'list',
   onClose,
   wb,
 }: {
+  initialMode?: 'clone' | 'list';
   onClose?: () => void;
   wb: Workbench;
 }) {
   return (
     <Gate intent={{ modal: 'voices' }} wb={wb}>
-      <VoiceLibraryView onClose={onClose} refreshKey={wb.refreshKey} />
+      <VoiceLibraryView initialMode={initialMode} onClose={onClose} refreshKey={wb.refreshKey} />
     </Gate>
   );
 }
