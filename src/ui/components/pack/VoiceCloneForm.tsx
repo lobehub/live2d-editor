@@ -1,5 +1,5 @@
 import { Button, Flexbox, Input, Segmented, Switch, Tag, Text, TextArea, createStaticStyles, cssVar } from '@lobehub/ui';
-import { ArrowLeft, AudioLines, Check, Loader2, Mic, Play, Plus, RotateCcw, Sparkles, Square, Upload, Volume2 } from 'lucide-react';
+import { ArrowLeft, AudioLines, Check, ChevronDown, ChevronRight, Loader2, Mic, Play, Plus, RotateCcw, Sparkles, Square, Upload, Volume2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { isInsufficientCredits } from '../../../lib/billing.ts';
@@ -31,17 +31,41 @@ import { VoiceCloneTrimmer } from './VoiceCloneTrimmer.tsx';
 import { notifyVoicesChanged } from './VoiceLibraryView.tsx';
 import { VoiceMicRecorder } from './VoiceMicRecorder.tsx';
 import { CLONE_PROVIDERS, getAuditionPresets, getQuickTags } from './voiceStudioMeta.ts';
+import { acousticPulse, checkPop, stageEnter } from './voiceStudioMotion.ts';
 
 const styles = createStaticStyles(({ css, cssVar }) => ({
   abGrid: css`
     display: grid;
     grid-template-columns: 0.88fr 1.12fr;
-    gap: 14px;
+    gap: 16px;
     flex: 1;
     min-height: 0;
 
     @media (max-width: 760px) {
       grid-template-columns: 1fr;
+    }
+  `,
+  advToggle: css`
+    cursor: pointer;
+
+    display: flex;
+    gap: 6px;
+    align-items: center;
+
+    width: 100%;
+    padding: 6px 8px;
+    border: 1px solid transparent;
+    border-radius: ${cssVar.borderRadius};
+
+    background: transparent;
+    font-size: 12px;
+    color: ${cssVar.colorTextSecondary};
+    text-align: left;
+    transition: background-color 140ms ease, color 140ms ease;
+
+    &:hover {
+      background: ${cssVar.colorFillTertiary};
+      color: ${cssVar.colorText};
     }
   `,
   balanceBox: css`
@@ -50,7 +74,7 @@ const styles = createStaticStyles(({ css, cssVar }) => ({
     align-items: center;
     justify-content: space-between;
 
-    padding: 10px 12px;
+    padding: 12px;
     border: 1px solid ${cssVar.colorBorderSecondary};
     border-radius: ${cssVar.borderRadius};
 
@@ -62,7 +86,7 @@ const styles = createStaticStyles(({ css, cssVar }) => ({
     align-items: center;
     justify-content: space-between;
 
-    padding: 12px 14px;
+    padding: 12px 16px;
     border: 1px solid ${cssVar.colorSuccessBorder};
     border-radius: ${cssVar.borderRadiusLG};
 
@@ -80,13 +104,18 @@ const styles = createStaticStyles(({ css, cssVar }) => ({
 
     background: ${cssVar.colorSuccessBgHover};
     color: ${cssVar.colorSuccess};
+    animation: ${checkPop} 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+
+    @media (prefers-reduced-motion: reduce) {
+      animation: none;
+    }
   `,
   deck: css`
     display: flex;
     flex-direction: column;
     gap: 12px;
 
-    padding: 14px 16px;
+    padding: 16px;
     border: 1px solid ${cssVar.colorBorderSecondary};
     border-radius: ${cssVar.borderRadiusLG};
 
@@ -103,7 +132,7 @@ const styles = createStaticStyles(({ css, cssVar }) => ({
 
     width: 20px;
     height: 20px;
-    border-radius: 5px;
+    border-radius: 4px;
 
     background: ${cssVar.colorFillSecondary};
     font-size: 11px;
@@ -123,13 +152,14 @@ const styles = createStaticStyles(({ css, cssVar }) => ({
     align-items: center;
     justify-content: center;
 
+    width: 100%;
     padding: 20px 16px;
     border: 1.5px dashed ${cssVar.colorBorder};
     border-radius: ${cssVar.borderRadiusLG};
 
     background: ${cssVar.colorFillQuaternary};
     text-align: center;
-    transition: border-color 0.15s ease, background-color 0.15s ease;
+    transition: border-color 150ms ease, background-color 150ms ease, transform 120ms ease;
 
     &:hover {
       border-color: ${cssVar.colorPrimary};
@@ -152,16 +182,20 @@ const styles = createStaticStyles(({ css, cssVar }) => ({
     flex-direction: column;
     gap: 6px;
 
-    padding: 11px 12px;
+    padding: 12px;
     border: 1px solid ${cssVar.colorBorderSecondary};
     border-radius: ${cssVar.borderRadius};
 
     background: ${cssVar.colorFillQuaternary};
     text-align: left;
-    transition: border-color 0.15s ease, background-color 0.15s ease;
+    transition: border-color 150ms ease, background-color 150ms ease, transform 120ms ease;
 
     &:hover {
       border-color: ${cssVar.colorBorder};
+    }
+
+    &:active {
+      transform: scale(0.99);
     }
   `,
   engCardActive: css`
@@ -172,12 +206,54 @@ const styles = createStaticStyles(({ css, cssVar }) => ({
     display: flex;
     justify-content: space-between;
 
-    padding-top: 5px;
+    padding-top: 6px;
     border-top: 1px solid ${cssVar.colorBorderSecondary};
 
-    font-size: 10.5px;
+    font-size: 11px;
     font-variant-numeric: tabular-nums;
     color: ${cssVar.colorTextTertiary};
+  `,
+  extractBar: css`
+    width: 4px;
+    border-radius: 2px;
+    background: ${cssVar.colorPrimary};
+    transform-origin: center;
+    animation: ${acousticPulse} 680ms ease-in-out infinite;
+
+    @media (prefers-reduced-motion: reduce) {
+      animation: none;
+    }
+  `,
+  extractCard: css`
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    align-items: center;
+
+    width: min(440px, 100%);
+    padding: 24px;
+    border: 1px solid ${cssVar.colorBorderSecondary};
+    border-radius: ${cssVar.borderRadiusLG};
+
+    background: ${cssVar.colorBgContainer};
+    animation: ${stageEnter} 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+
+    @media (prefers-reduced-motion: reduce) {
+      animation: none;
+    }
+  `,
+  extractOverlay: css`
+    position: absolute;
+    z-index: 10;
+    inset: 0;
+
+    display: flex;
+    align-items: center;
+    justify-content: center;
+
+    padding: 20px;
+    background: color-mix(in srgb, ${cssVar.colorBgContainer} 86%, transparent);
+    backdrop-filter: blur(6px);
   `,
   fmtChip: css`
     padding: 2px 6px;
@@ -192,9 +268,14 @@ const styles = createStaticStyles(({ css, cssVar }) => ({
     grid-template-columns: 1.18fr 0.82fr;
     flex: 1;
     min-height: 0;
+    animation: ${stageEnter} 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
 
     @media (max-width: 760px) {
       grid-template-columns: 1fr;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      animation: none;
     }
   `,
   leftPane: css`
@@ -203,7 +284,7 @@ const styles = createStaticStyles(({ css, cssVar }) => ({
     gap: 12px;
     overflow-y: auto;
 
-    padding: 16px 18px;
+    padding: 16px;
     border-inline-end: 1px solid ${cssVar.colorBorderSecondary};
 
     @media (max-width: 760px) {
@@ -215,19 +296,23 @@ const styles = createStaticStyles(({ css, cssVar }) => ({
     cursor: pointer;
 
     display: flex;
-    gap: 10px;
+    gap: 8px;
     align-items: center;
 
-    padding: 10px 12px;
+    padding: 8px 12px;
     border: 1px solid ${cssVar.colorBorderSecondary};
     border-radius: ${cssVar.borderRadius};
 
     background: ${cssVar.colorFillQuaternary};
     text-align: left;
-    transition: border-color 0.15s ease, background-color 0.15s ease;
+    transition: border-color 150ms ease, background-color 150ms ease, transform 120ms ease;
 
     &:hover {
       border-color: ${cssVar.colorBorder};
+    }
+
+    &:active {
+      transform: scale(0.99);
     }
   `,
   modeCardActive: css`
@@ -254,14 +339,14 @@ const styles = createStaticStyles(({ css, cssVar }) => ({
   presetChip: css`
     cursor: pointer;
 
-    padding: 3px 10px;
+    padding: 4px 12px;
     border: 1px solid ${cssVar.colorBorderSecondary};
     border-radius: 99px;
 
     background: ${cssVar.colorFillQuaternary};
     font-size: 11px;
     color: ${cssVar.colorTextSecondary};
-    transition: border-color 0.12s ease, background-color 0.12s ease, color 0.12s ease;
+    transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
 
     &:hover {
       border-color: ${cssVar.colorBorder};
@@ -280,7 +365,7 @@ const styles = createStaticStyles(({ css, cssVar }) => ({
     align-items: center;
     justify-content: space-between;
 
-    padding: 10px 12px;
+    padding: 12px;
     border: 1px solid ${cssVar.colorBorderSecondary};
     border-radius: ${cssVar.borderRadius};
 
@@ -289,20 +374,31 @@ const styles = createStaticStyles(({ css, cssVar }) => ({
   rightPane: css`
     display: flex;
     flex-direction: column;
-    gap: 11px;
+    gap: 12px;
     overflow-y: auto;
 
     padding: 16px;
     background: ${cssVar.colorFillQuaternary};
   `,
+  stageEnterBox: css`
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+    animation: ${stageEnter} 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+
+    @media (prefers-reduced-motion: reduce) {
+      animation: none;
+    }
+  `,
   stepBar: css`
     display: flex;
     flex-wrap: wrap;
-    gap: 10px;
+    gap: 8px;
     align-items: center;
     justify-content: space-between;
 
-    padding: 10px 16px;
+    padding: 8px 16px;
     border-bottom: 1px solid ${cssVar.colorBorderSecondary};
 
     background: ${cssVar.colorFillQuaternary};
@@ -333,16 +429,17 @@ const styles = createStaticStyles(({ css, cssVar }) => ({
   studioFooter: css`
     display: flex;
     flex-wrap: wrap;
-    gap: 10px;
+    gap: 8px;
     align-items: center;
     justify-content: space-between;
 
-    padding: 12px 18px;
+    padding: 12px 16px;
     border-top: 1px solid ${cssVar.colorBorderSecondary};
 
     background: ${cssVar.colorFillQuaternary};
   `,
   studioShell: css`
+    position: relative;
     display: flex;
     flex-direction: column;
     height: 100%;
@@ -358,7 +455,7 @@ const styles = createStaticStyles(({ css, cssVar }) => ({
     background: ${cssVar.colorBgContainer};
     font-size: 11px;
     color: ${cssVar.colorTextSecondary};
-    transition: border-color 0.12s ease, background-color 0.12s ease, color 0.12s ease;
+    transition: border-color 120ms ease, background-color 120ms ease, color 120ms ease;
   `,
   tagChipActive: css`
     border-color: ${cssVar.colorPrimary};
@@ -375,7 +472,7 @@ const styles = createStaticStyles(({ css, cssVar }) => ({
     }
   `,
   tipCard: css`
-    padding: 8px 10px;
+    padding: 8px 12px;
     border: 1px solid ${cssVar.colorBorderSecondary};
     border-radius: ${cssVar.borderRadius};
     background: ${cssVar.colorFillQuaternary};
@@ -385,9 +482,14 @@ const styles = createStaticStyles(({ css, cssVar }) => ({
     grid-template-columns: 1.24fr 0.76fr;
     flex: 1;
     min-height: 0;
+    animation: ${stageEnter} 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
 
     @media (max-width: 760px) {
       grid-template-columns: 1fr;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      animation: none;
     }
   `,
   waveBox: css`
@@ -395,8 +497,8 @@ const styles = createStaticStyles(({ css, cssVar }) => ({
     gap: 2px;
     align-items: center;
 
-    height: 70px;
-    padding: 12px 10px;
+    height: 68px;
+    padding: 12px;
     border: 1px solid ${cssVar.colorBorderSecondary};
     border-radius: ${cssVar.borderRadius};
 
@@ -405,7 +507,15 @@ const styles = createStaticStyles(({ css, cssVar }) => ({
   waveBar: css`
     flex: 1;
     border-radius: 1.5px;
-    transition: background-color 0.1s ease;
+    transform-origin: center;
+    transition: background-color 120ms ease;
+  `,
+  waveBarLive: css`
+    animation: ${acousticPulse} 620ms ease-in-out infinite;
+
+    @media (prefers-reduced-motion: reduce) {
+      animation: none;
+    }
   `,
 }));
 
@@ -446,6 +556,8 @@ interface AuditionState {
   voiceId: string;
 }
 
+const EXTRACT_BAR_HEIGHTS = [24, 52, 38, 76, 62, 92, 54, 84, 68, 96, 58, 80, 44, 70, 34, 48];
+
 export function VoiceCloneForm({
   allowOptionalApply = false,
   defaultName = '',
@@ -468,6 +580,7 @@ export function VoiceCloneForm({
   const [cloneName, setCloneName] = useState('');
   const [cloneText, setCloneText] = useState('');
   const [cloneNote, setCloneNote] = useState('');
+  const [showAdvanced, setShowAdvanced] = useState(false);
   const [cloneTags, setCloneTags] = useState<string[]>([]);
   const [customTag, setCustomTag] = useState('');
   const [cloneDenoise, setCloneDenoise] = useState(true);
@@ -645,7 +758,6 @@ export function VoiceCloneForm({
       void account.refreshBilling();
 
       if (studioMode) {
-        // Keep decodedCloneAudio & cloneRange intact so user can retry with tweaked trim or engine without re-uploading!
         setTtsBlob(null);
         setAudition({
           applied: shouldApply,
@@ -809,20 +921,12 @@ export function VoiceCloneForm({
             range={cloneRange}
           />
         ) : (
-          <div
+          <button
             className={[styles.dropzone, cloneDragOver ? styles.dropzoneActive : ''].filter(Boolean).join(' ')}
             data-testid="clone-dropzone"
-            onClick={() => {
-              if (!cloning && !decodingCloneAudio) cloneFileRef.current?.click();
-            }}
-            onKeyDown={(e) => {
-              if ((e.key === 'Enter' || e.key === ' ') && !cloning && !decodingCloneAudio) {
-                e.preventDefault();
-                cloneFileRef.current?.click();
-              }
-            }}
-            role="button"
-            tabIndex={0}
+            disabled={cloning || decodingCloneAudio}
+            onClick={() => cloneFileRef.current?.click()}
+            type="button"
           >
             {decodingCloneAudio ? (
               <Loader2 className="spin" size={20} style={{ color: cssVar.colorPrimary }} />
@@ -835,7 +939,7 @@ export function VoiceCloneForm({
             <Text fontSize={11} type={'secondary'}>
               {t('voices.dropzoneHint')}
             </Text>
-          </div>
+          </button>
         )}
         <Input
           data-testid="clone-name"
@@ -916,6 +1020,8 @@ export function VoiceCloneForm({
     return 'idle';
   };
 
+  const extractStepIndex = cloningStage === 'prep' ? 1 : cloningStage === 'clone' ? 2 : cloningStage === 'save' ? 3 : 0;
+
   return (
     <div
       className={styles.studioShell}
@@ -940,6 +1046,7 @@ export function VoiceCloneForm({
           {onBack && (
             <Button
               data-testid="voices-back"
+              disabled={cloning}
               icon={ArrowLeft}
               onClick={() => {
                 stopDeckAudio();
@@ -990,6 +1097,74 @@ export function VoiceCloneForm({
         </Flexbox>
       </div>
 
+      {/* Live Voiceprint Extraction Overlay while Cloning */}
+      {cloning && (
+        <div className={styles.extractOverlay} data-testid="voice-extract-overlay">
+          <div className={styles.extractCard}>
+            <Flexbox align={'center'} gap={4} horizontal style={{ height: 40 }}>
+              {EXTRACT_BAR_HEIGHTS.map((h, idx) => (
+                <div
+                  className={styles.extractBar}
+                  key={idx}
+                  style={{
+                    animationDelay: `${idx * 45}ms`,
+                    height: `${h}%`,
+                  }}
+                />
+              ))}
+            </Flexbox>
+            <Flexbox align={'center'} gap={4}>
+              <Text fontSize={14} weight={600}>{t('voices.extractTitle')}</Text>
+              <Text fontSize={12} style={{ fontVariantNumeric: 'tabular-nums' }} type={'secondary'}>
+                {`${cloneName.trim() || defaultName.trim() || 'Character Voice'} · ${providerMeta.label}`}
+              </Text>
+            </Flexbox>
+            <Flexbox gap={8} style={{ width: '100%' }}>
+              {([
+                [1, t('voices.extractStep1')],
+                [2, t('voices.extractStep2')],
+                [3, t('voices.extractStep3')],
+              ] as const).map(([idx, label]) => {
+                const done = extractStepIndex > idx;
+                const active = extractStepIndex === idx;
+                return (
+                  <Flexbox
+                    align={'center'}
+                    gap={8}
+                    horizontal
+                    key={idx}
+                    style={{
+                      background: active ? cssVar.colorFillQuaternary : 'transparent',
+                      borderRadius: 6,
+                      padding: '6px 8px',
+                    }}
+                  >
+                    {done ? (
+                      <Check size={14} style={{ color: cssVar.colorSuccess, flex: 'none' }} />
+                    ) : active ? (
+                      <Loader2 className="spin" size={14} style={{ color: cssVar.colorPrimary, flex: 'none' }} />
+                    ) : (
+                      <span
+                        style={{
+                          border: `1px solid ${cssVar.colorBorder}`,
+                          borderRadius: '50%',
+                          flex: 'none',
+                          height: 12,
+                          width: 12,
+                        }}
+                      />
+                    )}
+                    <Text fontSize={12} type={done || active ? undefined : 'secondary'} weight={active ? 600 : 400}>
+                      {label}
+                    </Text>
+                  </Flexbox>
+                );
+              })}
+            </Flexbox>
+          </div>
+        </div>
+      )}
+
       {/* STEP 1: Dual-Mode Ingest + Engine Capability Cards */}
       {currentStage === 'ingest' && (
         <div className={styles.ingestGrid} data-testid="clone-step-ingest">
@@ -1005,7 +1180,7 @@ export function VoiceCloneForm({
                 <span className={[styles.modeIcon, ingestMode === 'upload' ? styles.modeIconActive : ''].filter(Boolean).join(' ')}>
                   <Upload size={15} />
                 </span>
-                <Flexbox gap={1} style={{ minWidth: 0 }}>
+                <Flexbox gap={2} style={{ minWidth: 0 }}>
                   <Text fontSize={12.5} weight={600}>{t('voices.modeUpload')}</Text>
                   <Text fontSize={11} type={'secondary'}>{t('voices.modeUploadSub')}</Text>
                 </Flexbox>
@@ -1020,7 +1195,7 @@ export function VoiceCloneForm({
                 <span className={[styles.modeIcon, ingestMode === 'mic' ? styles.modeIconActive : ''].filter(Boolean).join(' ')}>
                   <Mic size={15} />
                 </span>
-                <Flexbox gap={1} style={{ minWidth: 0 }}>
+                <Flexbox gap={2} style={{ minWidth: 0 }}>
                   <Text fontSize={12.5} weight={600}>{t('voices.modeMic')}</Text>
                   <Text fontSize={11} type={'secondary'}>{t('voices.modeMicSub')}</Text>
                 </Flexbox>
@@ -1028,20 +1203,12 @@ export function VoiceCloneForm({
             </div>
 
             {ingestMode === 'upload' ? (
-              <div
+              <button
                 className={[styles.dropzone, styles.dropzoneStudio, cloneDragOver ? styles.dropzoneActive : ''].filter(Boolean).join(' ')}
                 data-testid="clone-dropzone"
-                onClick={() => {
-                  if (!cloning && !decodingCloneAudio) cloneFileRef.current?.click();
-                }}
-                onKeyDown={(e) => {
-                  if ((e.key === 'Enter' || e.key === ' ') && !cloning && !decodingCloneAudio) {
-                    e.preventDefault();
-                    cloneFileRef.current?.click();
-                  }
-                }}
-                role="button"
-                tabIndex={0}
+                disabled={cloning || decodingCloneAudio}
+                onClick={() => cloneFileRef.current?.click()}
+                type="button"
               >
                 {decodingCloneAudio ? (
                   <Loader2 className="spin" size={24} style={{ color: cssVar.colorPrimary }} />
@@ -1054,21 +1221,27 @@ export function VoiceCloneForm({
                 <Text fontSize={11.5} style={{ maxWidth: 380 }} type={'secondary'}>
                   {t('voices.dropzoneHint')}
                 </Text>
-                <Flexbox gap={5} horizontal justify={'center'} wrap={'wrap'}>
+                <Flexbox gap={6} horizontal justify={'center'} wrap={'wrap'}>
                   {['MP4', 'MOV', 'WEBM', 'MP3', 'WAV', 'M4A', 'FLAC'].map((fmt) => (
                     <span className={styles.fmtChip} key={fmt}>{fmt}</span>
                   ))}
                 </Flexbox>
-                <Button
-                  disabled={decodingCloneAudio}
-                  icon={Upload}
-                  size={'small'}
-                  style={{ marginTop: 4 }}
-                  variant={'primary'}
+                <span
+                  style={{
+                    background: cssVar.colorPrimary,
+                    borderRadius: 8,
+                    color: cssVar.colorBgContainer,
+                    display: 'inline-flex',
+                    fontSize: 12,
+                    fontWeight: 600,
+                    gap: 6,
+                    marginTop: 4,
+                    padding: '6px 16px',
+                  }}
                 >
                   {t('voices.pickFile')}
-                </Button>
-              </div>
+                </span>
+              </button>
             ) : (
               <VoiceMicRecorder
                 disabled={decodingCloneAudio}
@@ -1147,7 +1320,7 @@ export function VoiceCloneForm({
         </div>
       )}
 
-      {/* STEP 2: DAW Waveform Trim + Real Signal Diagnostics + Voice Asset Metadata */}
+      {/* STEP 2: DAW Waveform Trim + Real Signal Diagnostics + Clean Voice Asset Config */}
       {currentStage === 'trim' && decodedCloneAudio && cloneRange && (
         <div className={styles.trimGrid} data-testid="clone-step-trim">
           <div className={styles.leftPane}>
@@ -1182,7 +1355,7 @@ export function VoiceCloneForm({
           </div>
 
           <div className={styles.rightPane}>
-            <Flexbox gap={5}>
+            <Flexbox gap={6}>
               <Text fontSize={11.5} type={'secondary'} weight={600}>{t('voices.fieldEngine')}</Text>
               <Segmented
                 block
@@ -1195,7 +1368,7 @@ export function VoiceCloneForm({
               />
             </Flexbox>
 
-            <Flexbox gap={5}>
+            <Flexbox gap={6}>
               <Text fontSize={11.5} type={'secondary'} weight={600}>{t('voices.fieldName')}</Text>
               <Input
                 data-testid="clone-name"
@@ -1211,7 +1384,7 @@ export function VoiceCloneForm({
                 <Text fontSize={11.5} type={'secondary'} weight={600}>{t('voices.fieldTags')}</Text>
                 <Text fontSize={10.5} type={'secondary'}>{t('voices.fieldTagsHint')}</Text>
               </Flexbox>
-              <Flexbox gap={5} horizontal wrap={'wrap'}>
+              <Flexbox gap={6} horizontal wrap={'wrap'}>
                 {Array.from(new Set([...quickTags, ...cloneTags])).map((tag) => {
                   const active = cloneTags.includes(tag);
                   return (
@@ -1245,26 +1418,37 @@ export function VoiceCloneForm({
               </Flexbox>
             </Flexbox>
 
-            <Flexbox gap={5}>
-              <Text fontSize={11.5} type={'secondary'} weight={600}>{t('voices.fieldRefText')}</Text>
-              <Input
-                data-testid="clone-text"
-                disabled={cloning}
-                onChange={(e) => setCloneText(e.target.value)}
-                placeholder={t('pack.cloneTextPh')}
-                value={cloneText}
-              />
-            </Flexbox>
-
-            <Flexbox gap={5}>
-              <Text fontSize={11.5} type={'secondary'} weight={600}>{t('voices.fieldNote')}</Text>
-              <Input
-                data-testid="clone-note"
-                disabled={cloning}
-                onChange={(e) => setCloneNote(e.target.value)}
-                placeholder={t('voices.notePh')}
-                value={cloneNote}
-              />
+            {/* Progressive disclosure: optional transcript & note tucked cleanly to keep Step 2 uncluttered */}
+            <Flexbox gap={8}>
+              <button
+                className={styles.advToggle}
+                data-testid="clone-advanced-toggle"
+                onClick={() => setShowAdvanced((v) => !v)}
+                type="button"
+              >
+                {showAdvanced ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                <span>{t('voices.advancedOptions')}</span>
+              </button>
+              {showAdvanced && (
+                <Flexbox gap={8}>
+                  <Input
+                    data-testid="clone-text"
+                    disabled={cloning}
+                    onChange={(e) => setCloneText(e.target.value)}
+                    placeholder={t('pack.cloneTextPh')}
+                    size={'small'}
+                    value={cloneText}
+                  />
+                  <Input
+                    data-testid="clone-note"
+                    disabled={cloning}
+                    onChange={(e) => setCloneNote(e.target.value)}
+                    placeholder={t('voices.notePh')}
+                    size={'small'}
+                    value={cloneNote}
+                  />
+                </Flexbox>
+              )}
             </Flexbox>
 
             {allowOptionalApply && hasStageModel && (
@@ -1277,10 +1461,10 @@ export function VoiceCloneForm({
                   background: cssVar.colorBgContainer,
                   border: `1px solid ${cssVar.colorBorderSecondary}`,
                   borderRadius: 8,
-                  padding: '8px 10px',
+                  padding: '8px 12px',
                 }}
               >
-                <Flexbox gap={1} style={{ minWidth: 0 }}>
+                <Flexbox gap={2} style={{ minWidth: 0 }}>
                   <Text fontSize={12} weight={500}>{t('voices.applyAfterClone')}</Text>
                   {stageCharName && <Text ellipsis={{ rows: 1 }} fontSize={11} type={'secondary'}>{stageCharName}</Text>}
                 </Flexbox>
@@ -1294,7 +1478,7 @@ export function VoiceCloneForm({
               </Flexbox>
             )}
 
-            <Flexbox gap={8} style={{ borderTop: `1px solid ${cssVar.colorBorderSecondary}`, marginTop: 'auto', paddingTop: 10 }}>
+            <Flexbox gap={8} style={{ borderTop: `1px solid ${cssVar.colorBorderSecondary}`, marginTop: 'auto', paddingTop: 12 }}>
               {typeof balanceUsd === 'number' && (
                 <Flexbox align={'center'} horizontal justify={'space-between'}>
                   <Text fontSize={11} type={'secondary'}>{t('voices.balanceLabel')}</Text>
@@ -1322,11 +1506,11 @@ export function VoiceCloneForm({
 
       {/* STEP 3: Post-Clone A/B Audition Verification Deck */}
       {currentStage === 'audition' && audition && (
-        <>
-          <Flexbox data-testid="clone-step-audition" gap={14} style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '16px 20px' }}>
+        <div className={styles.stageEnterBox}>
+          <Flexbox data-testid="clone-step-audition" gap={16} style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '16px 20px' }}>
             {!!billingError && <CreditNotice error={billingError} onRetry={() => void runLiveAuditionTts(true)} />}
             <div className={styles.banner}>
-              <Flexbox align={'center'} gap={11} horizontal style={{ minWidth: 0 }}>
+              <Flexbox align={'center'} gap={12} horizontal style={{ minWidth: 0 }}>
                 <span className={styles.bannerIcon}><Check size={16} /></span>
                 <Flexbox gap={2} style={{ minWidth: 0 }}>
                   <Text fontSize={13.5} weight={600}>
@@ -1340,7 +1524,7 @@ export function VoiceCloneForm({
                 </Flexbox>
               </Flexbox>
               {audition.tags.length > 0 && (
-                <Flexbox gap={5} horizontal wrap={'wrap'}>
+                <Flexbox gap={6} horizontal wrap={'wrap'}>
                   {audition.tags.map((tag) => <Tag key={tag} size={'small'} style={{ margin: 0 }}>{`#${tag}`}</Tag>)}
                 </Flexbox>
               )}
@@ -1350,7 +1534,7 @@ export function VoiceCloneForm({
               {/* Deck A: Original Reference Clip */}
               <div className={styles.deck}>
                 <Flexbox align={'center'} horizontal justify={'space-between'}>
-                  <Flexbox align={'center'} gap={7} horizontal>
+                  <Flexbox align={'center'} gap={8} horizontal>
                     <span className={styles.deckLetter}>A</span>
                     <Text fontSize={12.5} weight={600}>{t('voices.auditionCardA')}</Text>
                   </Flexbox>
@@ -1364,9 +1548,10 @@ export function VoiceCloneForm({
                     const lit = playingDeck === 'ref' && (idx + 1) / refWaveBars.length <= Math.max(0.08, deckProgress);
                     return (
                       <div
-                        className={styles.waveBar}
+                        className={[styles.waveBar, playingDeck === 'ref' ? styles.waveBarLive : ''].filter(Boolean).join(' ')}
                         key={idx}
                         style={{
+                          animationDelay: `${(idx % 8) * 65}ms`,
                           background: lit ? cssVar.colorPrimary : cssVar.colorTextQuaternary,
                           height: `${Math.round(h * 88)}%`,
                           opacity: lit ? 0.95 : 0.4,
@@ -1389,7 +1574,7 @@ export function VoiceCloneForm({
 
                 <Text
                   fontSize={11}
-                  style={{ borderTop: `1px solid ${cssVar.colorBorderSecondary}`, lineHeight: 1.55, marginTop: 'auto', paddingTop: 10 }}
+                  style={{ borderTop: `1px solid ${cssVar.colorBorderSecondary}`, lineHeight: 1.55, marginTop: 'auto', paddingTop: 12 }}
                   type={'secondary'}
                 >
                   {t('voices.auditionTipA')}
@@ -1399,7 +1584,7 @@ export function VoiceCloneForm({
               {/* Deck B: Newly Cloned Voice Live TTS */}
               <div className={[styles.deck, styles.deckHighlight].join(' ')}>
                 <Flexbox align={'center'} horizontal justify={'space-between'}>
-                  <Flexbox align={'center'} gap={7} horizontal>
+                  <Flexbox align={'center'} gap={8} horizontal>
                     <span className={[styles.deckLetter, styles.deckLetterPrimary].join(' ')}>B</span>
                     <Text fontSize={12.5} weight={600}>{t('voices.auditionCardB')}</Text>
                   </Flexbox>
@@ -1441,9 +1626,10 @@ export function VoiceCloneForm({
                     const lit = playingDeck === 'clone' && (idx + 1) / cloneWaveBars.length <= Math.max(0.08, deckProgress);
                     return (
                       <div
-                        className={styles.waveBar}
+                        className={[styles.waveBar, playingDeck === 'clone' ? styles.waveBarLive : ''].filter(Boolean).join(' ')}
                         key={idx}
                         style={{
+                          animationDelay: `${(idx % 8) * 60}ms`,
                           background: lit ? cssVar.colorSuccess : cssVar.colorTextQuaternary,
                           height: `${Math.round(h * 88)}%`,
                           opacity: lit ? 0.95 : 0.38,
@@ -1484,7 +1670,7 @@ export function VoiceCloneForm({
           </Flexbox>
 
           <div className={styles.studioFooter}>
-            <Flexbox align={'center'} gap={10} horizontal wrap={'wrap'}>
+            <Flexbox align={'center'} gap={12} horizontal wrap={'wrap'}>
               <Button
                 data-testid="audition-retry"
                 icon={RotateCcw}
@@ -1517,7 +1703,7 @@ export function VoiceCloneForm({
               </Button>
             </Flexbox>
           </div>
-        </>
+        </div>
       )}
 
       <input

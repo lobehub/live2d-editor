@@ -25,6 +25,7 @@ import { Gate } from '../workbench/Gate.tsx';
 import type { Workbench } from '../workbench/useWorkbench.ts';
 import { VoiceCloneForm } from './VoiceCloneForm.tsx';
 import { getAuditionPresets, VENDOR_LABEL } from './voiceStudioMeta.ts';
+import { acousticPulse, stageEnter } from './voiceStudioMotion.ts';
 
 const VOICES_CHANGED_EVENT = 'studio:voices-changed';
 
@@ -38,7 +39,7 @@ const styles = createStaticStyles(({ css, cssVar }) => ({
     flex-direction: column;
     gap: 8px;
 
-    padding: 11px 12px;
+    padding: 12px;
     border: 1px solid ${cssVar.colorBorderSecondary};
     border-radius: ${cssVar.borderRadius};
 
@@ -49,15 +50,20 @@ const styles = createStaticStyles(({ css, cssVar }) => ({
     grid-template-columns: 1.1fr 0.9fr;
     flex: 1;
     min-height: 0;
+    animation: ${stageEnter} 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
 
     @media (max-width: 760px) {
       grid-template-columns: 1fr;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      animation: none;
     }
   `,
   empty: css`
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 12px;
     align-items: center;
     justify-content: center;
     flex: 1;
@@ -68,11 +74,11 @@ const styles = createStaticStyles(({ css, cssVar }) => ({
   headBar: css`
     display: flex;
     flex-wrap: wrap;
-    gap: 10px;
+    gap: 8px;
     align-items: center;
     justify-content: space-between;
 
-    padding: 11px 16px;
+    padding: 12px 16px;
     border-bottom: 1px solid ${cssVar.colorBorderSecondary};
 
     background: ${cssVar.colorFillQuaternary};
@@ -80,11 +86,16 @@ const styles = createStaticStyles(({ css, cssVar }) => ({
   inspector: css`
     display: flex;
     flex-direction: column;
-    gap: 13px;
+    gap: 12px;
     overflow-y: auto;
 
-    padding: 14px 16px;
+    padding: 16px;
     background: ${cssVar.colorFillQuaternary};
+    animation: ${stageEnter} 160ms cubic-bezier(0.22, 1, 0.36, 1) both;
+
+    @media (prefers-reduced-motion: reduce) {
+      animation: none;
+    }
   `,
   inspFoot: css`
     margin-top: auto;
@@ -94,7 +105,7 @@ const styles = createStaticStyles(({ css, cssVar }) => ({
     align-items: center;
     justify-content: space-between;
 
-    padding-top: 10px;
+    padding-top: 12px;
     border-top: 1px solid ${cssVar.colorBorderSecondary};
   `,
   listCol: css`
@@ -103,7 +114,7 @@ const styles = createStaticStyles(({ css, cssVar }) => ({
     gap: 6px;
     overflow-y: auto;
 
-    padding: 10px 12px;
+    padding: 12px;
     border-inline-end: 1px solid ${cssVar.colorBorderSecondary};
 
     @media (max-width: 760px) {
@@ -115,16 +126,24 @@ const styles = createStaticStyles(({ css, cssVar }) => ({
   miniWave: css`
     display: flex;
     flex: none;
-    gap: 1.5px;
+    gap: 2px;
     align-items: center;
 
-    width: 62px;
+    width: 60px;
     height: 22px;
   `,
   miniWaveBar: css`
     flex: 1;
     border-radius: 1px;
-    transition: background-color 0.1s ease;
+    transform-origin: center;
+    transition: background-color 120ms ease;
+  `,
+  miniWaveLive: css`
+    animation: ${acousticPulse} 560ms ease-in-out infinite;
+
+    @media (prefers-reduced-motion: reduce) {
+      animation: none;
+    }
   `,
   playCircle: css`
     cursor: pointer;
@@ -141,10 +160,14 @@ const styles = createStaticStyles(({ css, cssVar }) => ({
 
     background: ${cssVar.colorFillTertiary};
     color: ${cssVar.colorText};
-    transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+    transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, transform 120ms ease;
 
     &:hover:not(:disabled) {
       border-color: ${cssVar.colorPrimary};
+    }
+
+    &:active:not(:disabled) {
+      transform: scale(0.94);
     }
 
     &:disabled {
@@ -160,13 +183,14 @@ const styles = createStaticStyles(({ css, cssVar }) => ({
   presetChip: css`
     cursor: pointer;
 
-    padding: 2px 9px;
+    padding: 2px 8px;
     border: 1px solid ${cssVar.colorBorderSecondary};
     border-radius: 99px;
 
     background: ${cssVar.colorFillQuaternary};
     font-size: 11px;
     color: ${cssVar.colorTextSecondary};
+    transition: border-color 140ms ease, color 140ms ease;
 
     &:hover {
       border-color: ${cssVar.colorBorder};
@@ -182,15 +206,15 @@ const styles = createStaticStyles(({ css, cssVar }) => ({
     cursor: pointer;
 
     display: flex;
-    gap: 10px;
+    gap: 8px;
     align-items: center;
 
-    padding: 9px 10px;
+    padding: 8px 12px;
     border: 1px solid ${cssVar.colorBorderSecondary};
     border-radius: ${cssVar.borderRadius};
 
     background: ${cssVar.colorFillQuaternary};
-    transition: border-color 0.14s ease, background-color 0.14s ease;
+    transition: border-color 140ms ease, background-color 140ms ease;
 
     &:hover {
       border-color: ${cssVar.colorBorder};
@@ -201,7 +225,7 @@ const styles = createStaticStyles(({ css, cssVar }) => ({
     gap: 8px;
     align-items: center;
 
-    padding: 8px 10px;
+    padding: 8px 12px;
     border: 1px solid ${cssVar.colorBorderSecondary};
     border-radius: ${cssVar.borderRadius};
 
@@ -216,7 +240,7 @@ const styles = createStaticStyles(({ css, cssVar }) => ({
     flex-direction: column;
     gap: 2px;
 
-    padding: 7px 9px;
+    padding: 8px;
     border: 1px solid ${cssVar.colorBorderSecondary};
     border-radius: ${cssVar.borderRadius};
 
@@ -232,7 +256,7 @@ const styles = createStaticStyles(({ css, cssVar }) => ({
     gap: 6px;
     align-items: center;
 
-    padding: 3px 10px;
+    padding: 4px 12px;
     border: 1px solid ${cssVar.colorBorderSecondary};
     border-radius: 99px;
 
@@ -253,7 +277,7 @@ const styles = createStaticStyles(({ css, cssVar }) => ({
     align-items: center;
     justify-content: space-between;
 
-    padding: 9px 16px;
+    padding: 8px 16px;
     border-bottom: 1px solid ${cssVar.colorBorderSecondary};
 
     background: ${cssVar.colorBgContainer};
@@ -263,10 +287,28 @@ const styles = createStaticStyles(({ css, cssVar }) => ({
     gap: 12px;
     align-items: center;
 
-    padding: 9px 16px;
+    padding: 8px 16px;
     border-top: 1px solid ${cssVar.colorBorderSecondary};
 
     background: ${cssVar.colorBgContainer};
+    animation: ${stageEnter} 160ms cubic-bezier(0.22, 1, 0.36, 1) both;
+
+    @media (prefers-reduced-motion: reduce) {
+      animation: none;
+    }
+  `,
+  tpEq: css`
+    display: flex;
+    flex: none;
+    gap: 2px;
+    align-items: center;
+    height: 16px;
+  `,
+  tpEqBar: css`
+    width: 3px;
+    border-radius: 1.5px;
+    background: ${cssVar.colorPrimary};
+    transform-origin: center;
   `,
   tpTrack: css`
     cursor: pointer;
@@ -397,7 +439,7 @@ export function VoiceLibraryView({ compact = false, onClose, refreshKey = 0 }: V
     return () => window.removeEventListener(VOICES_CHANGED_EVENT, onChanged);
   }, [load]);
 
-  const startPlayback = (
+  const startPlayback = useCallback((
     item: VoiceLibraryItem,
     kind: 'cloned' | 'sample',
     src: string,
@@ -437,9 +479,9 @@ export function VoiceLibraryView({ compact = false, onClose, refreshKey = 0 }: V
     void el.play().catch(() => {
       if (audioRef.current?.el === el) stopAudio();
     });
-  };
+  }, [stopAudio, studio]);
 
-  const togglePlaySample = (item: VoiceLibraryItem) => {
+  const togglePlaySample = useCallback((item: VoiceLibraryItem) => {
     if (track?.voiceId === item.id && track.kind === 'sample' && audioRef.current) {
       if (track.playing) {
         audioRef.current.el.pause();
@@ -454,7 +496,7 @@ export function VoiceLibraryView({ compact = false, onClose, refreshKey = 0 }: V
     const url = voiceSampleUrl(item.id);
     if (!url || !item.sampleHash) return;
     startPlayback(item, 'sample', url);
-  };
+  }, [startPlayback, track]);
 
   const toggleTransportPlay = () => {
     const active = audioRef.current;
@@ -647,6 +689,29 @@ export function VoiceLibraryView({ compact = false, onClose, refreshKey = 0 }: V
     setConfirmDeleteId(null);
   }, [selectedItem?.id]);
 
+  // Keyboard ergonomics in studio list: ↑ / ↓ switch voice, Space plays/pauses sample
+  useEffect(() => {
+    if (compact || mode !== 'list' || filtered.length === 0) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || (e.target as HTMLElement | null)?.isContentEditable) return;
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        const curIdx = selectedItem ? filtered.findIndex((v) => v.id === selectedItem.id) : 0;
+        const delta = e.key === 'ArrowDown' ? 1 : -1;
+        const nextIdx = (curIdx + delta + filtered.length) % filtered.length;
+        setSelectedId(filtered[nextIdx].id);
+        return;
+      }
+      if (e.code === 'Space' && selectedItem) {
+        e.preventDefault();
+        togglePlaySample(selectedItem);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [compact, filtered, mode, selectedItem, togglePlaySample]);
+
   // Full Studio Clone Mode
   if (!compact && mode === 'clone') {
     return (
@@ -714,8 +779,8 @@ export function VoiceLibraryView({ compact = false, onClose, refreshKey = 0 }: V
                       size={'small'}
                       value={renameValue}
                     />
-                    <ActionIcon disabled={isBusy} icon={Check} onClick={() => void commitRename(item)} size={'small'} />
-                    <ActionIcon disabled={isBusy} icon={X} onClick={() => setRenamingId(null)} size={'small'} />
+                    <ActionIcon disabled={isBusy} icon={Check} onClick={() => void commitRename(item)} size={'small'} title={t('voices.saveInfo')} />
+                    <ActionIcon disabled={isBusy} icon={X} onClick={() => setRenamingId(null)} size={'small'} title={t('art.cancel')} />
                   </Flexbox>
                 ) : (
                   <>
@@ -793,7 +858,7 @@ export function VoiceLibraryView({ compact = false, onClose, refreshKey = 0 }: V
     <div className={styles.studioShell} data-testid="voice-library">
       {/* Studio Sub-Header */}
       <div className={styles.headBar}>
-        <Flexbox align={'center'} gap={10} horizontal wrap={'wrap'}>
+        <Flexbox align={'center'} gap={8} horizontal wrap={'wrap'}>
           <Tag size={'small'} style={{ fontVariantNumeric: 'tabular-nums', margin: 0 }}>
             {t('voices.countBadge').replace('{n}', String(items?.length ?? 0))}
           </Tag>
@@ -802,6 +867,9 @@ export function VoiceLibraryView({ compact = false, onClose, refreshKey = 0 }: V
               <span style={{ background: cssVar.colorSuccess, borderRadius: '50%', height: 6, width: 6 }} />
               {t('voices.stageBound').replace('{char}', stageCharName || 'Character').replace('{voice}', boundVoiceItem.name)}
             </span>
+          )}
+          {(items?.length ?? 0) > 0 && (
+            <Text fontSize={11} type={'secondary'}>{t('voices.shortcutHint')}</Text>
           )}
         </Flexbox>
         {canClone && (
@@ -911,16 +979,17 @@ export function VoiceLibraryView({ compact = false, onClose, refreshKey = 0 }: V
                   data-testid={`voice-item-${item.id}`}
                   key={item.id}
                   onClick={() => setSelectedId(item.id)}
-                  role="button"
-                  tabIndex={0}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' || e.key === ' ') {
                       e.preventDefault();
                       setSelectedId(item.id);
                     }
                   }}
+                  role="button"
+                  tabIndex={0}
                 >
                   <button
+                    aria-label={isPlayingThis ? t('pack.cloneStop') : t('voices.preview')}
                     className={[styles.playCircle, isPlayingThis ? styles.playCircleActive : ''].filter(Boolean).join(' ')}
                     disabled={!item.sampleHash || busyId === item.id}
                     onClick={(e) => {
@@ -934,7 +1003,7 @@ export function VoiceLibraryView({ compact = false, onClose, refreshKey = 0 }: V
                     {isPlayingThis ? <Pause size={12} /> : <Play size={12} style={{ marginLeft: 1 }} />}
                   </button>
 
-                  <Flexbox gap={3} style={{ flex: 1, minWidth: 0 }}>
+                  <Flexbox gap={2} style={{ flex: 1, minWidth: 0 }}>
                     <Flexbox align={'center'} gap={6} horizontal style={{ minWidth: 0 }}>
                       <Text ellipsis={{ rows: 1 }} fontSize={13} style={{ minWidth: 0 }} weight={600}>
                         {item.name}
@@ -946,7 +1015,7 @@ export function VoiceLibraryView({ compact = false, onClose, refreshKey = 0 }: V
                         </Tag>
                       )}
                     </Flexbox>
-                    <Flexbox align={'center'} gap={5} horizontal wrap={'wrap'}>
+                    <Flexbox align={'center'} gap={6} horizontal wrap={'wrap'}>
                       <Text fontSize={11} style={{ fontVariantNumeric: 'tabular-nums' }} type={'secondary'}>
                         {[
                           item.sampleSec > 0 ? `${item.sampleSec.toFixed(1)}s` : null,
@@ -962,7 +1031,7 @@ export function VoiceLibraryView({ compact = false, onClose, refreshKey = 0 }: V
                           style={{
                             background: cssVar.colorFillTertiary,
                             borderRadius: 4,
-                            padding: '1px 5px',
+                            padding: '1px 6px',
                           }}
                           type={'secondary'}
                         >
@@ -977,9 +1046,10 @@ export function VoiceLibraryView({ compact = false, onClose, refreshKey = 0 }: V
                       const lit = isLoadedThis && (idx + 1) / sigBars.length <= Math.max(0.08, progressRatio);
                       return (
                         <div
-                          className={styles.miniWaveBar}
+                          className={[styles.miniWaveBar, isPlayingThis ? styles.miniWaveLive : ''].filter(Boolean).join(' ')}
                           key={idx}
                           style={{
+                            animationDelay: `${(idx % 7) * 70}ms`,
                             background: lit ? cssVar.colorPrimary : cssVar.colorTextQuaternary,
                             height: `${Math.round(h * 100)}%`,
                             opacity: lit ? 0.95 : 0.4,
@@ -995,7 +1065,7 @@ export function VoiceLibraryView({ compact = false, onClose, refreshKey = 0 }: V
 
           {/* Right Pane: Voice Inspector & Live TTS Audition */}
           {selectedItem && (
-            <div className={styles.inspector} data-testid="voice-inspector">
+            <div className={styles.inspector} data-testid="voice-inspector" key={selectedItem.id}>
               {editingMeta ? (
                 <Flexbox gap={8}>
                   <Flexbox align={'center'} horizontal justify={'space-between'}>
@@ -1028,7 +1098,7 @@ export function VoiceLibraryView({ compact = false, onClose, refreshKey = 0 }: V
                     placeholder={t('voices.notePh')}
                     value={editDesc}
                   />
-                  <Flexbox gap={5} horizontal wrap={'wrap'}>
+                  <Flexbox gap={6} horizontal wrap={'wrap'}>
                     {editTags.map((tag) => (
                       <Tag
                         closable
@@ -1071,7 +1141,7 @@ export function VoiceLibraryView({ compact = false, onClose, refreshKey = 0 }: V
               ) : (
                 <>
                   <Flexbox align={'flex-start'} gap={8} horizontal justify={'space-between'}>
-                    <Flexbox gap={3} style={{ minWidth: 0 }}>
+                    <Flexbox gap={2} style={{ minWidth: 0 }}>
                       <Text ellipsis={{ rows: 1 }} fontSize={15} weight={600}>{selectedItem.name}</Text>
                       <Text fontSize={11} style={{ fontVariantNumeric: 'tabular-nums' }} type={'secondary'}>
                         {`${VENDOR_LABEL[selectedItem.sourceVendor] ?? selectedItem.sourceVendor} · ${selectedItem.model} · ${formatDateShort(selectedItem.createdAt)}`}
@@ -1110,7 +1180,7 @@ export function VoiceLibraryView({ compact = false, onClose, refreshKey = 0 }: V
 
                   <Flexbox gap={6}>
                     <Text fontSize={11} type={'secondary'} weight={600}>{t('voices.tagsAndNote')}</Text>
-                    <Flexbox align={'center'} gap={5} horizontal wrap={'wrap'}>
+                    <Flexbox align={'center'} gap={6} horizontal wrap={'wrap'}>
                       {(selectedItem.tags ?? []).map((tag) => (
                         <Tag key={tag} size={'small'} style={{ margin: 0 }}>{`#${tag}`}</Tag>
                       ))}
@@ -1146,7 +1216,7 @@ export function VoiceLibraryView({ compact = false, onClose, refreshKey = 0 }: V
 
                 {!!billingError && <CreditNotice error={billingError} onRetry={() => void runLiveTtsAudition(selectedItem)} />}
 
-                <Flexbox gap={5} horizontal wrap={'wrap'}>
+                <Flexbox gap={6} horizontal wrap={'wrap'}>
                   {presets.map((pr) => (
                     <button
                       className={[styles.presetChip, auditionPresetId === pr.id ? styles.presetChipActive : ''].filter(Boolean).join(' ')}
@@ -1217,7 +1287,7 @@ export function VoiceLibraryView({ compact = false, onClose, refreshKey = 0 }: V
                   <>
                     {s.model ? (
                       activeVoiceId === selectedItem.voiceId ? (
-                        <Tag color={'green'} style={{ margin: 0, padding: '4px 10px' }}>
+                        <Tag color={'green'} style={{ margin: 0, padding: '4px 12px' }}>
                           {`✓ ${t('voices.inUseLong')}`}
                         </Tag>
                       ) : (
@@ -1264,6 +1334,7 @@ export function VoiceLibraryView({ compact = false, onClose, refreshKey = 0 }: V
         <div className={styles.transport} data-testid="voice-transport-bar">
           <Flexbox align={'center'} gap={8} horizontal style={{ flex: 'none', maxWidth: 220 }}>
             <button
+              aria-label={track.playing ? t('pack.cloneStop') : t('voices.preview')}
               className={[styles.playCircle, track.playing ? styles.playCircleActive : ''].filter(Boolean).join(' ')}
               onClick={toggleTransportPlay}
               style={{ height: 26, width: 26 }}
@@ -1271,7 +1342,20 @@ export function VoiceLibraryView({ compact = false, onClose, refreshKey = 0 }: V
             >
               {track.playing ? <Pause size={11} /> : <Play size={11} style={{ marginLeft: 1 }} />}
             </button>
-            <Flexbox gap={1} style={{ minWidth: 0 }}>
+            <div className={styles.tpEq}>
+              {[50, 90, 65, 80].map((h, idx) => (
+                <div
+                  className={[styles.tpEqBar, track.playing ? styles.miniWaveLive : ''].filter(Boolean).join(' ')}
+                  key={idx}
+                  style={{
+                    animationDelay: `${idx * 90}ms`,
+                    height: `${h}%`,
+                    opacity: track.playing ? 0.95 : 0.3,
+                  }}
+                />
+              ))}
+            </div>
+            <Flexbox gap={2} style={{ minWidth: 0 }}>
               <Text ellipsis={{ rows: 1 }} fontSize={12} weight={600}>{track.voiceName}</Text>
               <Tag color={track.kind === 'cloned' ? 'blue' : undefined} size={'small'} style={{ alignSelf: 'flex-start', margin: 0 }}>
                 {track.kind === 'cloned' ? t('voices.tpCloned') : t('voices.tpSample')}

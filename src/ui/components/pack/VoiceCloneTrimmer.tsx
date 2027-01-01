@@ -1,6 +1,6 @@
 import { ActionIcon, Button, Flexbox, Segmented, Tag, Text, createStaticStyles, cssVar } from '@lobehub/ui';
 import { AudioWaveform, Film, Mic, Play, RotateCcw, Sparkles, Square, Upload, X } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
   CLONE_HARD_MIN_SEC,
@@ -16,31 +16,34 @@ import {
   normalizePeak,
 } from '../../../lib/voiceCloneAudio.ts';
 import { t } from '../../i18n.ts';
+import { scanSweep, stageEnter } from './voiceStudioMotion.ts';
+
+const QUICK_SPANS = [15, 20, 30] as const;
 
 const styles = createStaticStyles(({ css, cssVar }) => ({
   bar: css`
     flex: 1;
     min-width: 1px;
     border-radius: 1.5px;
-    transition: background-color 0.1s ease;
+    transition: background-color 120ms ease, opacity 120ms ease;
   `,
   bars: css`
     pointer-events: none;
 
     display: flex;
-    gap: 1.5px;
+    gap: 2px;
     align-items: center;
 
     width: 100%;
     height: 100%;
-    padding: 10px 6px;
+    padding: 12px 8px;
   `,
   box: css`
     display: flex;
     flex-direction: column;
     gap: 8px;
 
-    padding: 10px;
+    padding: 8px;
     border: 1px solid ${cssVar.colorBorderSecondary};
     border-radius: ${cssVar.borderRadius};
 
@@ -48,11 +51,12 @@ const styles = createStaticStyles(({ css, cssVar }) => ({
   `,
   ctrlBar: css`
     display: flex;
+    flex-wrap: wrap;
     gap: 8px;
     align-items: center;
     justify-content: space-between;
 
-    padding: 8px 10px;
+    padding: 8px 12px;
     border-top: 1px solid ${cssVar.colorBorderSecondary};
 
     background: ${cssVar.colorFillQuaternary};
@@ -66,6 +70,30 @@ const styles = createStaticStyles(({ css, cssVar }) => ({
     border-radius: ${cssVar.borderRadiusLG};
 
     background: ${cssVar.colorBgContainer};
+    animation: ${stageEnter} 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+
+    @media (prefers-reduced-motion: reduce) {
+      animation: none;
+    }
+  `,
+  dragTip: css`
+    pointer-events: none;
+
+    position: absolute;
+    top: 6px;
+    transform: translateX(-50%);
+
+    padding: 2px 6px;
+    border: 1px solid ${cssVar.colorPrimary};
+    border-radius: 4px;
+
+    background: ${cssVar.colorBgElevated};
+    font-family: ${cssVar.fontFamilyCode};
+    font-size: 10px;
+    font-variant-numeric: tabular-nums;
+    font-weight: 600;
+    color: ${cssVar.colorText};
+    white-space: nowrap;
   `,
   fileBar: css`
     display: flex;
@@ -73,7 +101,7 @@ const styles = createStaticStyles(({ css, cssVar }) => ({
     align-items: center;
     justify-content: space-between;
 
-    padding: 8px 11px;
+    padding: 8px 12px;
     border: 1px solid ${cssVar.colorBorderSecondary};
     border-radius: ${cssVar.borderRadius};
 
@@ -94,11 +122,16 @@ const styles = createStaticStyles(({ css, cssVar }) => ({
     cursor: ew-resize;
   `,
   handleGrip: css`
-    width: 5px;
+    width: 4px;
     height: 28px;
-    border-radius: 2.5px;
+    border-radius: 2px;
     background: ${cssVar.colorPrimary};
     box-shadow: 0 0 0 1.5px ${cssVar.colorBgContainer};
+    transition: transform 140ms ease;
+
+    &:hover {
+      transform: scaleY(1.12);
+    }
   `,
   playhead: css`
     pointer-events: none;
@@ -125,6 +158,29 @@ const styles = createStaticStyles(({ css, cssVar }) => ({
     font-variant-numeric: tabular-nums;
     color: ${cssVar.colorTextTertiary};
   `,
+  scanBeam: css`
+    pointer-events: none;
+
+    position: absolute;
+    z-index: 4;
+    inset-block: 0;
+    left: 0;
+
+    width: 24%;
+
+    background: linear-gradient(
+      90deg,
+      transparent,
+      color-mix(in srgb, ${cssVar.colorPrimary} 26%, transparent) 70%,
+      color-mix(in srgb, ${cssVar.colorPrimary} 55%, transparent) 100%
+    );
+
+    animation: ${scanSweep} 280ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+
+    @media (prefers-reduced-motion: reduce) {
+      display: none;
+    }
+  `,
   selection: css`
     position: absolute;
     z-index: 1;
@@ -147,7 +203,7 @@ const styles = createStaticStyles(({ css, cssVar }) => ({
     top: 6px;
     left: 6px;
 
-    padding: 2px 7px;
+    padding: 2px 6px;
     border: 1px solid ${cssVar.colorBorder};
     border-radius: 4px;
 
@@ -164,16 +220,45 @@ const styles = createStaticStyles(({ css, cssVar }) => ({
     height: 6px;
     border-radius: 50%;
   `,
+  spanBtn: css`
+    cursor: pointer;
+
+    padding: 2px 8px;
+    border: 1px solid ${cssVar.colorBorderSecondary};
+    border-radius: 4px;
+
+    background: ${cssVar.colorBgContainer};
+    font-family: ${cssVar.fontFamilyCode};
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+    color: ${cssVar.colorTextSecondary};
+    transition: border-color 140ms ease, color 140ms ease, transform 120ms ease;
+
+    &:hover:not(:disabled) {
+      border-color: ${cssVar.colorPrimary};
+      color: ${cssVar.colorText};
+    }
+
+    &:active:not(:disabled) {
+      transform: scale(0.96);
+    }
+  `,
+  spanBtnActive: css`
+    border-color: ${cssVar.colorPrimary};
+    background: color-mix(in srgb, ${cssVar.colorPrimary} 14%, ${cssVar.colorBgContainer});
+    color: ${cssVar.colorText};
+  `,
   telemCard: css`
     display: flex;
     flex-direction: column;
     gap: 2px;
 
-    padding: 8px 10px;
+    padding: 8px 12px;
     border: 1px solid ${cssVar.colorBorderSecondary};
     border-radius: ${cssVar.borderRadius};
 
     background: ${cssVar.colorFillQuaternary};
+    transition: border-color 150ms ease;
   `,
   telemGrid: css`
     display: grid;
@@ -203,7 +288,7 @@ const styles = createStaticStyles(({ css, cssVar }) => ({
 
     overflow: hidden;
 
-    height: 122px;
+    height: 120px;
 
     background: linear-gradient(
       to bottom,
@@ -212,6 +297,7 @@ const styles = createStaticStyles(({ css, cssVar }) => ({
       transparent 50.5%
     );
 
+    cursor: pointer;
     user-select: none;
     touch-action: none;
   `,
@@ -228,7 +314,7 @@ export interface VoiceCloneTrimmerProps {
   /** Optional replace-file trigger shown in studio header bar. */
   onReplace?: () => void;
   range: ClipRange;
-  /** Rich DAW-grade layout with time ruler, A/B preview switch, and 4-card live WebAudio telemetry. */
+  /** Rich DAW-grade layout with time ruler, A/B preview switch, quick duration presets, and 4-card live WebAudio telemetry. */
   studio?: boolean;
 }
 
@@ -272,8 +358,9 @@ export function VoiceCloneTrimmer({
   const [playing, setPlaying] = useState(false);
   const [playheadSec, setPlayheadSec] = useState<number | null>(null);
   const [previewMode, setPreviewMode] = useState<'processed' | 'raw'>('processed');
+  const [activeDragMode, setActiveDragMode] = useState<DragMode | null>(null);
 
-  const stopPlayback = () => {
+  const stopPlayback = useCallback(() => {
     const active = playbackRef.current;
     if (!active) return;
     playbackRef.current = null;
@@ -286,24 +373,21 @@ export function VoiceCloneTrimmer({
     void active.ctx.close().catch(() => {});
     setPlaying(false);
     setPlayheadSec(null);
-  };
+  }, []);
 
-  useEffect(() => stopPlayback, [audio]);
+  useEffect(() => stopPlayback, [audio, stopPlayback]);
 
-  const togglePlay = () => {
-    if (playing) {
-      stopPlayback();
-      return;
-    }
+  const startPlaybackFrom = useCallback((fromSec: number) => {
     const AudioCtx =
       (globalThis as unknown as { AudioContext?: new () => AudioContext; webkitAudioContext?: new () => AudioContext })
         .AudioContext ??
       (globalThis as unknown as { webkitAudioContext?: new () => AudioContext }).webkitAudioContext;
     if (!AudioCtx) return;
 
+    stopPlayback();
     const ctx = new AudioCtx();
-    const startOffset = Math.max(0, Math.min(audio.durationSec, range.startSec));
-    const clipDuration = Math.max(0.1, Math.min(audio.durationSec - startOffset, range.endSec - range.startSec));
+    const startOffset = Math.max(range.startSec, Math.min(range.endSec - 0.1, fromSec));
+    const clipDuration = Math.max(0.1, Math.min(audio.durationSec - startOffset, range.endSec - startOffset));
 
     const source = ctx.createBufferSource();
     if (studio && previewMode === 'processed') {
@@ -341,13 +425,36 @@ export function VoiceCloneTrimmer({
     };
     const rafId = requestAnimationFrame(tick);
     playbackRef.current = { ctx, rafId, source };
-  };
+  }, [audio.buffer, audio.durationSec, audio.monoSamples, audio.sampleRate, previewMode, range.endSec, range.startSec, stopPlayback, studio]);
+
+  const togglePlay = useCallback(() => {
+    if (playing) {
+      stopPlayback();
+      return;
+    }
+    startPlaybackFrom(range.startSec);
+  }, [playing, range.startSec, startPlaybackFrom, stopPlayback]);
+
+  // Keyboard Space shortcut for effortless studio auditioning
+  useEffect(() => {
+    if (!studio || disabled) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code !== 'Space') return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'BUTTON' || (e.target as HTMLElement | null)?.isContentEditable) return;
+      e.preventDefault();
+      togglePlay();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [disabled, studio, togglePlay]);
 
   const beginDrag = (mode: DragMode, e: React.PointerEvent) => {
     if (disabled) return;
     e.stopPropagation();
     stopPlayback();
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    setActiveDragMode(mode);
     dragRef.current = {
       mode,
       originClientX: e.clientX,
@@ -389,6 +496,30 @@ export function VoiceCloneTrimmer({
 
   const endDrag = () => {
     dragRef.current = null;
+    setActiveDragMode(null);
+  };
+
+  const handleWaveClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!studio || disabled || activeDragMode || audio.durationSec <= 0) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    const sec = ((e.clientX - rect.left) / rect.width) * audio.durationSec;
+    if (sec >= range.startSec && sec <= range.endSec) {
+      startPlaybackFrom(sec);
+    } else {
+      const span = range.endSec - range.startSec;
+      const nextStart = Math.max(0, Math.min(audio.durationSec - span, sec - span / 2));
+      stopPlayback();
+      onChange({ endSec: nextStart + span, startSec: nextStart });
+    }
+  };
+
+  const applyQuickSpan = (spanSec: number) => {
+    stopPlayback();
+    const targetSpan = Math.min(spanSec, audio.durationSec, CLONE_MAX_CLIP_SEC);
+    const center = (range.startSec + range.endSec) / 2;
+    const startSec = Math.max(0, Math.min(audio.durationSec - targetSpan, center - targetSpan / 2));
+    onChange(clampClipRange({ endSec: startSec + targetSpan, startSec }, audio.durationSec));
   };
 
   const duration = Math.max(0.01, audio.durationSec);
@@ -414,23 +545,31 @@ export function VoiceCloneTrimmer({
   const waveformNode = (
     <div
       className={studio ? styles.waveformStudio : styles.waveform}
+      onClick={handleWaveClick}
       onPointerCancel={endDrag}
       onPointerMove={handlePointerMove}
       onPointerUp={endDrag}
       ref={waveRef}
     >
+      {studio && <div className={styles.scanBeam} key={audio.fileName + String(audio.durationSec)} />}
+
       <div className={styles.bars}>
         {audio.peaks.map((peak, idx) => {
           const pct = ((idx + 0.5) / audio.peaks.length) * 100;
           const inRange = pct >= startPct && pct <= endPct;
+          const passedPlayhead = playheadSec !== null && pct >= startPct && pct <= (playheadSec / duration) * 100;
           return (
             <div
               className={styles.bar}
               key={idx}
               style={{
-                background: inRange ? cssVar.colorPrimary : cssVar.colorTextQuaternary,
+                background: passedPlayhead
+                  ? cssVar.colorSuccess
+                  : inRange
+                    ? cssVar.colorPrimary
+                    : cssVar.colorTextQuaternary,
                 height: `${Math.max(10, Math.round(peak * 86))}%`,
-                opacity: inRange ? 0.92 : 0.35,
+                opacity: inRange ? 0.92 : 0.32,
               }}
             />
           );
@@ -439,10 +578,13 @@ export function VoiceCloneTrimmer({
 
       <div
         className={styles.selection}
+        onClick={(e) => {
+          if (studio) handleWaveClick(e);
+        }}
         onPointerDown={(e) => beginDrag('move', e)}
         style={{ left: `${startPct}%`, width: `${Math.max(0, endPct - startPct)}%` }}
       >
-        {studio && isAtRecommended && (endPct - startPct) >= 22 && (
+        {studio && isAtRecommended && !activeDragMode && (endPct - startPct) >= 22 && (
           <span className={styles.selTag}>★ {t('voices.trimBestBadge')}</span>
         )}
       </div>
@@ -453,6 +595,7 @@ export function VoiceCloneTrimmer({
         aria-valuemin={0}
         aria-valuenow={Math.round(range.startSec * 10) / 10}
         className={styles.handle}
+        onClick={(e) => e.stopPropagation()}
         onPointerDown={(e) => beginDrag('start', e)}
         role="slider"
         style={{ left: `${startPct}%` }}
@@ -466,12 +609,24 @@ export function VoiceCloneTrimmer({
         aria-valuemin={0}
         aria-valuenow={Math.round(range.endSec * 10) / 10}
         className={styles.handle}
+        onClick={(e) => e.stopPropagation()}
         onPointerDown={(e) => beginDrag('end', e)}
         role="slider"
         style={{ left: `${endPct}%` }}
       >
         <div className={styles.handleGrip} />
       </div>
+
+      {studio && activeDragMode === 'start' && (
+        <span className={styles.dragTip} style={{ left: `${Math.max(8, Math.min(92, startPct))}%` }}>
+          {formatClipTime(range.startSec)}
+        </span>
+      )}
+      {studio && activeDragMode === 'end' && (
+        <span className={styles.dragTip} style={{ left: `${Math.max(8, Math.min(92, endPct))}%` }}>
+          {formatClipTime(range.endSec)}
+        </span>
+      )}
 
       {playheadSec !== null && (
         <div
@@ -589,6 +744,8 @@ export function VoiceCloneTrimmer({
         ? t('voices.telemetryWarn')
         : t('voices.telemetryPoor');
 
+  const availableQuickSpans = QUICK_SPANS.filter((s) => audio.durationSec >= s);
+
   return (
     <Flexbox data-testid="voice-clone-trimmer" gap={12}>
       {/* File Info Bar */}
@@ -651,8 +808,28 @@ export function VoiceCloneTrimmer({
               size={'small'}
               value={previewMode}
             />
+            {availableQuickSpans.length > 0 && (
+              <Flexbox align={'center'} gap={4} horizontal>
+                {availableQuickSpans.map((sec) => {
+                  const active = Math.abs(clipSec - sec) < 0.3;
+                  return (
+                    <button
+                      className={[styles.spanBtn, active ? styles.spanBtnActive : ''].filter(Boolean).join(' ')}
+                      data-testid={`quick-span-${sec}`}
+                      disabled={disabled}
+                      key={sec}
+                      onClick={() => applyQuickSpan(sec)}
+                      title={t('voices.quickDuration')}
+                      type="button"
+                    >
+                      {`${sec}s`}
+                    </button>
+                  );
+                })}
+              </Flexbox>
+            )}
             {!isAtRecommended && (
-              <Button
+              <ActionIcon
                 data-testid="clone-auto-clip"
                 disabled={disabled}
                 icon={RotateCcw}
@@ -661,10 +838,8 @@ export function VoiceCloneTrimmer({
                   onChange(audio.recommendedRange);
                 }}
                 size={'small'}
-                type={'text'}
-              >
-                {t('voices.trimReset')}
-              </Button>
+                title={t('voices.trimReset')}
+              />
             )}
           </Flexbox>
           <Text
@@ -682,12 +857,12 @@ export function VoiceCloneTrimmer({
       </div>
 
       {/* Real WebAudio 4-Card Signal Quality Telemetry */}
-      <Flexbox data-testid="voice-quality-telemetry" gap={7}>
+      <Flexbox data-testid="voice-quality-telemetry" gap={8}>
         <Flexbox align={'center'} gap={8} horizontal justify={'space-between'}>
           <Text fontSize={12} weight={600}>
             {t('voices.telemetryTitle').replace('{sec}', clipSec.toFixed(1))}
           </Text>
-          <Flexbox align={'center'} gap={5} horizontal>
+          <Flexbox align={'center'} gap={6} horizontal>
             <span className={styles.signalDot} style={{ background: gradeColor(quality.overall) }} />
             <Text fontSize={11} style={{ color: gradeColor(quality.overall) }} weight={600}>
               {overallText}
@@ -697,7 +872,7 @@ export function VoiceCloneTrimmer({
 
         <div className={styles.telemGrid}>
           <div className={styles.telemCard}>
-            <Flexbox align={'center'} gap={5} horizontal>
+            <Flexbox align={'center'} gap={6} horizontal>
               <span className={styles.signalDot} style={{ background: gradeColor(quality.activeGrade) }} />
               <Text fontSize={10} type={'secondary'}>{t('voices.metricSpeech')}</Text>
             </Flexbox>
@@ -708,7 +883,7 @@ export function VoiceCloneTrimmer({
           </div>
 
           <div className={styles.telemCard}>
-            <Flexbox align={'center'} gap={5} horizontal>
+            <Flexbox align={'center'} gap={6} horizontal>
               <span className={styles.signalDot} style={{ background: gradeColor(quality.snrGrade) }} />
               <Text fontSize={10} type={'secondary'}>{t('voices.metricSnr')}</Text>
             </Flexbox>
@@ -719,7 +894,7 @@ export function VoiceCloneTrimmer({
           </div>
 
           <div className={styles.telemCard}>
-            <Flexbox align={'center'} gap={5} horizontal>
+            <Flexbox align={'center'} gap={6} horizontal>
               <span className={styles.signalDot} style={{ background: gradeColor(quality.peakGrade) }} />
               <Text fontSize={10} type={'secondary'}>{t('voices.metricPeak')}</Text>
             </Flexbox>
@@ -730,7 +905,7 @@ export function VoiceCloneTrimmer({
           </div>
 
           <div className={styles.telemCard}>
-            <Flexbox align={'center'} gap={5} horizontal>
+            <Flexbox align={'center'} gap={6} horizontal>
               <span className={styles.signalDot} style={{ background: gradeColor(quality.durationGrade) }} />
               <Text fontSize={10} type={'secondary'}>{t('voices.metricDur')}</Text>
             </Flexbox>
