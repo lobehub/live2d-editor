@@ -17,9 +17,17 @@ import type { BuildPartsPsdOptions } from '../core/psd.ts';
 import { syncRefinedPsd as syncRefinedPsdBytes, type SyncRefinedPsdResult } from '../core/psdSync.ts';
 import type { Layout, Part, RawImage } from '../core/types.ts';
 import type { PartManifest } from '../core/zip.ts';
+import {
+  buildExplodeScene,
+  explodeAxisWeights,
+  explodeCameraPreset,
+  hitTestExplodeStratum,
+  type ExplodeScene,
+} from '../render/explode.ts';
 import { GLRenderer } from '../render/gl.ts';
+import { planPasses, type PassPlan } from '../render/passes.ts';
 import { Renderer } from '../render/renderer.ts';
-import type { MeshRenderer, View } from '../render/types.ts';
+import type { ExplodeAxis, ExplodeAxisWeights, ExplodeCameraPreset, MeshRenderer, View } from '../render/types.ts';
 import { getLang, initLang, setLang, t, type Lang } from './i18n.ts';
 import { forgetLastWork, readLastLook, readLastWork, writeLastWork } from './lastWork.ts';
 import { readThemeMode, rememberThemeMode, resolveTheme, type Theme, type ThemeMode } from './themeMode.ts';
@@ -56,6 +64,17 @@ export type { Theme } from './themeMode.ts';
 export type StageBg = 'grid' | 'alpha' | 'green' | 'dark';
 export const STAGE_BGS: StageBg[] = ['grid', 'alpha', 'green', 'dark'];
 
+/** Per-frame 3D explode projection data delivered to ExplodeOverlay without triggering React snapshot renders. */
+export interface ExplodeOverlayFrame {
+  scene: ExplodeScene;
+  view: View;
+  canvasW: number;
+  canvasH: number;
+  darkStage: boolean;
+  focusId: string | null;
+  pinnedId: string | null;
+}
+
 /** everything the React tree needs to re-render on; replaced (never mutated) so useSyncExternalStore sees a change */
 export interface Snapshot {
   lang: Lang;
@@ -69,10 +88,22 @@ export interface Snapshot {
   mesh: boolean;
   /** draw eyebrows subtly over bangs so expressions read through hair */
   browOverlay: boolean;
-  /** 3D 拆层: pull the layers apart along Z and orbit them in perspective */
+  /** 3D 拆层: pull the layers apart along X / Y / Z and orbit them in perspective */
   explode: boolean;
   /** 0..1, how far apart */
   explodeAmount: number;
+  /** active 3D explode axis */
+  explodeAxis: ExplodeAxis;
+  /** active camera angle preset, or null when manually orbited */
+  explodePreset: ExplodeCameraPreset | null;
+  /** show glass slice plates, corner ticks, and 3D axis spine rail */
+  explodeGuides: boolean;
+  /** show smart floating stratum labels and axis tip pill */
+  explodeLabels: boolean;
+  /** currently hovered stratum id on the 3D stage */
+  explodeHover: string | null;
+  /** click-pinned stratum id on the 3D stage */
+  explodeFocus: string | null;
   /** 取景 of the stage: 全身 or 半身 (head to waist), as LobePet frames her */
   framing: Framing;
   /** 试触摸: a click on her is a touch (her reaction and line), not just a hop */
@@ -165,6 +196,10 @@ export class Studio {
   private listeners = new Set<() => void>();
   private perfListeners = new Set<() => void>();
   private valueListeners = new Set<() => void>();
+  private explodeFrameListeners = new Set<(frame: ExplodeOverlayFrame | null) => void>();
+  private cachedPlanRig: Model['rig'] | null = null;
+  private cachedPlan: PassPlan | null = null;
+  private lastExplodeScene: ExplodeScene | null = null;
   private perf: { fps: number; triangles: number } = { fps: 0, triangles: 0 };
   private lastNotifiedValues: Record<string, number> = {};
   /** Bounded LRU cache of decoded project/draft parts keyed by SHA-256 content hash for instant version switches & rollbacks. */
@@ -207,7 +242,7 @@ export class Studio {
     if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && this.draftTimer) void this.flushDraft(); });
     const mode = readThemeMode();
     this.snap = {
-      lang: getLang(), theme: resolveTheme(mode), themeMode: mode, model: null, modelId: 0, toggles: { ...this.controller.toggles }, mesh: false, browOverlay: true, explode: false, explodeAmount: 0.6, framing: 'full', touch: true, voice: false, touchTier: 'mid', bubble: null, stageBg: 'grid',
+      lang: getLang(), theme: resolveTheme(mode), themeMode: mode, model: null, modelId: 0, toggles: { ...this.controller.toggles }, mesh: false, browOverlay: true, explode: false, explodeAmount: 0.62, explodeAxis: 'z', explodePreset: 'perspective', explodeGuides: true, explodeLabels: true, explodeHover: null, explodeFocus: null, framing: 'full', touch: true, voice: false, touchTier: 'mid', bubble: null, stageBg: 'grid',
       expression: 'normal', playing: [], fps: 0, triangles: 0, loading: false, message: null, inspector: false, unsaved: false, loadRev: 0, splitCancelRev: 0, splitReadyRev: 0, splitLoading: null, projectId: null, projectName: '', draftId: null, draftAt: null, saving: null, projectsRev: 0, confirmLoad: false,
       hidden: this.hidden, opacity: this.opacity, solo: null, canUndo: false, canRedo: false, rev: 0, looks: [], lookId: 'main', lookName: '', paramResetRev: 0,
     };
@@ -230,6 +265,23 @@ export class Studio {
     this.valueListeners.add(cb);
     return () => this.valueListeners.delete(cb);
   };
+  /** 60fps 3D explode spatial projection feed for lightweight overlay positioning without global React re-renders */
+  subscribeExplodeFrame = (cb: (frame: ExplodeOverlayFrame | null) => void): (() => void) => {
+    this.explodeFrameListeners.add(cb);
+    return () => this.explodeFrameListeners.delete(cb);
+  };
+  /** Current computed 3D explode scene (used by ExplodePanel readout & hit-testing) */
+  getExplodeScene = (): ExplodeScene | null => this.lastExplodeScene;
+  private isDarkStage(): boolean {
+    return this.snap.stageBg === 'dark' || (this.snap.stageBg === 'grid' && this.snap.theme === 'dark');
+  }
+  private getPassPlan(rig: Model['rig']): PassPlan {
+    if (this.cachedPlanRig !== rig || !this.cachedPlan) {
+      this.cachedPlanRig = rig;
+      this.cachedPlan = planPasses(rig.parts);
+    }
+    return this.cachedPlan;
+  }
 
   private static readonly PART_CACHE_MAX = 180;
   private getCachedPart(hash: string | undefined): { blob?: Blob; canvas?: HTMLCanvasElement; raw: RawImage } | undefined {
@@ -433,10 +485,66 @@ export class Studio {
         const ph = this.stressPoseOverride
           ? this.stressPoseOverride.phys
           : this.physics.step(dt, m.rig.physics, v, this.controller.toggles.physics, this.controller.settings);
-        this.renderer.render(v, ph, { view: this.view, mesh: this.snap.mesh, browOverlay: this.snap.browOverlay, hidden: this.hidden, opacity: this.opacity, solo: this.solo, explode: this.snap.explode ? { amount: this.snap.explodeAmount, yaw: this.orbit.yaw, pitch: this.orbit.pitch } : null });
+        let explodeOpt: Parameters<MeshRenderer['render']>[2]['explode'] = null;
+        if (this.snap.explode) {
+          const ease = 1 - Math.exp(-Math.max(dt, 0.001) * 11);
+          this.animExplodeAmount += (this.snap.explodeAmount - this.animExplodeAmount) * ease;
+          if (Math.abs(this.snap.explodeAmount - this.animExplodeAmount) < 0.0005) {
+            this.animExplodeAmount = this.snap.explodeAmount;
+          }
+          const tw = explodeAxisWeights(this.snap.explodeAxis);
+          this.animAxisWeights.x += (tw.x - this.animAxisWeights.x) * ease;
+          this.animAxisWeights.y += (tw.y - this.animAxisWeights.y) * ease;
+          this.animAxisWeights.z += (tw.z - this.animAxisWeights.z) * ease;
+          if (this.orbitTarget) {
+            const camEase = 1 - Math.exp(-Math.max(dt, 0.001) * 10);
+            this.orbit.yaw += (this.orbitTarget.yaw - this.orbit.yaw) * camEase;
+            this.orbit.pitch += (this.orbitTarget.pitch - this.orbit.pitch) * camEase;
+            if (
+              Math.abs(this.orbitTarget.yaw - this.orbit.yaw) < 0.002 &&
+              Math.abs(this.orbitTarget.pitch - this.orbit.pitch) < 0.002
+            ) {
+              this.orbit.yaw = this.orbitTarget.yaw;
+              this.orbit.pitch = this.orbitTarget.pitch;
+              this.orbitTarget = null;
+            }
+          }
+          const darkStage = this.isDarkStage();
+          const focusId = this.snap.explodeHover ?? this.snap.explodeFocus;
+          explodeOpt = {
+            amount: this.animExplodeAmount,
+            yaw: this.orbit.yaw,
+            pitch: this.orbit.pitch,
+            axis: this.snap.explodeAxis,
+            axisWeights: { ...this.animAxisWeights },
+            guides: this.snap.explodeGuides,
+            focusStratum: focusId,
+            darkStage,
+          };
+          const scene = buildExplodeScene(m.rig, this.getPassPlan(m.rig), explodeOpt, this.hidden, this.solo);
+          this.lastExplodeScene = scene;
+          if (this.explodeFrameListeners.size > 0 && this.canvas) {
+            const frame: ExplodeOverlayFrame = {
+              scene,
+              view: this.view,
+              canvasW: this.canvas.clientWidth,
+              canvasH: this.canvas.clientHeight,
+              darkStage,
+              focusId,
+              pinnedId: this.snap.explodeFocus,
+            };
+            for (const l of this.explodeFrameListeners) l(frame);
+          }
+        } else if (this.lastExplodeScene) {
+          this.lastExplodeScene = null;
+          for (const l of this.explodeFrameListeners) l(null);
+        }
+        this.renderer.render(v, ph, { view: this.view, mesh: this.snap.mesh, browOverlay: this.snap.browOverlay, hidden: this.hidden, opacity: this.opacity, solo: this.solo, explode: explodeOpt });
       } else if (this.renderer && this.blank) {
         // the work on the stage was deleted: one empty frame wipes the last picture
         this.blank = false;
+        this.lastExplodeScene = null;
+        for (const l of this.explodeFrameListeners) l(null);
         this.renderer.render(v, {}, { view: this.view, mesh: false, hidden: this.hidden, opacity: this.opacity, solo: null });
       }
       this.frames++;
@@ -549,12 +657,15 @@ export class Studio {
 
   // pointer / wheel handlers for the stage
   /** the 3D 拆层 camera: dragging orbits it */
-  private orbit = { yaw: 0.6, pitch: 0.08 };
+  private orbit = explodeCameraPreset('z', 'perspective');
+  private orbitTarget: { yaw: number; pitch: number } | null = null;
+  private animExplodeAmount = 0;
+  private animAxisWeights: ExplodeAxisWeights = { x: 0, y: 0, z: 1 };
   private orbiting = false;
   private panning = false;
   private last = { x: 0, y: 0 };
   private downAt = { x: 0, y: 0 };
-  // touch: one finger taps (jump); two fingers pinch to zoom and drag to pan
+  // touch: one finger taps (jump) or orbits in 3D explode; two fingers pinch to zoom and drag to pan
   private touches = new Map<number, { x: number; y: number }>();
   private gesture = false;
   private pinch(): { cx: number; cy: number; d: number } {
@@ -568,6 +679,7 @@ export class Studio {
       const before = this.touches.size >= 2 ? this.pinch() : null;
       this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (before) {
+        this.orbiting = false;
         const now = this.pinch();
         const ns = Math.max(0.15, Math.min(6, this.view.scale * (now.d / before.d)));
         const f = ns / this.view.scale;
@@ -580,8 +692,10 @@ export class Studio {
       }
     }
     if (this.orbiting) {
+      this.orbitTarget = null;
+      if (this.snap.explodePreset !== null) this.set({ explodePreset: null });
       this.orbit.yaw += (e.clientX - this.last.x) * 0.008;
-      this.orbit.pitch = Math.max(-1.2, Math.min(1.2, this.orbit.pitch + (e.clientY - this.last.y) * 0.008));
+      this.orbit.pitch = Math.max(-1.25, Math.min(1.25, this.orbit.pitch + (e.clientY - this.last.y) * 0.008));
       this.last = { x: e.clientX, y: e.clientY };
       return;
     }
@@ -591,6 +705,11 @@ export class Studio {
       this.last = { x: e.clientX, y: e.clientY };
       return;
     }
+    if (this.snap.explode && this.lastExplodeScene && e.pointerType !== 'touch') {
+      const hit = hitTestExplodeStratum(this.lastExplodeScene, this.view, e.clientX - r.left, e.clientY - r.top);
+      const nextHover = hit?.id ?? null;
+      if (nextHover !== this.snap.explodeHover) this.set({ explodeHover: nextHover });
+    }
     this.controller.pointer = {
       x: Math.max(-1, Math.min(1, ((e.clientX - r.left) / r.width - 0.5) * 2)),
       y: Math.max(-1, Math.min(1, ((e.clientY - r.top) / r.height - 0.5) * 2)),
@@ -598,13 +717,20 @@ export class Studio {
   };
   onPointerLeave = (): void => {
     if (!this.panning) this.controller.pointer = null;
+    if (this.snap.explodeHover !== null) this.set({ explodeHover: null });
   };
   onPointerDown = (e: PointerEvent): void => {
     this.canvas!.setPointerCapture(e.pointerId);
     this.downAt = { x: e.clientX, y: e.clientY };
     if (e.pointerType === 'touch') {
       this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      if (this.touches.size >= 2) this.gesture = true;
+      if (this.touches.size >= 2) {
+        this.gesture = true;
+        this.orbiting = false;
+      } else if (this.snap.explode) {
+        this.orbiting = true;
+        this.last = { x: e.clientX, y: e.clientY };
+      }
     }
     if (e.button === 0 && e.pointerType !== 'touch' && this.snap.explode) {
       this.orbiting = true;
@@ -617,11 +743,19 @@ export class Studio {
   };
   onPointerUp = (e: PointerEvent): void => {
     this.panning = false;
-    const wasOrbit = this.orbiting && Math.hypot(e.clientX - this.downAt.x, e.clientY - this.downAt.y) >= 4;
+    const moved = Math.hypot(e.clientX - this.downAt.x, e.clientY - this.downAt.y);
+    const wasOrbit = this.orbiting && moved >= 4;
     this.orbiting = false;
     const wasGesture = this.gesture;
     if (this.touches.delete(e.pointerId) && this.touches.size === 0) this.gesture = false;
-    if (e.button === 0 && !wasGesture && !wasOrbit && !this.snap.explode && Math.hypot(e.clientX - this.downAt.x, e.clientY - this.downAt.y) < 4 && !this.touchAt(e.clientX, e.clientY)) this.controller.triggerMotion('jump');
+    if (this.snap.explode && e.button === 0 && !wasGesture && !wasOrbit && moved < 4 && this.lastExplodeScene && this.canvas) {
+      const r = this.canvas.getBoundingClientRect();
+      const hit = hitTestExplodeStratum(this.lastExplodeScene, this.view, e.clientX - r.left, e.clientY - r.top);
+      const nextFocus = hit ? (this.snap.explodeFocus === hit.id ? null : hit.id) : null;
+      if (nextFocus !== this.snap.explodeFocus) this.set({ explodeFocus: nextFocus });
+      return;
+    }
+    if (e.button === 0 && !wasGesture && !wasOrbit && !this.snap.explode && moved < 4 && !this.touchAt(e.clientX, e.clientY)) this.controller.triggerMotion('jump');
   };
   onWheel = (e: WheelEvent): void => {
     const r = this.canvas!.getBoundingClientRect();
@@ -648,7 +782,7 @@ export class Studio {
       this.redoStack = [];
     }
     // any change makes the stored draft out of date until the next autosave
-    this.set({ model: m, modelId: ++this.modelId, unsaved, draftAt: null, canUndo: this.undoStack.length > 0, canRedo: this.redoStack.length > 0, ...(keepState ? {} : { expression: 'normal', hidden: this.hidden, opacity: this.opacity, solo: null, projectId: null, projectName: '', draftId: null, draftAt: null }) });
+    this.set({ model: m, modelId: ++this.modelId, unsaved, draftAt: null, canUndo: this.undoStack.length > 0, canRedo: this.redoStack.length > 0, ...(keepState ? {} : { expression: 'normal', hidden: this.hidden, opacity: this.opacity, solo: null, explodeHover: null, explodeFocus: null, projectId: null, projectName: '', draftId: null, draftAt: null }) });
     // the view fits the model that is now on the stage
     if (resetView) this.fitView();
     this.scheduleDraft();
@@ -2334,9 +2468,51 @@ export class Studio {
   };
   setMesh = (on: boolean): void => this.set({ mesh: on });
   setBrowOverlay = (on: boolean): void => this.set({ browOverlay: on });
-  setExplode = (on: boolean): void => this.set({ explode: on });
+  setExplode = (on: boolean): void => {
+    if (on === this.snap.explode) return;
+    if (on) {
+      this.animExplodeAmount = 0;
+      this.animAxisWeights = explodeAxisWeights(this.snap.explodeAxis);
+      this.orbit = { yaw: 0, pitch: 0 };
+      const preset = this.snap.explodePreset ?? 'perspective';
+      this.orbitTarget = explodeCameraPreset(this.snap.explodeAxis, preset);
+      this.set({ explode: true, explodePreset: preset, explodeHover: null, explodeFocus: null });
+    } else {
+      this.orbitTarget = null;
+      this.lastExplodeScene = null;
+      for (const l of this.explodeFrameListeners) l(null);
+      this.set({ explode: false, explodeHover: null, explodeFocus: null });
+    }
+  };
   setExplodeAmount = (v: number): void => this.set({ explodeAmount: Math.max(0, Math.min(1, v)) });
-  resetOrbit = (): void => { this.orbit = { yaw: 0.6, pitch: 0.08 }; };
+  setExplodeAxis = (axis: ExplodeAxis): void => {
+    const preset = this.snap.explodePreset ?? 'perspective';
+    this.orbitTarget = explodeCameraPreset(axis, preset);
+    if (!this.snap.explode) {
+      this.animAxisWeights = explodeAxisWeights(axis);
+      this.orbit = { ...this.orbitTarget };
+      this.orbitTarget = null;
+    }
+    this.set({ explodeAxis: axis, explodePreset: preset });
+  };
+  setExplodePreset = (preset: ExplodeCameraPreset): void => {
+    this.orbitTarget = explodeCameraPreset(this.snap.explodeAxis, preset);
+    if (!this.snap.explode) {
+      this.orbit = { ...this.orbitTarget };
+      this.orbitTarget = null;
+    }
+    this.set({ explodePreset: preset });
+  };
+  setExplodeGuides = (on: boolean): void => this.set({ explodeGuides: on });
+  setExplodeLabels = (on: boolean): void => this.set({ explodeLabels: on });
+  setExplodeFocus = (stratumId: string | null): void => this.set({ explodeFocus: stratumId });
+  resetOrbit = (): void => {
+    const target = explodeCameraPreset(this.snap.explodeAxis, 'perspective');
+    this.orbitTarget = this.snap.explode ? target : null;
+    if (!this.snap.explode) this.orbit = target;
+    this.fitView();
+    this.set({ explodePreset: 'perspective', explodeFocus: null });
+  };
   setTouch = (touch: boolean): void => this.set({ touch });
   setVoice = (voice: boolean): void => { if (!voice) this.pack.stop(); this.set({ voice }); };
   playVoiceLine = async (id: string): Promise<void> => {
