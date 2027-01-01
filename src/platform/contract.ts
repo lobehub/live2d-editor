@@ -202,7 +202,9 @@ export interface CloneVoiceInput {
   fileName?: string;
   model?: string;
   name: string;
+  normalizeVolume?: boolean;
   provider?: string;
+  removeBackgroundNoise?: boolean;
   text?: string;
 }
 
