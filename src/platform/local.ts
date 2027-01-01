@@ -241,6 +241,19 @@ export function createLocalPlatform({ db = memoryDb(), ai = {} }: LocalPlatformO
       await db.put('voices', id, next);
       return next;
     },
+    async updateVoice(id, patch) {
+      const item = await db.get<VoiceLibraryItem>('voices', id);
+      if (!item) throw new ProjectError('Voice not found', 404);
+      const next: VoiceLibraryItem = {
+        ...item,
+        ...(patch.description !== undefined ? { description: patch.description.trim() } : {}),
+        ...(patch.name !== undefined ? { name: patch.name.trim() || item.name } : {}),
+        ...(patch.tags !== undefined ? { tags: patch.tags.map((t) => t.trim()).filter(Boolean).slice(0, 10) } : {}),
+        updatedAt: new Date().toISOString(),
+      };
+      await db.put('voices', id, next);
+      return next;
+    },
     async saveVoice(input) {
       let sampleHash: string | null = null;
       let sampleBytes = 0;

@@ -24,14 +24,35 @@ export interface ClipRange {
   startSec: number;
 }
 
+export type SignalGrade = 'good' | 'poor' | 'warn';
+
+export interface CloneClipQuality {
+  activeGrade: SignalGrade;
+  /** Proportion of frames in `[range.startSec, range.endSec]` with active vocal energy (0..1). */
+  activeRatio: number;
+  /** Count of 250ms frames that hit full-scale clipping (>= 0.98). */
+  clippedFrames: number;
+  durationGrade: SignalGrade;
+  durationSec: number;
+  overall: SignalGrade;
+  /** Peak sample amplitude in dBFS (clamped to `[-60, 0]`). */
+  peakDbfs: number;
+  peakGrade: SignalGrade;
+  /** Estimated signal-to-noise ratio in dB (clamped to `[0, 60]`). */
+  snrDb: number;
+  snrGrade: SignalGrade;
+}
+
 export interface DecodedCloneAudio {
   buffer: AudioBuffer;
   durationSec: number;
   fileName: string;
   isVideo: boolean;
+  monoSamples: Float32Array;
   peaks: number[];
   recommendedRange: ClipRange;
   sampleRate: number;
+  sourceKind: 'audio' | 'mic' | 'video';
 }
 
 const extensionOf = (name: string): string => {
@@ -305,8 +326,140 @@ const getAudioContextCtor = (): (new () => AudioContext) | null => {
   return g.AudioContext ?? g.webkitAudioContext ?? null;
 };
 
+/**
+ * Analyzes real WebAudio signal quality inside `[range.startSec, range.endSec]` so the trimmer
+ * can report honest speech density, estimated SNR, peak/clipping headroom, and duration health.
+ */
+export function analyzeCloneClipQuality(
+  samples: Float32Array,
+  sampleRate: number,
+  range: ClipRange,
+  minRecommendedSec = CLONE_MIN_RECOMMENDED_SEC,
+): CloneClipQuality {
+  const safeRate = Math.max(1, sampleRate);
+  const totalSec = samples.length / safeRate;
+  const clamped = clampClipRange(range, totalSec);
+  const durationSec = Math.max(0, clamped.endSec - clamped.startSec);
+
+  const startIdx = Math.max(0, Math.min(samples.length, Math.floor(clamped.startSec * safeRate)));
+  const endIdx = Math.max(startIdx, Math.min(samples.length, Math.ceil(clamped.endSec * safeRate)));
+  const sliceLen = endIdx - startIdx;
+
+  const durationGrade: SignalGrade =
+    durationSec + 0.05 >= minRecommendedSec && durationSec <= 45
+      ? 'good'
+      : durationSec >= 5
+        ? 'warn'
+        : 'poor';
+
+  if (sliceLen <= 0) {
+    return {
+      activeGrade: 'poor',
+      activeRatio: 0,
+      clippedFrames: 0,
+      durationGrade: 'poor',
+      durationSec: 0,
+      overall: 'poor',
+      peakDbfs: -60,
+      peakGrade: 'poor',
+      snrDb: 0,
+      snrGrade: 'poor',
+    };
+  }
+
+  const frameLen = Math.max(1, Math.round(safeRate * 0.25));
+  const frameCount = Math.max(1, Math.ceil(sliceLen / frameLen));
+  const frameRms = new Float32Array(frameCount);
+  let overallPeak = 0;
+  let clippedFrames = 0;
+
+  for (let f = 0; f < frameCount; f++) {
+    const fStart = startIdx + f * frameLen;
+    const fEnd = Math.min(endIdx, fStart + frameLen);
+    let sumSq = 0;
+    let peak = 0;
+    for (let i = fStart; i < fEnd; i++) {
+      const a = Math.abs(samples[i]);
+      if (a > peak) peak = a;
+      sumSq += a * a;
+    }
+    if (peak > overallPeak) overallPeak = peak;
+    if (peak >= 0.98) clippedFrames++;
+    frameRms[f] = Math.sqrt(sumSq / Math.max(1, fEnd - fStart));
+  }
+
+  const sortedRms = Array.from(frameRms).sort((a, b) => a - b);
+  const maxRms = sortedRms[sortedRms.length - 1] ?? 0;
+  const noiseFloor = sortedRms[Math.floor(sortedRms.length * 0.12)] ?? 0;
+  const speechLevel = sortedRms[Math.floor(sortedRms.length * 0.8)] ?? maxRms;
+
+  const activeThreshold = Math.max(noiseFloor * 2.1, maxRms * 0.14, 0.008);
+  let activeFrames = 0;
+  for (let f = 0; f < frameCount; f++) {
+    if (frameRms[f] >= activeThreshold) activeFrames++;
+  }
+  const activeRatio = activeFrames / frameCount;
+
+  // When audio has zero silence gaps (continuous steady speech across all frames), `noiseFloor`
+  // approximates speech level itself; treat very low absolute floor or high steady speech cleanly.
+  const floorForSnr =
+    activeRatio >= 0.92 && noiseFloor > 0.015 ? Math.min(noiseFloor, 0.012) : Math.max(noiseFloor, 1e-4);
+  const rawSnrDb = speechLevel > 1e-4 ? 20 * Math.log10(Math.max(1, speechLevel / floorForSnr)) : 0;
+  const snrDb = Math.max(0, Math.min(60, Math.round(rawSnrDb)));
+
+  const peakDbfs = overallPeak > 1e-5 ? Math.max(-60, Math.min(0, 20 * Math.log10(overallPeak))) : -60;
+
+  const activeGrade: SignalGrade = activeRatio >= 0.55 ? 'good' : activeRatio >= 0.3 ? 'warn' : 'poor';
+  const snrGrade: SignalGrade = snrDb >= 18 ? 'good' : snrDb >= 10 ? 'warn' : 'poor';
+  const peakGrade: SignalGrade =
+    clippedFrames === 0 && peakDbfs >= -24
+      ? 'good'
+      : clippedFrames <= 2 && peakDbfs >= -34
+        ? 'warn'
+        : 'poor';
+
+  const grades: SignalGrade[] = [activeGrade, snrGrade, peakGrade, durationGrade];
+  const overall: SignalGrade = grades.includes('poor') ? 'poor' : grades.includes('warn') ? 'warn' : 'good';
+
+  return {
+    activeGrade,
+    activeRatio,
+    clippedFrames,
+    durationGrade,
+    durationSec,
+    overall,
+    peakDbfs: Math.round(peakDbfs * 10) / 10,
+    peakGrade,
+    snrDb,
+    snrGrade,
+  };
+}
+
+/** Deterministic mini-waveform signature bars in `[0.22, 0.95]` derived from a voice id/name. */
+export function generateVoiceSignatureBars(seed: string, count = 14): number[] {
+  let h = 2166136261;
+  for (let i = 0; i < seed.length; i++) {
+    h ^= seed.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  const bars: number[] = [];
+  for (let i = 0; i < count; i++) {
+    h ^= h << 13;
+    h ^= h >>> 17;
+    h ^= h << 5;
+    const raw = ((h >>> 0) % 1000) / 1000;
+    const envelope = Math.sin(((i + 0.6) / (count + 0.2)) * Math.PI);
+    bars.push(Math.max(0.22, Math.min(0.95, 0.22 + raw * 0.52 + envelope * 0.24)));
+  }
+  return bars;
+}
+
 /** Decodes a local audio or video file into an AudioBuffer with waveform peaks and an auto-selected clip. */
-export async function decodeCloneMediaFile(file: File, bins = 96): Promise<DecodedCloneAudio> {
+export async function decodeCloneMediaFile(
+  file: File,
+  bins = 96,
+  opts: { sourceKind?: 'audio' | 'mic' | 'video' } = {},
+): Promise<DecodedCloneAudio> {
   const AudioCtx = getAudioContextCtor();
   if (!AudioCtx) throw new Error('Web Audio API is not available in this browser');
   const raw = await file.arrayBuffer();
@@ -321,14 +474,17 @@ export async function decodeCloneMediaFile(file: File, bins = 96): Promise<Decod
     const mono = downmixToMono(channels);
     const peaks = computeWaveformPeaks(mono, bins);
     const recommendedRange = findBestSpeechWindow(mono, buffer.sampleRate);
+    const isVideo = opts.sourceKind === 'mic' ? false : isVideoCloneMediaFile(file);
     return {
       buffer,
       durationSec: buffer.duration,
       fileName: file.name,
-      isVideo: isVideoCloneMediaFile(file),
+      isVideo,
+      monoSamples: mono,
       peaks,
       recommendedRange,
       sampleRate: buffer.sampleRate,
+      sourceKind: opts.sourceKind ?? (isVideo ? 'video' : 'audio'),
     };
   } finally {
     await ctx.close().catch(() => {});

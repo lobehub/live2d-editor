@@ -264,6 +264,12 @@ export interface SaveVoiceInput {
   voiceId: string;
 }
 
+export interface UpdateVoiceInput {
+  description?: string;
+  name?: string;
+  tags?: string[];
+}
+
 /** Reads one line aloud with a LobeHub text-to-speech model; returns the audio and its file type. */
 
 export interface ProjectRow {

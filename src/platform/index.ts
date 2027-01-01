@@ -99,6 +99,15 @@ export const renameVoice = (id: string, name: string): ReturnType<NonNullable<Pl
 export const saveVoice = (
   input: Parameters<NonNullable<PlatformServices['voices']>['saveVoice']>[0],
 ): ReturnType<NonNullable<PlatformServices['voices']>['saveVoice']> => platform().voices!.saveVoice(input);
+export const updateVoice = (
+  id: string,
+  patch: Parameters<NonNullable<NonNullable<PlatformServices['voices']>['updateVoice']>>[1],
+): Promise<Awaited<ReturnType<NonNullable<PlatformServices['voices']>['renameVoice']>>> => {
+  const voices = platform().voices!;
+  if (voices.updateVoice) return voices.updateVoice(id, patch);
+  if (patch.name) return voices.renameVoice(id, patch.name);
+  return Promise.reject(new Error('Voice metadata update is not supported by this platform'));
+};
 export const voiceSampleUrl = (id: string): string => platform().voices?.voiceSampleUrl(id) ?? '';
 // workshop
 export const getTerms: NonNullable<PlatformServices['workshop']>['getTerms'] = ((...args: never[]) => (platform().workshop!.getTerms as (...a: never[]) => unknown)(...args)) as never;

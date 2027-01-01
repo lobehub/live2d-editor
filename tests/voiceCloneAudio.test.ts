@@ -4,6 +4,7 @@ import {
   CLONE_MAX_CLIP_SEC,
   CLONE_TARGET_SAMPLE_RATE,
   MAX_CLONE_UPLOAD_BYTES,
+  analyzeCloneClipQuality,
   clampClipRange,
   computeWaveformPeaks,
   downmixToMono,
@@ -11,6 +12,7 @@ import {
   estimateCloneWavBytes,
   findBestSpeechWindow,
   formatClipTime,
+  generateVoiceSignatureBars,
   isSupportedCloneMediaFile,
   isVideoCloneMediaFile,
   normalizePeak,
@@ -128,5 +130,43 @@ describe('voiceCloneAudio', () => {
     expect(clampClipRange({ endSec: 11, startSec: 10 }, 30)).toEqual({ endSec: 12, startSec: 10 });
     expect(formatClipTime(65.4)).toBe('1:05.4');
     expect(formatClipTime(4.2)).toBe('0:04.2');
+  });
+
+  it('analyzes clean vs clipped speech quality accurately', () => {
+    const sr = 1000;
+    const clean = new Float32Array(sr * 20);
+    for (let i = 0; i < clean.length; i++) {
+      // Natural speech cadence: 1.5s active, 0.25s breath pause
+      const inPause = i % 1750 > 1500;
+      clean[i] = inPause ? 0.004 * Math.sin(i) : 0.45 * Math.sin((2 * Math.PI * 210 * i) / sr);
+    }
+    const cleanMetrics = analyzeCloneClipQuality(clean, sr, { endSec: 20, startSec: 0 });
+    expect(cleanMetrics.activeGrade).toBe('good');
+    expect(cleanMetrics.snrGrade).toBe('good');
+    expect(cleanMetrics.peakGrade).toBe('good');
+    expect(cleanMetrics.durationGrade).toBe('good');
+    expect(cleanMetrics.overall).toBe('good');
+    expect(cleanMetrics.clippedFrames).toBe(0);
+    expect(cleanMetrics.peakDbfs).toBeLessThan(0);
+
+    const clipped = new Float32Array(sr * 6);
+    for (let i = 0; i < clipped.length; i++) clipped[i] = i % 2 === 0 ? 1.0 : -1.0;
+    const badMetrics = analyzeCloneClipQuality(clipped, sr, { endSec: 6, startSec: 0 });
+    expect(badMetrics.clippedFrames).toBeGreaterThan(0);
+    expect(badMetrics.peakGrade).toBe('poor');
+    expect(badMetrics.overall).toBe('poor');
+  });
+
+  it('generates deterministic voice signature waveform bars', () => {
+    const a = generateVoiceSignatureBars('voc_123', 14);
+    const b = generateVoiceSignatureBars('voc_123', 14);
+    const c = generateVoiceSignatureBars('voc_456', 14);
+    expect(a).toHaveLength(14);
+    expect(a).toEqual(b);
+    expect(a).not.toEqual(c);
+    for (const v of a) {
+      expect(v).toBeGreaterThanOrEqual(0.22);
+      expect(v).toBeLessThanOrEqual(0.95);
+    }
   });
 });
