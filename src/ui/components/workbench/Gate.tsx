@@ -51,7 +51,7 @@ export function InlineSignInBar({ intent, messageKey = 'wb.signInInline' }: { in
 }
 
 /** Shows the sign-in state, and renders its children only for a signed-in account. */
-export function Gate({ children, intent, loadingFallback, wb }: { children: ReactNode; intent?: Omit<SignInIntent, 'savedAt'>; loadingFallback?: ReactNode; wb?: Workbench }) {
+export function Gate({ children, flush = false, intent, loadingFallback, wb }: { children: ReactNode; flush?: boolean; intent?: Omit<SignInIntent, 'savedAt'>; loadingFallback?: ReactNode; wb?: Workbench }) {
   const account = useAccount();
   const session = wb?.session ?? account.session;
   const user = wb?.user ?? account.user;
@@ -74,7 +74,7 @@ export function Gate({ children, intent, loadingFallback, wb }: { children: Reac
       location.href = signInUrl(location.pathname + location.search);
     };
     return (
-      <PanelBlock gap={12} padding={12}>
+      <PanelBlock gap={12} padding={16}>
         <Text weight={600}>{t('wb.signInTitle')}</Text>
         <Text fontSize={12} type={'secondary'}>{t('wb.signInBody')}</Text>
         <Flexbox gap={6}>
@@ -91,6 +91,9 @@ export function Gate({ children, intent, loadingFallback, wb }: { children: Reac
         <Text fontSize={12} type={'secondary'}>{t('wb.signInAfter')}</Text>
       </PanelBlock>
     );
+  }
+  if (flush) {
+    return <div data-testid="workbench" style={{ width: '100%' }}>{children}</div>;
   }
   return (
     <PanelBlock data-testid="workbench" gap={12} padding={12}>

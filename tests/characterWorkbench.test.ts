@@ -1,0 +1,74 @@
+import { describe, expect, it } from 'vitest';
+
+import {
+  appendCharacterTrait,
+  buildPolishMessages,
+  CHARACTER_ART_STYLES,
+  CHARACTER_FRAMINGS,
+} from '../src/lib/characterPrompt.ts';
+import { buildImageGenerateParams } from '../src/lib/imageModels.ts';
+import { buildPrototypePrompt, descriptionFromPrompt } from '../src/platform/contract.ts';
+
+describe('structured character prompt builder & AI polish', () => {
+  it('preserves full backwards compatibility for default calls and descriptionFromPrompt', () => {
+    const plain = buildPrototypePrompt('  black twin tails, pink blouse  ');
+    expect(plain).toContain('full body');
+    expect(plain).toContain('cel-shaded');
+    expect(plain).toContain('neutral A-pose');
+    expect(descriptionFromPrompt(plain)).toBe('black twin tails, pink blouse');
+
+    const withRef = buildPrototypePrompt('a witch', 'style');
+    expect(withRef).toContain('style reference only');
+    expect(descriptionFromPrompt(withRef)).toBe('a witch');
+  });
+
+  it('supports half-body, chibi, 5 art styles, rigFriendly toggle, and multi-reference roles', () => {
+    const halfImpasto = buildPrototypePrompt('silver-haired knight', {
+      artStyle: 'semi_impasto',
+      framing: 'half',
+      references: ['character', 'style'],
+      rigFriendly: true,
+    });
+    expect(halfImpasto).toContain('upper body portrait');
+    expect(halfImpasto).toContain('semi-impasto');
+    expect(halfImpasto).toContain('neutral A-pose');
+    expect(halfImpasto).toContain('Attached picture #1 is the character reference');
+    expect(halfImpasto).toContain('Attached picture #2 is a style reference only');
+
+    const freeChibi = buildPrototypePrompt('catgirl mage', {
+      artStyle: 'watercolor',
+      framing: 'chibi',
+      rigFriendly: false,
+    });
+    expect(freeChibi).toContain('chibi');
+    expect(freeChibi).toContain('watercolour');
+    expect(freeChibi).not.toContain('neutral A-pose');
+    expect(CHARACTER_FRAMINGS).toEqual(['full', 'half', 'chibi']);
+    expect(CHARACTER_ART_STYLES).toHaveLength(5);
+  });
+
+  it('appends character traits cleanly without duplicating', () => {
+    expect(appendCharacterTrait('', '兽耳', '，')).toBe('兽耳');
+    expect(appendCharacterTrait('银白长发', '兽耳', '，')).toBe('银白长发，兽耳');
+    expect(appendCharacterTrait('银白长发，兽耳', '兽耳', '，')).toBe('银白长发，兽耳');
+    expect(appendCharacterTrait('Silver hair,', 'glasses', ', ')).toBe('Silver hair,glasses');
+  });
+
+  it('builds structured polish messages and supports multi-URL reference mapping', () => {
+    const msgs = buildPolishMessages({
+      artStyle: 'korean_soft',
+      description: '白发红瞳哥特少女',
+      framing: 'half',
+      hasCharacterRef: true,
+    });
+    expect(msgs).toHaveLength(2);
+    expect(msgs[1].content).toContain('白发红瞳哥特少女');
+    expect(msgs[1].content).toContain('character reference');
+
+    const schema = { aspectRatio: { enum: ['3:4', '1:1'] }, imageUrls: { maxCount: 2 }, prompt: { default: '' } };
+    expect(buildImageGenerateParams(schema, { aspectRatio: '3:4' }, ['https://a.test/1.png', 'https://a.test/2.png', 'https://a.test/3.png'])).toEqual({
+      aspectRatio: '3:4',
+      imageUrls: ['https://a.test/1.png', 'https://a.test/2.png'],
+    });
+  });
+});
