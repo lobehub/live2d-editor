@@ -68,7 +68,7 @@ export function Gate({ children, intent, loadingFallback, wb }: { children: Reac
   if (!user) {
     const goSignIn = () => {
       saveSignInIntent({
-        ...(wb ? { prompt: wb.description, quality: wb.quality, ratio: wb.ratio } : {}),
+        ...(wb ? { modelKey: wb.modelKey, prompt: wb.description, quality: wb.quality, ratio: wb.ratio } : {}),
         ...intent,
       });
       location.href = signInUrl(location.pathname + location.search);

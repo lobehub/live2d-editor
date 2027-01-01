@@ -33,6 +33,8 @@ export * from './contract.ts';
 
 // lobehub
 export const fetchImagePricing: PlatformServices['ai']['fetchImagePricing'] = ((...args: never[]) => (platform().ai.fetchImagePricing as (...a: never[]) => unknown)(...args)) as never;
+export const listImageModels = (): Promise<Awaited<ReturnType<NonNullable<PlatformServices['ai']['listImageModels']>>>> =>
+  platform().ai.listImageModels?.() ?? Promise.resolve([]);
 export const fetchSession: PlatformServices['account']['fetchSession'] = ((...args: never[]) => (platform().account.fetchSession as (...a: never[]) => unknown)(...args)) as never;
 export const fetchBilling = (): Promise<Awaited<ReturnType<NonNullable<PlatformServices['account']['fetchBilling']>>>> =>
   platform().account.fetchBilling?.() ?? Promise.resolve(null);

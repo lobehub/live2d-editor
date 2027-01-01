@@ -1,35 +1,68 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import { isInsufficientCredits } from '../../../lib/billing.ts';
+import { imageCredits, type ModelPricing } from '../../../lib/imageCost.ts';
 import {
+  buildImageGenerateParams,
+  DEFAULT_IMAGE_MODEL_KEY,
+  extractImageParamDefaults,
+  FALLBACK_IMAGE_MODEL,
+  imageModelKey,
+  pickDefaultImageModel,
+  referenceCapability,
+} from '../../../lib/imageModels.ts';
+import { peekSignInIntent } from '../../../lib/signInIntent.ts';
+import {
+  addToGallery,
   buildPrototypePrompt,
-  type ReferenceMode,
-  uploadReference,
   fetchGeneratedBlob,
   fetchImagePricing,
   generateImage,
   type GeneratedImage,
+  type ImageModelOption,
+  listImageModels,
   NotSignedInError,
+  type ReferenceMode,
+  uploadReference,
 } from '../../../platform/index.ts';
-import { isInsufficientCredits } from '../../../lib/billing.ts';
-import { imageCredits, type ModelPricing } from '../../../lib/imageCost.ts';
-import { peekSignInIntent } from '../../../lib/signInIntent.ts';
-import { addToGallery } from '../../../platform/index.ts';
 import { useAccount } from '../../account.tsx';
-import { shrinkForUpload } from '../../refImage.ts';
 import { t } from '../../i18n.ts';
+import { shrinkForUpload } from '../../refImage.ts';
 import { useSnapshot, useStudio } from '../../store.tsx';
 
 export type Phase = 'idle' | 'generating' | 'loading' | 'error';
 
-/** Everything the generate / creations / ideas tabs share: the LobeHub session, the prompt, and the running generation. */
+const MODEL_STORAGE_KEY = 'live2d-studio:image-model:v1';
+
+const readStoredModelKey = (): string | null => {
+  try {
+    return typeof localStorage !== 'undefined' ? localStorage.getItem(MODEL_STORAGE_KEY) : null;
+  } catch {
+    return null;
+  }
+};
+
+const writeStoredModelKey = (key: string): void => {
+  try {
+    if (typeof localStorage !== 'undefined') localStorage.setItem(MODEL_STORAGE_KEY, key);
+  } catch {
+    // ignore private-mode or storage quota errors
+  }
+};
+
+/** Everything the generate / creations / ideas tabs share: the LobeHub session, selected model & params, prompt, and running generation. */
 export function useWorkbench(active: boolean) {
   const studio = useStudio();
   const { lang } = useSnapshot();
   const account = useAccount();
   const { session, user } = account;
   const [description, setDescription] = useState(t('wb.promptDefault'));
-  const [ratio, setRatio] = useState('3:4');
-  const [quality, setQuality] = useState<'1K' | '2K' | '4K'>('2K');
+  const [models, setModels] = useState<ImageModelOption[]>([FALLBACK_IMAGE_MODEL]);
+  const [modelsLoading, setModelsLoading] = useState(false);
+  const [selectedModelKey, setSelectedModelKey] = useState<string>(() => readStoredModelKey() ?? DEFAULT_IMAGE_MODEL_KEY);
+  const [modelParams, setModelParams] = useState<Record<string, unknown>>(() =>
+    extractImageParamDefaults(FALLBACK_IMAGE_MODEL.parameters),
+  );
   const [phase, setPhase] = useState<Phase>('idle');
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
@@ -40,16 +73,29 @@ export function useWorkbench(active: boolean) {
   const [reference, setReferenceState] = useState<{ blob: Blob; preview: string; url?: string } | null>(null);
   const [referenceMode, setReferenceMode] = useState<ReferenceMode>('style');
   const [referenceError, setReferenceError] = useState('');
+  // default Nano Banana 3 pricing (kept for split wizard / split pane)
   const [pricing, setPricing] = useState<ModelPricing | null>(null);
   const abort = useRef<AbortController | null>(null);
   const restoredPromptRef = useRef(false);
+  const preferredKeyRef = useRef<string>(selectedModelKey);
+  preferredKeyRef.current = selectedModelKey;
+
+  const selectedModel = useMemo(
+    () => pickDefaultImageModel(models, selectedModelKey),
+    [models, selectedModelKey],
+  );
+  const modelKey = imageModelKey(selectedModel);
+  const referenceCap = useMemo(
+    () => referenceCapability(selectedModel.parameters),
+    [selectedModel.parameters],
+  );
 
   // the prompt box starts in the interface language unless restored from a sign-in redirect
   useEffect(() => {
     if (!restoredPromptRef.current) setDescription(t('wb.promptDefault'));
   }, [lang]);
 
-  // restore draft prompt/ratio/quality saved right before a LobeHub sign-in redirect
+  // restore draft prompt/model/ratio/quality saved right before a LobeHub sign-in redirect
   useEffect(() => {
     if (!user || restoredPromptRef.current) return;
     const saved = peekSignInIntent();
@@ -58,17 +104,74 @@ export function useWorkbench(active: boolean) {
       restoredPromptRef.current = true;
       setDescription(saved.prompt);
     }
-    if (saved.ratio) setRatio(saved.ratio);
-    if (saved.quality) setQuality(saved.quality);
+    if (saved.modelKey) {
+      preferredKeyRef.current = saved.modelKey;
+      setSelectedModelKey(saved.modelKey);
+    }
+    if (saved.ratio || saved.quality) {
+      setModelParams((prev) => ({
+        ...prev,
+        ...(saved.ratio ? { aspectRatio: saved.ratio } : {}),
+        ...(saved.quality ? { resolution: saved.quality } : {}),
+      }));
+    }
   }, [user]);
 
-  // the model's price is read once the account is known, from LobeHub itself
+  // load enabled image models + Nano Banana 3 split pricing once the account is known
   useEffect(() => {
     if (!active || !user) return;
-    fetchImagePricing().then(setPricing, () => setPricing(null));
+    let cancelled = false;
+    setModelsLoading(true);
+    void listImageModels()
+      .then((list) => {
+        if (cancelled) return;
+        const resolved = list.length > 0 ? list : [FALLBACK_IMAGE_MODEL];
+        setModels(resolved);
+        const picked = pickDefaultImageModel(resolved, preferredKeyRef.current);
+        const pickedKey = imageModelKey(picked);
+        setSelectedModelKey(pickedKey);
+        setModelParams((prev) => extractImageParamDefaults(picked.parameters, prev));
+        const defaultEntry = resolved.find((m) => imageModelKey(m) === DEFAULT_IMAGE_MODEL_KEY);
+        if (defaultEntry?.pricing) setPricing(defaultEntry.pricing);
+        else void fetchImagePricing().then((p) => { if (!cancelled && p) setPricing(p); }, () => undefined);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        void fetchImagePricing().then((p) => { if (!cancelled) setPricing(p); }, () => { if (!cancelled) setPricing(null); });
+      })
+      .finally(() => {
+        if (!cancelled) setModelsLoading(false);
+      });
+    return () => { cancelled = true; };
   }, [active, user]);
 
+  const setModel = useCallback((nextKey: string) => {
+    const next = models.find((m) => imageModelKey(m) === nextKey);
+    if (!next) return;
+    preferredKeyRef.current = nextKey;
+    setSelectedModelKey(nextKey);
+    writeStoredModelKey(nextKey);
+    setModelParams((prev) => extractImageParamDefaults(next.parameters, prev));
+  }, [models]);
+
+  const setModelParam = useCallback((key: string, value: unknown) => {
+    setModelParams((prev) => {
+      if (value === undefined || value === null || value === '') {
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      }
+      return { ...prev, [key]: value };
+    });
+  }, []);
+
+  const ratio = typeof modelParams.aspectRatio === 'string' ? modelParams.aspectRatio : '3:4';
+  const quality = typeof modelParams.resolution === 'string' ? modelParams.resolution : '2K';
+  const setRatio = useCallback((v: string) => setModelParam('aspectRatio', v), [setModelParam]);
+  const setQuality = useCallback((v: string) => setModelParam('resolution', v), [setModelParam]);
+
   const run = useCallback(async () => {
+    if (referenceCap?.required && !reference) return;
     abort.current?.abort();
     const ctl = (abort.current = new AbortController());
     setPhase('generating');
@@ -76,13 +179,26 @@ export function useWorkbench(active: boolean) {
     setErrorObj(null);
     setStatus('');
     try {
-      let imageUrls: string[] | undefined;
-      if (reference) {
+      let uploadedUrl: string | undefined;
+      if (referenceCap && reference) {
         setStatus('upload');
         reference.url ??= await uploadReference(reference.blob, 'reference.' + (reference.blob.type === 'image/png' ? 'png' : 'jpg'));
-        imageUrls = [reference.url];
+        uploadedUrl = reference.url;
       }
-      const img = await generateImage({ aspectRatio: ratio, ...(imageUrls && { imageUrls }), prompt: buildPrototypePrompt(description, reference ? referenceMode : undefined), resolution: quality }, { onStatus: setStatus, signal: ctl.signal });
+      const builtParams = buildImageGenerateParams(selectedModel.parameters, modelParams, uploadedUrl);
+      const img = await generateImage(
+        {
+          model: selectedModel.id,
+          params: builtParams,
+          prompt: buildPrototypePrompt(description, referenceCap && reference ? referenceMode : undefined),
+          provider: selectedModel.providerId,
+          ...(typeof builtParams.aspectRatio === 'string' ? { aspectRatio: builtParams.aspectRatio } : {}),
+          ...(typeof builtParams.resolution === 'string' ? { resolution: builtParams.resolution } : {}),
+          ...(typeof builtParams.imageUrl === 'string' ? { imageUrl: builtParams.imageUrl } : {}),
+          ...(Array.isArray(builtParams.imageUrls) ? { imageUrls: builtParams.imageUrls as string[] } : {}),
+        },
+        { onStatus: setStatus, signal: ctl.signal },
+      );
       setImage(img);
       setPhase('idle');
       void account.refreshBilling();
@@ -99,7 +215,7 @@ export function useWorkbench(active: boolean) {
       setError((e as Error).message);
       setPhase('error');
     }
-  }, [account, description, quality, ratio, reference, referenceMode]);
+  }, [account, description, modelParams, reference, referenceCap, referenceMode, selectedModel]);
 
   const setReference = useCallback(async (file: Blob | null) => {
     setReferenceError('');
@@ -132,9 +248,49 @@ export function useWorkbench(active: boolean) {
     setImage(null);
   }, [account]);
 
-  const creditsPerImage = imageCredits(pricing, { inputImages: reference ? 1 : 0, resolution: quality });
+  const activePricing = selectedModel.pricing ?? (modelKey === DEFAULT_IMAGE_MODEL_KEY ? pricing : null);
+  const creditsPerImage = imageCredits(activePricing, {
+    ...modelParams,
+    inputImages: referenceCap && reference ? 1 : 0,
+  });
 
-  return { busy: phase === 'generating' || phase === 'loading', description, error, errorObj, image, leave, phase, quality, ratio, refreshKey, creditsPerImage, pricing, expire: account.expire, reference, referenceError, referenceMode, setReference, setReferenceMode, rig, run, session, setDescription, setQuality, setRatio, status, user };
+  return {
+    activePricing,
+    busy: phase === 'generating' || phase === 'loading',
+    creditsPerImage,
+    description,
+    error,
+    errorObj,
+    expire: account.expire,
+    image,
+    leave,
+    modelKey,
+    modelParams,
+    models,
+    modelsLoading,
+    phase,
+    pricing,
+    quality,
+    ratio,
+    reference,
+    referenceCap,
+    referenceError,
+    referenceMode,
+    refreshKey,
+    rig,
+    run,
+    selectedModel,
+    session,
+    setDescription,
+    setModel,
+    setModelParam,
+    setQuality,
+    setRatio,
+    setReference,
+    setReferenceMode,
+    status,
+    user,
+  };
 }
 
 export type Workbench = ReturnType<typeof useWorkbench>;

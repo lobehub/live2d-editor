@@ -19,7 +19,21 @@ export * from './platform/contract.ts';
 export { getPlatform, hasStore, hasVoiceClone, hasWorkshop, setPlatform } from './platform/index.ts';
 export type { PlatformServices } from './platform/types.ts';
 export { sniffAudioType, sniffFileType, sniffImageType, withRealType } from './lib/imageType.ts';
-export { CREDITS_PER_DOLLAR, type ModelPricing } from './lib/imageCost.ts';
+export { CREDITS_PER_DOLLAR, describeImageModelPrice, type ImagePriceParams, type ModelPricing } from './lib/imageCost.ts';
+export {
+  buildImageGenerateParams,
+  DEFAULT_IMAGE_MODEL_KEY,
+  deriveImageModels,
+  estimatePreviewAspectRatio,
+  extractImageParamDefaults,
+  FALLBACK_IMAGE_MODEL,
+  imageModelKey,
+  LOBEHUB_IMAGE_PROVIDER,
+  pickDefaultImageModel,
+  referenceCapability,
+  type RuntimeImageModelInput,
+  type RuntimeImageStateInput,
+} from './lib/imageModels.ts';
 export * from './lib/billing.ts';
 export * from './lib/splitPlan.ts';
 export {

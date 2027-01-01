@@ -1,0 +1,331 @@
+import {
+  DEFAULT_MODEL,
+  type ImageModelOption,
+  type ImageModelParamConstraint,
+  type ImageModelParamsSchema,
+} from '../platform/contract.ts';
+import type { ModelPricing } from './imageCost.ts';
+
+/** LobeHub's own hosted provider id (billed to the signed-in account or workspace). */
+export const LOBEHUB_IMAGE_PROVIDER = 'lobehub';
+
+export const imageModelKey = (m: Pick<ImageModelOption, 'id' | 'providerId'>): string =>
+  `${m.providerId}/${m.id}`;
+
+export const DEFAULT_IMAGE_MODEL_KEY = `${DEFAULT_MODEL.provider}/${DEFAULT_MODEL.model}`;
+
+export const FALLBACK_IMAGE_MODEL: ImageModelOption = {
+  displayName: 'Nano Banana 3',
+  id: DEFAULT_MODEL.model,
+  parameters: {
+    aspectRatio: { default: '3:4', enum: ['3:4', '2:3', '1:1'] },
+    imageUrls: { maxCount: 4 },
+    prompt: { default: '' },
+    resolution: { default: '2K', enum: ['1K', '2K', '4K'] },
+  },
+  providerId: DEFAULT_MODEL.provider,
+  providerName: 'LobeHub',
+};
+
+export interface RuntimeImageModelInput {
+  displayName?: string | null;
+  id: string;
+  parameters?: ImageModelParamsSchema | null;
+  pricing?: ModelPricing | null;
+  providerId: string;
+  type?: string | null;
+  visible?: boolean | null;
+}
+
+export interface RuntimeImageStateInput {
+  enabledAiModels?: RuntimeImageModelInput[] | null;
+  enabledImageAiProviders?: { id: string; name?: string | null }[] | null;
+}
+
+/**
+ * Extracts selectable image models from LobeHub's `aiProvider.getAiProviderRuntimeState` payload.
+ * Mirrors `studio.lobehub.com`: LobeHub-hosted models come first (with Nano Banana 3 pinned first),
+ * followed by any user-configured image providers in LobeHub's order.
+ */
+export function deriveImageModels(state: RuntimeImageStateInput | null | undefined): ImageModelOption[] {
+  const providerName = new Map(
+    (state?.enabledImageAiProviders ?? []).map((p) => [p.id, p.name || p.id]),
+  );
+  const seen = new Set<string>();
+  const list: ImageModelOption[] = [];
+
+  for (const m of state?.enabledAiModels ?? []) {
+    if (m.type !== 'image' || m.visible === false) continue;
+    const key = `${m.providerId}/${m.id}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    list.push({
+      displayName: m.displayName || m.id,
+      id: m.id,
+      ...(m.parameters ? { parameters: m.parameters } : {}),
+      ...(m.pricing ? { pricing: m.pricing } : {}),
+      providerId: m.providerId,
+      providerName: providerName.get(m.providerId) ?? (m.providerId === LOBEHUB_IMAGE_PROVIDER ? 'LobeHub' : m.providerId),
+    });
+  }
+
+  return list.sort((a, b) => {
+    const aDef = Number(a.providerId === DEFAULT_MODEL.provider && a.id === DEFAULT_MODEL.model);
+    const bDef = Number(b.providerId === DEFAULT_MODEL.provider && b.id === DEFAULT_MODEL.model);
+    if (aDef !== bDef) return bDef - aDef;
+    return Number(b.providerId === LOBEHUB_IMAGE_PROVIDER) - Number(a.providerId === LOBEHUB_IMAGE_PROVIDER);
+  });
+}
+
+/** Picks the active model: preferred key if still available, else Nano Banana 3, else first model, else fallback. */
+export function pickDefaultImageModel(
+  models: ImageModelOption[],
+  preferredKey?: string | null,
+): ImageModelOption {
+  if (preferredKey) {
+    const preferred = models.find((m) => imageModelKey(m) === preferredKey);
+    if (preferred) return preferred;
+  }
+  const def = models.find(
+    (m) => m.providerId === DEFAULT_MODEL.provider && m.id === DEFAULT_MODEL.model,
+  );
+  return def ?? models[0] ?? FALLBACK_IMAGE_MODEL;
+}
+
+export interface ReferenceCapability {
+  key: 'imageUrl' | 'imageUrls';
+  max: number;
+  required: boolean;
+}
+
+/**
+ * Whether this model accepts a reference image for image-to-image generation, derived from its schema.
+ * Returns null for text-to-image only models so the UI hides reference upload and never sends unsupported fields.
+ */
+export function referenceCapability(schema?: ImageModelParamsSchema): ReferenceCapability | null {
+  if (!schema) return null;
+  if (schema.imageUrls) {
+    return {
+      key: 'imageUrls',
+      max: Math.max(1, schema.imageUrls.maxCount ?? 1),
+      required: Boolean(schema.imageUrls.required),
+    };
+  }
+  if (schema.imageUrl) {
+    return {
+      key: 'imageUrl',
+      max: 1,
+      required: Boolean(schema.imageUrl.required),
+    };
+  }
+  return null;
+}
+
+const COMPOSER_KEYS = new Set([
+  'prompt',
+  'imageUrl',
+  'imageUrls',
+  'endImageUrl',
+  'referenceAudioUrl',
+  'image',
+  'mask',
+  'maskUrl',
+]);
+
+export type ImageParamControl = 'chips' | 'number' | 'seed' | 'slider' | 'text' | 'toggle';
+
+export interface VisibleImageParam {
+  advanced: boolean;
+  constraint: ImageModelParamConstraint;
+  control: ImageParamControl;
+  key: string;
+  labelKey?: string;
+  unit?: string;
+}
+
+interface ParamMeta {
+  advanced?: boolean;
+  control: ImageParamControl;
+  labelKey: string;
+  unit?: string;
+}
+
+const PARAM_META: Record<string, ParamMeta> = {
+  aspectRatio: { control: 'chips', labelKey: 'wb.ratio' },
+  size: { control: 'chips', labelKey: 'wb.param.size' },
+  resolution: { control: 'chips', labelKey: 'wb.quality' },
+  quality: { control: 'chips', labelKey: 'wb.param.quality' },
+  width: { control: 'slider', labelKey: 'wb.param.width', unit: 'px' },
+  height: { control: 'slider', labelKey: 'wb.param.height', unit: 'px' },
+  outputFormat: { advanced: true, control: 'chips', labelKey: 'wb.param.outputFormat' },
+  promptExtend: { advanced: true, control: 'chips', labelKey: 'wb.param.promptExtend' },
+  cfg: { advanced: true, control: 'slider', labelKey: 'wb.param.cfg' },
+  steps: { advanced: true, control: 'slider', labelKey: 'wb.param.steps' },
+  seed: { advanced: true, control: 'seed', labelKey: 'wb.param.seed' },
+  watermark: { advanced: true, control: 'toggle', labelKey: 'wb.param.watermark' },
+  webSearch: { advanced: true, control: 'toggle', labelKey: 'wb.param.webSearch' },
+};
+
+const PARAM_ORDER = Object.keys(PARAM_META);
+
+const hasEnum = (c: ImageModelParamConstraint): boolean => Array.isArray(c.enum) && c.enum.length > 0;
+const hasRange = (c: ImageModelParamConstraint): boolean => typeof c.min === 'number' && typeof c.max === 'number';
+
+const inferControl = (c: ImageModelParamConstraint): ImageParamControl => {
+  if (hasEnum(c)) return 'chips';
+  if (typeof c.default === 'boolean') return 'toggle';
+  if (hasRange(c)) return 'slider';
+  if (typeof c.default === 'number' || typeof c.min === 'number' || typeof c.max === 'number') return 'number';
+  return 'text';
+};
+
+const controlFits = (control: ImageParamControl, c: ImageModelParamConstraint): boolean => {
+  if (hasEnum(c)) return control === 'chips';
+  switch (control) {
+    case 'chips':
+      return false;
+    case 'slider':
+      return hasRange(c);
+    case 'toggle':
+      return typeof c.default === 'boolean';
+    case 'text':
+      return c.default === null || c.default === undefined || typeof c.default === 'string';
+    default:
+      return true;
+  }
+};
+
+/** Returns the editable parameters for a model, ordered and partitioned into primary vs advanced controls. */
+export function visibleImageParams(schema?: ImageModelParamsSchema): VisibleImageParam[] {
+  if (!schema) return [];
+  return Object.entries(schema)
+    .filter(([key, constraint]) => !COMPOSER_KEYS.has(key) && constraint && typeof constraint === 'object')
+    .map(([key, constraint]): VisibleImageParam => {
+      const meta = PARAM_META[key];
+      const control = meta && controlFits(meta.control, constraint) ? meta.control : inferControl(constraint);
+      return {
+        advanced: meta ? Boolean(meta.advanced) : true,
+        constraint,
+        control,
+        key,
+        ...(meta ? { labelKey: meta.labelKey, ...(meta.unit ? { unit: meta.unit } : {}) } : {}),
+      };
+    })
+    .sort((a, b) => {
+      const ai = PARAM_ORDER.indexOf(a.key);
+      const bi = PARAM_ORDER.indexOf(b.key);
+      return (ai === -1 ? PARAM_ORDER.length : ai) - (bi === -1 ? PARAM_ORDER.length : bi);
+    });
+}
+
+const isValidValue = (value: unknown, c: ImageModelParamConstraint): boolean => {
+  if (value === undefined || value === null || value === '') return false;
+  if (hasEnum(c)) return c.enum!.includes(value as string | number);
+  if (typeof c.default === 'boolean') return typeof value === 'boolean';
+  if (typeof c.min === 'number' || typeof c.max === 'number' || typeof c.default === 'number') {
+    if (typeof value !== 'number' || !Number.isFinite(value)) return false;
+    if (typeof c.min === 'number' && value < c.min) return false;
+    if (typeof c.max === 'number' && value > c.max) return false;
+    return true;
+  }
+  return typeof value === 'string';
+};
+
+/**
+ * Computes initial parameter values for a model schema, preserving compatible user choices from `prev`.
+ * For character illustration framing, prefers `3:4` aspect ratio and `2K` resolution when available and no
+ * explicit prior choice exists.
+ */
+export function extractImageParamDefaults(
+  schema?: ImageModelParamsSchema,
+  prev?: Record<string, unknown>,
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  if (!schema) return out;
+
+  for (const [key, c] of Object.entries(schema)) {
+    if (COMPOSER_KEYS.has(key) || !c || typeof c !== 'object') continue;
+    if (prev && key !== 'seed' && isValidValue(prev[key], c)) {
+      out[key] = prev[key];
+      continue;
+    }
+    if (key === 'aspectRatio' && hasEnum(c) && c.enum!.includes('3:4')) {
+      out[key] = '3:4';
+      continue;
+    }
+    if (key === 'resolution' && hasEnum(c) && c.enum!.includes('2K')) {
+      out[key] = '2K';
+      continue;
+    }
+    if ('default' in c && c.default !== undefined) {
+      out[key] = c.default;
+      continue;
+    }
+    if (hasEnum(c)) {
+      out[key] = c.enum![0];
+    }
+  }
+  return out;
+}
+
+/** Formats an enum value for display (e.g. `1024x1536` -> `1024 × 1536`, `png` -> `PNG`). */
+export function formatParamChoice(key: string, value: string | number, autoLabel = 'Auto'): string {
+  if (value === 'auto' || value === 'adaptive') return autoLabel;
+  if (key === 'size' && typeof value === 'string') return value.replace('x', ' × ');
+  if (key === 'outputFormat' && typeof value === 'string') return value.toUpperCase();
+  if (typeof value === 'string' && /^[a-z]/.test(value)) return value.charAt(0).toUpperCase() + value.slice(1);
+  return String(value);
+}
+
+/** Humanizes an unknown camelCase schema key for fallback labels. */
+export const humanizeParamKey = (key: string): string =>
+  key.replaceAll(/([a-z])([A-Z])/g, '$1 $2').replace(/^./, (c) => c.toUpperCase());
+
+/**
+ * Builds the exact `params` object to send to LobeHub's `image.createImage` endpoint:
+ * only includes keys supported by the model's schema, omitting unset values, and maps reference images
+ * onto `imageUrls` or `imageUrl` according to model capability.
+ */
+export function buildImageGenerateParams(
+  schema: ImageModelParamsSchema | undefined,
+  values: Record<string, unknown>,
+  referenceUrl?: string,
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  if (schema) {
+    for (const [key, value] of Object.entries(values)) {
+      if (COMPOSER_KEYS.has(key) || !(key in schema)) continue;
+      if (value === undefined || value === null || value === '') continue;
+      out[key] = value;
+    }
+  } else {
+    if (typeof values.aspectRatio === 'string' && values.aspectRatio) out.aspectRatio = values.aspectRatio;
+    if (typeof values.resolution === 'string' && values.resolution) out.resolution = values.resolution;
+  }
+
+  if (referenceUrl) {
+    const cap = referenceCapability(schema);
+    if (cap?.key === 'imageUrls') out.imageUrls = [referenceUrl];
+    else if (cap?.key === 'imageUrl') out.imageUrl = referenceUrl;
+  }
+  return out;
+}
+
+/** Computes CSS `aspect-ratio` string for the preview container from active generation parameters. */
+export function estimatePreviewAspectRatio(values: Record<string, unknown>): string {
+  const ar = values.aspectRatio;
+  if (typeof ar === 'string' && /^\d+\s*:\s*\d+$/.test(ar)) {
+    return ar.replace(':', ' / ');
+  }
+  const size = values.size;
+  if (typeof size === 'string') {
+    const m = /^(\d+)\s*[x×]\s*(\d+)$/i.exec(size.trim());
+    if (m) return `${m[1]} / ${m[2]}`;
+  }
+  const w = values.width;
+  const h = values.height;
+  if (typeof w === 'number' && typeof h === 'number' && w > 0 && h > 0) {
+    return `${w} / ${h}`;
+  }
+  return '3 / 4';
+}
