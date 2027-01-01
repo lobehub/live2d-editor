@@ -121,7 +121,13 @@ export function InfoBlock() {
     if (!dirtyNameRef.current) return;
     dirtyNameRef.current = false;
     const trimmed = latestNameRef.current.trim();
-    if (!trimmed) return;
+    if (!trimmed) {
+      if (endEditing) {
+        setNameDraft(syncedName);
+        if (projectId) pack.syncProfileName(syncedName);
+      }
+      return;
+    }
     void studio.renameCharacter(trimmed).catch((e: Error) => studio.say(e.message));
   };
   const commitNameRef = useRef(commitName);
@@ -155,7 +161,8 @@ export function InfoBlock() {
             editingNameRef.current = true;
             dirtyNameRef.current = true;
             setNameDraft(next);
-            pack.setProfile({ name: next });
+            if (projectId) pack.syncProfileName(next);
+            else pack.setProfile({ name: next });
           }}
           onFocus={() => { editingNameRef.current = true; }}
           onPressEnter={() => commitName(false)}
