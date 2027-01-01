@@ -312,6 +312,8 @@ export interface UpdateVoiceInput {
 export interface ProjectRow {
   createdAt: string;
   id: string;
+  /** When returned by `restoreVersion`, the newly created version number on that specific look. */
+  lookVersion?: number;
   name: string;
   parts: number;
   /** the hash of the version's thumbnail picture (served as the file `thumb.png`), or null */
@@ -326,6 +328,10 @@ export interface ProjectDetail extends ProjectRow {
 
 export interface VersionRow {
   createdAt: string;
+  /** True when this row is the latest saved version of its look. */
+  current?: boolean;
+  /** The look (`形象`) this version belongs to (`'main'` for the primary look). */
+  lookId?: string;
   note: string;
   parts: number;
   pinned: boolean;
@@ -362,8 +368,10 @@ export interface SaveInput {
   auto?: boolean;
   files: SaveFile[];
   id?: string;
+  /** Optional active look id being saved (used when an explicit manual save includes a note). */
+  lookId?: string;
   /** a manifest whose parts name their pictures by file; the hashes are added here */
-  manifest: { parts: { file: string }[] } & Record<string, unknown>;
+  manifest: { parts: ({ file: string } & Record<string, unknown>)[] } & Record<string, unknown>;
   name: string;
   note?: string;
   /** called with how many pictures still had to be uploaded, and how many have been */
@@ -372,6 +380,8 @@ export interface SaveInput {
   /** Optional server-verified SHA-256 of `thumb`. */
   thumbHash?: string;
 }
+
+export * from './lookVersions.ts';
 
 /** The manifest with the hash of every picture it names (by file) added; `byName` maps file name to hash. */
 export function withHashes(input: { parts: { file: string }[] } & Record<string, unknown>, byName: Map<string, string>): Record<string, unknown> {

@@ -3,7 +3,24 @@
  * AI calls are not available until a provider is plugged in. It is what the open-source editor runs on by itself.
  */
 import { sniffFileType } from '../lib/imageType.ts';
-import { type DraftDetail, type DraftRow, newProjectId, type ProjectDetail, type ProjectRow, ProjectError, type SaveInput, sha256Hex, type VersionRow, type VoiceLibraryItem, withHashes } from './contract.ts';
+import {
+  type DraftDetail,
+  type DraftRow,
+  extractLookSnapshots,
+  type LookSnapshotManifest,
+  lookSnapshotFingerprint,
+  mergeLookIntoProjectManifest,
+  newProjectId,
+  primaryLookIdOf,
+  type ProjectDetail,
+  ProjectError,
+  type ProjectRow,
+  type SaveInput,
+  sha256Hex,
+  type VersionRow,
+  type VoiceLibraryItem,
+  withHashes,
+} from './contract.ts';
 import type { GalleryItem } from './contract.ts';
 import { type LocalDb, memoryDb } from './localDb.ts';
 import type { PlatformServices } from './types.ts';
@@ -12,7 +29,19 @@ const AUTO_NOTE = 'Autosave';
 const MAX_VERSIONS = 20;
 const MAX_DRAFTS = 20;
 
-interface StoredVersion {
+interface StoredLookVersion {
+  auto: boolean;
+  createdAt: string;
+  files: Record<string, string>;
+  manifest: LookSnapshotManifest;
+  note: string;
+  parts: number;
+  pinned: boolean;
+  thumb: string | null;
+  version: number;
+}
+/** Legacy pre-per-look project version shape (auto-migrated into `lookVersions` on load). */
+interface LegacyStoredVersion {
   auto: boolean;
   createdAt: string;
   files: Record<string, string>;
@@ -23,7 +52,20 @@ interface StoredVersion {
   thumb: string | null;
   version: number;
 }
-interface StoredProject { createdAt: string; id: string; name: string; updatedAt: string; versions: StoredVersion[] }
+interface StoredProject {
+  createdAt: string;
+  files: Record<string, string>;
+  id: string;
+  lookVersions: Record<string, StoredLookVersion[]>;
+  manifest: ProjectDetail['manifest'];
+  name: string;
+  parts: number;
+  thumb: string | null;
+  updatedAt: string;
+  version: number;
+  /** Present only on pre-migration records in IndexedDB. */
+  versions?: LegacyStoredVersion[];
+}
 interface StoredDraft { files: Record<string, string>; id: string; manifest: DraftDetail['manifest']; name: string; parts: number; thumb: string | null; updatedAt: string }
 
 const unavailable = (what: string) => async (): Promise<never> => {
@@ -35,6 +77,93 @@ export interface LocalPlatformOptions {
   /** Supply AI calls (a bring-your-own-key provider, say); without them every AI call fails with a clear message. */
   ai?: Partial<PlatformServices['ai']>;
 }
+
+const filesFromManifest = (manifest: unknown, thumb: string | null): Record<string, string> => {
+  const files: Record<string, string> = {};
+  if (thumb) files['thumb.png'] = thumb;
+  if (!manifest || typeof manifest !== 'object') return files;
+  const m = manifest as {
+    looks?: { id?: string; parts?: { file?: string; hash?: string }[]; thumb?: string }[];
+    parts?: { file?: string; hash?: string }[];
+    split?: { layers?: { file?: string; hash?: string }[]; source?: { file?: string; hash?: string } };
+    voice?: { file?: string; hash?: string }[];
+  };
+  for (const p of m.parts ?? []) if (p?.file && p?.hash) files[p.file] = p.hash;
+  if (m.split?.source?.file && m.split.source.hash) files[m.split.source.file] = m.split.source.hash;
+  for (const l of m.split?.layers ?? []) if (l?.file && l?.hash) files[l.file] = l.hash;
+  for (const v of m.voice ?? []) if (v?.file && v?.hash) files[v.file] = v.hash;
+  for (const look of m.looks ?? []) {
+    for (const p of look?.parts ?? []) if (p?.file && p?.hash) files[p.file] = p.hash;
+    if (look?.id && look.thumb) files[`${look.id}-thumb.png`] = look.thumb;
+  }
+  return files;
+};
+
+const lookFilesOf = (manifest: LookSnapshotManifest, thumb: string | null, lookId: string): Record<string, string> => {
+  const files = filesFromManifest(manifest, thumb);
+  if (thumb && lookId !== 'main') files[`${lookId}-thumb.png`] = thumb;
+  return files;
+};
+
+const normalizeStoredProject = (raw: StoredProject): StoredProject => {
+  if (raw.lookVersions && raw.manifest) return raw;
+  const legacy = raw.versions ?? [];
+  const latest = legacy[legacy.length - 1];
+  const curManifest = (latest?.manifest ?? raw.manifest) as ProjectDetail['manifest'];
+  const curThumb = latest?.thumb ?? raw.thumb ?? null;
+  const primaryId = primaryLookIdOf(curManifest);
+  const lookVersions: Record<string, StoredLookVersion[]> = {};
+
+  if (legacy.length > 0) {
+    lookVersions[primaryId] = legacy.map((v) => {
+      const snaps = extractLookSnapshots(v.manifest, v.thumb);
+      const primary = snaps[0];
+      const manifest = primary?.manifest ?? (v.manifest as unknown as LookSnapshotManifest);
+      return {
+        auto: v.auto,
+        createdAt: v.createdAt,
+        files: lookFilesOf(manifest, v.thumb, primaryId),
+        manifest,
+        note: v.note,
+        parts: primary?.parts ?? v.parts,
+        pinned: v.pinned,
+        thumb: v.thumb,
+        version: v.version,
+      };
+    });
+  }
+
+  for (const snap of extractLookSnapshots(curManifest, curThumb)) {
+    if (!lookVersions[snap.lookId]?.length) {
+      lookVersions[snap.lookId] = [{
+        auto: false,
+        createdAt: raw.updatedAt,
+        files: lookFilesOf(snap.manifest, snap.thumb, snap.lookId),
+        manifest: snap.manifest,
+        note: '',
+        parts: snap.parts,
+        pinned: false,
+        thumb: snap.thumb,
+        version: 1,
+      }];
+    }
+  }
+
+  const primaryList = lookVersions[primaryId] ?? [];
+  const primaryVer = primaryList[primaryList.length - 1]?.version ?? latest?.version ?? 1;
+  return {
+    createdAt: raw.createdAt,
+    files: latest?.files ?? filesFromManifest(curManifest, curThumb),
+    id: raw.id,
+    lookVersions,
+    manifest: curManifest,
+    name: raw.name,
+    parts: latest?.parts ?? (Array.isArray(curManifest?.parts) ? curManifest.parts.length : 0),
+    thumb: curThumb,
+    updatedAt: raw.updatedAt,
+    version: primaryVer,
+  };
+};
 
 export function createLocalPlatform({ db = memoryDb(), ai = {} }: LocalPlatformOptions = {}): PlatformServices {
   const urls = new Map<string, string>();
@@ -58,30 +187,75 @@ export function createLocalPlatform({ db = memoryDb(), ai = {} }: LocalPlatformO
     return { files, manifest: withHashes(input.manifest, byName) as ProjectDetail['manifest'], thumb: files['thumb.png'] };
   };
 
-  const rowOf = (p: StoredProject): ProjectRow => {
-    const v = p.versions[p.versions.length - 1];
-    return { createdAt: p.createdAt, id: p.id, name: p.name, parts: v.parts, thumb: v.thumb, updatedAt: p.updatedAt, version: v.version };
-  };
-  const versionOf = (p: StoredProject, version?: number): StoredVersion => {
-    const v = version ? p.versions.find((x) => x.version === version) : p.versions[p.versions.length - 1];
-    if (!v) throw new ProjectError('Version not found', 404);
-    return v;
-  };
+  const rowOf = (p: StoredProject): ProjectRow => ({
+    createdAt: p.createdAt,
+    id: p.id,
+    name: p.name,
+    parts: p.parts,
+    thumb: p.thumb,
+    updatedAt: p.updatedAt,
+    version: p.version,
+  });
+
   const load = async (id: string): Promise<StoredProject> => {
-    const p = await db.get<StoredProject>('projects', id);
-    if (!p) throw new ProjectError('Project not found', 404);
-    return p;
+    const raw = await db.get<StoredProject>('projects', id);
+    if (!raw) throw new ProjectError('Project not found', 404);
+    return normalizeStoredProject(raw);
   };
-  const prime = async (id: string, v: StoredVersion, names = Object.keys(v.files)): Promise<void> => {
-    for (const n of names) await hold(`p:${id}:${n}:${v.version}`, v.files[n]);
-    await hold(`p:${id}:thumb.png:0`, v.files['thumb.png']);
+
+  const lookListOf = (p: StoredProject, lookId?: string): { list: StoredLookVersion[]; targetLookId: string } => {
+    const targetLookId = lookId || primaryLookIdOf(p.manifest);
+    const list = p.lookVersions[targetLookId] ?? [];
+    return { list, targetLookId };
+  };
+
+  const lookVersionOf = (p: StoredProject, version: number | undefined, lookId?: string): { targetLookId: string; v: StoredLookVersion } => {
+    const { list, targetLookId } = lookListOf(p, lookId);
+    const v = version !== undefined ? list.find((x) => x.version === version) : list[list.length - 1];
+    if (!v) throw new ProjectError('Version not found', 404);
+    return { targetLookId, v };
+  };
+
+  const fileKey = (id: string, name: string, version: number | undefined, draft: boolean, lookId?: string): string => {
+    if (draft) return `d:${id}:${name}`;
+    const scope = lookId ? `${lookId}:` : '';
+    return `p:${id}:${scope}${name}:${version ?? 0}`;
+  };
+
+  const primeCurrent = async (p: StoredProject): Promise<void> => {
+    for (const [n, h] of Object.entries(p.files)) {
+      await hold(fileKey(p.id, n, undefined, false), h);
+      await hold(fileKey(p.id, n, p.version, false), h);
+    }
+    await hold(fileKey(p.id, 'thumb.png', undefined, false), p.thumb);
+    await hold(fileKey(p.id, 'thumb.png', p.version, false), p.thumb);
+  };
+
+  const primeLookVersion = async (id: string, lookId: string, v: StoredLookVersion, isPrimary: boolean): Promise<void> => {
+    for (const [n, h] of Object.entries(v.files)) {
+      await hold(fileKey(id, n, v.version, false, lookId), h);
+      if (isPrimary) await hold(fileKey(id, n, v.version, false), h);
+    }
+    await hold(fileKey(id, 'thumb.png', v.version, false, lookId), v.thumb);
+    if (isPrimary) await hold(fileKey(id, 'thumb.png', v.version, false), v.thumb);
   };
 
   const projects: PlatformServices['projects'] = {
     async deleteDraft(id) { await db.delete('drafts', id); },
     async deleteProject(id) { await load(id); await db.delete('projects', id); },
-    async fetchProjectFile(id, name, version, draft = false) {
-      const hash = draft ? (await db.get<StoredDraft>('drafts', id))?.files[name] : versionOf(await load(id), version).files[name];
+    async fetchProjectFile(id, name, version, draft = false, lookId) {
+      let hash: string | undefined;
+      if (draft) {
+        hash = (await db.get<StoredDraft>('drafts', id))?.files[name];
+      } else {
+        const p = await load(id);
+        if (version === undefined) {
+          hash = p.files[name];
+        } else {
+          const { v } = lookVersionOf(p, version, lookId);
+          hash = name === 'thumb.png' ? (v.thumb ?? undefined) : (v.files[name] ?? p.files[name]);
+        }
+      }
       const blob = hash ? await db.get<Blob>('blobs', hash) : undefined;
       if (!blob) throw new ProjectError(`file ${name}: 404`, 404);
       return blob;
@@ -92,11 +266,32 @@ export function createLocalPlatform({ db = memoryDb(), ai = {} }: LocalPlatformO
       for (const n of Object.keys(d.files)) await hold(`d:${id}:${n}`, d.files[n]);
       return { id: d.id, manifest: d.manifest, name: d.name, parts: d.parts, thumb: d.thumb, updatedAt: d.updatedAt };
     },
-    async getProject(id, version) {
+    async getProject(id, version, lookId) {
       const p = await load(id);
-      const v = versionOf(p, version);
-      await prime(id, v);
-      return { ...rowOf(p), manifest: v.manifest, parts: v.parts, thumb: v.thumb, version: v.version };
+      if (version === undefined) {
+        await primeCurrent(p);
+        return { ...rowOf(p), manifest: p.manifest, parts: p.parts, thumb: p.thumb, version: p.version };
+      }
+      const primaryId = primaryLookIdOf(p.manifest);
+      const { targetLookId, v } = lookVersionOf(p, version, lookId);
+      await primeLookVersion(id, targetLookId, v, targetLookId === primaryId);
+      if (lookId !== undefined) {
+        return {
+          ...rowOf(p),
+          manifest: v.manifest as unknown as ProjectDetail['manifest'],
+          parts: v.parts,
+          thumb: v.thumb,
+          version: v.version,
+        };
+      }
+      const merged = mergeLookIntoProjectManifest(p.manifest, p.thumb, targetLookId, v.manifest, v.thumb);
+      return {
+        ...rowOf(p),
+        manifest: (merged?.manifest ?? v.manifest) as unknown as ProjectDetail['manifest'],
+        parts: v.parts,
+        thumb: v.thumb,
+        version: v.version,
+      };
     },
     async listDrafts() {
       const rows = (await db.all<StoredDraft>('drafts')).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
@@ -104,62 +299,100 @@ export function createLocalPlatform({ db = memoryDb(), ai = {} }: LocalPlatformO
       return rows.map(({ id, name, parts, thumb, updatedAt }): DraftRow => ({ id, name, parts, thumb, updatedAt }));
     },
     async listProjects() {
-      const all = (await db.all<StoredProject>('projects')).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+      const all = (await db.all<StoredProject>('projects')).map(normalizeStoredProject).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
       for (const p of all) {
-        const latest = p.versions[p.versions.length - 1];
-        await hold(`p:${p.id}:thumb.png:0`, latest.thumb);
-        await hold(`p:${p.id}:thumb.png:${latest.version}`, latest.thumb);
+        await hold(fileKey(p.id, 'thumb.png', undefined, false), p.thumb);
+        await hold(fileKey(p.id, 'thumb.png', p.version, false), p.thumb);
       }
       return all.map(rowOf);
     },
-    async listVersions(id) {
+    async listVersions(id, lookId) {
       const p = await load(id);
-      for (const v of p.versions) await hold(`p:${id}:thumb.png:${v.version}`, v.thumb);
-      return [...p.versions].reverse().map(({ createdAt, note, parts, pinned, thumb, version }): VersionRow => ({ createdAt, note, parts, pinned, thumb, version }));
+      const primaryId = primaryLookIdOf(p.manifest);
+      const { list, targetLookId } = lookListOf(p, lookId);
+      for (const v of list) await primeLookVersion(id, targetLookId, v, targetLookId === primaryId);
+      return [...list].reverse().map((v, idx): VersionRow => ({
+        createdAt: v.createdAt,
+        current: idx === 0,
+        lookId: targetLookId,
+        note: v.note,
+        parts: v.parts,
+        pinned: v.pinned,
+        thumb: v.thumb,
+        version: v.version,
+      }));
     },
-    async noteVersion(id, version, note) {
+    async noteVersion(id, version, note, lookId) {
       const p = await load(id);
-      versionOf(p, version).note = note;
+      lookVersionOf(p, version, lookId).v.note = note;
       await db.put('projects', id, p);
     },
     newProjectId,
-    async pinVersion(id, version, pinned) {
+    async pinVersion(id, version, pinned, lookId) {
       const p = await load(id);
-      versionOf(p, version).pinned = pinned;
+      lookVersionOf(p, version, lookId).v.pinned = pinned;
       await db.put('projects', id, p);
     },
-    projectFileUrl: (id, name, version, draft = false) => urlOf(draft ? `d:${id}:${name}` : name === 'thumb.png' ? `p:${id}:thumb.png:${version ?? 0}` : `p:${id}:${name}:${version ?? 0}`),
-    async removeVersion(id, version) {
+    projectFileUrl: (id, name, version, draft = false, lookId) => urlOf(fileKey(id, name, version, draft, lookId)),
+    async removeVersion(id, version, lookId) {
       const p = await load(id);
-      if (p.versions[p.versions.length - 1].version === version) throw new ProjectError('The current version cannot be removed', 409);
-      p.versions = p.versions.filter((v) => v.version !== version);
+      const { list, targetLookId } = lookListOf(p, lookId);
+      if (!list.length) throw new ProjectError('Version not found', 404);
+      if (list[list.length - 1].version === version) throw new ProjectError('The current version cannot be removed', 409);
+      const next = list.filter((v) => v.version !== version);
+      if (next.length === list.length) throw new ProjectError('Version not found', 404);
+      p.lookVersions[targetLookId] = next;
       await db.put('projects', id, p);
     },
     async renameProject(id, name) {
       const p = await load(id);
-      const cur = versionOf(p);
-      const rawManifest = cur.manifest as unknown as Record<string, unknown>;
+      const rawManifest = p.manifest as unknown as Record<string, unknown>;
       const rawChar = rawManifest.character as { profile?: { name?: unknown } } | undefined;
       const hasProfileName = typeof rawChar?.profile?.name === 'string' && rawChar.profile.name.trim().length > 0;
       const nextManifest = {
         ...rawManifest,
         name,
         ...(hasProfileName ? { character: { ...rawChar, profile: { ...rawChar!.profile, name } } } : {}),
-      } as unknown as StoredVersion['manifest'];
+      } as unknown as ProjectDetail['manifest'];
       p.name = name;
+      p.manifest = nextManifest;
       p.updatedAt = new Date().toISOString();
-      p.versions.push({ ...cur, auto: false, createdAt: p.updatedAt, manifest: nextManifest, note: 'Renamed', pinned: false, version: cur.version + 1 });
       await db.put('projects', id, p);
       return rowOf(p);
     },
-    async restoreVersion(id, version) {
+    async restoreVersion(id, version, lookId) {
       const p = await load(id);
-      const v = versionOf(p, version);
+      const { targetLookId, v } = lookVersionOf(p, version, lookId);
+      const merged = mergeLookIntoProjectManifest(p.manifest, p.thumb, targetLookId, v.manifest, v.thumb);
+      if (!merged) throw new ProjectError('That version cannot be restored', 409);
       const now = new Date().toISOString();
+      const list = p.lookVersions[targetLookId] ?? [];
+      const nextVer = (list[list.length - 1]?.version ?? 0) + 1;
+      const nextEntry: StoredLookVersion = {
+        ...v,
+        auto: false,
+        createdAt: now,
+        note: `Restored from v${version}`,
+        pinned: false,
+        version: nextVer,
+      };
+      list.push(nextEntry);
+      while (list.length > MAX_VERSIONS) {
+        const drop = list.findIndex((x, i) => !x.pinned && i < list.length - 1);
+        if (drop < 0) break;
+        list.splice(drop, 1);
+      }
+      p.lookVersions[targetLookId] = list;
+      p.manifest = merged.manifest as ProjectDetail['manifest'];
+      p.parts = merged.parts;
+      p.thumb = merged.thumb;
+      p.files = filesFromManifest(p.manifest, p.thumb);
+      if (targetLookId === primaryLookIdOf(p.manifest)) p.version = nextVer;
       p.updatedAt = now;
-      p.versions.push({ ...v, auto: false, createdAt: now, note: `Restored v${version}`, pinned: false, version: p.versions[p.versions.length - 1].version + 1 });
       await db.put('projects', id, p);
-      return rowOf(p);
+      await primeCurrent(p);
+      await primeLookVersion(id, targetLookId, nextEntry, targetLookId === primaryLookIdOf(p.manifest));
+      return { ...rowOf(p), lookVersion: nextVer };
     },
     async saveDraft(input) {
       const stored = await storeFiles(input);
@@ -173,23 +406,83 @@ export function createLocalPlatform({ db = memoryDb(), ai = {} }: LocalPlatformO
       const id = input.id ?? newProjectId();
       const stored = await storeFiles(input);
       const now = new Date().toISOString();
-      const p = (await db.get<StoredProject>('projects', id)) ?? { createdAt: now, id, name: input.name, updatedAt: now, versions: [] };
-      const last = p.versions[p.versions.length - 1];
-      const next: StoredVersion = { auto: !!input.auto, createdAt: now, files: stored.files, manifest: stored.manifest, note: input.auto ? AUTO_NOTE : (input.note ?? ''), parts: input.manifest.parts.length, pinned: false, thumb: stored.thumb, version: (last?.version ?? 0) + 1 };
-      // an autosave takes the place of the autosave before it instead of adding to the history
-      if (input.auto && last?.auto && !last.pinned) p.versions[p.versions.length - 1] = { ...next, version: last.version };
-      else p.versions.push(next);
-      // keep the newest versions; pinned ones are never dropped
-      while (p.versions.length > MAX_VERSIONS) {
-        const drop = p.versions.findIndex((v, i) => !v.pinned && i < p.versions.length - 1);
-        if (drop < 0) break;
-        p.versions.splice(drop, 1);
+      const rawExisting = await db.get<StoredProject>('projects', id);
+      const p: StoredProject = rawExisting
+        ? normalizeStoredProject(rawExisting)
+        : {
+          createdAt: now,
+          files: stored.files,
+          id,
+          lookVersions: {},
+          manifest: stored.manifest,
+          name: input.name,
+          parts: input.manifest.parts.length,
+          thumb: stored.thumb,
+          updatedAt: now,
+          version: 0,
+        };
+
+      const snapshots = extractLookSnapshots(stored.manifest, stored.thumb);
+      const activeLookIds = new Set(snapshots.map((s) => s.lookId));
+      const primaryId = primaryLookIdOf(stored.manifest);
+      const manualNote = !input.auto && (input.note?.trim() ?? '');
+      const targetNoteLookId = input.lookId && activeLookIds.has(input.lookId) ? input.lookId : primaryId;
+
+      // Drop version histories for looks that were removed from this character.
+      for (const existingLookId of Object.keys(p.lookVersions)) {
+        if (!activeLookIds.has(existingLookId)) delete p.lookVersions[existingLookId];
       }
+
+      for (const snap of snapshots) {
+        const list = p.lookVersions[snap.lookId] ?? [];
+        const last = list[list.length - 1];
+        const lastFp = last
+          ? lookSnapshotFingerprint({ lookId: snap.lookId, manifest: last.manifest, thumb: last.thumb })
+          : null;
+        const changed = lastFp === null || lastFp !== snap.fingerprint;
+        const forceManual = Boolean(manualNote && snap.lookId === targetNoteLookId);
+        const forceFirstSave = !rawExisting;
+
+        if (changed || forceManual || forceFirstSave) {
+          const next: StoredLookVersion = {
+            auto: !!input.auto,
+            createdAt: now,
+            files: lookFilesOf(snap.manifest, snap.thumb, snap.lookId),
+            manifest: snap.manifest,
+            note: input.auto ? AUTO_NOTE : (snap.lookId === targetNoteLookId ? (input.note ?? '') : ''),
+            parts: snap.parts,
+            pinned: false,
+            thumb: snap.thumb,
+            version: (last?.version ?? 0) + 1,
+          };
+          // an autosave takes the place of the autosave before it instead of adding to the history
+          if (input.auto && last?.auto && !last.pinned) list[list.length - 1] = { ...next, version: last.version };
+          else list.push(next);
+          while (list.length > MAX_VERSIONS) {
+            const drop = list.findIndex((v, i) => !v.pinned && i < list.length - 1);
+            if (drop < 0) break;
+            list.splice(drop, 1);
+          }
+          p.lookVersions[snap.lookId] = list;
+        }
+      }
+
+      const primaryList = p.lookVersions[primaryId] ?? [];
+      p.version = primaryList[primaryList.length - 1]?.version ?? 1;
       p.name = input.name;
+      p.manifest = stored.manifest;
+      p.parts = stored.manifest.parts.length;
+      p.thumb = stored.thumb;
+      p.files = stored.files;
       p.updatedAt = now;
+
       await db.put('projects', id, p);
       await db.delete('drafts', id);
-      await prime(id, p.versions[p.versions.length - 1]);
+      await primeCurrent(p);
+      for (const snap of snapshots) {
+        const latest = p.lookVersions[snap.lookId]?.[p.lookVersions[snap.lookId].length - 1];
+        if (latest) await primeLookVersion(id, snap.lookId, latest, snap.isPrimary);
+      }
       return rowOf(p);
     },
   };

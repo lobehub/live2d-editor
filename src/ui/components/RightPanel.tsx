@@ -515,9 +515,9 @@ function SettingsTab({ onPaintPart }: { onPaintPart: (id: string) => void }) {
       <PanelBlock data-testid="settings-versions" gap={8} padding={12}>
         <Flexbox align={'center'} gap={8} horizontal justify={'space-between'}>
           <Text weight={600}>{t('ver.title')}</Text>
-          {project && <Text fontSize={12} type={'secondary'}>{project.name}</Text>}
+          {project && <Text ellipsis fontSize={12} type={'secondary'}>{studio.currentLookName() || t('looks.main')}</Text>}
         </Flexbox>
-        {project ? <VersionList project={project} rev={s.projectsRev} /> : <Text fontSize={12} type={'secondary'}>{t('ver.none')}</Text>}
+        {project ? <VersionList lookId={s.lookId} project={project} rev={s.projectsRev} /> : <Text fontSize={12} type={'secondary'}>{t('ver.none')}</Text>}
       </PanelBlock>
       <PanelBlock gap={8} padding={12}>
         <Text weight={600}>{t('tab.export')}</Text>
