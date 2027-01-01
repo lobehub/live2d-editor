@@ -7,6 +7,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { parseImportParams, stripImportParams } from '../lib/importUrl.ts';
 import { fetchImportFile } from '../platform/index.ts';
 import { AccountProvider, useAccount } from './account.tsx';
+import { ExplodePanel } from './components/ExplodePanel.tsx';
 import { StageSkeleton } from './components/LoadingSkeleton.tsx';
 import { LeftPanel } from './components/LeftPanel.tsx';
 import { RightPanel } from './components/RightPanel.tsx';
@@ -170,6 +171,7 @@ function Shell({ studio }: { studio: Studio }) {
       )}
       <LeftPanel />
       <TopBar />
+      <ExplodePanel />
       <RightPanel />
       <div className={styles.dock} data-dock="">
         <Button icon={UserRound} onClick={() => toggle('left')} shape={'round'} variant={sheet === 'left' ? 'primary' : 'outline'}>{t('dock.control')}</Button>

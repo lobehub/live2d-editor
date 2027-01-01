@@ -1,4 +1,4 @@
-import { Button, Flexbox, Modal, Popover, Segmented, Slider, Switch, Text, Tooltip } from '@lobehub/ui';
+import { Button, Flexbox, Modal, Popover, Segmented, Switch, Text, Tooltip } from '@lobehub/ui';
 import { AudioLines, Box, Camera, Check, ChevronDown, Eye, Grid3x3, Hand, Images, LogIn, RotateCcw, Save, Volume2, VolumeX } from 'lucide-react';
 import { useState } from 'react';
 
@@ -39,9 +39,9 @@ export function saveButtonState(s: Pick<Snapshot, 'projectId' | 'saving' | 'unsa
   };
 }
 
-/** True when any diagnostic canvas overlay (wireframe mesh or 3D layer explode) is active inside the View menu. */
-export function hasActiveViewOverlay(s: Pick<Snapshot, 'explode' | 'mesh'>): boolean {
-  return s.mesh || s.explode;
+/** True when any diagnostic canvas overlay inside the View menu (wireframe mesh) is active. */
+export function hasActiveViewOverlay(s: Pick<Snapshot, 'mesh'>): boolean {
+  return s.mesh;
 }
 
 export function TopBar() {
@@ -102,42 +102,6 @@ export function TopBar() {
             size={'small'}
           />
         </label>
-        <label
-          aria-disabled={!s.model}
-          className={styles.topPopRow}
-          style={!s.model ? { cursor: 'not-allowed', opacity: 0.45 } : undefined}
-          title={t('explode.hint')}
-        >
-          <Flexbox align={'center'} gap={6} horizontal>
-            <Box size={14} />
-            <Text fontSize={12}>{t('explode.btn')}</Text>
-          </Flexbox>
-          <Switch
-            checked={s.explode}
-            data-toggle="explode"
-            disabled={!s.model}
-            onChange={(checked) => studio.setExplode(checked)}
-            size={'small'}
-          />
-        </label>
-        {s.explode && (
-          <div className={styles.topPopSub} data-explode-panel="">
-            <Flexbox align={'center'} horizontal justify={'space-between'}>
-              <Text fontSize={12} weight={600}>{t('explode.amount')}</Text>
-              <Button onClick={studio.resetOrbit} size={'small'} variant={'outline'}>{t('explode.reset')}</Button>
-            </Flexbox>
-            <Slider
-              data-explode-amount=""
-              max={100}
-              min={0}
-              onChange={(v) => studio.setExplodeAmount(v / 100)}
-              step={1}
-              unit={'%'}
-              value={Math.round(s.explodeAmount * 100)}
-            />
-            <Text fontSize={11} type={'secondary'}>{t('explode.tip')}</Text>
-          </div>
-        )}
       </Flexbox>
 
       <div className={styles.topPopDivider} />
@@ -176,7 +140,7 @@ export function TopBar() {
 
   return (
     <Flexbox className={styles.top} data-top="" horizontal>
-      {/* Island 1: Canvas view dropdown + icon-only reset & snapshot */}
+      {/* Island 1: Canvas view dropdown + standalone 3D explode + icon-only reset & snapshot */}
       <div className={styles.topIsland} data-top-island="view">
         <Popover
           content={viewPopover}
@@ -199,6 +163,21 @@ export function TopBar() {
             {viewActive && <span aria-hidden className={styles.topDot} data-testid="view-active-dot" />}
           </Button>
         </Popover>
+        <Tooltip title={t('explode.hint')}>
+          <Button
+            aria-pressed={s.explode}
+            data-active={s.explode ? '' : undefined}
+            data-toggle="explode"
+            disabled={!s.model}
+            icon={Box}
+            onClick={() => studio.setExplode(!s.explode)}
+            shape={'round'}
+            size={'small'}
+            variant={'text'}
+          >
+            {t('explode.btn')}
+          </Button>
+        </Tooltip>
         <div aria-hidden className={styles.topSep} />
         <Tooltip title={t('resetView')}>
           <Button
