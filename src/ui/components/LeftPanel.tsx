@@ -481,15 +481,7 @@ export function LeftPanel() {
         <CreationsPane onAiSplit={(item) => { setGalleryOpen(false); openAi(item); }} onClose={() => setGalleryOpen(false)} wb={wb} />
       </Modal>
       <Modal destroyOnHidden footer={null} onCancel={() => setVoicesOpen(false)} open={voicesOpen} title={t('voices.title')} width={640}>
-        <VoiceLibraryPane
-          onClose={() => setVoicesOpen(false)}
-          onStartClone={() => {
-            setVoicesOpen(false);
-            setPanelSection('voice');
-            setPanelOpen(true);
-          }}
-          wb={wb}
-        />
+        <VoiceLibraryPane onClose={() => setVoicesOpen(false)} wb={wb} />
       </Modal>
 
       {(s.model || s.unsaved) && (

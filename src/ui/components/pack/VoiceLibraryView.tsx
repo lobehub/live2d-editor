@@ -1,9 +1,10 @@
 import { ActionIcon, Button, DropdownMenu, Flexbox, Input, Segmented, Tag, Text, createStaticStyles, cssVar } from '@lobehub/ui';
-import { AudioLines, Check, Loader2, Mic, MoreHorizontal, Pencil, Play, Square, Trash2, X } from 'lucide-react';
+import { ArrowLeft, AudioLines, Check, Loader2, Mic, MoreHorizontal, Pencil, Play, Square, Trash2, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import {
   deleteVoice,
+  hasVoiceClone,
   listVoices,
   renameVoice,
   type VoiceLibraryItem,
@@ -16,6 +17,7 @@ import { usePack } from '../../packDraft.ts';
 import { useSnapshot, useStudio } from '../../store.tsx';
 import { Gate } from '../workbench/Gate.tsx';
 import type { Workbench } from '../workbench/useWorkbench.ts';
+import { VoiceCloneForm } from './VoiceCloneForm.tsx';
 
 const VENDOR_LABEL: Record<VoiceVendor, string> = {
   elevenlabs: 'ElevenLabs',
@@ -88,17 +90,17 @@ export interface VoiceLibraryViewProps {
   /** Compact mode renders inside VoicePane without modal chrome or vendor filter tabs. */
   compact?: boolean;
   onClose?: () => void;
-  onStartClone?: () => void;
   refreshKey?: number;
 }
 
-export function VoiceLibraryView({ compact = false, onClose, onStartClone, refreshKey = 0 }: VoiceLibraryViewProps) {
+export function VoiceLibraryView({ compact = false, onClose, refreshKey = 0 }: VoiceLibraryViewProps) {
   const studio = useStudio();
   const account = useAccount();
   const s = useSnapshot();
   const pack = studio.pack;
   const p = usePack(pack);
 
+  const [mode, setMode] = useState<'list' | 'clone'>('list');
   const [items, setItems] = useState<VoiceLibraryItem[] | null>(null);
   const [error, setError] = useState('');
   const [filter, setFilter] = useState<Filter>('all');
@@ -214,6 +216,34 @@ export function VoiceLibraryView({ compact = false, onClose, onStartClone, refre
     }
   };
 
+  const canClone = !compact && hasVoiceClone();
+
+  if (!compact && mode === 'clone') {
+    return (
+      <Flexbox data-testid="voice-library-clone" gap={10}>
+        <Flexbox align={'center'} gap={6} horizontal>
+          <Button
+            data-testid="voices-back"
+            icon={ArrowLeft}
+            onClick={() => setMode('list')}
+            size={'small'}
+            type={'text'}
+          >
+            {t('voices.backToList')}
+          </Button>
+          <Text fontSize={13} weight={600}>{t('voices.newClone')}</Text>
+        </Flexbox>
+        <VoiceCloneForm
+          allowOptionalApply
+          onSuccess={() => {
+            setMode('list');
+            load();
+          }}
+        />
+      </Flexbox>
+    );
+  }
+
   if (items === null) {
     return (
       <Flexbox align={'center'} gap={6} horizontal style={{ padding: compact ? '6px 0' : '24px 0' }}>
@@ -241,11 +271,14 @@ export function VoiceLibraryView({ compact = false, onClose, onStartClone, refre
             size={'small'}
             value={filter}
           />
-          {onStartClone && (
+          {canClone && (
             <Button
               data-testid="voices-new-clone"
               icon={Mic}
-              onClick={onStartClone}
+              onClick={() => {
+                stopAudio();
+                setMode('clone');
+              }}
               size={'small'}
               variant={'primary'}
             >
@@ -265,8 +298,16 @@ export function VoiceLibraryView({ compact = false, onClose, onStartClone, refre
             <AudioLines size={24} style={{ color: cssVar.colorTextQuaternary }} />
             <Text fontSize={13} weight={500}>{t('voices.emptyTitle')}</Text>
             <Text fontSize={12} style={{ maxWidth: 360 }} type={'secondary'}>{t('voices.emptyHint')}</Text>
-            {onStartClone && (
-              <Button icon={Mic} onClick={onStartClone} size={'small'} variant={'primary'}>
+            {canClone && (
+              <Button
+                icon={Mic}
+                onClick={() => {
+                  stopAudio();
+                  setMode('clone');
+                }}
+                size={'small'}
+                variant={'primary'}
+              >
                 {t('voices.newClone')}
               </Button>
             )}
@@ -400,16 +441,14 @@ export function VoiceLibraryView({ compact = false, onClose, onStartClone, refre
 
 export function VoiceLibraryPane({
   onClose,
-  onStartClone,
   wb,
 }: {
   onClose?: () => void;
-  onStartClone?: () => void;
   wb: Workbench;
 }) {
   return (
     <Gate intent={{ modal: 'voices' }} wb={wb}>
-      <VoiceLibraryView onClose={onClose} onStartClone={onStartClone} refreshKey={wb.refreshKey} />
+      <VoiceLibraryView onClose={onClose} refreshKey={wb.refreshKey} />
     </Gate>
   );
 }
