@@ -1,19 +1,9 @@
-import { ActionIcon, Button, Flexbox, Input, Segmented, Switch, Text, TextArea, cssVar } from '@lobehub/ui';
-import { Download, Loader2, Mic, Play, Sparkles, Square, Trash2, Upload } from 'lucide-react';
+import { ActionIcon, Button, Flexbox, Input, Segmented, Text, TextArea } from '@lobehub/ui';
+import { Download, Loader2, Play, Sparkles, Square, Trash2, Upload } from 'lucide-react';
 import { useRef, useState } from 'react';
 
 import { isInsufficientCredits } from '../../../lib/billing.ts';
-import {
-  CLONE_MEDIA_ACCEPT,
-  CLONE_MIN_RECOMMENDED_SEC,
-  type ClipRange,
-  type DecodedCloneAudio,
-  MAX_CLONE_SOURCE_BYTES,
-  decodeCloneMediaFile,
-  exportTrimmedCloneWav,
-  isSupportedCloneMediaFile,
-} from '../../../lib/voiceCloneAudio.ts';
-import { cloneVoice, hasVoiceClone, hasVoiceLibrary, NotSignedInError, saveVoice } from '../../../platform/index.ts';
+import { hasVoiceClone, hasVoiceLibrary, NotSignedInError } from '../../../platform/index.ts';
 import { useAccount } from '../../account.tsx';
 import { t } from '../../i18n.ts';
 import type { VoicePresetId } from '../../../core/voicePresets.ts';
@@ -22,21 +12,14 @@ import { useStudio } from '../../store.tsx';
 import { PanelBlock } from '../PanelBlock.tsx';
 import { CreditNotice } from '../workbench/CreditNotice.tsx';
 import { InlineSignInBar } from '../workbench/Gate.tsx';
-import { VoiceCloneTrimmer } from './VoiceCloneTrimmer.tsx';
-import { notifyVoicesChanged, VoiceLibraryView } from './VoiceLibraryView.tsx';
+import { VoiceCloneForm } from './VoiceCloneForm.tsx';
+import { VoiceLibraryView } from './VoiceLibraryView.tsx';
 import { VoiceProgressBar } from './VoiceProgressBar.tsx';
 
 const extOf = (name: string): 'mp3' | 'ogg' | 'wav' | null => {
   const e = name.split('.').pop()?.toLowerCase();
   return e === 'mp3' || e === 'ogg' || e === 'wav' ? e : null;
 };
-
-type CloneProviderId = 'minimax' | 'fishaudio' | 'elevenlabs';
-const CLONE_PROVIDERS: { label: string; minRecommendedSec: number; model: string; value: CloneProviderId }[] = [
-  { label: 'MiniMax', minRecommendedSec: CLONE_MIN_RECOMMENDED_SEC, model: 'speech-2.8-turbo', value: 'minimax' },
-  { label: 'Fish Audio', minRecommendedSec: CLONE_MIN_RECOMMENDED_SEC, model: 's2.1-pro', value: 'fishaudio' },
-  { label: 'ElevenLabs', minRecommendedSec: CLONE_MIN_RECOMMENDED_SEC, model: 'eleven_v4', value: 'elevenlabs' },
-];
 
 export function VoicePane() {
   const studio = useStudio();
@@ -48,16 +31,6 @@ export function VoicePane() {
   const [billingError, setBillingError] = useState<unknown>(null);
   const lastAction = useRef<(() => void) | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
-  const cloneFileRef = useRef<HTMLInputElement>(null);
-  const [cloneProvider, setCloneProvider] = useState<CloneProviderId>('minimax');
-  const [cloneName, setCloneName] = useState('');
-  const [cloneText, setCloneText] = useState('');
-  const [cloneDenoise, setCloneDenoise] = useState(true);
-  const [decodedCloneAudio, setDecodedCloneAudio] = useState<DecodedCloneAudio | null>(null);
-  const [cloneRange, setCloneRange] = useState<ClipRange | null>(null);
-  const [decodingCloneAudio, setDecodingCloneAudio] = useState(false);
-  const [cloneDragOver, setCloneDragOver] = useState(false);
-  const [cloning, setCloning] = useState(false);
   const clean = text.trim();
 
   const handleAiError = (e: unknown) => {
@@ -127,86 +100,6 @@ export function VoicePane() {
     setText('');
   };
 
-  const pickCloneFile = async (f: File) => {
-    if (!isSupportedCloneMediaFile(f)) {
-      studio.say(t('pack.cloneAudioType'));
-      return;
-    }
-    if (f.size === 0 || f.size > MAX_CLONE_SOURCE_BYTES) {
-      studio.say(t('pack.cloneSizeLimit'));
-      return;
-    }
-    setDecodingCloneAudio(true);
-    try {
-      const decoded = await decodeCloneMediaFile(f);
-      setDecodedCloneAudio(decoded);
-      setCloneRange(decoded.recommendedRange);
-      if (!cloneName.trim()) {
-        setCloneName(p.profile.name.trim() || f.name.replace(/\.[^.]+$/, ''));
-      }
-    } catch {
-      studio.say(t('pack.cloneDecodeFailed'));
-    } finally {
-      setDecodingCloneAudio(false);
-    }
-  };
-
-  const runCloneVoice = async () => {
-    if (!decodedCloneAudio || !cloneRange || !account.user) return;
-    lastAction.current = () => { void runCloneVoice(); };
-    const providerMeta = CLONE_PROVIDERS.find((item) => item.value === cloneProvider) ?? CLONE_PROVIDERS[0];
-    const name = cloneName.trim() || p.profile.name.trim() || 'Character Voice';
-    setBillingError(null);
-    setCloning(true);
-    try {
-      const exported = await exportTrimmedCloneWav(decodedCloneAudio.buffer, cloneRange, {
-        fileName: decodedCloneAudio.fileName,
-        normalize: cloneDenoise,
-      });
-      const res = await cloneVoice({
-        audio: exported.blob,
-        fileName: exported.fileName,
-        model: providerMeta.model,
-        name,
-        normalizeVolume: cloneDenoise,
-        provider: cloneProvider,
-        removeBackgroundNoise: cloneDenoise,
-        ...(cloneText.trim() ? { text: cloneText.trim() } : {}),
-      });
-      pack.setSpeech({
-        credit: t('pack.cloneCredit').replace('{provider}', providerMeta.label).replace('{name}', res.name),
-        model: res.model ?? providerMeta.model,
-        provider: res.provider,
-        voice: res.voiceId,
-      });
-      if (hasVoiceLibrary()) {
-        try {
-          await saveVoice({
-            model: res.model ?? providerMeta.model,
-            name: res.name,
-            provider: res.provider,
-            sampleAudio: exported.blob,
-            sampleSec: exported.durationSec,
-            sourceVendor: cloneProvider,
-            voiceId: res.voiceId,
-          });
-          notifyVoicesChanged();
-        } catch {
-          // Saving into personal voice library is best-effort; cloning already succeeded.
-        }
-      }
-      setDecodedCloneAudio(null);
-      setCloneRange(null);
-      setCloneText('');
-      studio.say(t('pack.cloneDone').replace('{id}', res.voiceId));
-      void account.refreshBilling();
-    } catch (e) {
-      handleAiError(e);
-    } finally {
-      setCloning(false);
-    }
-  };
-
   return (
     <>
       <PanelBlock gap={8} padding={12}>
@@ -245,103 +138,9 @@ export function VoicePane() {
         </PanelBlock>
       )}
       {hasVoiceClone() && (
-        <PanelBlock
-          gap={8}
-          onDragLeave={() => setCloneDragOver(false)}
-          onDragOver={(e) => {
-            if (cloning || decodingCloneAudio) return;
-            e.preventDefault();
-            setCloneDragOver(true);
-          }}
-          onDrop={(e) => {
-            e.preventDefault();
-            setCloneDragOver(false);
-            if (cloning || decodingCloneAudio) return;
-            const f = e.dataTransfer.files?.[0];
-            if (f) void pickCloneFile(f);
-          }}
-          padding={12}
-          style={cloneDragOver ? { outline: `1.5px dashed ${cssVar.colorPrimary}`, outlineOffset: -2 } : undefined}
-        >
+        <PanelBlock gap={8} padding={12}>
           <Text fontSize={12} type={'secondary'} weight={600}>{t('pack.cloneTitle')}</Text>
-          <Text fontSize={12} type={'secondary'}>{t('pack.cloneHint')}</Text>
-          <Segmented
-            data-testid="clone-provider"
-            onChange={(v) => setCloneProvider(v as CloneProviderId)}
-            options={CLONE_PROVIDERS.map(({ label, value }) => ({ label, value }))}
-            size={'small'}
-            value={cloneProvider}
-          />
-          <Input
-            data-testid="clone-name"
-            onChange={(e) => setCloneName(e.target.value)}
-            placeholder={t('pack.cloneNamePh')}
-            value={cloneName}
-          />
-          <Input
-            data-testid="clone-text"
-            onChange={(e) => setCloneText(e.target.value)}
-            placeholder={t('pack.cloneTextPh')}
-            value={cloneText}
-          />
-          {decodedCloneAudio && cloneRange && (
-            <VoiceCloneTrimmer
-              audio={decodedCloneAudio}
-              disabled={cloning || decodingCloneAudio}
-              minRecommendedSec={
-                CLONE_PROVIDERS.find((item) => item.value === cloneProvider)?.minRecommendedSec
-              }
-              onChange={setCloneRange}
-              onClear={() => {
-                setDecodedCloneAudio(null);
-                setCloneRange(null);
-              }}
-              range={cloneRange}
-            />
-          )}
-          <Flexbox align={'center'} gap={8} horizontal justify={'space-between'}>
-            <Text fontSize={12} type={'secondary'}>{t('pack.cloneDenoise')}</Text>
-            <Switch
-              checked={cloneDenoise}
-              data-testid="clone-denoise"
-              disabled={cloning}
-              onChange={setCloneDenoise}
-              size={'small'}
-            />
-          </Flexbox>
-          <Flexbox gap={6} horizontal>
-            <Button
-              data-testid="clone-pick"
-              disabled={cloning || decodingCloneAudio}
-              icon={decodingCloneAudio ? Loader2 : Upload}
-              loading={decodingCloneAudio}
-              onClick={() => cloneFileRef.current?.click()}
-              style={{ flex: 1 }}
-            >
-              {decodingCloneAudio
-                ? t('pack.cloneDecoding')
-                : decodedCloneAudio
-                  ? t('pack.cloneReplace')
-                  : t('pack.clonePick')}
-            </Button>
-            <Button
-              data-testid="clone-submit"
-              disabled={!decodedCloneAudio || !cloneRange || cloning || decodingCloneAudio || !account.user}
-              icon={cloning ? Loader2 : Mic}
-              loading={cloning}
-              onClick={() => void runCloneVoice()}
-              variant={'primary'}
-            >
-              {t('pack.cloneStart')}
-            </Button>
-          </Flexbox>
-          <input
-            accept={CLONE_MEDIA_ACCEPT}
-            hidden
-            onChange={(e) => { const f = e.target.files?.[0]; if (f) void pickCloneFile(f); e.target.value = ''; }}
-            ref={cloneFileRef}
-            type="file"
-          />
+          <VoiceCloneForm defaultName={p.profile.name} />
         </PanelBlock>
       )}
       <PanelBlock gap={8} padding={12}>
