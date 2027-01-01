@@ -46,7 +46,9 @@ const LANG_ITEMS: { label: string; value: Lang }[] = [
 
 const leftTabStyles = createStaticStyles(({ css }) => ({
   tabBar: css`
+    flex: none;
     overflow-x: auto;
+    overflow-y: hidden;
     scrollbar-width: none;
 
     &::-webkit-scrollbar {

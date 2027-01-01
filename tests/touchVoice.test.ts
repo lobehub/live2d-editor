@@ -100,6 +100,8 @@ it('hosts CharacterPane, VoicePane, and TouchPane in LeftPanel tabs and retires 
   expect(existsSync(resolve(ROOT, 'src/ui/components/pack/CharacterPanel.tsx'))).toBe(false);
   expect(leftPanel).not.toContain('CharacterPanel');
   expect(charCard).not.toContain('open-character-panel');
+  // overflow-x: auto inside a column flexbox must not shrink vertically when content overflows
+  expect(leftPanel).toMatch(/tabBar:\s*css`[\s\S]*?flex:\s*none;[\s\S]*?overflow-x:\s*auto;[\s\S]*?overflow-y:\s*hidden;/);
   expect(leftPanel).toContain("{ key: 'character', label: t('tab.character') }");
   expect(leftPanel).toContain("{ key: 'voice', label: t('tab.voice') }");
   expect(leftPanel).toContain("{ key: 'touch', label: t('tab.touch') }");
