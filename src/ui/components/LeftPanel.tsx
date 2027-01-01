@@ -1,4 +1,4 @@
-import { ActionIcon, Button, DropdownMenu, Flexbox, Modal, Switch, Tabs, Tag, Text } from '@lobehub/ui';
+import { ActionIcon, Button, DropdownMenu, Flexbox, Modal, Switch, Tabs, Tag, Text, createStaticStyles } from '@lobehub/ui';
 import { PanelBlock } from './PanelBlock';
 import { Check, Languages, Layers, Moon, ScanFace, Sun } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
@@ -17,7 +17,7 @@ import { SplitWizardModal, type WizardTarget } from './workbench/SplitWizardModa
 import { LeftSkeleton, useBooting } from './LoadingSkeleton.tsx';
 import { LooksPane } from './LooksPane.tsx';
 import { CharacterCard } from './pack/CharacterCard.tsx';
-import { CharacterPanel } from './pack/CharacterPanel.tsx';
+import { CharacterPane } from './pack/CharacterPane.tsx';
 import { TouchPane } from './pack/TouchPane.tsx';
 import { VoiceLibraryPane } from './pack/VoiceLibraryView.tsx';
 import { VoicePane } from './pack/VoicePane.tsx';
@@ -43,6 +43,22 @@ const LANG_ITEMS: { label: string; value: Lang }[] = [
   { label: '日本語', value: 'ja' },
 ];
 
+
+const leftTabStyles = createStaticStyles(({ css }) => ({
+  tabBar: css`
+    overflow-x: auto;
+    scrollbar-width: none;
+
+    &::-webkit-scrollbar {
+      display: none;
+    }
+
+    [role='tab'] {
+      padding-inline: 8px;
+      white-space: nowrap;
+    }
+  `,
+}));
 
 function Section({ children, title }: { children: React.ReactNode; title: string }) {
   return (
@@ -86,18 +102,14 @@ export function LeftPanel() {
   const [voicesModal, setVoicesModal] = useState<'clone' | 'list' | null>(null);
   // the character list is a dialog opened from the character card (switch to another character)
   const [listOpen, setListOpen] = useState(false);
-  const [panelOpen, setPanelOpen] = useState(false);
   useEffect(() => {
-    const open = () => { setPanelOpen(false); setTab('voice'); };
+    const open = () => setTab('voice');
     window.addEventListener('studio:edit-voice', open);
     return () => window.removeEventListener('studio:edit-voice', open);
   }, []);
   // the new-work dialog picks where creating begins; uploading goes straight to the file picker
   useEffect(() => {
-    const on = (e: Event) => {
-      setPanelOpen(false);
-      setTab((e as CustomEvent<string>).detail);
-    };
+    const on = (e: Event) => setTab((e as CustomEvent<string>).detail);
     const mark = (e: Event) => { target.current = (e as CustomEvent<string>).detail === 'look' ? 'look' : 'character'; };
     const upload = (e: Event) => { mark(e); aiRef.current?.click(); };
     const gallery = (e: Event) => { mark(e); setGalleryOpen(true); };
@@ -348,16 +360,17 @@ export function LeftPanel() {
         onAiSplit={(url) => void openAi(url)}
         wb={wb}
       />
-      {!booting && <CharacterCard onEdit={() => setPanelOpen(true)} onPrefetch={() => prefetchWorks(wb.user?.id ?? null)} onSwitch={() => setListOpen(true)} />}
+      {!booting && <CharacterCard onEdit={() => setTab('character')} onPrefetch={() => prefetchWorks(wb.user?.id ?? null)} onSwitch={() => setListOpen(true)} />}
 
 
       {booting && <LeftSkeleton />}
       {!booting && (
         <>
-      <PanelBlock className={styles.sticky} padding={4}>
+      <PanelBlock className={[styles.sticky, leftTabStyles.tabBar].join(' ')} padding={4}>
         <Tabs
           activeKey={tab}
           items={[
+            { key: 'character', label: t('tab.character') },
             { key: 'looks', label: t('looks.title') },
             { key: 'control', label: t('tab.control') },
             { key: 'split', label: t('tab.split') },
@@ -370,6 +383,7 @@ export function LeftPanel() {
         />
       </PanelBlock>
 
+      {tab === 'character' && <CharacterPane />}
       {tab === 'looks' && <LooksPane />}
       {tab === 'control' && (
         <>
@@ -472,7 +486,7 @@ export function LeftPanel() {
       )}
       <Modal destroyOnHidden footer={null} onCancel={() => setListOpen(false)} open={listOpen} title={t('chars.title')} width={'min(1040px, 94vw)'}>
         <div data-testid="character-list" style={{ height: 'min(640px, 74vh)', overflowY: 'auto' }}>
-          <WorksPane cards onEdit={() => { setListOpen(false); setPanelOpen(true); }} onNew={() => { setListOpen(false); setCreateOpen('character'); }} onPicked={() => setListOpen(false)} wb={wb} />
+          <WorksPane cards onEdit={() => { setListOpen(false); setTab('character'); }} onNew={() => { setListOpen(false); setCreateOpen('character'); }} onPicked={() => setListOpen(false)} wb={wb} />
         </div>
       </Modal>
       <CreateModal onClose={() => setCreateOpen(null)} open={createOpen !== null} target={createOpen ?? 'character'} wb={wb} />
@@ -487,7 +501,6 @@ export function LeftPanel() {
         target={wizard?.target ?? 'character'}
         wb={wb}
       />
-      <CharacterPanel onClose={() => setPanelOpen(false)} open={panelOpen} />
       <Modal destroyOnHidden footer={null} onCancel={() => setGalleryOpen(false)} open={galleryOpen} title={t('tab.works')} width={720}>
         <CreationsPane onAiSplit={(item) => { setGalleryOpen(false); openAi(item); }} onClose={() => setGalleryOpen(false)} wb={wb} />
       </Modal>
