@@ -38,6 +38,8 @@ export interface PlatformServices {
     /** A link an image tag can show for a generated picture's address. */
     generatedImageUrl(url: string): string;
     generateImage(req: GenerateRequest, opts?: { onStatus?: (s: string) => void; signal?: AbortSignal }): Promise<GeneratedImage>;
+    /** Optional batch generation returning 1–4 candidate images for `req.imageNum`. */
+    generateImages?(req: GenerateRequest, opts?: { onStatus?: (s: string) => void; signal?: AbortSignal }): Promise<GeneratedImage[]>;
     synthesizeSpeech(text: string, opts?: SpeechOptions): Promise<{ blob: Blob; ext: 'mp3' | 'ogg' | 'wav' }>;
     uploadReference(blob: Blob, fileName: string): Promise<string>;
   };

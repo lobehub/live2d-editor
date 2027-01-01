@@ -41,11 +41,11 @@ function CharacterCover({ label, src }: { label: string; src?: string }) {
 
 const BUILTIN = 'builtin:';
 
-/** “AI generate”: the form and the picture side by side. */
+/** “AI Character Studio”: two-column character workbench with structured art direction, batch generation & inspection stage. */
 function GenerateModal({ onAiSplit, onClose, open, wb }: { onAiSplit: (url: string) => void; onClose: () => void; open: boolean; wb: Workbench }) {
   return (
-    <Modal footer={null} onCancel={onClose} open={open} title={t('sw.byGenerate')} width={960}>
-      <div data-testid="new-work-generate" style={{ maxHeight: '72vh', overflowY: 'auto' }}>
+    <Modal footer={null} onCancel={onClose} open={open} styles={{ body: { padding: 0 } }} title={t('wb.workbenchTitle')} width={'min(1140px, 94vw)'}>
+      <div data-testid="new-work-generate">
         <GeneratePane onAiSplit={(url) => { onClose(); onAiSplit(url); }} wb={wb} />
       </div>
     </Modal>

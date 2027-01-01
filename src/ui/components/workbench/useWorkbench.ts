@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { isInsufficientCredits } from '../../../lib/billing.ts';
+import { appendCharacterTrait, polishCharacterPrompt } from '../../../lib/characterPrompt.ts';
 import { imageCredits, type ModelPricing } from '../../../lib/imageCost.ts';
 import {
   buildImageGenerateParams,
@@ -15,9 +16,11 @@ import { peekSignInIntent } from '../../../lib/signInIntent.ts';
 import {
   addToGallery,
   buildPrototypePrompt,
+  type CharacterArtStyle,
+  type CharacterFraming,
   fetchGeneratedBlob,
   fetchImagePricing,
-  generateImage,
+  generateImages,
   type GeneratedImage,
   type ImageModelOption,
   listImageModels,
@@ -32,7 +35,26 @@ import { useSnapshot, useStudio } from '../../store.tsx';
 
 export type Phase = 'idle' | 'generating' | 'loading' | 'error';
 
+export interface ReferenceItem {
+  blob: Blob;
+  id: string;
+  mode: ReferenceMode;
+  preview: string;
+  url?: string;
+}
+
+export interface SessionCandidate extends GeneratedImage {
+  artStyle: CharacterArtStyle;
+  createdAt: number;
+  framing: CharacterFraming;
+  id: string;
+  modelName: string;
+  prompt: string;
+  rigFriendly: boolean;
+}
+
 const MODEL_STORAGE_KEY = 'live2d-studio:image-model:v1';
+const MAX_REFERENCES = 4;
 
 const readStoredModelKey = (): string | null => {
   try {
@@ -50,13 +72,23 @@ const writeStoredModelKey = (key: string): void => {
   }
 };
 
-/** Everything the generate / creations / ideas tabs share: the LobeHub session, selected model & params, prompt, and running generation. */
+let refSeq = 0;
+let candSeq = 0;
+
+/** Everything the generate / creations / ideas tabs share: the LobeHub session, selected model & params, character art direction, multi-ref, batch candidates, and running generation. */
 export function useWorkbench(active: boolean) {
   const studio = useStudio();
   const { lang } = useSnapshot();
   const account = useAccount();
   const { session, user } = account;
   const [description, setDescription] = useState(t('wb.promptDefault'));
+  const [framing, setFraming] = useState<CharacterFraming>('full');
+  const [artStyle, setArtStyle] = useState<CharacterArtStyle>('cel');
+  const [rigFriendly, setRigFriendly] = useState(true);
+  const [imageCount, setImageCount] = useState<1 | 2 | 4>(1);
+  const [polishing, setPolishing] = useState(false);
+  const [polishError, setPolishError] = useState('');
+  const [polishUndo, setPolishUndo] = useState<string | null>(null);
   const [models, setModels] = useState<ImageModelOption[]>([FALLBACK_IMAGE_MODEL]);
   const [modelsLoading, setModelsLoading] = useState(false);
   const [selectedModelKey, setSelectedModelKey] = useState<string>(() => readStoredModelKey() ?? DEFAULT_IMAGE_MODEL_KEY);
@@ -67,12 +99,13 @@ export function useWorkbench(active: boolean) {
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
   const [errorObj, setErrorObj] = useState<unknown>(null);
-  const [image, setImage] = useState<GeneratedImage | null>(null);
+  const [candidates, setCandidates] = useState<SessionCandidate[]>([]);
+  const [selectedCandidateId, setSelectedCandidateId] = useState<string | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
-  // a picture to draw from: chosen here, uploaded to the account only when a generation uses it
-  const [reference, setReferenceState] = useState<{ blob: Blob; preview: string; url?: string } | null>(null);
-  const [referenceMode, setReferenceMode] = useState<ReferenceMode>('style');
+  // reference images: uploaded to the account on demand when a generation uses them
+  const [references, setReferences] = useState<ReferenceItem[]>([]);
   const [referenceError, setReferenceError] = useState('');
+  const [refining, setRefining] = useState(false);
   // default Nano Banana 3 pricing (kept for split wizard / split pane)
   const [pricing, setPricing] = useState<ModelPricing | null>(null);
   const abort = useRef<AbortController | null>(null);
@@ -89,6 +122,16 @@ export function useWorkbench(active: boolean) {
     () => referenceCapability(selectedModel.parameters),
     [selectedModel.parameters],
   );
+  const maxReferences = referenceCap ? Math.min(MAX_REFERENCES, referenceCap.max) : 0;
+
+  // active candidate & backwards-compatible `image` getter
+  const selectedCandidate = useMemo(
+    () => candidates.find((c) => c.id === selectedCandidateId) ?? candidates[0] ?? null,
+    [candidates, selectedCandidateId],
+  );
+  const image: GeneratedImage | null = selectedCandidate
+    ? { generationId: selectedCandidate.generationId, url: selectedCandidate.url }
+    : null;
 
   // the prompt box starts in the interface language unless restored from a sign-in redirect
   useEffect(() => {
@@ -170,8 +213,118 @@ export function useWorkbench(active: boolean) {
   const setRatio = useCallback((v: string) => setModelParam('aspectRatio', v), [setModelParam]);
   const setQuality = useCallback((v: string) => setModelParam('resolution', v), [setModelParam]);
 
+  const appendTrait = useCallback((trait: string) => {
+    setDescription((cur) => appendCharacterTrait(cur, trait, lang === 'zh' || lang === 'ja' ? '，' : ', '));
+  }, [lang]);
+
+  const addReference = useCallback(async (file: Blob, mode: ReferenceMode = 'style', replaceAll = false) => {
+    setReferenceError('');
+    try {
+      const blob = await shrinkForUpload(file);
+      const item: ReferenceItem = {
+        blob,
+        id: `ref_${++refSeq}`,
+        mode,
+        preview: URL.createObjectURL(blob),
+      };
+      setReferences((prev) => {
+        if (replaceAll) {
+          for (const old of prev) URL.revokeObjectURL(old.preview);
+          return [item];
+        }
+        const limit = Math.max(1, maxReferences || 1);
+        if (prev.length >= limit) {
+          const dropped = prev[prev.length - 1];
+          if (dropped) URL.revokeObjectURL(dropped.preview);
+          return [...prev.slice(0, limit - 1), item];
+        }
+        return [...prev, item];
+      });
+    } catch (e) {
+      setReferenceError((e as Error).message);
+    }
+  }, [maxReferences]);
+
+  const removeReference = useCallback((id: string) => {
+    setReferenceError('');
+    setReferences((prev) => {
+      const target = prev.find((r) => r.id === id);
+      if (target) URL.revokeObjectURL(target.preview);
+      return prev.filter((r) => r.id !== id);
+    });
+  }, []);
+
+  const setReferenceItemMode = useCallback((id: string, mode: ReferenceMode) => {
+    setReferences((prev) => prev.map((r) => (r.id === id ? { ...r, mode } : r)));
+  }, []);
+
+  const clearReferences = useCallback(() => {
+    setReferenceError('');
+    setReferences((prev) => {
+      for (const old of prev) URL.revokeObjectURL(old.preview);
+      return [];
+    });
+  }, []);
+
+  // Backwards-compatible single-reference helpers
+  const reference = references[0] ?? null;
+  const referenceMode: ReferenceMode = reference?.mode ?? 'style';
+  const setReference = useCallback(async (file: Blob | null) => {
+    if (!file) { clearReferences(); return; }
+    await addReference(file, referenceMode, true);
+  }, [addReference, clearReferences, referenceMode]);
+  const setReferenceMode = useCallback((mode: ReferenceMode) => {
+    setReferences((prev) => prev.map((r, i) => (i === 0 ? { ...r, mode } : r)));
+  }, []);
+
+  const polishPrompt = useCallback(async () => {
+    if (!description.trim() || polishing) return;
+    setPolishing(true);
+    setPolishError('');
+    const before = description;
+    try {
+      const activeRefs = referenceCap ? references.slice(0, maxReferences) : [];
+      const polished = await polishCharacterPrompt({
+        artStyle,
+        description,
+        framing,
+        hasCharacterRef: activeRefs.some((r) => r.mode === 'character'),
+        hasStyleRef: activeRefs.some((r) => r.mode === 'style'),
+      });
+      setPolishUndo(before);
+      setDescription(polished);
+    } catch (e) {
+      setPolishError((e as Error).message);
+    } finally {
+      setPolishing(false);
+    }
+  }, [artStyle, description, framing, maxReferences, polishing, referenceCap, references]);
+
+  const undoPolish = useCallback(() => {
+    if (polishUndo === null) return;
+    setDescription(polishUndo);
+    setPolishUndo(null);
+    setPolishError('');
+  }, [polishUndo]);
+
+  const refineCandidate = useCallback(async (cand: SessionCandidate | null = selectedCandidate) => {
+    if (!cand || refining) return;
+    setRefining(true);
+    setReferenceError('');
+    try {
+      const blob = await fetchGeneratedBlob(cand.url);
+      await addReference(blob, 'character', true);
+      studio.say(t('wb.refineLoaded'));
+    } catch (e) {
+      setReferenceError((e as Error).message);
+    } finally {
+      setRefining(false);
+    }
+  }, [addReference, refining, selectedCandidate, studio]);
+
   const run = useCallback(async () => {
-    if (referenceCap?.required && !reference) return;
+    const activeRefs = referenceCap ? references.slice(0, maxReferences) : [];
+    if (referenceCap?.required && activeRefs.length === 0) return;
     abort.current?.abort();
     const ctl = (abort.current = new AbortController());
     setPhase('generating');
@@ -179,18 +332,31 @@ export function useWorkbench(active: boolean) {
     setErrorObj(null);
     setStatus('');
     try {
-      let uploadedUrl: string | undefined;
-      if (referenceCap && reference) {
+      const uploadedUrls: string[] = [];
+      if (activeRefs.length > 0) {
         setStatus('upload');
-        reference.url ??= await uploadReference(reference.blob, 'reference.' + (reference.blob.type === 'image/png' ? 'png' : 'jpg'));
-        uploadedUrl = reference.url;
+        for (let i = 0; i < activeRefs.length; i++) {
+          const item = activeRefs[i];
+          if (!item.url) {
+            const ext = item.blob.type === 'image/png' ? 'png' : 'jpg';
+            item.url = await uploadReference(item.blob, `reference-${i + 1}.${ext}`);
+          }
+          uploadedUrls.push(item.url);
+        }
       }
-      const builtParams = buildImageGenerateParams(selectedModel.parameters, modelParams, uploadedUrl);
-      const img = await generateImage(
+      const builtParams = buildImageGenerateParams(selectedModel.parameters, modelParams, uploadedUrls);
+      const fullPrompt = buildPrototypePrompt(description, {
+        artStyle,
+        framing,
+        references: activeRefs.map((r) => r.mode),
+        rigFriendly,
+      });
+      const results = await generateImages(
         {
+          imageNum: imageCount,
           model: selectedModel.id,
           params: builtParams,
-          prompt: buildPrototypePrompt(description, referenceCap && reference ? referenceMode : undefined),
+          prompt: fullPrompt,
           provider: selectedModel.providerId,
           ...(typeof builtParams.aspectRatio === 'string' ? { aspectRatio: builtParams.aspectRatio } : {}),
           ...(typeof builtParams.resolution === 'string' ? { resolution: builtParams.resolution } : {}),
@@ -199,14 +365,39 @@ export function useWorkbench(active: boolean) {
         },
         { onStatus: setStatus, signal: ctl.signal },
       );
-      setImage(img);
+
+      const now = Date.now();
+      const added: SessionCandidate[] = results.map((img) => ({
+        ...img,
+        artStyle,
+        createdAt: now,
+        framing,
+        id: `cand_${++candSeq}`,
+        modelName: selectedModel.displayName,
+        prompt: description.trim(),
+        rigFriendly,
+      }));
+      if (added.length > 0) {
+        setCandidates((prev) => [...added, ...prev].slice(0, 24));
+        setSelectedCandidateId(added[0].id);
+      }
       setPhase('idle');
       void account.refreshBilling();
-      // the result is kept in our own gallery (LobeHub only ran the generation), in the background so the result shows at once
-      void fetchGeneratedBlob(img.url)
-        .then((blob) => addToGallery(blob, { description, name: description.slice(0, 60) || 'generated', origin: 'generated', sourceId: img.generationId }))
-        .then(() => setRefreshKey((k) => k + 1))
-        .catch((e: Error) => console.warn('[live2d-studio] could not keep the picture in the gallery', e));
+
+      // Save all generated candidates to Gallery in background
+      for (const img of results) {
+        void fetchGeneratedBlob(img.url)
+          .then((blob) =>
+            addToGallery(blob, {
+              description,
+              name: description.slice(0, 60) || 'generated',
+              origin: 'generated',
+              sourceId: img.generationId,
+            }),
+          )
+          .then(() => setRefreshKey((k) => k + 1))
+          .catch((e: Error) => console.warn('[live2d-studio] could not keep the picture in the gallery', e));
+      }
     } catch (e) {
       if ((e as Error).name === 'AbortError') return;
       if (e instanceof NotSignedInError) account.expire();
@@ -215,19 +406,7 @@ export function useWorkbench(active: boolean) {
       setError((e as Error).message);
       setPhase('error');
     }
-  }, [account, description, modelParams, reference, referenceCap, referenceMode, selectedModel]);
-
-  const setReference = useCallback(async (file: Blob | null) => {
-    setReferenceError('');
-    setReferenceState((prev) => { if (prev) URL.revokeObjectURL(prev.preview); return null; });
-    if (!file) return;
-    try {
-      const blob = await shrinkForUpload(file);
-      setReferenceState({ blob, preview: URL.createObjectURL(blob) });
-    } catch (e) {
-      setReferenceError((e as Error).message);
-    }
-  }, []);
+  }, [account, artStyle, description, framing, imageCount, maxReferences, modelParams, referenceCap, references, rigFriendly, selectedModel]);
 
   /** Fetch a generated picture and hand it to the splitter. */
   const rig = useCallback(async (target: { url: string } | null = image) => {
@@ -245,30 +424,45 @@ export function useWorkbench(active: boolean) {
 
   const leave = useCallback(async () => {
     await account.signOutNow();
-    setImage(null);
+    setCandidates([]);
+    setSelectedCandidateId(null);
   }, [account]);
 
+  const activeRefsCount = referenceCap ? Math.min(references.length, maxReferences) : 0;
   const activePricing = selectedModel.pricing ?? (modelKey === DEFAULT_IMAGE_MODEL_KEY ? pricing : null);
   const creditsPerImage = imageCredits(activePricing, {
     ...modelParams,
-    inputImages: referenceCap && reference ? 1 : 0,
+    inputImages: activeRefsCount,
   });
+  const totalCredits = creditsPerImage !== undefined ? creditsPerImage * imageCount : undefined;
 
   return {
     activePricing,
+    addReference,
+    appendTrait,
+    artStyle,
     busy: phase === 'generating' || phase === 'loading',
+    candidates,
+    clearReferences,
     creditsPerImage,
     description,
     error,
     errorObj,
     expire: account.expire,
+    framing,
     image,
+    imageCount,
     leave,
+    maxReferences,
     modelKey,
     modelParams,
     models,
     modelsLoading,
     phase,
+    polishError,
+    polishPrompt,
+    polishUndo,
+    polishing,
     pricing,
     quality,
     ratio,
@@ -276,19 +470,33 @@ export function useWorkbench(active: boolean) {
     referenceCap,
     referenceError,
     referenceMode,
+    references,
+    refineCandidate,
+    refining,
     refreshKey,
+    removeReference,
     rig,
+    rigFriendly,
     run,
+    selectCandidate: setSelectedCandidateId,
+    selectedCandidate,
     selectedModel,
     session,
+    setArtStyle,
     setDescription,
+    setFraming,
+    setImageCount,
     setModel,
     setModelParam,
     setQuality,
     setRatio,
     setReference,
+    setReferenceItemMode,
     setReferenceMode,
+    setRigFriendly,
     status,
+    totalCredits,
+    undoPolish,
     user,
   };
 }

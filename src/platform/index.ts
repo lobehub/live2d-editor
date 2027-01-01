@@ -53,6 +53,14 @@ export const fetchImportFile = async (url: string): Promise<{ blob: Blob; name: 
   return { blob, name: extractImportFileName(url, res.headers.get('content-disposition'), res.headers.get('content-type')) };
 };
 export const generateImage: PlatformServices['ai']['generateImage'] = ((...args: never[]) => (platform().ai.generateImage as (...a: never[]) => unknown)(...args)) as never;
+export const generateImages = async (
+  req: Parameters<PlatformServices['ai']['generateImage']>[0],
+  opts?: Parameters<PlatformServices['ai']['generateImage']>[1],
+): Promise<Awaited<ReturnType<PlatformServices['ai']['generateImage']>>[]> => {
+  const batch = platform().ai.generateImages;
+  if (batch) return batch(req, opts);
+  return [await platform().ai.generateImage(req, opts)];
+};
 export const uploadReference: PlatformServices['ai']['uploadReference'] = ((...args: never[]) => (platform().ai.uploadReference as (...a: never[]) => unknown)(...args)) as never;
 export const createImageTopic: PlatformServices['ai']['createImageTopic'] = ((...args: never[]) => (platform().ai.createImageTopic as (...a: never[]) => unknown)(...args)) as never;
 export const detectFaceLayout = (imageUrl: string): Promise<Awaited<ReturnType<NonNullable<PlatformServices['ai']['detectFaceLayout']>>>> =>

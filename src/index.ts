@@ -21,6 +21,18 @@ export type { PlatformServices } from './platform/types.ts';
 export { sniffAudioType, sniffFileType, sniffImageType, withRealType } from './lib/imageType.ts';
 export { CREDITS_PER_DOLLAR, describeImageModelPrice, type ImagePriceParams, type ModelPricing } from './lib/imageCost.ts';
 export {
+  appendCharacterTrait,
+  buildPolishMessages,
+  CHARACTER_ART_STYLES,
+  CHARACTER_FRAMINGS,
+  CHARACTER_TRAIT_IDS,
+  POLISH_CHARACTER_PROMPT_SCHEMA,
+  polishCharacterPrompt,
+  type ArtStylePreset,
+  type CharacterTraitId,
+  type PolishPromptInput,
+} from './lib/characterPrompt.ts';
+export {
   buildImageGenerateParams,
   DEFAULT_IMAGE_MODEL_KEY,
   deriveImageModels,

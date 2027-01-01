@@ -117,6 +117,8 @@ export interface GenerateRequest {
   imageUrls?: string[];
   /** single reference image URL for models whose schema uses `imageUrl` */
   imageUrl?: string;
+  /** number of candidate images to generate in one batch (1–4, defaults to 1) */
+  imageNum?: number;
   /** target image model id; defaults to `DEFAULT_MODEL.model` */
   model?: string;
   /** extra schema-driven parameters (e.g. `size`, `quality`, `width`, `height`, `cfg`, `steps`, `seed`, `outputFormat`) */
@@ -138,8 +140,32 @@ export interface GeneratedImage {
 
 // ---- prototypes and the user's creations ------------------------------------------------------------------------------
 
+export type CharacterFraming = 'full' | 'half' | 'chibi';
+export type CharacterArtStyle = 'cel' | 'semi_impasto' | 'korean_soft' | 'retro' | 'watercolor';
+
+export interface PrototypePromptOptions {
+  artStyle?: CharacterArtStyle;
+  framing?: CharacterFraming;
+  references?: ReferenceMode[];
+  rigFriendly?: boolean;
+}
+
 const PROMPT_HEAD = 'A single anime character, full body, standing, front view, facing the viewer.';
+const PROMPT_HEADS: Record<CharacterFraming, string> = {
+  chibi: 'A single cute chibi anime character (2-head-tall super-deformed proportions), full body, standing, front view, facing the viewer.',
+  full: PROMPT_HEAD,
+  half: 'A single anime character, upper body portrait from head to hips (VTuber half-body framing), front view, facing the viewer.',
+};
 const PROMPT_TAIL_START = ' Arms relaxed down';
+const FREE_POSE_TAIL = 'Natural expressive forward-facing standing pose, clean composition, plain pure white background, no scenery, no shadows on the background, no text, no watermark.';
+
+const ART_STYLE_SENTENCE: Record<CharacterArtStyle, string> = {
+  cel: 'Polished high-detail anime key-visual quality: crisp clean line art with sharp clean edges, cel-shaded with gentle gradients, finely drawn hair strands with highlights, expressive eyes with layered highlights, detailed fabric folds and trims.',
+  korean_soft: 'High-detail Korean webtoon soft painterly anime illustration: delicate thin line work, airy translucent skin shading, soft rim glow, silky flowing hair strands, luminous expressive eyes, gentle pastel colour harmony.',
+  retro: 'Classic 1990s retro anime cel-animation aesthetic: expressive bold ink line work, warm vintage anime colour palette, crisp cel-shadow shapes, charming nostalgic eye highlights and detailed outfits.',
+  semi_impasto: 'High-detail modern gacha SSR character illustration: semi-impasto painterly rendering with refined crisp edges, rich subsurface skin shading, luminous layered hair highlights, intricate costume textures and delicate trims.',
+  watercolor: 'Delicate storybook watercolour anime illustration: fine clean ink outlines, soft translucent watercolour washes, gentle layered pigments, luminous expressive eyes, refined fabric details.',
+};
 
 /** What a good rig source looks like: the user describes the character, we add everything else. */
 /** How a reference picture is used: for its art style only, or to draw that very character in the pose a rig needs. */
@@ -150,14 +176,51 @@ const REFERENCE_SENTENCE: Record<ReferenceMode, string> = {
   style: 'The attached picture is a style reference only: match its art style, line quality, colour rendering, shading and level of detail, but draw the new character described above, not the one in the picture, in the pose, lighting and plain white background required above.',
 };
 
-export const buildPrototypePrompt = (description: string, reference?: ReferenceMode): string =>
-  [
-    PROMPT_HEAD,
+const formatReferenceSentences = (modes: ReferenceMode[]): string[] => {
+  if (modes.length === 0) return [];
+  if (modes.length === 1) return [REFERENCE_SENTENCE[modes[0]]];
+  return modes.map((mode, idx) =>
+    mode === 'character'
+      ? `Attached picture #${idx + 1} is the character reference: keep the character's face, hair, outfit and colours, adapted to the pose, framing, lighting and plain white background required above.`
+      : `Attached picture #${idx + 1} is a style reference only: match its art style, line quality, colour rendering and shading without copying its character design.`,
+  );
+};
+
+export const buildPrototypePrompt = (
+  description: string,
+  referenceOrOptions?: ReferenceMode | PrototypePromptOptions,
+): string => {
+  const opts: PrototypePromptOptions =
+    typeof referenceOrOptions === 'string'
+      ? { references: [referenceOrOptions] }
+      : (referenceOrOptions ?? {});
+  const framing: CharacterFraming = opts.framing ?? 'full';
+  const artStyle: CharacterArtStyle = opts.artStyle ?? 'cel';
+  const rigFriendly = opts.rigFriendly ?? true;
+  const refs = opts.references ?? [];
+
+  if (framing === 'full' && artStyle === 'cel' && rigFriendly) {
+    return [
+      PROMPT_HEAD,
+      description.trim(),
+      'Arms relaxed down and slightly away from the body in a neutral A-pose so the sleeves never touch the torso, a symmetrical pose with no perspective distortion, neutral calm expression, eyes wide open looking straight ahead, mouth gently closed.',
+      `${ART_STYLE_SENTENCE.cel} Flat even studio lighting with no dramatic cast shadows, a plain pure white background, no scenery, no shadows on the background, no text, no watermark.`,
+      ...formatReferenceSentences(refs),
+    ].join(' ');
+  }
+
+  return [
+    PROMPT_HEADS[framing],
     description.trim(),
-    'Arms relaxed down and slightly away from the body in a neutral A-pose so the sleeves never touch the torso, a symmetrical pose with no perspective distortion, neutral calm expression, eyes wide open looking straight ahead, mouth gently closed.',
-    'Polished high-detail anime key-visual quality: crisp clean line art with sharp clean edges, cel-shaded with gentle gradients, finely drawn hair strands with highlights, expressive eyes with layered highlights, detailed fabric folds and trims. Flat even studio lighting with no dramatic cast shadows, a plain pure white background, no scenery, no shadows on the background, no text, no watermark.',
-    ...(reference ? [REFERENCE_SENTENCE[reference]] : []),
+    ...(rigFriendly
+      ? [
+          'Arms relaxed down and slightly away from the body in a neutral A-pose so the sleeves never touch the torso, a symmetrical pose with no perspective distortion, neutral calm expression, eyes wide open looking straight ahead, mouth gently closed.',
+          `${ART_STYLE_SENTENCE[artStyle]} Flat even studio lighting with no dramatic cast shadows, a plain pure white background, no scenery, no shadows on the background, no text, no watermark.`,
+        ]
+      : [ART_STYLE_SENTENCE[artStyle], FREE_POSE_TAIL]),
+    ...formatReferenceSentences(refs),
   ].join(' ');
+};
 
 export interface StandardizePromptOptions {
   /**

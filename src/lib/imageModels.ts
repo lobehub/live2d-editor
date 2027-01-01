@@ -289,7 +289,7 @@ export const humanizeParamKey = (key: string): string =>
 export function buildImageGenerateParams(
   schema: ImageModelParamsSchema | undefined,
   values: Record<string, unknown>,
-  referenceUrl?: string,
+  referenceUrls?: string | string[],
 ): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   if (schema) {
@@ -303,10 +303,15 @@ export function buildImageGenerateParams(
     if (typeof values.resolution === 'string' && values.resolution) out.resolution = values.resolution;
   }
 
-  if (referenceUrl) {
+  const urls = Array.isArray(referenceUrls)
+    ? referenceUrls.filter(Boolean)
+    : referenceUrls
+      ? [referenceUrls]
+      : [];
+  if (urls.length > 0) {
     const cap = referenceCapability(schema);
-    if (cap?.key === 'imageUrls') out.imageUrls = [referenceUrl];
-    else if (cap?.key === 'imageUrl') out.imageUrl = referenceUrl;
+    if (cap?.key === 'imageUrls') out.imageUrls = urls.slice(0, cap.max);
+    else if (cap?.key === 'imageUrl') out.imageUrl = urls[0];
   }
   return out;
 }
