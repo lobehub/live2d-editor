@@ -264,7 +264,6 @@ export function WorksPane({ cards = false, onEdit, onNew, onPicked, wb }: { card
     if (cfg.profile?.author) out.push([t('chars.f.author'), cfg.profile.author]);
     if (partsN) out.push([t('chars.f.parts'), `${partsN}${canvas ? ` · ${canvas.width}×${canvas.height}` : ''}`]);
     if (sel.own || isCur) out.push([t('chars.f.voice'), t('chars.f.voiceN').replace('{n}', String(voice))]);
-    if (sel.own || isCur) out.push([t('chars.f.framing'), cfg.profile?.framing ? t(`framing.${cfg.profile.framing}`) : t('chars.f.framingAuto')]);
     return out;
   };
   const desc = sel ? (sel.value === currentValue ? live.profile.description : ((details[sel.value]?.manifest as { character?: { profile?: { description?: string } } } | undefined)?.character?.profile?.description ?? '')) : '';
