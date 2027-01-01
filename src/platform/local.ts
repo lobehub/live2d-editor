@@ -3,7 +3,7 @@
  * AI calls are not available until a provider is plugged in. It is what the open-source editor runs on by itself.
  */
 import { sniffFileType } from '../lib/imageType.ts';
-import { type DraftDetail, type DraftRow, newProjectId, type ProjectDetail, type ProjectRow, ProjectError, type SaveInput, sha256Hex, type VersionRow, withHashes } from './contract.ts';
+import { type DraftDetail, type DraftRow, newProjectId, type ProjectDetail, type ProjectRow, ProjectError, type SaveInput, sha256Hex, type VersionRow, type VoiceLibraryItem, withHashes } from './contract.ts';
 import type { GalleryItem } from './contract.ts';
 import { type LocalDb, memoryDb } from './localDb.ts';
 import type { PlatformServices } from './types.ts';
@@ -223,6 +223,58 @@ export function createLocalPlatform({ db = memoryDb(), ai = {} }: LocalPlatformO
     },
   };
 
+  const voices: NonNullable<PlatformServices['voices']> = {
+    async deleteVoice(id) {
+      await db.delete('voices', id);
+    },
+    async listVoices() {
+      const items = (await db.all<VoiceLibraryItem>('voices')).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      for (const v of items) {
+        if (v.sampleHash) await hold(`v:${v.id}`, v.sampleHash);
+      }
+      return items;
+    },
+    async renameVoice(id, name) {
+      const item = await db.get<VoiceLibraryItem>('voices', id);
+      if (!item) throw new ProjectError('Voice not found', 404);
+      const next: VoiceLibraryItem = { ...item, name: name.trim() || item.name, updatedAt: new Date().toISOString() };
+      await db.put('voices', id, next);
+      return next;
+    },
+    async saveVoice(input) {
+      let sampleHash: string | null = null;
+      let sampleBytes = 0;
+      if (input.sampleAudio) {
+        const bytes = await input.sampleAudio.arrayBuffer();
+        sampleHash = await sha256Hex(bytes);
+        sampleBytes = bytes.byteLength;
+        const type = sniffFileType(bytes) ?? input.sampleAudio.type ?? 'audio/wav';
+        if (!(await db.get('blobs', sampleHash))) await db.put('blobs', sampleHash, new Blob([bytes], { type }));
+      }
+      const now = new Date().toISOString();
+      const item: VoiceLibraryItem = {
+        createdAt: now,
+        description: input.description?.trim() ?? '',
+        id: `voc_${newProjectId().slice(4)}`,
+        model: input.model,
+        name: input.name.trim() || 'Voice',
+        provider: input.provider,
+        sampleBytes,
+        sampleHash,
+        sampleSec: input.sampleSec ?? 0,
+        sourceVendor: input.sourceVendor,
+        tags: input.tags ?? [],
+        updatedAt: now,
+        visibility: 'private',
+        voiceId: input.voiceId,
+      };
+      await db.put('voices', item.id, item);
+      if (sampleHash) await hold(`v:${item.id}`, sampleHash);
+      return item;
+    },
+    voiceSampleUrl: (id) => urlOf(`v:${id}`),
+  };
+
   return {
     account: { fetchSession: async () => ({ lobehubUrl: '', user: { email: null, id: 'local', image: null, name: 'Local' } }), signInUrl: () => '#', signOut: async () => undefined },
     ai: {
@@ -239,5 +291,6 @@ export function createLocalPlatform({ db = memoryDb(), ai = {} }: LocalPlatformO
     } as PlatformServices['ai'],
     gallery,
     projects,
+    voices,
   };
 }

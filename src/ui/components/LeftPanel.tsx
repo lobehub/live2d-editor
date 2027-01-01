@@ -18,6 +18,7 @@ import { LeftSkeleton, useBooting } from './LoadingSkeleton.tsx';
 import { LooksPane } from './LooksPane.tsx';
 import { CharacterCard } from './pack/CharacterCard.tsx';
 import { CharacterPanel } from './pack/CharacterPanel.tsx';
+import { VoiceLibraryPane } from './pack/VoiceLibraryView.tsx';
 import { useAccount } from '../account.tsx';
 import { type SplitSession as SplitSessionType, SplitSession, type SplitSessionOptions, type SplitSourceInput } from '../splitSession.ts';
 import type { TargetedRedrawPlan } from '../../core/qaAutoHeal.ts';
@@ -80,6 +81,7 @@ export function LeftPanel() {
   const [agentSplitOpen, setAgentSplitOpen] = useState<CreateTarget | null>(null);
   // the gallery is a dialog opened from the top bar, next to the workshop
   const [galleryOpen, setGalleryOpen] = useState(false);
+  const [voicesOpen, setVoicesOpen] = useState(false);
   // the character list is a dialog opened from the character card (switch to another character)
   const [listOpen, setListOpen] = useState(false);
   const [panelOpen, setPanelOpen] = useState(false);
@@ -95,6 +97,7 @@ export function LeftPanel() {
     const mark = (e: Event) => { target.current = (e as CustomEvent<string>).detail === 'look' ? 'look' : 'character'; };
     const upload = (e: Event) => { mark(e); aiRef.current?.click(); };
     const gallery = (e: Event) => { mark(e); setGalleryOpen(true); };
+    const voices = () => setVoicesOpen(true);
     const layered = (e: Event) => { mark(e); layerRef.current?.click(); };
     const agentSplit = (e: Event) => {
       const next: CreateTarget = (e as CustomEvent<string>).detail === 'look' ? 'look' : 'character';
@@ -113,12 +116,13 @@ export function LeftPanel() {
     window.addEventListener('studio:tab', on);
     window.addEventListener('studio:upload', upload);
     window.addEventListener('studio:gallery', gallery);
+    window.addEventListener('studio:voices', voices);
     window.addEventListener('studio:layered', layered);
     window.addEventListener('studio:agent-split', agentSplit);
     window.addEventListener('studio:local', local);
     window.addEventListener('studio:resplit', resplit);
     window.addEventListener('studio:repair-layers', repair);
-    return () => { window.removeEventListener('studio:newwork', mark); window.removeEventListener('studio:create', create); window.removeEventListener('studio:local', local); window.removeEventListener('studio:resplit', resplit); window.removeEventListener('studio:repair-layers', repair); window.removeEventListener('studio:tab', on); window.removeEventListener('studio:upload', upload); window.removeEventListener('studio:gallery', gallery); window.removeEventListener('studio:layered', layered); window.removeEventListener('studio:agent-split', agentSplit); };
+    return () => { window.removeEventListener('studio:newwork', mark); window.removeEventListener('studio:create', create); window.removeEventListener('studio:local', local); window.removeEventListener('studio:resplit', resplit); window.removeEventListener('studio:repair-layers', repair); window.removeEventListener('studio:tab', on); window.removeEventListener('studio:upload', upload); window.removeEventListener('studio:gallery', gallery); window.removeEventListener('studio:voices', voices); window.removeEventListener('studio:layered', layered); window.removeEventListener('studio:agent-split', agentSplit); };
   }, []);
   const booting = useBooting();
   const account = useAccount();
@@ -133,6 +137,7 @@ export function LeftPanel() {
     if (!intent) return;
     if (intent.modal === 'generate') window.dispatchEvent(new CustomEvent('studio:newwork', { detail: 'character' }));
     else if (intent.modal === 'gallery') setGalleryOpen(true);
+    else if (intent.modal === 'voices') setVoicesOpen(true);
     else if (intent.modal === 'create') setCreateOpen('character');
     else if (intent.tab === 'assistant') window.dispatchEvent(new CustomEvent('studio:right-tab', { detail: 'assistant' }));
     else if (intent.tab) setTab(intent.tab);
@@ -474,6 +479,17 @@ export function LeftPanel() {
       <CharacterPanel initialSection={panelSection} onClose={() => setPanelOpen(false)} open={panelOpen} />
       <Modal destroyOnHidden footer={null} onCancel={() => setGalleryOpen(false)} open={galleryOpen} title={t('tab.works')} width={720}>
         <CreationsPane onAiSplit={(item) => { setGalleryOpen(false); openAi(item); }} onClose={() => setGalleryOpen(false)} wb={wb} />
+      </Modal>
+      <Modal destroyOnHidden footer={null} onCancel={() => setVoicesOpen(false)} open={voicesOpen} title={t('voices.title')} width={640}>
+        <VoiceLibraryPane
+          onClose={() => setVoicesOpen(false)}
+          onStartClone={() => {
+            setVoicesOpen(false);
+            setPanelSection('voice');
+            setPanelOpen(true);
+          }}
+          wb={wb}
+        />
       </Modal>
 
       {(s.model || s.unsaved) && (
