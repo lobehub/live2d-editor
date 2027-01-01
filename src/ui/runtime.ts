@@ -2411,4 +2411,11 @@ export class Studio {
     this.solo = id;
     this.set({ solo: id });
   };
+  /** Restores visibility of all layers by clearing hidden toggles and exiting solo mode. */
+  resetLayerVisibility = (): void => {
+    if (this.hidden.size === 0 && this.solo === null) return;
+    this.hidden = new Set();
+    this.solo = null;
+    this.set({ hidden: this.hidden, solo: null });
+  };
 }
