@@ -334,7 +334,7 @@ export interface CloneVoiceResult {
   voiceId: string;
 }
 
-export type VoiceVendor = 'elevenlabs' | 'fishaudio' | 'minimax';
+export type VoiceVendor = 'elevenlabs' | 'fishaudio' | 'minimax' | 'qwen3';
 
 export interface VoiceLibraryItem {
   createdAt: string;

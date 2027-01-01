@@ -3,7 +3,11 @@ import type { VoiceVendor } from '../../../platform/index.ts';
 import { getLang, type Lang } from '../../i18n.ts';
 
 export interface CloneProviderSpec {
-  descKey: 'voices.eng.minimaxDesc' | 'voices.eng.fishDesc' | 'voices.eng.elevenDesc';
+  descKey:
+    | 'voices.eng.qwen3Desc'
+    | 'voices.eng.minimaxDesc'
+    | 'voices.eng.fishDesc'
+    | 'voices.eng.elevenDesc';
   idealRange: string;
   label: string;
   minRecommendedSec: number;
@@ -14,12 +18,20 @@ export interface CloneProviderSpec {
 
 export const CLONE_PROVIDERS: CloneProviderSpec[] = [
   {
+    descKey: 'voices.eng.qwen3Desc',
+    idealRange: '10–30s',
+    label: 'Qwen3-TTS',
+    minRecommendedSec: CLONE_MIN_RECOMMENDED_SEC,
+    model: 'qwen3-tts-1.7b',
+    recommended: true,
+    value: 'qwen3',
+  },
+  {
     descKey: 'voices.eng.minimaxDesc',
     idealRange: '10–30s',
     label: 'MiniMax',
     minRecommendedSec: CLONE_MIN_RECOMMENDED_SEC,
     model: 'speech-2.8-turbo',
-    recommended: true,
     value: 'minimax',
   },
   {
@@ -44,6 +56,7 @@ export const VENDOR_LABEL: Record<VoiceVendor, string> = {
   elevenlabs: 'ElevenLabs',
   fishaudio: 'Fish Audio',
   minimax: 'MiniMax',
+  qwen3: 'Qwen3-TTS',
 };
 
 export const QUICK_VOICE_TAGS: Record<Lang, string[]> = {

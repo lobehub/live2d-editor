@@ -908,6 +908,7 @@ export function VoiceLibraryView({ compact = false, initialMode = 'list', onClos
             onChange={(v) => setFilter(v as Filter)}
             options={[
               { label: t('origin.all'), value: 'all' },
+              { label: 'Qwen3-TTS', value: 'qwen3' },
               { label: 'MiniMax', value: 'minimax' },
               { label: 'Fish Audio', value: 'fishaudio' },
               { label: 'ElevenLabs', value: 'elevenlabs' },
