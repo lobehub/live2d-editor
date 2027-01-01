@@ -173,6 +173,9 @@ export const styles = createStaticStyles(({ css, cssVar }) => ({
       background: ${cssVar.colorFillSecondary};
       color: ${cssVar.colorText};
     }
+    button[aria-pressed='false']:not([data-primary]) {
+      color: ${cssVar.colorTextTertiary};
+    }
     button[data-saved] {
       color: ${cssVar.colorTextTertiary};
     }
