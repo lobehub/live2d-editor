@@ -40,6 +40,15 @@ describe('Personal Voice Library (local platform)', () => {
     expect(renamed.name).toBe('元气学妹');
     expect((await voices.listVoices())[0].name).toBe('元气学妹');
 
+    const updated = await voices.updateVoice!(saved.id, {
+      description: '校园风日常对话',
+      name: '软萌元气学妹',
+      tags: ['少女', '元气'],
+    });
+    expect(updated.name).toBe('软萌元气学妹');
+    expect(updated.description).toBe('校园风日常对话');
+    expect(updated.tags).toEqual(['少女', '元气']);
+
     await voices.deleteVoice(saved.id);
     expect(await voices.listVoices()).toEqual([]);
   });

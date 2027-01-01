@@ -7,7 +7,7 @@ import type { ModelPricing } from '../lib/imageCost.ts';
 import type { DetectedFaceLayout, DetectedPart, SplitArtworkAnalysis } from '../lib/splitPlan.ts';
 import type {
   AccountBilling, CloneVoiceInput, CloneVoiceResult, DraftDetail, DraftRow, GalleryItem, GenerateRequest, GeneratedImage, ProjectDetail, ProjectRow, SaveInput, SaveVoiceInput,
-  SessionInfo, SpeechOptions, StorePublishInput, StorePublishResult, StoreSubmission, SubmitInput, VersionRow, VoiceLibraryItem, WorkshopItem, WorkshopTerms,
+  SessionInfo, SpeechOptions, StorePublishInput, StorePublishResult, StoreSubmission, SubmitInput, UpdateVoiceInput, VersionRow, VoiceLibraryItem, WorkshopItem, WorkshopTerms,
 } from './contract.ts';
 
 export interface PlatformServices {
@@ -72,6 +72,7 @@ export interface PlatformServices {
     listVoices(): Promise<VoiceLibraryItem[]>;
     renameVoice(id: string, name: string): Promise<VoiceLibraryItem>;
     saveVoice(input: SaveVoiceInput): Promise<VoiceLibraryItem>;
+    updateVoice?(id: string, patch: UpdateVoiceInput): Promise<VoiceLibraryItem>;
     voiceSampleUrl(id: string): string;
   };
   /** Publishing to a community workshop; leave out to hide the entry. */

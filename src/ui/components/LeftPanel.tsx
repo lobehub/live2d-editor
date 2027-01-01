@@ -480,7 +480,7 @@ export function LeftPanel() {
       <Modal destroyOnHidden footer={null} onCancel={() => setGalleryOpen(false)} open={galleryOpen} title={t('tab.works')} width={720}>
         <CreationsPane onAiSplit={(item) => { setGalleryOpen(false); openAi(item); }} onClose={() => setGalleryOpen(false)} wb={wb} />
       </Modal>
-      <Modal destroyOnHidden footer={null} onCancel={() => setVoicesOpen(false)} open={voicesOpen} title={t('voices.title')} width={640}>
+      <Modal destroyOnHidden footer={null} onCancel={() => setVoicesOpen(false)} open={voicesOpen} styles={{ body: { padding: 0 } }} title={t('voices.studioTitle')} width={'min(920px, 94vw)'}>
         <VoiceLibraryPane onClose={() => setVoicesOpen(false)} wb={wb} />
       </Modal>
 

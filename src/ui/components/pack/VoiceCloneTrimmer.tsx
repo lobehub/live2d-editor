@@ -1,6 +1,6 @@
-import { ActionIcon, Button, Flexbox, Text, createStaticStyles, cssVar } from '@lobehub/ui';
-import { AudioWaveform, Film, Play, Sparkles, Square, X } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { ActionIcon, Button, Flexbox, Segmented, Tag, Text, createStaticStyles, cssVar } from '@lobehub/ui';
+import { AudioWaveform, Film, Mic, Play, RotateCcw, Sparkles, Square, Upload, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import {
   CLONE_HARD_MIN_SEC,
@@ -8,9 +8,12 @@ import {
   CLONE_MIN_RECOMMENDED_SEC,
   type ClipRange,
   type DecodedCloneAudio,
+  type SignalGrade,
+  analyzeCloneClipQuality,
   clampClipRange,
   estimateCloneWavBytes,
   formatClipTime,
+  normalizePeak,
 } from '../../../lib/voiceCloneAudio.ts';
 import { t } from '../../i18n.ts';
 
@@ -18,26 +21,59 @@ const styles = createStaticStyles(({ css, cssVar }) => ({
   bar: css`
     flex: 1;
     min-width: 1px;
-    border-radius: 1px;
+    border-radius: 1.5px;
     transition: background-color 0.1s ease;
   `,
   bars: css`
     pointer-events: none;
 
     display: flex;
-    gap: 1px;
+    gap: 1.5px;
     align-items: center;
 
     width: 100%;
     height: 100%;
-    padding: 6px 4px;
+    padding: 10px 6px;
   `,
   box: css`
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: 8px;
 
-    padding: 8px;
+    padding: 10px;
+    border: 1px solid ${cssVar.colorBorderSecondary};
+    border-radius: ${cssVar.borderRadius};
+
+    background: ${cssVar.colorFillQuaternary};
+  `,
+  ctrlBar: css`
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    justify-content: space-between;
+
+    padding: 8px 10px;
+    border-top: 1px solid ${cssVar.colorBorderSecondary};
+
+    background: ${cssVar.colorFillQuaternary};
+  `,
+  daw: css`
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+
+    border: 1px solid ${cssVar.colorBorderSecondary};
+    border-radius: ${cssVar.borderRadiusLG};
+
+    background: ${cssVar.colorBgContainer};
+  `,
+  fileBar: css`
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    justify-content: space-between;
+
+    padding: 8px 11px;
     border: 1px solid ${cssVar.colorBorderSecondary};
     border-radius: ${cssVar.borderRadius};
 
@@ -58,11 +94,11 @@ const styles = createStaticStyles(({ css, cssVar }) => ({
     cursor: ew-resize;
   `,
   handleGrip: css`
-    width: 4px;
-    height: 24px;
-    border-radius: 2px;
+    width: 5px;
+    height: 28px;
+    border-radius: 2.5px;
     background: ${cssVar.colorPrimary};
-    box-shadow: 0 0 0 1px ${cssVar.colorBgContainer};
+    box-shadow: 0 0 0 1.5px ${cssVar.colorBgContainer};
   `,
   playhead: css`
     pointer-events: none;
@@ -74,7 +110,20 @@ const styles = createStaticStyles(({ css, cssVar }) => ({
 
     width: 2px;
 
-    background: ${cssVar.colorPrimaryActive};
+    background: ${cssVar.colorSuccess};
+  `,
+  ruler: css`
+    display: flex;
+    justify-content: space-between;
+
+    padding: 4px 12px;
+    border-bottom: 1px solid ${cssVar.colorBorderSecondary};
+
+    background: ${cssVar.colorFillQuaternary};
+    font-family: ${cssVar.fontFamilyCode};
+    font-size: 10px;
+    font-variant-numeric: tabular-nums;
+    color: ${cssVar.colorTextTertiary};
   `,
   selection: css`
     position: absolute;
@@ -82,13 +131,57 @@ const styles = createStaticStyles(({ css, cssVar }) => ({
     top: 0;
     bottom: 0;
 
-    border-inline: 1.5px solid ${cssVar.colorPrimary};
+    border-inline: 2px solid ${cssVar.colorPrimary};
 
-    background: color-mix(in srgb, ${cssVar.colorPrimary} 14%, transparent);
+    background: color-mix(in srgb, ${cssVar.colorPrimary} 11%, transparent);
     cursor: grab;
 
     &:active {
       cursor: grabbing;
+    }
+  `,
+  selTag: css`
+    pointer-events: none;
+
+    position: absolute;
+    top: 6px;
+    left: 6px;
+
+    padding: 2px 7px;
+    border: 1px solid ${cssVar.colorBorder};
+    border-radius: 4px;
+
+    background: ${cssVar.colorBgElevated};
+    font-size: 10px;
+    font-weight: 600;
+    color: ${cssVar.colorText};
+    white-space: nowrap;
+  `,
+  signalDot: css`
+    display: inline-block;
+    flex: none;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+  `,
+  telemCard: css`
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+
+    padding: 8px 10px;
+    border: 1px solid ${cssVar.colorBorderSecondary};
+    border-radius: ${cssVar.borderRadius};
+
+    background: ${cssVar.colorFillQuaternary};
+  `,
+  telemGrid: css`
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+
+    @media (max-width: 640px) {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
     }
   `,
   waveform: css`
@@ -96,11 +189,28 @@ const styles = createStaticStyles(({ css, cssVar }) => ({
 
     overflow: hidden;
 
-    height: 56px;
+    height: 58px;
     border: 1px solid ${cssVar.colorBorderSecondary};
     border-radius: ${cssVar.borderRadiusSM};
 
     background: ${cssVar.colorBgContainer};
+
+    user-select: none;
+    touch-action: none;
+  `,
+  waveformStudio: css`
+    position: relative;
+
+    overflow: hidden;
+
+    height: 122px;
+
+    background: linear-gradient(
+      to bottom,
+      transparent 49.5%,
+      ${cssVar.colorBorderSecondary} 50%,
+      transparent 50.5%
+    );
 
     user-select: none;
     touch-action: none;
@@ -115,11 +225,28 @@ export interface VoiceCloneTrimmerProps {
   minRecommendedSec?: number;
   onChange: (next: ClipRange) => void;
   onClear: () => void;
+  /** Optional replace-file trigger shown in studio header bar. */
+  onReplace?: () => void;
   range: ClipRange;
+  /** Rich DAW-grade layout with time ruler, A/B preview switch, and 4-card live WebAudio telemetry. */
+  studio?: boolean;
 }
 
 const formatKb = (bytes: number): string =>
   bytes >= 1024 * 1024 ? `${(bytes / (1024 * 1024)).toFixed(2)} MB` : `${Math.round(bytes / 1024)} KB`;
+
+const gradeColor = (grade: SignalGrade): string =>
+  grade === 'good' ? cssVar.colorSuccess : grade === 'warn' ? cssVar.colorWarning : cssVar.colorError;
+
+const buildRulerTicks = (durationSec: number, count = 6): string[] => {
+  const safe = Math.max(1, durationSec);
+  return Array.from({ length: count }, (_, idx) => {
+    const sec = (safe * idx) / (count - 1);
+    const mins = Math.floor(sec / 60);
+    const rem = Math.round(sec - mins * 60);
+    return `${mins}:${String(rem).padStart(2, '0')}`;
+  });
+};
 
 export function VoiceCloneTrimmer({
   audio,
@@ -127,7 +254,9 @@ export function VoiceCloneTrimmer({
   minRecommendedSec = CLONE_MIN_RECOMMENDED_SEC,
   onChange,
   onClear,
+  onReplace,
   range,
+  studio = false,
 }: VoiceCloneTrimmerProps) {
   const waveRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef<{
@@ -142,6 +271,7 @@ export function VoiceCloneTrimmer({
   } | null>(null);
   const [playing, setPlaying] = useState(false);
   const [playheadSec, setPlayheadSec] = useState<number | null>(null);
+  const [previewMode, setPreviewMode] = useState<'processed' | 'raw'>('processed');
 
   const stopPlayback = () => {
     const active = playbackRef.current;
@@ -172,18 +302,30 @@ export function VoiceCloneTrimmer({
     if (!AudioCtx) return;
 
     const ctx = new AudioCtx();
-    const source = ctx.createBufferSource();
-    source.buffer = audio.buffer;
-    source.connect(ctx.destination);
-
     const startOffset = Math.max(0, Math.min(audio.durationSec, range.startSec));
     const clipDuration = Math.max(0.1, Math.min(audio.durationSec - startOffset, range.endSec - range.startSec));
-    const startedAt = ctx.currentTime;
 
+    const source = ctx.createBufferSource();
+    if (studio && previewMode === 'processed') {
+      const startSample = Math.max(0, Math.floor(startOffset * audio.sampleRate));
+      const endSample = Math.min(audio.monoSamples.length, Math.ceil((startOffset + clipDuration) * audio.sampleRate));
+      const sliced = audio.monoSamples.slice(startSample, Math.max(startSample + 1, endSample));
+      const normalized = normalizePeak(sliced);
+      const previewBuf = ctx.createBuffer(1, normalized.length, audio.sampleRate);
+      previewBuf.copyToChannel(new Float32Array(normalized), 0);
+      source.buffer = previewBuf;
+      source.connect(ctx.destination);
+      source.start(0);
+    } else {
+      source.buffer = audio.buffer;
+      source.connect(ctx.destination);
+      source.start(0, startOffset, clipDuration);
+    }
+
+    const startedAt = ctx.currentTime;
     source.onended = () => {
       if (playbackRef.current?.source === source) stopPlayback();
     };
-    source.start(0, startOffset, clipDuration);
     setPlaying(true);
     setPlayheadSec(startOffset);
 
@@ -259,138 +401,346 @@ export function VoiceCloneTrimmer({
     Math.abs(range.endSec - audio.recommendedRange.endSec) < 0.2;
   const isShort = clipSec + 0.05 < minRecommendedSec;
 
-  return (
-    <div className={styles.box} data-testid="voice-clone-trimmer">
-      <Flexbox align={'center'} gap={6} horizontal justify={'space-between'}>
-        <Flexbox align={'center'} gap={6} horizontal style={{ flex: 1, minWidth: 0 }}>
-          {audio.isVideo ? (
-            <Film size={13} style={{ color: cssVar.colorPrimary, flex: 'none' }} />
-          ) : (
-            <AudioWaveform size={13} style={{ color: cssVar.colorPrimary, flex: 'none' }} />
-          )}
-          <Text ellipsis={{ rows: 1 }} fontSize={12} style={{ flex: 1, minWidth: 0 }} weight={500}>
-            {audio.fileName}
-          </Text>
-          <Text fontSize={11} style={{ flex: 'none', fontVariantNumeric: 'tabular-nums' }} type={'secondary'}>
-            {formatClipTime(audio.durationSec)}
-          </Text>
-        </Flexbox>
-        <ActionIcon
-          disabled={disabled}
-          icon={X}
-          onClick={() => {
-            stopPlayback();
-            onClear();
-          }}
-          size={'small'}
-          title={t('pack.remove')}
-        />
-      </Flexbox>
+  const quality = useMemo(
+    () => analyzeCloneClipQuality(audio.monoSamples, audio.sampleRate, range, minRecommendedSec),
+    [audio.monoSamples, audio.sampleRate, minRecommendedSec, range],
+  );
+  const rulerTicks = useMemo(() => buildRulerTicks(audio.durationSec), [audio.durationSec]);
+
+  const sourceBadge =
+    audio.sourceKind === 'video' ? 'VIDEO → WAV' : audio.sourceKind === 'mic' ? 'MIC → WAV' : 'AUDIO → WAV';
+  const sampleRateKhz = Math.round(audio.sampleRate / 100) / 10;
+
+  const waveformNode = (
+    <div
+      className={studio ? styles.waveformStudio : styles.waveform}
+      onPointerCancel={endDrag}
+      onPointerMove={handlePointerMove}
+      onPointerUp={endDrag}
+      ref={waveRef}
+    >
+      <div className={styles.bars}>
+        {audio.peaks.map((peak, idx) => {
+          const pct = ((idx + 0.5) / audio.peaks.length) * 100;
+          const inRange = pct >= startPct && pct <= endPct;
+          return (
+            <div
+              className={styles.bar}
+              key={idx}
+              style={{
+                background: inRange ? cssVar.colorPrimary : cssVar.colorTextQuaternary,
+                height: `${Math.max(10, Math.round(peak * 86))}%`,
+                opacity: inRange ? 0.92 : 0.35,
+              }}
+            />
+          );
+        })}
+      </div>
 
       <div
-        className={styles.waveform}
-        onPointerCancel={endDrag}
-        onPointerMove={handlePointerMove}
-        onPointerUp={endDrag}
-        ref={waveRef}
+        className={styles.selection}
+        onPointerDown={(e) => beginDrag('move', e)}
+        style={{ left: `${startPct}%`, width: `${Math.max(0, endPct - startPct)}%` }}
       >
-        <div className={styles.bars}>
-          {audio.peaks.map((peak, idx) => {
-            const pct = ((idx + 0.5) / audio.peaks.length) * 100;
-            const inRange = pct >= startPct && pct <= endPct;
-            return (
-              <div
-                className={styles.bar}
-                key={idx}
-                style={{
-                  background: inRange ? cssVar.colorPrimary : cssVar.colorTextQuaternary,
-                  height: `${Math.max(10, Math.round(peak * 88))}%`,
-                  opacity: inRange ? 0.9 : 0.45,
-                }}
-              />
-            );
-          })}
-        </div>
-
-        <div
-          className={styles.selection}
-          onPointerDown={(e) => beginDrag('move', e)}
-          style={{ left: `${startPct}%`, width: `${Math.max(0, endPct - startPct)}%` }}
-        />
-
-        <div
-          aria-label="Clip start"
-          aria-valuemax={Math.round(audio.durationSec * 10) / 10}
-          aria-valuemin={0}
-          aria-valuenow={Math.round(range.startSec * 10) / 10}
-          className={styles.handle}
-          onPointerDown={(e) => beginDrag('start', e)}
-          role="slider"
-          style={{ left: `${startPct}%` }}
-        >
-          <div className={styles.handleGrip} />
-        </div>
-
-        <div
-          aria-label="Clip end"
-          aria-valuemax={Math.round(audio.durationSec * 10) / 10}
-          aria-valuemin={0}
-          aria-valuenow={Math.round(range.endSec * 10) / 10}
-          className={styles.handle}
-          onPointerDown={(e) => beginDrag('end', e)}
-          role="slider"
-          style={{ left: `${endPct}%` }}
-        >
-          <div className={styles.handleGrip} />
-        </div>
-
-        {playheadSec !== null && (
-          <div
-            className={styles.playhead}
-            style={{ left: `${Math.max(0, Math.min(100, (playheadSec / duration) * 100))}%` }}
-          />
+        {studio && isAtRecommended && (endPct - startPct) >= 22 && (
+          <span className={styles.selTag}>★ {t('voices.trimBestBadge')}</span>
         )}
       </div>
 
-      <Flexbox align={'center'} gap={6} horizontal justify={'space-between'} wrap={'wrap'}>
-        <Flexbox align={'center'} gap={4} horizontal>
-          <Button
-            data-testid="clone-preview-play"
-            disabled={disabled}
-            icon={playing ? Square : Play}
-            onClick={togglePlay}
-            size={'small'}
-          >
-            {playing ? t('pack.cloneStop') : t('pack.clonePreview')}
-          </Button>
-          {!isAtRecommended && (
-            <Button
-              data-testid="clone-auto-clip"
-              disabled={disabled}
-              icon={Sparkles}
-              onClick={() => {
-                stopPlayback();
-                onChange(audio.recommendedRange);
-              }}
-              size={'small'}
-              type={'text'}
-            >
-              {t('pack.cloneAutoClip')}
-            </Button>
-          )}
-        </Flexbox>
-        <Text fontSize={11} style={{ fontVariantNumeric: 'tabular-nums' }} type={'secondary'}>
-          {`${formatClipTime(range.startSec)}–${formatClipTime(range.endSec)} · ${clipSec.toFixed(1)}s · ${formatKb(estBytes)}`}
-        </Text>
-      </Flexbox>
+      <div
+        aria-label="Clip start"
+        aria-valuemax={Math.round(audio.durationSec * 10) / 10}
+        aria-valuemin={0}
+        aria-valuenow={Math.round(range.startSec * 10) / 10}
+        className={styles.handle}
+        onPointerDown={(e) => beginDrag('start', e)}
+        role="slider"
+        style={{ left: `${startPct}%` }}
+      >
+        <div className={styles.handleGrip} />
+      </div>
 
-      {isShort && (
-        <Text fontSize={11} style={{ color: cssVar.colorWarning }}>
-          {audio.durationSec + 0.05 < minRecommendedSec
-            ? t('pack.cloneSourceShort')
-            : t('pack.cloneRangeShort')}
-        </Text>
+      <div
+        aria-label="Clip end"
+        aria-valuemax={Math.round(audio.durationSec * 10) / 10}
+        aria-valuemin={0}
+        aria-valuenow={Math.round(range.endSec * 10) / 10}
+        className={styles.handle}
+        onPointerDown={(e) => beginDrag('end', e)}
+        role="slider"
+        style={{ left: `${endPct}%` }}
+      >
+        <div className={styles.handleGrip} />
+      </div>
+
+      {playheadSec !== null && (
+        <div
+          className={styles.playhead}
+          style={{ left: `${Math.max(0, Math.min(100, (playheadSec / duration) * 100))}%` }}
+        />
       )}
     </div>
+  );
+
+  if (!studio) {
+    return (
+      <div className={styles.box} data-testid="voice-clone-trimmer">
+        <Flexbox align={'center'} gap={6} horizontal justify={'space-between'}>
+          <Flexbox align={'center'} gap={6} horizontal style={{ flex: 1, minWidth: 0 }}>
+            {audio.sourceKind === 'video' ? (
+              <Film size={13} style={{ color: cssVar.colorPrimary, flex: 'none' }} />
+            ) : audio.sourceKind === 'mic' ? (
+              <Mic size={13} style={{ color: cssVar.colorPrimary, flex: 'none' }} />
+            ) : (
+              <AudioWaveform size={13} style={{ color: cssVar.colorPrimary, flex: 'none' }} />
+            )}
+            <Text ellipsis={{ rows: 1 }} fontSize={12} style={{ flex: 1, minWidth: 0 }} weight={500}>
+              {audio.fileName}
+            </Text>
+            <Text fontSize={11} style={{ flex: 'none', fontVariantNumeric: 'tabular-nums' }} type={'secondary'}>
+              {formatClipTime(audio.durationSec)}
+            </Text>
+          </Flexbox>
+          <ActionIcon
+            disabled={disabled}
+            icon={X}
+            onClick={() => {
+              stopPlayback();
+              onClear();
+            }}
+            size={'small'}
+            title={t('pack.remove')}
+          />
+        </Flexbox>
+
+        {waveformNode}
+
+        <Flexbox align={'center'} gap={6} horizontal justify={'space-between'} wrap={'wrap'}>
+          <Flexbox align={'center'} gap={4} horizontal>
+            <Button
+              data-testid="clone-preview-play"
+              disabled={disabled}
+              icon={playing ? Square : Play}
+              onClick={togglePlay}
+              size={'small'}
+            >
+              {playing ? t('pack.cloneStop') : t('pack.clonePreview')}
+            </Button>
+            {!isAtRecommended && (
+              <Button
+                data-testid="clone-auto-clip"
+                disabled={disabled}
+                icon={Sparkles}
+                onClick={() => {
+                  stopPlayback();
+                  onChange(audio.recommendedRange);
+                }}
+                size={'small'}
+                type={'text'}
+              >
+                {t('pack.cloneAutoClip')}
+              </Button>
+            )}
+          </Flexbox>
+          <Text fontSize={11} style={{ fontVariantNumeric: 'tabular-nums' }} type={'secondary'}>
+            {`${formatClipTime(range.startSec)}–${formatClipTime(range.endSec)} · ${clipSec.toFixed(1)}s · ${formatKb(estBytes)}`}
+          </Text>
+        </Flexbox>
+
+        {isShort && (
+          <Text fontSize={11} style={{ color: cssVar.colorWarning }}>
+            {audio.durationSec + 0.05 < minRecommendedSec
+              ? t('pack.cloneSourceShort')
+              : t('pack.cloneRangeShort')}
+          </Text>
+        )}
+      </div>
+    );
+  }
+
+  const speechStatus =
+    quality.activeGrade === 'good'
+      ? t('voices.metricSpeechGood')
+      : quality.activeGrade === 'warn'
+        ? t('voices.metricSpeechWarn')
+        : t('voices.metricSpeechPoor');
+  const snrStatus =
+    quality.snrGrade === 'good'
+      ? t('voices.metricSnrGood')
+      : quality.snrGrade === 'warn'
+        ? t('voices.metricSnrWarn')
+        : t('voices.metricSnrPoor');
+  const peakStatus =
+    quality.clippedFrames > 0
+      ? t('voices.metricPeakClipped').replace('{n}', String(quality.clippedFrames))
+      : quality.peakDbfs < -24
+        ? t('voices.metricPeakQuiet')
+        : t('voices.metricPeakGood');
+  const durStatus =
+    quality.durationGrade === 'good'
+      ? t('voices.metricDurGood')
+      : quality.durationGrade === 'warn'
+        ? t('voices.metricDurWarn')
+        : t('voices.metricDurPoor');
+  const overallText =
+    quality.overall === 'good'
+      ? t('voices.telemetryGood')
+      : quality.overall === 'warn'
+        ? t('voices.telemetryWarn')
+        : t('voices.telemetryPoor');
+
+  return (
+    <Flexbox data-testid="voice-clone-trimmer" gap={12}>
+      {/* File Info Bar */}
+      <div className={styles.fileBar}>
+        <Flexbox align={'center'} gap={8} horizontal style={{ flex: 1, minWidth: 0 }}>
+          <Tag color={'blue'} size={'small'} style={{ flex: 'none', margin: 0 }}>{sourceBadge}</Tag>
+          <Text ellipsis={{ rows: 1 }} fontSize={12} style={{ minWidth: 0 }} weight={600}>
+            {audio.fileName}
+          </Text>
+          <Text fontSize={11} style={{ flex: 'none', fontVariantNumeric: 'tabular-nums' }} type={'secondary'}>
+            {`${formatClipTime(audio.durationSec)} · ${sampleRateKhz} kHz → 24 kHz Mono`}
+          </Text>
+        </Flexbox>
+        <Flexbox align={'center'} gap={4} horizontal style={{ flex: 'none' }}>
+          {onReplace && (
+            <Button disabled={disabled} icon={Upload} onClick={onReplace} size={'small'}>
+              {t('pack.cloneReplace')}
+            </Button>
+          )}
+          <ActionIcon
+            disabled={disabled}
+            icon={X}
+            onClick={() => {
+              stopPlayback();
+              onClear();
+            }}
+            size={'small'}
+            title={t('pack.remove')}
+          />
+        </Flexbox>
+      </div>
+
+      {/* DAW Waveform Container */}
+      <div className={styles.daw}>
+        <div className={styles.ruler}>
+          {rulerTicks.map((tick, i) => <span key={i}>{tick}</span>)}
+        </div>
+        {waveformNode}
+        <div className={styles.ctrlBar}>
+          <Flexbox align={'center'} gap={6} horizontal style={{ flex: 'none' }}>
+            <Button
+              data-testid="clone-preview-play"
+              disabled={disabled}
+              icon={playing ? Square : Play}
+              onClick={togglePlay}
+              size={'small'}
+              variant={playing ? 'primary' : 'outline'}
+            >
+              {playing ? t('pack.cloneStop') : t('pack.clonePreview')}
+            </Button>
+            <Segmented
+              onChange={(v) => {
+                stopPlayback();
+                setPreviewMode(v as 'processed' | 'raw');
+              }}
+              options={[
+                { label: t('voices.trimRaw'), value: 'raw' },
+                { label: t('voices.trimProcessed'), value: 'processed' },
+              ]}
+              size={'small'}
+              value={previewMode}
+            />
+            {!isAtRecommended && (
+              <Button
+                data-testid="clone-auto-clip"
+                disabled={disabled}
+                icon={RotateCcw}
+                onClick={() => {
+                  stopPlayback();
+                  onChange(audio.recommendedRange);
+                }}
+                size={'small'}
+                type={'text'}
+              >
+                {t('voices.trimReset')}
+              </Button>
+            )}
+          </Flexbox>
+          <Text
+            fontSize={11}
+            style={{
+              fontFamily: cssVar.fontFamilyCode,
+              fontVariantNumeric: 'tabular-nums',
+              whiteSpace: 'nowrap',
+            }}
+            type={'secondary'}
+          >
+            {`${formatClipTime(range.startSec)}–${formatClipTime(range.endSec)} · ${clipSec.toFixed(1)}s · ${formatKb(estBytes)}`}
+          </Text>
+        </div>
+      </div>
+
+      {/* Real WebAudio 4-Card Signal Quality Telemetry */}
+      <Flexbox data-testid="voice-quality-telemetry" gap={7}>
+        <Flexbox align={'center'} gap={8} horizontal justify={'space-between'}>
+          <Text fontSize={12} weight={600}>
+            {t('voices.telemetryTitle').replace('{sec}', clipSec.toFixed(1))}
+          </Text>
+          <Flexbox align={'center'} gap={5} horizontal>
+            <span className={styles.signalDot} style={{ background: gradeColor(quality.overall) }} />
+            <Text fontSize={11} style={{ color: gradeColor(quality.overall) }} weight={600}>
+              {overallText}
+            </Text>
+          </Flexbox>
+        </Flexbox>
+
+        <div className={styles.telemGrid}>
+          <div className={styles.telemCard}>
+            <Flexbox align={'center'} gap={5} horizontal>
+              <span className={styles.signalDot} style={{ background: gradeColor(quality.activeGrade) }} />
+              <Text fontSize={10} type={'secondary'}>{t('voices.metricSpeech')}</Text>
+            </Flexbox>
+            <Text fontSize={14} style={{ fontVariantNumeric: 'tabular-nums' }} weight={600}>
+              {`${Math.round(quality.activeRatio * 100)}%`}
+            </Text>
+            <Text fontSize={10} style={{ color: gradeColor(quality.activeGrade) }}>{speechStatus}</Text>
+          </div>
+
+          <div className={styles.telemCard}>
+            <Flexbox align={'center'} gap={5} horizontal>
+              <span className={styles.signalDot} style={{ background: gradeColor(quality.snrGrade) }} />
+              <Text fontSize={10} type={'secondary'}>{t('voices.metricSnr')}</Text>
+            </Flexbox>
+            <Text fontSize={14} style={{ fontVariantNumeric: 'tabular-nums' }} weight={600}>
+              {`${quality.snrDb} dB`}
+            </Text>
+            <Text fontSize={10} style={{ color: gradeColor(quality.snrGrade) }}>{snrStatus}</Text>
+          </div>
+
+          <div className={styles.telemCard}>
+            <Flexbox align={'center'} gap={5} horizontal>
+              <span className={styles.signalDot} style={{ background: gradeColor(quality.peakGrade) }} />
+              <Text fontSize={10} type={'secondary'}>{t('voices.metricPeak')}</Text>
+            </Flexbox>
+            <Text fontSize={14} style={{ fontVariantNumeric: 'tabular-nums' }} weight={600}>
+              {`${quality.peakDbfs.toFixed(1)} dBFS`}
+            </Text>
+            <Text fontSize={10} style={{ color: gradeColor(quality.peakGrade) }}>{peakStatus}</Text>
+          </div>
+
+          <div className={styles.telemCard}>
+            <Flexbox align={'center'} gap={5} horizontal>
+              <span className={styles.signalDot} style={{ background: gradeColor(quality.durationGrade) }} />
+              <Text fontSize={10} type={'secondary'}>{t('voices.metricDur')}</Text>
+            </Flexbox>
+            <Text fontSize={14} style={{ fontVariantNumeric: 'tabular-nums' }} weight={600}>
+              {`${clipSec.toFixed(1)} s`}
+            </Text>
+            <Text fontSize={10} style={{ color: gradeColor(quality.durationGrade) }}>{durStatus}</Text>
+          </div>
+        </div>
+      </Flexbox>
+    </Flexbox>
   );
 }
