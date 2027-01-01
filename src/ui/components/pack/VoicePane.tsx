@@ -1,8 +1,18 @@
-import { ActionIcon, Button, Flexbox, Input, Segmented, Text, TextArea } from '@lobehub/ui';
+import { ActionIcon, Button, Flexbox, Input, Segmented, Switch, Text, TextArea, cssVar } from '@lobehub/ui';
 import { Download, Loader2, Mic, Play, Sparkles, Square, Trash2, Upload } from 'lucide-react';
 import { useRef, useState } from 'react';
 
 import { isInsufficientCredits } from '../../../lib/billing.ts';
+import {
+  CLONE_MEDIA_ACCEPT,
+  CLONE_MIN_RECOMMENDED_SEC,
+  type ClipRange,
+  type DecodedCloneAudio,
+  MAX_CLONE_SOURCE_BYTES,
+  decodeCloneMediaFile,
+  exportTrimmedCloneWav,
+  isSupportedCloneMediaFile,
+} from '../../../lib/voiceCloneAudio.ts';
 import { cloneVoice, hasVoiceClone, NotSignedInError } from '../../../platform/index.ts';
 import { useAccount } from '../../account.tsx';
 import { t } from '../../i18n.ts';
@@ -12,6 +22,7 @@ import { useStudio } from '../../store.tsx';
 import { PanelBlock } from '../PanelBlock.tsx';
 import { CreditNotice } from '../workbench/CreditNotice.tsx';
 import { InlineSignInBar } from '../workbench/Gate.tsx';
+import { VoiceCloneTrimmer } from './VoiceCloneTrimmer.tsx';
 import { VoiceProgressBar } from './VoiceProgressBar.tsx';
 
 const extOf = (name: string): 'mp3' | 'ogg' | 'wav' | null => {
@@ -19,13 +30,11 @@ const extOf = (name: string): 'mp3' | 'ogg' | 'wav' | null => {
   return e === 'mp3' || e === 'ogg' || e === 'wav' ? e : null;
 };
 
-const CLONE_AUDIO_EXTS = new Set(['m4a', 'mp3', 'ogg', 'wav']);
-const MAX_CLONE_AUDIO_BYTES = 3 * 1024 * 1024;
 type CloneProviderId = 'minimax' | 'fishaudio' | 'elevenlabs';
-const CLONE_PROVIDERS: { label: string; model: string; value: CloneProviderId }[] = [
-  { label: 'MiniMax', model: 'speech-2.8-turbo', value: 'minimax' },
-  { label: 'Fish Audio', model: 's2.1-pro', value: 'fishaudio' },
-  { label: 'ElevenLabs', model: 'eleven_v4', value: 'elevenlabs' },
+const CLONE_PROVIDERS: { label: string; minRecommendedSec: number; model: string; value: CloneProviderId }[] = [
+  { label: 'MiniMax', minRecommendedSec: CLONE_MIN_RECOMMENDED_SEC, model: 'speech-2.8-turbo', value: 'minimax' },
+  { label: 'Fish Audio', minRecommendedSec: CLONE_MIN_RECOMMENDED_SEC, model: 's2.1-pro', value: 'fishaudio' },
+  { label: 'ElevenLabs', minRecommendedSec: CLONE_MIN_RECOMMENDED_SEC, model: 'eleven_v4', value: 'elevenlabs' },
 ];
 
 export function VoicePane() {
@@ -42,7 +51,11 @@ export function VoicePane() {
   const [cloneProvider, setCloneProvider] = useState<CloneProviderId>('minimax');
   const [cloneName, setCloneName] = useState('');
   const [cloneText, setCloneText] = useState('');
-  const [cloneFile, setCloneFile] = useState<File | null>(null);
+  const [cloneDenoise, setCloneDenoise] = useState(true);
+  const [decodedCloneAudio, setDecodedCloneAudio] = useState<DecodedCloneAudio | null>(null);
+  const [cloneRange, setCloneRange] = useState<ClipRange | null>(null);
+  const [decodingCloneAudio, setDecodingCloneAudio] = useState(false);
+  const [cloneDragOver, setCloneDragOver] = useState(false);
   const [cloning, setCloning] = useState(false);
   const clean = text.trim();
 
@@ -113,36 +126,50 @@ export function VoicePane() {
     setText('');
   };
 
-  const pickCloneFile = (f: File) => {
-    const ext = f.name.split('.').pop()?.toLowerCase() ?? '';
-    if (!CLONE_AUDIO_EXTS.has(ext) && !f.type.startsWith('audio/')) {
+  const pickCloneFile = async (f: File) => {
+    if (!isSupportedCloneMediaFile(f)) {
       studio.say(t('pack.cloneAudioType'));
       return;
     }
-    if (f.size === 0 || f.size > MAX_CLONE_AUDIO_BYTES) {
+    if (f.size === 0 || f.size > MAX_CLONE_SOURCE_BYTES) {
       studio.say(t('pack.cloneSizeLimit'));
       return;
     }
-    setCloneFile(f);
-    if (!cloneName.trim()) {
-      setCloneName(p.profile.name.trim() || f.name.replace(/\.[^.]+$/, ''));
+    setDecodingCloneAudio(true);
+    try {
+      const decoded = await decodeCloneMediaFile(f);
+      setDecodedCloneAudio(decoded);
+      setCloneRange(decoded.recommendedRange);
+      if (!cloneName.trim()) {
+        setCloneName(p.profile.name.trim() || f.name.replace(/\.[^.]+$/, ''));
+      }
+    } catch {
+      studio.say(t('pack.cloneDecodeFailed'));
+    } finally {
+      setDecodingCloneAudio(false);
     }
   };
 
   const runCloneVoice = async () => {
-    if (!cloneFile || !account.user) return;
+    if (!decodedCloneAudio || !cloneRange || !account.user) return;
     lastAction.current = () => { void runCloneVoice(); };
     const providerMeta = CLONE_PROVIDERS.find((item) => item.value === cloneProvider) ?? CLONE_PROVIDERS[0];
     const name = cloneName.trim() || p.profile.name.trim() || 'Character Voice';
     setBillingError(null);
     setCloning(true);
     try {
+      const exported = await exportTrimmedCloneWav(decodedCloneAudio.buffer, cloneRange, {
+        fileName: decodedCloneAudio.fileName,
+        normalize: cloneDenoise,
+      });
       const res = await cloneVoice({
-        audio: cloneFile,
-        fileName: cloneFile.name,
+        audio: exported.blob,
+        fileName: exported.fileName,
         model: providerMeta.model,
         name,
+        normalizeVolume: cloneDenoise,
         provider: cloneProvider,
+        removeBackgroundNoise: cloneDenoise,
         ...(cloneText.trim() ? { text: cloneText.trim() } : {}),
       });
       pack.setSpeech({
@@ -151,7 +178,8 @@ export function VoicePane() {
         provider: res.provider,
         voice: res.voiceId,
       });
-      setCloneFile(null);
+      setDecodedCloneAudio(null);
+      setCloneRange(null);
       setCloneText('');
       studio.say(t('pack.cloneDone').replace('{id}', res.voiceId));
       void account.refreshBilling();
@@ -185,7 +213,24 @@ export function VoicePane() {
         </Flexbox>
       </PanelBlock>
       {hasVoiceClone() && (
-        <PanelBlock gap={8} padding={12}>
+        <PanelBlock
+          gap={8}
+          onDragLeave={() => setCloneDragOver(false)}
+          onDragOver={(e) => {
+            if (cloning || decodingCloneAudio) return;
+            e.preventDefault();
+            setCloneDragOver(true);
+          }}
+          onDrop={(e) => {
+            e.preventDefault();
+            setCloneDragOver(false);
+            if (cloning || decodingCloneAudio) return;
+            const f = e.dataTransfer.files?.[0];
+            if (f) void pickCloneFile(f);
+          }}
+          padding={12}
+          style={cloneDragOver ? { outline: `1.5px dashed ${cssVar.colorPrimary}`, outlineOffset: -2 } : undefined}
+        >
           <Text fontSize={12} type={'secondary'} weight={600}>{t('pack.cloneTitle')}</Text>
           <Text fontSize={12} type={'secondary'}>{t('pack.cloneHint')}</Text>
           <Segmented
@@ -207,19 +252,49 @@ export function VoicePane() {
             placeholder={t('pack.cloneTextPh')}
             value={cloneText}
           />
+          {decodedCloneAudio && cloneRange && (
+            <VoiceCloneTrimmer
+              audio={decodedCloneAudio}
+              disabled={cloning || decodingCloneAudio}
+              minRecommendedSec={
+                CLONE_PROVIDERS.find((item) => item.value === cloneProvider)?.minRecommendedSec
+              }
+              onChange={setCloneRange}
+              onClear={() => {
+                setDecodedCloneAudio(null);
+                setCloneRange(null);
+              }}
+              range={cloneRange}
+            />
+          )}
+          <Flexbox align={'center'} gap={8} horizontal justify={'space-between'}>
+            <Text fontSize={12} type={'secondary'}>{t('pack.cloneDenoise')}</Text>
+            <Switch
+              checked={cloneDenoise}
+              data-testid="clone-denoise"
+              disabled={cloning}
+              onChange={setCloneDenoise}
+              size={'small'}
+            />
+          </Flexbox>
           <Flexbox gap={6} horizontal>
             <Button
               data-testid="clone-pick"
-              disabled={cloning}
-              icon={Upload}
+              disabled={cloning || decodingCloneAudio}
+              icon={decodingCloneAudio ? Loader2 : Upload}
+              loading={decodingCloneAudio}
               onClick={() => cloneFileRef.current?.click()}
               style={{ flex: 1 }}
             >
-              {cloneFile ? `${cloneFile.name} (${(cloneFile.size / 1024).toFixed(0)} KB)` : t('pack.clonePick')}
+              {decodingCloneAudio
+                ? t('pack.cloneDecoding')
+                : decodedCloneAudio
+                  ? t('pack.cloneReplace')
+                  : t('pack.clonePick')}
             </Button>
             <Button
               data-testid="clone-submit"
-              disabled={!cloneFile || cloning || !account.user}
+              disabled={!decodedCloneAudio || !cloneRange || cloning || decodingCloneAudio || !account.user}
               icon={cloning ? Loader2 : Mic}
               loading={cloning}
               onClick={() => void runCloneVoice()}
@@ -229,9 +304,9 @@ export function VoicePane() {
             </Button>
           </Flexbox>
           <input
-            accept=".mp3,.wav,.m4a,.ogg,audio/*"
+            accept={CLONE_MEDIA_ACCEPT}
             hidden
-            onChange={(e) => { const f = e.target.files?.[0]; if (f) pickCloneFile(f); e.target.value = ''; }}
+            onChange={(e) => { const f = e.target.files?.[0]; if (f) void pickCloneFile(f); e.target.value = ''; }}
             ref={cloneFileRef}
             type="file"
           />
