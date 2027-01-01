@@ -132,12 +132,15 @@ it('hosts CharacterPane, VoicePane, and TouchPane in LeftPanel tabs and retires 
   expect(t('tab.character')).toBe('角色');
   expect(t('tab.voice')).toBe('语音');
   expect(t('tab.touch')).toBe('触摸');
+  expect(t('pack.descriptionPh')).not.toContain('LobePet');
   setLang('en');
   expect(t('tab.character')).toBe('Info');
   expect(t('tab.voice')).toBe('Voice');
   expect(t('tab.touch')).toBe('Touch');
+  expect(t('pack.descriptionPh')).not.toContain('LobePet');
   setLang('ja');
   expect(t('tab.character')).toBe('キャラ');
   expect(t('tab.voice')).toBe('ボイス');
   expect(t('tab.touch')).toBe('タッチ');
+  expect(t('pack.descriptionPh')).not.toContain('LobePet');
 });
