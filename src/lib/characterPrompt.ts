@@ -13,6 +13,8 @@ export const CHARACTER_ART_STYLES: readonly ArtStylePreset[] = [
   { gradient: 'linear-gradient(135deg, #60a5fa, #f472b6)', id: 'cel', labelKey: 'wb.style.cel' },
   { gradient: 'linear-gradient(135deg, #c084fc, #fb923c)', id: 'semi_impasto', labelKey: 'wb.style.semi_impasto' },
   { gradient: 'linear-gradient(135deg, #fbcfe8, #fde68a)', id: 'korean_soft', labelKey: 'wb.style.korean_soft' },
+  { gradient: 'linear-gradient(135deg, #38bdf8, #a7f3d0)', id: 'guofeng', labelKey: 'wb.style.guofeng' },
+  { gradient: 'linear-gradient(135deg, #22d3ee, #6366f1)', id: 'cyber', labelKey: 'wb.style.cyber' },
   { gradient: 'linear-gradient(135deg, #fca5a5, #93c5fd)', id: 'retro', labelKey: 'wb.style.retro' },
   { gradient: 'linear-gradient(135deg, #a7f3d0, #bfdbfe)', id: 'watercolor', labelKey: 'wb.style.watercolor' },
 ];
@@ -69,6 +71,8 @@ const FRAMING_CONTEXT: Record<CharacterFraming, string> = {
 
 const STYLE_CONTEXT: Record<CharacterArtStyle, string> = {
   cel: 'clean cel-shaded anime style',
+  cyber: 'sharp modern cyber-techwear anime illustration style',
+  guofeng: 'refined modern Chinese guofeng anime illustration with delicate silk and ink-wash accents',
   korean_soft: 'soft luminous Korean painterly anime style',
   retro: 'classic 1990s retro anime aesthetic',
   semi_impasto: 'high-detail semi-impasto gacha game illustration style',

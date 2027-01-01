@@ -43,8 +43,12 @@ describe('structured character prompt builder & AI polish', () => {
     expect(freeChibi).toContain('chibi');
     expect(freeChibi).toContain('watercolour');
     expect(freeChibi).not.toContain('neutral A-pose');
+    const guofeng = buildPrototypePrompt('jade hairpin lady', { artStyle: 'guofeng', framing: 'full' });
+    expect(guofeng).toContain('guofeng');
+    const cyber = buildPrototypePrompt('techwear hacker', { artStyle: 'cyber', framing: 'full' });
+    expect(cyber).toContain('cyber-anime');
     expect(CHARACTER_FRAMINGS).toEqual(['full', 'half', 'chibi']);
-    expect(CHARACTER_ART_STYLES).toHaveLength(5);
+    expect(CHARACTER_ART_STYLES).toHaveLength(7);
   });
 
   it('appends character traits cleanly without duplicating', () => {

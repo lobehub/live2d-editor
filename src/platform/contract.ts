@@ -141,7 +141,7 @@ export interface GeneratedImage {
 // ---- prototypes and the user's creations ------------------------------------------------------------------------------
 
 export type CharacterFraming = 'full' | 'half' | 'chibi';
-export type CharacterArtStyle = 'cel' | 'semi_impasto' | 'korean_soft' | 'retro' | 'watercolor';
+export type CharacterArtStyle = 'cel' | 'semi_impasto' | 'korean_soft' | 'guofeng' | 'cyber' | 'retro' | 'watercolor';
 
 export interface PrototypePromptOptions {
   artStyle?: CharacterArtStyle;
@@ -161,6 +161,8 @@ const FREE_POSE_TAIL = 'Natural expressive forward-facing standing pose, clean c
 
 const ART_STYLE_SENTENCE: Record<CharacterArtStyle, string> = {
   cel: 'Polished high-detail anime key-visual quality: crisp clean line art with sharp clean edges, cel-shaded with gentle gradients, finely drawn hair strands with highlights, expressive eyes with layered highlights, detailed fabric folds and trims.',
+  cyber: 'Sharp modern cyber-anime character illustration: crisp graphic line work, sleek matte techwear material shading, high-contrast luminous neon rim accents, precise tactical hardware details and expressive eyes.',
+  guofeng: 'Refined modern Chinese guofeng anime illustration: graceful fine ink-inspired line art, luminous silk and porcelain colour palette, subtle ink-wash fabric gradients, delicate cloud embroidery and jade ornament details.',
   korean_soft: 'High-detail Korean webtoon soft painterly anime illustration: delicate thin line work, airy translucent skin shading, soft rim glow, silky flowing hair strands, luminous expressive eyes, gentle pastel colour harmony.',
   retro: 'Classic 1990s retro anime cel-animation aesthetic: expressive bold ink line work, warm vintage anime colour palette, crisp cel-shadow shapes, charming nostalgic eye highlights and detailed outfits.',
   semi_impasto: 'High-detail modern gacha SSR character illustration: semi-impasto painterly rendering with refined crisp edges, rich subsurface skin shading, luminous layered hair highlights, intricate costume textures and delicate trims.',
