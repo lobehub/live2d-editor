@@ -1,4 +1,4 @@
-import { Button, createStaticStyles, Flexbox, Modal, Tag, Text, Tooltip, useMotionComponent } from '@lobehub/ui';
+import { Alert, Button, createStaticStyles, Flexbox, Modal, Tag, Text, Tooltip, useMotionComponent } from '@lobehub/ui';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -1779,6 +1779,14 @@ function WizardBody({
               <div className={wizardStyles.stageScroll}>
                 {snap.error === 'noForeground' ? (
                   <Text data-testid="wizard-error" type={'danger'}>{t('noForeground')}</Text>
+                ) : snap.errorCode === 'content_blocked' ? (
+                  <Alert
+                    data-testid="wizard-content-blocked"
+                    description={snap.error}
+                    showIcon
+                    title={lang === 'ja' ? 'コンテンツ審査によりブロックされました' : lang === 'en' ? 'Blocked by Content Moderation' : '图片未通过内容审核'}
+                    type={'error'}
+                  />
                 ) : (
                   <CreditNotice error={snap.error} onRetry={() => void session.init({ assemble: false, eagerConfigure: true })} wb={wb} />
                 )}

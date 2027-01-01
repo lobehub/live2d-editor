@@ -62,6 +62,22 @@ export class NotSignedInError extends Error {
   }
 }
 
+/** Raised when automated content moderation blocks an uploaded or split image (e.g. R18/NSFW or real-person photo). */
+export class ContentBlockedError extends Error {
+  readonly category?: string;
+  readonly code = 'content_blocked';
+
+  constructor(message: string, category?: string) {
+    super(message);
+    this.name = 'ContentBlockedError';
+    this.category = category;
+  }
+}
+
+export const isContentBlockedError = (error: unknown): error is ContentBlockedError =>
+  error instanceof ContentBlockedError ||
+  (typeof error === 'object' && error !== null && (error as { code?: unknown }).code === 'content_blocked');
+
 export interface GenerationAsset {
   url?: string | null;
   thumbnailUrl?: string | null;
