@@ -502,7 +502,15 @@ export function LeftPanel() {
         wb={wb}
       />
       <Modal destroyOnHidden footer={null} onCancel={() => setGalleryOpen(false)} open={galleryOpen} title={t('tab.works')} width={720}>
-        <CreationsPane onAiSplit={(item) => { setGalleryOpen(false); openAi(item); }} onClose={() => setGalleryOpen(false)} wb={wb} />
+        <CreationsPane
+          onAiSplit={(item) => { setGalleryOpen(false); openAi(item); }}
+          onClose={() => setGalleryOpen(false)}
+          onGenerate={() => {
+            setGalleryOpen(false);
+            window.dispatchEvent(new CustomEvent('studio:newwork', { detail: target.current === 'look' ? 'look' : 'character' }));
+          }}
+          wb={wb}
+        />
       </Modal>
       <Modal destroyOnHidden footer={null} onCancel={() => setVoicesModal(null)} open={voicesModal !== null} styles={{ body: { padding: 0 } }} title={t('voices.studioTitle')} width={'min(920px, 94vw)'}>
         <VoiceLibraryPane initialMode={voicesModal ?? 'list'} onClose={() => setVoicesModal(null)} wb={wb} />

@@ -1,5 +1,5 @@
 import { Button, DropdownMenu, Flexbox, Segmented, Text } from '@lobehub/ui';
-import { Download, ImagePlus, Loader2, MoreHorizontal, ScanFace, Trash2, Wand2 } from 'lucide-react';
+import { Download, ImagePlus, Loader2, MoreHorizontal, ScanFace, Sparkles, Trash2, Wand2 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { addToGallery, deleteGalleryItem, fetchGalleryBlob, type GalleryItem, galleryFileUrl, listGallery } from '../../../platform/index.ts';
@@ -9,6 +9,25 @@ import { Gate } from './Gate.tsx';
 import type { Workbench } from './useWorkbench.ts';
 
 const GRID_HEIGHT = 'min(68vh, 640px)';
+const SKELETON_FILL = 'var(--lobe-color-fill-tertiary, rgba(128,128,128,.16))';
+
+export const GALLERY_GRID_STYLE = {
+  alignContent: 'start',
+  display: 'grid',
+  gap: 8,
+  gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
+  height: GRID_HEIGHT,
+  paddingRight: 4,
+} as const;
+
+export type GalleryFilter = 'all' | GalleryItem['origin'];
+
+export function galleryToolbarActions(filter: GalleryFilter): { generate: boolean; upload: boolean } {
+  return {
+    generate: filter === 'all' || filter === 'generated',
+    upload: filter === 'all' || filter === 'uploaded',
+  };
+}
 
 function timeAgo(iso: string): string {
   const minutes = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 60_000));
@@ -31,18 +50,16 @@ export function OriginBadge({ origin }: { origin: GalleryItem['origin'] }) {
   );
 }
 
-type Filter = 'all' | GalleryItem['origin'];
-
 const baseName = (n: string) => n.replace(/\.[^.]+$/, '').slice(0, 60) || 'image';
 
 /** The person's gallery, kept in our own database and storage: pictures generated here and pictures uploaded, told apart and filterable. */
-function Gallery({ onAiSplit, onClose, refreshKey }: { onAiSplit: (item: GalleryItem) => void; onClose?: () => void; refreshKey: number }) {
+function Gallery({ onAiSplit, onClose, onGenerate, refreshKey }: { onAiSplit: (item: GalleryItem) => void; onClose?: () => void; onGenerate?: () => void; refreshKey: number }) {
   const studio = useStudio();
   const [items, setItems] = useState<GalleryItem[] | null>(null);
   const [error, setError] = useState('');
   const [confirming, setConfirming] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
-  const [filter, setFilter] = useState<Filter>('all');
+  const [filter, setFilter] = useState<GalleryFilter>('all');
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState('');
   const fileRef = useRef<HTMLInputElement>(null);
@@ -79,38 +96,60 @@ function Gallery({ onAiSplit, onClose, refreshKey }: { onAiSplit: (item: Gallery
     }
   };
 
+  const handleGenerate = () => {
+    if (onGenerate) {
+      onGenerate();
+      return;
+    }
+    onClose?.();
+    window.dispatchEvent(new CustomEvent('studio:newwork'));
+  };
+
   if (items === null) {
     return (
       <Flexbox data-testid="creations-skeleton" gap={10}>
         <style>{'@keyframes creations-pulse{0%,100%{opacity:.35}50%{opacity:.7}}'}</style>
-        <div style={{ animation: 'creations-pulse 1.4s ease-in-out infinite', background: 'rgba(255,255,255,.08)', borderRadius: 8, height: 32 }} />
-        <div style={{ display: 'grid', gap: 8, gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', height: GRID_HEIGHT, overflow: 'hidden' }}>
+        <Flexbox align={'center'} gap={8} horizontal>
+          <div style={{ animation: 'creations-pulse 1.4s ease-in-out infinite', background: SKELETON_FILL, borderRadius: 8, flex: 1, height: 32 }} />
+          <div style={{ animation: 'creations-pulse 1.4s ease-in-out infinite', background: SKELETON_FILL, borderRadius: 8, height: 32, width: 92 }} />
+        </Flexbox>
+        <div data-testid="creations-skeleton-grid" style={{ ...GALLERY_GRID_STYLE, overflow: 'hidden' }}>
           {Array.from({ length: 8 }, (_, i) => (
-            <div key={i} style={{ animation: 'creations-pulse 1.4s ease-in-out infinite', animationDelay: `${i * 80}ms`, aspectRatio: '1 / 1', background: 'rgba(255,255,255,.08)', borderRadius: 8 }} />
+            <div key={i} style={{ animation: 'creations-pulse 1.4s ease-in-out infinite', animationDelay: `${i * 80}ms`, aspectRatio: '1 / 1', background: SKELETON_FILL, borderRadius: 8 }} />
           ))}
         </div>
       </Flexbox>
     );
   }
   const shown = items.filter((c) => filter === 'all' || c.origin === filter);
+  const actions = galleryToolbarActions(filter);
   const bar = { background: 'rgba(0,0,0,.55)', borderRadius: 6, color: '#fff' } as const;
   return (
     <Flexbox data-testid="creations" gap={10}>
       <Flexbox align={'center'} gap={8} horizontal>
         <Segmented
-          onChange={(v) => setFilter(v as Filter)}
+          onChange={(v) => setFilter(v as GalleryFilter)}
           options={[{ label: t('origin.all'), value: 'all' }, { label: t('origin.generated'), value: 'generated' }, { label: t('origin.uploaded'), value: 'uploaded' }]}
           size={'small'}
           style={{ flex: 1 }}
           value={filter}
         />
-        <Button icon={ImagePlus} id="art-upload" loading={uploading} onClick={() => fileRef.current?.click()} size={'small'}>{t('art.upload')}</Button>
+        {actions.generate && (
+          <Button icon={Sparkles} id="art-generate" onClick={handleGenerate} size={'small'}>{t('art.generate')}</Button>
+        )}
+        {actions.upload && (
+          <Button icon={ImagePlus} id="art-upload" loading={uploading} onClick={() => fileRef.current?.click()} size={'small'}>{t('art.upload')}</Button>
+        )}
         <input accept="image/png,image/jpeg,image/webp" hidden id="art-upload-input" onChange={(e) => { const f = e.target.files?.[0]; if (f) void upload(f); e.target.value = ''; }} ref={fileRef} type="file" />
       </Flexbox>
       {uploadError && <Text fontSize={12} type={'danger'}>{uploadError}</Text>}
       {error && <Text type={'danger'}>{error}</Text>}
-      {!shown.length && !error && <Text fontSize={12} type={'secondary'}>{filter === 'uploaded' ? t('art.noUploads') : t('wb.noCreations')}</Text>}
-      <div data-testid="creations-grid" style={{ display: 'grid', gap: 8, gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', height: GRID_HEIGHT, alignContent: 'start', overflowY: 'auto', paddingRight: 4 }}>
+      {!shown.length && !error && (
+        <Text fontSize={12} type={'secondary'}>
+          {filter === 'uploaded' ? t('art.noUploads') : filter === 'generated' ? t('art.noGenerated') : t('wb.noCreations')}
+        </Text>
+      )}
+      <div data-testid="creations-grid" style={{ ...GALLERY_GRID_STYLE, overflowY: 'auto' }}>
         {shown.map((c) => (
           <div data-creation={c.id} data-origin={c.origin} key={c.id} style={{ aspectRatio: '1 / 1', background: '#fff', borderRadius: 8, overflow: 'hidden', position: 'relative' }} title={`${c.name}\n${timeAgo(c.createdAt)}`}>
             <img alt="" loading="lazy" src={galleryFileUrl(c.id, 'thumb')} style={{ height: '100%', objectFit: 'cover', objectPosition: 'top', width: '100%' }} />
@@ -152,10 +191,10 @@ function Gallery({ onAiSplit, onClose, refreshKey }: { onAiSplit: (item: Gallery
   );
 }
 
-export function CreationsPane({ onAiSplit, onClose, wb }: { onAiSplit: (item: GalleryItem) => void; onClose?: () => void; wb: Workbench }) {
+export function CreationsPane({ onAiSplit, onClose, onGenerate, wb }: { onAiSplit: (item: GalleryItem) => void; onClose?: () => void; onGenerate?: () => void; wb: Workbench }) {
   return (
     <Gate intent={{ modal: 'gallery' }} wb={wb}>
-      <Gallery onAiSplit={onAiSplit} onClose={onClose} refreshKey={wb.refreshKey} />
+      <Gallery onAiSplit={onAiSplit} onClose={onClose} onGenerate={onGenerate} refreshKey={wb.refreshKey} />
     </Gate>
   );
 }
