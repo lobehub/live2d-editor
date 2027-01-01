@@ -7,6 +7,8 @@ import { packIdentity } from '../src/ui/components/pack/PackExport.tsx';
 import * as imageio from '../src/ui/imageio.ts';
 import * as modelMod from '../src/ui/model.ts';
 import type { Model } from '../src/ui/model.ts';
+import { autoCharacterId, PackDraft } from '../src/ui/packDraft.ts';
+import { Controller } from '../src/core/controller.ts';
 import { Studio } from '../src/ui/runtime.ts';
 import { clearWorksCache, readWorksCache, writeWorksCache } from '../src/ui/worksCache.ts';
 
@@ -167,5 +169,61 @@ describe('character & look renaming', () => {
     expect(reloaded.getSnapshot().looks).toEqual([]);
     expect(reloaded.currentLookName()).toBe('泳装');
     expect(reloaded.looksWithModels()[0].name).toBe('泳装');
+  });
+
+  it('auto-generates a stable LobePet-valid character id and keeps it unchanged across renames and reloads', async () => {
+    const local = createLocalPlatform();
+    setPlatform(local);
+
+    const studio = new Studio();
+    const initialId = studio.pack.get().id;
+    expect(initialId).toMatch(/^[a-z0-9-]{3,40}$/);
+    expect(initialId.endsWith('-clips')).toBe(false);
+    expect(initialId.endsWith('-adult')).toBe(false);
+
+    studio.setModel(fakeModel('89b3ae7b96ba1e4174d525a9feaf8633'), false, false);
+    await studio.saveProject('89b3ae7b96ba1e4174d525a9feaf8633');
+    const projectId = studio.getSnapshot().projectId!;
+
+    // Renaming via character panel keeps the auto-generated id unchanged even for Chinese names
+    await studio.renameCharacter('小樱');
+    expect(studio.getSnapshot().projectName).toBe('小樱');
+    expect(studio.characterName()).toBe('小樱');
+    expect(studio.pack.get().profile.name).toBe('小樱');
+    expect(studio.pack.get().id).toBe(initialId);
+    expect(packIdentity(studio.pack.get(), studio.characterName())).toEqual({ id: initialId, name: '小樱' });
+
+    // Persists across reload
+    const reloaded = new Studio();
+    await reloaded.openProject(projectId);
+    expect(reloaded.characterName()).toBe('小樱');
+    expect(reloaded.pack.get().id).toBe(initialId);
+
+    // Legacy manifests with empty character.id get a deterministic valid id from projectId, while preserving explicit ids
+    const draft = new PackDraft(new Controller());
+    draft.restore({ id: '', profile: { name: '测试角色' } }, 'prj_AbCdEf123456');
+    expect(draft.get().id).toBe(autoCharacterId('prj_AbCdEf123456'));
+    expect(draft.get().id).toBe('prj-abcdef123456');
+
+    draft.restore({ id: 'custom-legacy-id', profile: { name: '测试角色' } }, 'prj_AbCdEf123456');
+    expect(draft.get().id).toBe('custom-legacy-id');
+  });
+
+  it('syncs unsaved/draft character name when renaming via renameCharacter', async () => {
+    const local = createLocalPlatform();
+    setPlatform(local);
+
+    const studio = new Studio();
+    studio.setModel(fakeModel('89b3ae7b96ba1e4174d525a9feaf8633'), false, false);
+    const idBefore = studio.pack.get().id;
+
+    await studio.renameCharacter('星野爱');
+    expect(studio.getSnapshot().projectId).toBeNull();
+    expect(studio.getSnapshot().projectName).toBe('星野爱');
+    expect(studio.characterName()).toBe('星野爱');
+    expect(studio.getSnapshot().model?.name).toBe('星野爱');
+    expect(studio.pack.get().profile.name).toBe('星野爱');
+    expect(studio.pack.get().id).toBe(idBefore);
+    expect(studio.getSnapshot().unsaved).toBe(true);
   });
 });

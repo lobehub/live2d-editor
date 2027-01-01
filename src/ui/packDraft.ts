@@ -41,14 +41,30 @@ export interface CharacterConfig {
   zones: PackState['zones'];
 }
 
+const VALID_CHAR_ID = /^[a-z0-9-]{3,40}$/;
+const isValidCharacterId = (id: string): boolean =>
+  VALID_CHAR_ID.test(id) && !id.endsWith('-clips') && !id.endsWith('-adult');
+
+/** Produces a LobePet-safe auto-generated character id (3-40 chars of a-z, 0-9, `-`). */
+export const autoCharacterId = (seed?: string): string => {
+  if (seed) {
+    const normalized = seed.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
+    if (isValidCharacterId(normalized)) return normalized;
+  }
+  const rand = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID().replace(/-/g, '').slice(0, 12)
+    : `${Math.random().toString(36).slice(2, 8)}${Math.random().toString(36).slice(2, 8)}`.slice(0, 12);
+  return `char-${rand}`;
+};
+
 /** LobePet's own touch lines to start from: every zone and tier is filled, so nothing is missing and the user edits what she says */
 const presetTouch = (): PackState['touchLines'] => Object.fromEntries(Object.entries(PRESET_TOUCH).map(([z, tiers]) => [z, { high: [...tiers.high], low: [...tiers.low], mid: [...tiers.mid] }]));
 const emptyProfile = (): Profile => ({ author: '', description: '', framing: '', gender: '', name: '' });
-const empty = (): PackState => ({ id: '', lines: [], playing: null, profile: emptyProfile(), speech: {}, streak: { angry: [...PRESET_STREAK.angry], annoyed: [...PRESET_STREAK.annoyed] }, touchLines: presetTouch(), zones: {} });
+const empty = (idSeed?: string): PackState => ({ id: autoCharacterId(idSeed), lines: [], playing: null, profile: emptyProfile(), speech: {}, streak: { angry: [...PRESET_STREAK.angry], annoyed: [...PRESET_STREAK.annoyed] }, touchLines: presetTouch(), zones: {} });
 
 export const slugId = (name: string): string => {
   const s = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
-  return s.length >= 3 ? s : `${s ? `${s}-` : 'character-'}${Math.random().toString(36).slice(2, 6)}`.slice(0, 40);
+  return isValidCharacterId(s) ? s : autoCharacterId();
 };
 
 /** Holds the character's voice lines and touch reactions, plays lines through the mouth, and builds the pack. */
@@ -80,9 +96,9 @@ export class PackDraft {
   };
 
   /** puts back what `config` kept; anything missing or of the wrong shape stays at its preset */
-  restore = (raw: unknown): void => {
+  restore = (raw: unknown, fallbackIdSeed?: string): void => {
     this.stop();
-    const base = empty();
+    const base = empty(fallbackIdSeed);
     const c = (raw && typeof raw === 'object' ? raw : {}) as Partial<CharacterConfig>;
     const str = (v: unknown, d = '') => (typeof v === 'string' ? v : d);
     const lines = (v: unknown): string[] | null => (Array.isArray(v) && v.every((x) => typeof x === 'string') ? (v as string[]) : null);
@@ -98,9 +114,10 @@ export class PackDraft {
       if (Array.isArray(r)) zones[z] = r.filter((x): x is Rect => Array.isArray(x) && x.length === 4 && x.every((n) => typeof n === 'number'));
     }
     const sp = (c.speech ?? {}) as SpeechOptions;
+    const savedId = str(c.id).trim();
     this.state = {
       ...base,
-      id: str(c.id),
+      id: savedId || base.id,
       profile: { author: str(pr.author), description: str(pr.description), framing: pr.framing === 'full' || pr.framing === 'half' ? pr.framing : '', gender: pr.gender === 'female' || pr.gender === 'male' ? pr.gender : '', name: str(pr.name) },
       speech: { ...(typeof sp.credit === 'string' ? { credit: sp.credit } : {}), ...(typeof sp.provider === 'string' ? { provider: sp.provider } : {}), ...(typeof sp.model === 'string' ? { model: sp.model } : {}), ...(typeof sp.voice === 'string' ? { voice: sp.voice } : {}) },
       streak: { angry: lines(c.streak?.angry) ?? base.streak.angry, annoyed: lines(c.streak?.annoyed) ?? base.streak.annoyed },

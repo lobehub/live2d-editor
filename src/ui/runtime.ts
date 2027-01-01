@@ -1433,7 +1433,7 @@ export class Studio {
         const seq = this.loadSeq;
         this.loadedSampleId = null;
         this.restoreLooks();
-        this.pack.restore(this.pendingCharacter);
+        this.pack.restore(this.pendingCharacter, id);
         this.set({ draftAt: Date.now(), draftId: id, inspector: false, projectName: m.name, ...(ofProject ? { projectId: id } : {}) });
         const targetLook = lookId ?? readLastLook(this.activeUserId, id);
         if (targetLook && targetLook !== 'main') this.switchLook(targetLook);
@@ -1527,7 +1527,7 @@ export class Studio {
         const seq = this.loadSeq;
         this.loadedSampleId = null;
         this.restoreLooks();
-        this.pack.restore(this.pendingCharacter);
+        this.pack.restore(this.pendingCharacter, id);
         this.set({ inspector: false, projectId: id, projectName: m.name });
         const targetLook = lookId ?? (version === undefined ? readLastLook(this.activeUserId, id) : undefined);
         if (targetLook && targetLook !== 'main') this.switchLook(targetLook);
@@ -1575,6 +1575,29 @@ export class Studio {
       this.touchProjects();
     }
     return row;
+  };
+
+  /** Renames the active character from the character panel, syncing saved project name and draft/model name. */
+  renameCharacter = async (name: string): Promise<void> => {
+    const trimmed = name.trim();
+    if (!trimmed) return;
+    if (this.snap.projectId) {
+      if (trimmed !== this.snap.projectName) {
+        const row = await this.renameProject(this.snap.projectId, trimmed);
+        this.pack.syncProfileName(row.name || trimmed);
+      } else {
+        this.pack.syncProfileName(trimmed);
+      }
+      return;
+    }
+    const primary = this.characterModel();
+    if (primary) primary.name = trimmed;
+    if (this.snap.model && this.snap.model === primary) this.snap.model.name = trimmed;
+    this.pack.syncProfileName(trimmed);
+    if (this.snap.projectName !== trimmed) {
+      this.set({ projectName: trimmed, unsaved: true });
+      this.scheduleDraft();
+    }
   };
 
   /** Tells the lists a project changed (a version was added, restored or removed). */
