@@ -575,7 +575,7 @@ export function VoiceCloneForm({
   const cloneFileRef = useRef<HTMLInputElement>(null);
   const lastAction = useRef<(() => void) | null>(null);
 
-  const [cloneProvider, setCloneProvider] = useState<VoiceVendor>('minimax');
+  const [cloneProvider, setCloneProvider] = useState<VoiceVendor>('qwen3');
   const [ingestMode, setIngestMode] = useState<'mic' | 'upload'>('upload');
   const [cloneName, setCloneName] = useState('');
   const [cloneText, setCloneText] = useState('');
