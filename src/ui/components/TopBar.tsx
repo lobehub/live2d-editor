@@ -1,5 +1,5 @@
 import { Button, Flexbox, Modal, Popover, Segmented, Slider, Switch, Text, Tooltip } from '@lobehub/ui';
-import { AudioLines, Box, Camera, Check, ChevronDown, Eye, Grid3x3, Hand, Images, LogIn, RotateCcw, Save, Volume2 } from 'lucide-react';
+import { AudioLines, Box, Camera, Check, ChevronDown, Eye, Grid3x3, Hand, Images, LogIn, RotateCcw, Save, Volume2, VolumeX } from 'lucide-react';
 import { useState } from 'react';
 
 import type { Framing } from '../../core/framing.ts';
@@ -50,7 +50,6 @@ export function TopBar() {
   const booting = useBooting();
   const audioReady = hasTouchAudio(usePack(studio.pack));
   const [viewOpen, setViewOpen] = useState(false);
-  const [touchOpen, setTouchOpen] = useState(false);
   const [setup, setSetup] = useState(false);
   const [applying, setApplying] = useState<{ done: number; id: VoicePresetId; total: number } | null>(null);
   const applyVoice = async (id: VoicePresetId) => {
@@ -81,6 +80,7 @@ export function TopBar() {
   const showSaveSlot = canSave || showSignInSave;
   const saveState = saveButtonState(s);
   const viewActive = hasActiveViewOverlay(s);
+  const voiceActive = audioReady && s.touchVoice;
 
   if (booting) return <TopBarSkeleton />;
 
@@ -174,70 +174,6 @@ export function TopBar() {
     </Flexbox>
   );
 
-  const touchPopover = (
-    <Flexbox gap={8} style={{ minWidth: 216 }}>
-      <Flexbox gap={4}>
-        <label
-          aria-disabled={!s.model}
-          className={styles.topPopRow}
-          style={!s.model ? { cursor: 'not-allowed', opacity: 0.45 } : undefined}
-          title={t('touch.tryHint')}
-        >
-          <Flexbox align={'center'} gap={6} horizontal>
-            <Hand size={14} />
-            <Text fontSize={12}>{t('touch.try')}</Text>
-          </Flexbox>
-          <Switch
-            checked={s.touch}
-            data-testid="touch-try"
-            disabled={!s.model}
-            onChange={(checked) => studio.setTouch(checked)}
-            size={'small'}
-          />
-        </label>
-        <label
-          aria-disabled={!s.model || !s.touch}
-          className={styles.topPopRow}
-          style={!s.model || !s.touch ? { cursor: 'not-allowed', opacity: 0.45 } : undefined}
-          title={audioReady ? t('touch.voiceHint') : t('touch.noAudio')}
-        >
-          <Flexbox align={'center'} gap={6} horizontal>
-            <Volume2 size={14} />
-            <Text fontSize={12}>{t('touch.voice')}</Text>
-          </Flexbox>
-          <Switch
-            checked={audioReady && s.touchVoice}
-            data-testid="touch-voice"
-            disabled={!s.model || !s.touch}
-            onChange={(checked) => {
-              if (audioReady) studio.setTouchVoice(checked);
-              else { setTouchOpen(false); setSetup(true); }
-            }}
-            size={'small'}
-          />
-        </label>
-      </Flexbox>
-      <div className={styles.topPopDivider} />
-      <Flexbox gap={6}>
-        {(['touch', 'voice'] as const).map((tab) => (
-          <Button
-            block
-            disabled={!s.model}
-            key={tab}
-            onClick={() => {
-              setTouchOpen(false);
-              window.dispatchEvent(tab === 'voice' ? new CustomEvent('studio:edit-voice') : new CustomEvent('studio:tab', { detail: tab }));
-            }}
-            size={'small'}
-            variant={'outline'}
-          >
-            {t(tab === 'touch' ? 'touch.edit' : 'touch.editVoice')}
-          </Button>
-        ))}
-      </Flexbox>
-    </Flexbox>
-  );
-
   return (
     <Flexbox className={styles.top} data-top="" horizontal>
       {/* Island 1: Canvas view dropdown + icon-only reset & snapshot */}
@@ -318,28 +254,38 @@ export function TopBar() {
         {slots.topBar}
       </div>
 
-      {/* Island 3: Touch playtest & save status */}
+      {/* Island 3: Direct touch & voice toggles + save status */}
       <div className={styles.topIsland} data-top-island="project">
-        <Popover
-          content={touchPopover}
-          onOpenChange={setTouchOpen}
-          open={touchOpen}
-          placement={'bottomRight'}
-          trigger={'click'}
-        >
+        <Tooltip title={t('touch.try')}>
           <Button
-            data-active={touchOpen ? '' : undefined}
-            data-testid="touch-menu"
+            aria-label={t('touch.try')}
+            aria-pressed={s.touch}
+            data-active={s.touch ? '' : undefined}
+            data-icon-only=""
+            data-testid="touch-try"
             disabled={!s.model}
+            icon={Hand}
+            onClick={() => studio.setTouch(!s.touch)}
             shape={'round'}
             size={'small'}
             variant={'text'}
-          >
-            <Hand size={14} />
-            {t('tab.touch')}
-            <ChevronDown size={12} style={{ opacity: 0.7 }} />
-          </Button>
-        </Popover>
+          />
+        </Tooltip>
+        <Tooltip title={audioReady ? t('touch.voice') : t('touch.noAudio')}>
+          <Button
+            aria-label={t('touch.voice')}
+            aria-pressed={voiceActive}
+            data-active={voiceActive ? '' : undefined}
+            data-icon-only=""
+            data-testid="touch-voice"
+            disabled={!s.model || !s.touch}
+            icon={voiceActive ? Volume2 : VolumeX}
+            onClick={() => (audioReady ? studio.setTouchVoice(!s.touchVoice) : setSetup(true))}
+            shape={'round'}
+            size={'small'}
+            variant={'text'}
+          />
+        </Tooltip>
         {showSaveSlot && <div aria-hidden className={styles.topSep} />}
         {canSave ? (
           <>
