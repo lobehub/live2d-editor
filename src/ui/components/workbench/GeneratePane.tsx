@@ -1,6 +1,5 @@
-import { Button, createStaticStyles, cssVar, Flexbox, Input, Segmented, Select, Slider, Switch, Tag, Text, TextArea } from '@lobehub/ui';
+import { Button, createStaticStyles, cssVar, Flexbox, Input, Segmented, Select, Slider, Switch, Tag, Text, TextArea, Tooltip } from '@lobehub/ui';
 import {
-  Check,
   ChevronDown,
   ChevronUp,
   Dices,
@@ -8,6 +7,7 @@ import {
   ImagePlus,
   LayoutGrid,
   Lightbulb,
+  Loader2,
   Paintbrush,
   RotateCcw,
   ScanFace,
@@ -37,6 +37,7 @@ import {
   visibleImageParams,
 } from '../../../lib/imageModels.ts';
 import {
+  type CharacterArtStyle,
   type CharacterFraming,
   fetchGalleryBlob,
   generatedImageUrl,
@@ -53,11 +54,6 @@ import type { Workbench } from './useWorkbench.ts';
 type StageBackdrop = 'white' | 'grid' | 'dark';
 
 const styles = createStaticStyles(({ css }) => ({
-  actionBar: css`
-    border-top: 1px solid ${cssVar.colorBorderSecondary};
-    background: ${cssVar.colorBgContainer};
-    padding: 10px 14px;
-  `,
   canvasArea: css`
     position: relative;
     flex: 1;
@@ -66,28 +62,44 @@ const styles = createStaticStyles(({ css }) => ({
     display: flex;
     align-items: center;
     justify-content: center;
-    padding: 14px;
+    padding: 24px 28px;
   `,
   checkerBg: css`
+    /* lobe-design-ignore LOBE-RAW-COLOR: transparency checkerboard canvas surface for inspecting character edge cutouts */
     background-color: #d4d4d8;
     background-image:
+      /* lobe-design-ignore LOBE-RAW-COLOR: transparency checkerboard canvas surface */
       linear-gradient(45deg, #e4e4e7 25%, transparent 25%),
+      /* lobe-design-ignore LOBE-RAW-COLOR: transparency checkerboard canvas surface */
       linear-gradient(-45deg, #e4e4e7 25%, transparent 25%),
+      /* lobe-design-ignore LOBE-RAW-COLOR: transparency checkerboard canvas surface */
       linear-gradient(45deg, transparent 75%, #e4e4e7 75%),
+      /* lobe-design-ignore LOBE-RAW-COLOR: transparency checkerboard canvas surface */
       linear-gradient(-45deg, transparent 75%, #e4e4e7 75%);
     background-size: 16px 16px;
     background-position: 0 0, 0 8px, 8px -8px, -8px 0;
   `,
+  compareBadge: css`
+    position: absolute;
+    top: 8px;
+    left: 8px;
+    padding: 2px 6px;
+    border-radius: 4px;
+    background: ${cssVar.colorBgMask};
+    color: ${cssVar.colorTextLightSolid};
+    font-size: 11px;
+    font-weight: 600;
+  `,
   compareCard: css`
     position: relative;
     aspect-ratio: 3 / 4;
-    border-radius: 10px;
+    border-radius: 12px;
     overflow: hidden;
     border: 2px solid ${cssVar.colorBorderSecondary};
-    background: #fff;
+    background: ${cssVar.colorBgElevated};
     cursor: pointer;
     padding: 0;
-    transition: border-color 140ms ease, transform 140ms ease;
+    transition: border-color 150ms ease;
 
     &:hover {
       border-color: ${cssVar.colorTextSecondary};
@@ -99,12 +111,12 @@ const styles = createStaticStyles(({ css }) => ({
   compareGrid: css`
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 10px;
+    gap: 16px;
     width: 100%;
     max-width: 560px;
     max-height: 100%;
     overflow-y: auto;
-    padding: 2px;
+    padding: 4px;
   `,
   console: css`
     display: flex;
@@ -114,7 +126,7 @@ const styles = createStaticStyles(({ css }) => ({
     background: ${cssVar.colorBgContainer};
   `,
   consoleFoot: css`
-    padding: 10px 14px 12px;
+    padding: 16px 20px;
     border-top: 1px solid ${cssVar.colorBorderSecondary};
     background: ${cssVar.colorBgContainer};
   `,
@@ -122,53 +134,69 @@ const styles = createStaticStyles(({ css }) => ({
     flex: 1;
     min-height: 0;
     overflow-y: auto;
-    padding: 12px 14px;
+    padding: 20px;
     scrollbar-width: thin;
   `,
-  filmstrip: css`
-    padding: 8px 14px 10px;
+  darkCanvas: css`
+    /* lobe-design-ignore LOBE-RAW-COLOR: dark photographic studio backdrop for inspecting white-fringe artifacts */
+    background: #141418;
+  `,
+  dock: css`
+    padding: 12px 20px;
     border-top: 1px solid ${cssVar.colorBorderSecondary};
-    background: ${cssVar.colorBgLayout};
-    overflow-x: auto;
+    background: ${cssVar.colorBgContainer};
+  `,
+  filmBadge: css`
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    padding: 0 4px;
+    border-radius: 4px;
+    background: ${cssVar.colorBgMask};
+    color: ${cssVar.colorTextLightSolid};
+    font-size: 10px;
+    font-weight: 600;
+    line-height: 14px;
   `,
   filmThumb: css`
     position: relative;
-    width: 46px;
-    height: 58px;
+    width: 44px;
+    height: 56px;
     flex: none;
-    border-radius: 7px;
+    border-radius: 8px;
     overflow: hidden;
     border: 2px solid transparent;
-    background: #fff;
+    background: ${cssVar.colorBgElevated};
     cursor: pointer;
     padding: 0;
+    transition: border-color 150ms ease;
+
+    &:hover {
+      border-color: ${cssVar.colorBorder};
+    }
   `,
   filmThumbActive: css`
     border-color: ${cssVar.colorPrimary};
   `,
+  filmTrack: css`
+    flex: 1;
+    min-width: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+
+    &::-webkit-scrollbar {
+      display: none;
+    }
+  `,
   refCard: css`
     position: relative;
-    width: 56px;
-    height: 56px;
+    width: 52px;
+    height: 52px;
     flex: none;
     border-radius: 8px;
     overflow: hidden;
     border: 1px solid ${cssVar.colorBorder};
     background: ${cssVar.colorFillTertiary};
-  `,
-  refRoleBtn: css`
-    position: absolute;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    border: 0;
-    background: rgba(0, 0, 0, 0.72);
-    color: #fff;
-    font-size: 10px;
-    line-height: 16px;
-    padding: 0 2px;
-    cursor: pointer;
-    text-align: center;
   `,
   refRemoveBtn: css`
     position: absolute;
@@ -178,25 +206,27 @@ const styles = createStaticStyles(({ css }) => ({
     height: 16px;
     border: 0;
     border-radius: 999px;
-    background: rgba(0, 0, 0, 0.72);
-    color: #fff;
+    background: ${cssVar.colorBgMask};
+    color: ${cssVar.colorTextLightSolid};
     display: inline-flex;
     align-items: center;
     justify-content: center;
     cursor: pointer;
     padding: 0;
   `,
-  rigCard: css`
-    border: 1px solid ${cssVar.colorBorderSecondary};
-    background: ${cssVar.colorFillQuaternary};
-    border-radius: 9px;
-    padding: 7px 10px;
+  refRoleBtn: css`
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    border: 0;
+    background: ${cssVar.colorBgMask};
+    color: ${cssVar.colorTextLightSolid};
+    font-size: 10px;
+    line-height: 16px;
+    padding: 0 2px;
     cursor: pointer;
-    transition: border-color 140ms ease, background 140ms ease;
-  `,
-  rigCardOn: css`
-    border-color: ${cssVar.colorPrimaryBorder};
-    background: ${cssVar.colorPrimaryBg};
+    text-align: center;
   `,
   stage: css`
     display: flex;
@@ -205,58 +235,67 @@ const styles = createStaticStyles(({ css }) => ({
     background: ${cssVar.colorBgLayout};
   `,
   stageBar: css`
-    padding: 9px 14px;
+    padding: 12px 20px;
     border-bottom: 1px solid ${cssVar.colorBorderSecondary};
     background: ${cssVar.colorBgContainer};
   `,
-  styleCard: css`
-    border: 1px solid ${cssVar.colorBorderSecondary};
-    background: ${cssVar.colorFillQuaternary};
-    border-radius: 8px;
-    padding: 5px 4px;
-    cursor: pointer;
-    text-align: center;
-    transition: border-color 140ms ease, background 140ms ease;
+  stageImg: css`
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    transform-origin: center center;
+    transition: transform 200ms ease;
 
-    &:hover {
-      border-color: ${cssVar.colorBorder};
+    @media (prefers-reduced-motion: reduce) {
+      transition: none;
     }
   `,
-  styleCardActive: css`
-    border-color: ${cssVar.colorPrimary};
-    background: ${cssVar.colorPrimaryBg};
-  `,
-  styleGrid: css`
-    display: grid;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
-    gap: 5px;
+  stageImgZoom: css`
+    transform: scale(2.05) translateY(20%);
   `,
   traitBtn: css`
+    flex: none;
     border: 1px solid ${cssVar.colorBorderSecondary};
-    background: ${cssVar.colorFillQuaternary};
+    background: transparent;
     color: ${cssVar.colorTextSecondary};
     border-radius: 999px;
     padding: 2px 8px;
-    font-size: 11px;
-    line-height: 1.45;
+    font-size: 12px;
+    line-height: 1.5;
     cursor: pointer;
-    transition: border-color 140ms ease, color 140ms ease;
+    transition: border-color 150ms ease, color 150ms ease, background 150ms ease;
 
     &:hover {
       border-color: ${cssVar.colorBorder};
+      background: ${cssVar.colorFillQuaternary};
       color: ${cssVar.colorText};
     }
   `,
+  traitRow: css`
+    overflow-x: auto;
+    scrollbar-width: none;
+    padding-bottom: 2px;
+    padding-right: 20px;
+    mask-image: linear-gradient(to right, black 86%, transparent);
+
+    &::-webkit-scrollbar {
+      display: none;
+    }
+  `,
+  whiteCanvas: css`
+    /* lobe-design-ignore LOBE-RAW-COLOR: pure white photographic studio backdrop for Live2D character inspection */
+    background: #ffffff;
+  `,
   workbench: css`
     display: grid;
-    grid-template-columns: 396px minmax(0, 1fr);
-    height: min(760px, 82vh);
-    min-height: 540px;
+    grid-template-columns: 420px minmax(0, 1fr);
+    height: min(740px, 84vh);
+    min-height: 560px;
 
-    @media (max-width: 860px) {
+    @media (max-width: 880px) {
       grid-template-columns: 1fr;
       height: auto;
-      max-height: 82vh;
+      max-height: 84vh;
       overflow-y: auto;
     }
   `,
@@ -299,7 +338,7 @@ function ParamField({
     };
     if (shouldUseSegmented(options.map((o) => o.label), compact)) {
       return (
-        <Flexbox data-gen-param={key} gap={4} style={{ flex: 1, minWidth: 0 }}>
+        <Flexbox data-gen-param={key} gap={6} style={{ flex: 1, minWidth: 0 }}>
           <Text fontSize={12} type={'secondary'}>{label}</Text>
           <Segmented
             block
@@ -312,7 +351,7 @@ function ParamField({
       );
     }
     return (
-      <Flexbox data-gen-param={key} gap={4} style={{ flex: 1, minWidth: 0 }}>
+      <Flexbox data-gen-param={key} gap={6} style={{ flex: 1, minWidth: 0 }}>
         <Text fontSize={12} type={'secondary'}>{label}</Text>
         <Select
           onChange={(v) => { if (typeof v === 'string') pick(v); }}
@@ -329,7 +368,7 @@ function ParamField({
     const num = typeof value === 'number' ? value : typeof constraint.default === 'number' ? constraint.default : constraint.min;
     const step = typeof constraint.step === 'number' && constraint.step > 0 ? constraint.step : (constraint.max - constraint.min <= 20 ? 0.5 : 1);
     return (
-      <Flexbox data-gen-param={key} gap={2} style={{ flex: 1, minWidth: 0 }}>
+      <Flexbox data-gen-param={key} gap={4} style={{ flex: 1, minWidth: 0 }}>
         <Flexbox align={'center'} horizontal justify={'space-between'}>
           <Text fontSize={12} type={'secondary'}>{label}</Text>
           <Text className="mono" fontSize={12} type={'secondary'}>{`${num}${unit ?? ''}`}</Text>
@@ -360,9 +399,9 @@ function ParamField({
 
   if (control === 'seed') {
     return (
-      <Flexbox data-gen-param={key} gap={4}>
+      <Flexbox data-gen-param={key} gap={6}>
         <Text fontSize={12} type={'secondary'}>{label}</Text>
-        <Flexbox align={'center'} gap={6} horizontal>
+        <Flexbox align={'center'} gap={8} horizontal>
           <Input
             onChange={(e) => {
               const raw = e.target.value.trim();
@@ -391,7 +430,7 @@ function ParamField({
 
   if (control === 'number') {
     return (
-      <Flexbox data-gen-param={key} gap={4}>
+      <Flexbox data-gen-param={key} gap={6}>
         <Text fontSize={12} type={'secondary'}>{label}</Text>
         <Input
           max={constraint.max}
@@ -414,7 +453,7 @@ function ParamField({
   }
 
   return (
-    <Flexbox data-gen-param={key} gap={4}>
+    <Flexbox data-gen-param={key} gap={6}>
       <Text fontSize={12} type={'secondary'}>{label}</Text>
       <Input
         maxLength={constraint.maxLength}
@@ -430,7 +469,7 @@ function ModelOptionRow({ model }: { model: ImageModelOption }) {
   const price = describeImageModelPrice(model.pricing);
   const supportsRef = referenceCapability(model.parameters) !== null;
   return (
-    <Flexbox align={'center'} gap={6} horizontal justify={'space-between'} style={{ minWidth: 0, width: '100%' }}>
+    <Flexbox align={'center'} gap={8} horizontal justify={'space-between'} style={{ minWidth: 0, width: '100%' }}>
       <Flexbox align={'center'} gap={6} horizontal style={{ minWidth: 0, overflow: 'hidden' }}>
         <Text ellipsis fontSize={12} weight={500}>{model.displayName}</Text>
         {supportsRef && (
@@ -450,10 +489,9 @@ function ModelOptionRow({ model }: { model: ImageModelOption }) {
 
 /**
  * Professional Live2D Character Creation Workbench:
- * - Left console: multi-model selector + 1/2/4 batch count, framing/art-style/rig-ready direction,
- *   prompt with trait chips + AI polish, multi-reference slots (local upload + gallery), schema params.
- * - Right stage: white/checker/dark backdrop inspector, 200% face zoom, grid compare, session filmstrip,
- *   and one-click refine / AI split.
+ * - Left console (4 clear, well-spaced zones): character prompt + AI polish, framing & art style + rig toggle,
+ *   lightweight multi-reference bar, and model/batch/schema settings above a pinned CTA.
+ * - Right stage: calm inspection canvas with backdrop toggle, 200% zoom, grid compare, and a unified bottom dock.
  */
 export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => void; wb: Workbench }) {
   const [picking, setPicking] = useState(false);
@@ -518,6 +556,10 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
     return [...groups.values()];
   }, [models]);
 
+  const styleByKey = useMemo(() => new Map(CHARACTER_ART_STYLES.map((s) => [s.id, s])), []);
+  const styleOptions = CHARACTER_ART_STYLES.map((preset) => ({ label: t(preset.labelKey), value: preset.id }));
+  const framingOptions = CHARACTER_FRAMINGS.map((f) => ({ label: t(`wb.framing.${f}`), value: f }));
+
   const frame = estimatePreviewAspectRatio(modelParams);
   const requiredUsd = totalCredits !== undefined ? totalCredits / CREDITS_PER_DOLLAR : undefined;
   const billing = account.billing;
@@ -536,130 +578,33 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
   const selectedIndex = selectedCandidate ? candidates.findIndex((c) => c.id === selectedCandidate.id) : -1;
   const showCompareView = compareGrid && candidates.length >= 2 && phase !== 'generating';
 
+  const canvasBackdropClass =
+    backdrop === 'white' ? styles.whiteCanvas : backdrop === 'grid' ? styles.checkerBg : styles.darkCanvas;
+
   return (
     <Gate flush intent={{ modal: 'generate' }} wb={wb}>
       <div className={styles.workbench}>
-        {/* Left Creation Console */}
+        {/* Left Creation Console — 4 airy zones */}
         <div className={styles.console}>
-          <Flexbox className={styles.consoleScroll} gap={11}>
-            {/* Model & Batch Count */}
-            <Flexbox data-testid="wb-model-picker" gap={4}>
+          <Flexbox className={styles.consoleScroll} gap={20}>
+            {/* Zone 1: Character Description (Hero) */}
+            <Flexbox gap={8}>
               <Flexbox align={'center'} gap={8} horizontal justify={'space-between'}>
-                <Text fontSize={12} type={'secondary'}>{t('wb.model')}</Text>
-                {selectedPriceSummary && (
-                  <Text className="mono" fontSize={11} type={'secondary'}>{selectedPriceSummary}</Text>
-                )}
-              </Flexbox>
-              <div style={{ display: 'grid', gap: 6, gridTemplateColumns: 'minmax(0, 1fr) 144px' }}>
-                <Select
-                  data-model={selectedModel.id}
-                  filterOption={(input, option) => {
-                    const q = input.trim().toLowerCase();
-                    if (!q) return true;
-                    const hay = (option.title || String(option.label ?? '') || String(option.value ?? '')).toLowerCase();
-                    return hay.includes(q);
-                  }}
-                  id="wb-model"
-                  loading={modelsLoading}
-                  onChange={(v) => { if (typeof v === 'string') wb.setModel(v); }}
-                  optionRender={(option) => {
-                    const m = modelByKey.get(String(option.value));
-                    return m ? <ModelOptionRow model={m} /> : option.label;
-                  }}
-                  options={selectOptions}
-                  popupMatchSelectWidth={340}
-                  showSearch={models.length > 5}
-                  size={'small'}
-                  style={{ width: '100%' }}
-                  value={modelKey}
-                />
-                <div data-testid="wb-batch-count">
-                  <Segmented
-                    block
-                    onChange={(v) => wb.setImageCount(Number(v) as 1 | 2 | 4)}
-                    options={[
-                      { label: t('wb.batchUnit').replace('{n}', '1'), value: '1' },
-                      { label: t('wb.batchUnit').replace('{n}', '2'), value: '2' },
-                      { label: t('wb.batchUnit').replace('{n}', '4'), value: '4' },
-                    ]}
-                    size={'small'}
-                    value={String(imageCount)}
-                  />
-                </div>
-              </div>
-            </Flexbox>
-
-            {/* Framing */}
-            <Flexbox data-testid="wb-framing" gap={4}>
-              <Text fontSize={12} type={'secondary'}>{t('wb.framing')}</Text>
-              <Segmented
-                block
-                onChange={(v) => wb.setFraming(v as CharacterFraming)}
-                options={CHARACTER_FRAMINGS.map((f) => ({ label: t(`wb.framing.${f}`), value: f }))}
-                size={'small'}
-                value={framing}
-              />
-            </Flexbox>
-
-            {/* Art Style Presets */}
-            <Flexbox data-testid="wb-art-style" gap={4}>
-              <Text fontSize={12} type={'secondary'}>{t('wb.artStyle')}</Text>
-              <div className={styles.styleGrid}>
-                {CHARACTER_ART_STYLES.map((preset) => {
-                  const active = artStyle === preset.id;
-                  return (
-                    <button
-                      aria-pressed={active}
-                      className={[styles.styleCard, active ? styles.styleCardActive : ''].filter(Boolean).join(' ')}
-                      data-style-preset={preset.id}
-                      key={preset.id}
-                      onClick={() => wb.setArtStyle(preset.id)}
-                      type="button"
-                    >
-                      <div style={{ background: preset.gradient, borderRadius: 5, height: 18, marginBottom: 4 }} />
-                      <Text ellipsis fontSize={11} weight={active ? 600 : 400}>
-                        {t(preset.labelKey)}
-                      </Text>
-                    </button>
-                  );
-                })}
-              </div>
-            </Flexbox>
-
-            {/* Live2D Rig-Ready Pose Toggle */}
-            <Flexbox
-              align={'center'}
-              className={[styles.rigCard, rigFriendly ? styles.rigCardOn : ''].filter(Boolean).join(' ')}
-              data-testid="wb-rig-friendly"
-              gap={8}
-              horizontal
-              justify={'space-between'}
-              onClick={() => wb.setRigFriendly(!rigFriendly)}
-            >
-              <Flexbox gap={1} style={{ minWidth: 0 }}>
-                <Text fontSize={12} weight={600}>{t('wb.rigFriendly.title')}</Text>
-                <Text fontSize={11} type={'secondary'}>{t('wb.rigFriendly.desc')}</Text>
-              </Flexbox>
-              <div onClick={(e) => e.stopPropagation()}>
-                <Switch
-                  checked={rigFriendly}
-                  onChange={(checked) => wb.setRigFriendly(checked)}
-                  size={'small'}
-                />
-              </div>
-            </Flexbox>
-
-            {/* Prompt + AI Polish + Quick Traits + Starter Ideas */}
-            <Flexbox gap={6}>
-              <Flexbox align={'center'} gap={6} horizontal justify={'space-between'}>
-                <Text fontSize={12} weight={600}>{t('wb.prompt')}</Text>
+                <Text fontSize={13} weight={600}>{t('wb.prompt')}</Text>
                 <Flexbox align={'center'} gap={4} horizontal>
+                  <Button
+                    icon={Lightbulb}
+                    onClick={() => setShowIdeas((v) => !v)}
+                    size={'small'}
+                    variant={showIdeas ? 'outline' : 'text'}
+                  >
+                    {t('wb.ideasToggle')}
+                  </Button>
                   {polishUndo !== null && (
                     <Button
                       icon={RotateCcw}
                       onClick={wb.undoPolish}
                       size={'small'}
-                      style={{ fontSize: 11, paddingInline: 6 }}
                       variant={'text'}
                     >
                       {t('wb.polishUndo')}
@@ -672,7 +617,6 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
                     loading={polishing}
                     onClick={() => void wb.polishPrompt()}
                     size={'small'}
-                    style={{ fontSize: 11 }}
                   >
                     {polishing ? t('wb.polishing') : t('wb.polish')}
                   </Button>
@@ -680,15 +624,16 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
               </Flexbox>
 
               <TextArea
-                autoSize={{ maxRows: 6, minRows: 3 }}
+                autoSize={{ maxRows: 6, minRows: 4 }}
                 id="wb-prompt"
                 onChange={(e) => wb.setDescription(e.target.value)}
+                placeholder={t('wb.promptCnHint')}
                 value={description}
               />
 
-              {polishError && <Text fontSize={11} type={'danger'}>{polishError}</Text>}
+              {polishError && <Text fontSize={12} type={'danger'}>{polishError}</Text>}
 
-              <Flexbox data-testid="wb-traits" gap={4} horizontal wrap={'wrap'}>
+              <Flexbox className={styles.traitRow} data-testid="wb-traits" gap={6} horizontal>
                 {CHARACTER_TRAIT_IDS.map((id) => {
                   const label = t(`wb.trait.${id}`);
                   return (
@@ -704,64 +649,88 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
                 })}
               </Flexbox>
 
-              <Flexbox align={'center'} gap={6} horizontal justify={'space-between'}>
-                <Text fontSize={11} style={{ flex: 1 }} type={'secondary'}>{t('wb.promptCnHint')}</Text>
-                <Button
-                  icon={Lightbulb}
-                  onClick={() => setShowIdeas((v) => !v)}
-                  size={'small'}
-                  style={{ flex: 'none', fontSize: 11, paddingInline: 6 }}
-                  variant={'text'}
-                >
-                  {t('wb.ideasToggle')}
-                </Button>
-              </Flexbox>
-
               {showIdeas && <IdeaChips onPick={(prompt) => wb.setDescription(prompt)} />}
             </Flexbox>
 
-            {/* Multi-Reference Images (Local upload + Gallery) */}
-            {referenceCap && (
-              <Flexbox data-testid="wb-reference" gap={6}>
-                <Flexbox align={'center'} gap={6} horizontal justify={'space-between'}>
-                  <Text fontSize={12} type={'secondary'}>
-                    {referenceCap.required
-                      ? t('wb.reference.required')
-                      : maxReferences > 1
-                        ? t('wb.reference.multi').replace('{max}', String(maxReferences))
-                        : t('wb.reference')}
-                  </Text>
-                  <Text className="mono" fontSize={11} type={'secondary'}>
-                    {`${activeRefs.length}/${maxReferences}`}
-                  </Text>
+            {/* Zone 2: Framing, Art Style & Live2D Rig-Ready Pose */}
+            <Flexbox gap={12}>
+              <div style={{ display: 'grid', gap: 12, gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)' }}>
+                <Flexbox data-testid="wb-framing" gap={6}>
+                  <Text fontSize={12} type={'secondary'}>{t('wb.framing')}</Text>
+                  <Select
+                    onChange={(v) => { if (typeof v === 'string') wb.setFraming(v as CharacterFraming); }}
+                    options={framingOptions}
+                    size={'small'}
+                    style={{ width: '100%' }}
+                    value={framing}
+                  />
                 </Flexbox>
 
-                <Flexbox align={'center'} gap={6} horizontal wrap={'wrap'}>
-                  {activeRefs.map((ref) => (
-                    <div className={styles.refCard} data-testid="wb-reference-preview" key={ref.id}>
-                      <img alt="" src={ref.preview} style={{ height: '100%', objectFit: 'cover', width: '100%' }} />
-                      <button
-                        className={styles.refRoleBtn}
-                        onClick={() => wb.setReferenceItemMode(ref.id, ref.mode === 'character' ? 'style' : 'character')}
-                        title={t(`wb.reference.${ref.mode}.hint`)}
-                        type="button"
-                      >
-                        {ref.mode === 'character' ? t('wb.reference.roleChar') : t('wb.reference.roleStyle')}
-                      </button>
-                      <button
-                        aria-label={t('wb.reference.remove')}
-                        className={styles.refRemoveBtn}
-                        onClick={() => wb.removeReference(ref.id)}
-                        type="button"
-                      >
-                        <X size={10} />
-                      </button>
-                    </div>
-                  ))}
+                <Flexbox data-testid="wb-art-style" gap={6}>
+                  <Text fontSize={12} type={'secondary'}>{t('wb.artStyle')}</Text>
+                  <Select
+                    onChange={(v) => { if (typeof v === 'string') wb.setArtStyle(v as CharacterArtStyle); }}
+                    optionRender={(option) => {
+                      const preset = styleByKey.get(option.value as CharacterArtStyle);
+                      return (
+                        <Flexbox align={'center'} gap={8} horizontal>
+                          {preset && (
+                            <span
+                              style={{
+                                background: preset.gradient,
+                                borderRadius: 999,
+                                flex: 'none',
+                                height: 10,
+                                width: 10,
+                              }}
+                            />
+                          )}
+                          <Text fontSize={12}>{option.label}</Text>
+                        </Flexbox>
+                      );
+                    }}
+                    options={styleOptions}
+                    size={'small'}
+                    style={{ width: '100%' }}
+                    value={artStyle}
+                  />
+                </Flexbox>
+              </div>
+
+              <Flexbox
+                align={'center'}
+                data-testid="wb-rig-friendly"
+                gap={12}
+                horizontal
+                justify={'space-between'}
+              >
+                <Flexbox align={'baseline'} gap={8} horizontal style={{ minWidth: 0 }}>
+                  <Text fontSize={12} weight={500}>{t('wb.rigFriendly.title')}</Text>
+                  <Text ellipsis fontSize={12} type={'secondary'}>{t('wb.rigFriendly.desc')}</Text>
+                </Flexbox>
+                <Switch
+                  checked={rigFriendly}
+                  onChange={(checked) => wb.setRigFriendly(checked)}
+                  size={'small'}
+                />
+              </Flexbox>
+            </Flexbox>
+
+            {/* Zone 3: Multi-Reference Images (1-line when empty, expands when populated) */}
+            {referenceCap && (
+              <Flexbox data-testid="wb-reference" gap={8}>
+                <Flexbox align={'center'} gap={8} horizontal justify={'space-between'}>
+                  <Flexbox align={'baseline'} gap={6} horizontal>
+                    <Text fontSize={12} type={'secondary'}>
+                      {referenceCap.required ? t('wb.reference.required') : t('wb.reference.multi')}
+                    </Text>
+                    <Text className="mono" fontSize={11} type={'secondary'}>
+                      {`${activeRefs.length}/${maxReferences}`}
+                    </Text>
+                  </Flexbox>
                   {activeRefs.length < maxReferences && (
-                    <Flexbox gap={6} horizontal style={{ flex: 1, minWidth: 160 }}>
+                    <Flexbox align={'center'} gap={4} horizontal>
                       <Button
-                        block
                         icon={Upload}
                         id="wb-reference-upload"
                         onClick={() => localFileRef.current?.click()}
@@ -770,7 +739,6 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
                         {t('wb.reference.uploadLocal')}
                       </Button>
                       <Button
-                        block
                         icon={ImagePlus}
                         id="wb-reference-pick"
                         onClick={() => setPicking(true)}
@@ -781,6 +749,32 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
                     </Flexbox>
                   )}
                 </Flexbox>
+
+                {activeRefs.length > 0 && (
+                  <Flexbox align={'center'} gap={8} horizontal wrap={'wrap'}>
+                    {activeRefs.map((ref) => (
+                      <div className={styles.refCard} data-testid="wb-reference-preview" key={ref.id}>
+                        <img alt="" src={ref.preview} style={{ height: '100%', objectFit: 'cover', width: '100%' }} />
+                        <button
+                          className={styles.refRoleBtn}
+                          onClick={() => wb.setReferenceItemMode(ref.id, ref.mode === 'character' ? 'style' : 'character')}
+                          title={t(`wb.reference.${ref.mode}.hint`)}
+                          type="button"
+                        >
+                          {ref.mode === 'character' ? t('wb.reference.roleChar') : t('wb.reference.roleStyle')}
+                        </button>
+                        <button
+                          aria-label={t('wb.reference.remove')}
+                          className={styles.refRemoveBtn}
+                          onClick={() => wb.removeReference(ref.id)}
+                          type="button"
+                        >
+                          <X size={10} />
+                        </button>
+                      </div>
+                    ))}
+                  </Flexbox>
+                )}
 
                 <input
                   accept="image/png,image/jpeg,image/webp"
@@ -802,48 +796,70 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
               </Flexbox>
             )}
 
-            {/* Schema-driven Model Parameters */}
-            {primaryParams.length > 0 && (
-              canPairPrimary ? (
-                <Flexbox data-testid="wb-params" gap={10} horizontal>
-                  {primaryParams.map((p) => (
-                    <ParamField
-                      compact
-                      key={p.key}
-                      onChange={(v) => wb.setModelParam(p.key, v)}
-                      param={p}
-                      value={modelParams[p.key]}
-                    />
-                  ))}
+            {/* Zone 4: Model, Batch Count & Output Parameters */}
+            <Flexbox gap={12}>
+              <Flexbox data-testid="wb-model-picker" gap={6}>
+                <Flexbox align={'center'} gap={8} horizontal justify={'space-between'}>
+                  <Text fontSize={12} type={'secondary'}>{t('wb.model')}</Text>
+                  {selectedPriceSummary && (
+                    <Text className="mono" fontSize={11} type={'secondary'}>{selectedPriceSummary}</Text>
+                  )}
                 </Flexbox>
-              ) : (
-                <Flexbox data-testid="wb-params" gap={8}>
-                  {primaryParams.map((p) => (
-                    <ParamField
-                      key={p.key}
-                      onChange={(v) => wb.setModelParam(p.key, v)}
-                      param={p}
-                      value={modelParams[p.key]}
+                <div style={{ display: 'grid', gap: 8, gridTemplateColumns: 'minmax(0, 1fr) 136px' }}>
+                  <Select
+                    data-model={selectedModel.id}
+                    filterOption={(input, option) => {
+                      const q = input.trim().toLowerCase();
+                      if (!q) return true;
+                      const hay = (option.title || String(option.label ?? '') || String(option.value ?? '')).toLowerCase();
+                      return hay.includes(q);
+                    }}
+                    id="wb-model"
+                    loading={modelsLoading}
+                    onChange={(v) => { if (typeof v === 'string') wb.setModel(v); }}
+                    optionRender={(option) => {
+                      const m = modelByKey.get(String(option.value));
+                      return m ? <ModelOptionRow model={m} /> : option.label;
+                    }}
+                    options={selectOptions}
+                    popupMatchSelectWidth={340}
+                    showSearch={models.length > 5}
+                    size={'small'}
+                    style={{ width: '100%' }}
+                    value={modelKey}
+                  />
+                  <div data-testid="wb-batch-count">
+                    <Segmented
+                      block
+                      onChange={(v) => wb.setImageCount(Number(v) as 1 | 2 | 4)}
+                      options={[
+                        { label: t('wb.batchUnit').replace('{n}', '1'), value: '1' },
+                        { label: t('wb.batchUnit').replace('{n}', '2'), value: '2' },
+                        { label: t('wb.batchUnit').replace('{n}', '4'), value: '4' },
+                      ]}
+                      size={'small'}
+                      value={String(imageCount)}
                     />
-                  ))}
-                </Flexbox>
-              )
-            )}
+                  </div>
+                </div>
+              </Flexbox>
 
-            {advancedParams.length > 0 && (
-              <Flexbox data-testid="wb-advanced-params" gap={8}>
-                <Button
-                  icon={showMoreParams ? ChevronUp : ChevronDown}
-                  onClick={() => setShowMoreParams((v) => !v)}
-                  size={'small'}
-                  style={{ alignSelf: 'flex-start', paddingInline: 4 }}
-                  variant={'text'}
-                >
-                  {t('wb.param.more').replace('{n}', String(advancedParams.length))}
-                </Button>
-                {showMoreParams && (
-                  <Flexbox gap={8} style={{ paddingLeft: 2 }}>
-                    {advancedParams.map((p) => (
+              {primaryParams.length > 0 && (
+                canPairPrimary ? (
+                  <Flexbox data-testid="wb-params" gap={12} horizontal>
+                    {primaryParams.map((p) => (
+                      <ParamField
+                        compact
+                        key={p.key}
+                        onChange={(v) => wb.setModelParam(p.key, v)}
+                        param={p}
+                        value={modelParams[p.key]}
+                      />
+                    ))}
+                  </Flexbox>
+                ) : (
+                  <Flexbox data-testid="wb-params" gap={8}>
+                    {primaryParams.map((p) => (
                       <ParamField
                         key={p.key}
                         onChange={(v) => wb.setModelParam(p.key, v)}
@@ -852,13 +868,39 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
                       />
                     ))}
                   </Flexbox>
-                )}
-              </Flexbox>
-            )}
+                )
+              )}
+
+              {advancedParams.length > 0 && (
+                <Flexbox data-testid="wb-advanced-params" gap={8}>
+                  <Button
+                    icon={showMoreParams ? ChevronUp : ChevronDown}
+                    onClick={() => setShowMoreParams((v) => !v)}
+                    size={'small'}
+                    style={{ alignSelf: 'flex-start', paddingInline: 4 }}
+                    variant={'text'}
+                  >
+                    {t('wb.param.more').replace('{n}', String(advancedParams.length))}
+                  </Button>
+                  {showMoreParams && (
+                    <Flexbox gap={8}>
+                      {advancedParams.map((p) => (
+                        <ParamField
+                          key={p.key}
+                          onChange={(v) => wb.setModelParam(p.key, v)}
+                          param={p}
+                          value={modelParams[p.key]}
+                        />
+                      ))}
+                    </Flexbox>
+                  )}
+                </Flexbox>
+              )}
+            </Flexbox>
           </Flexbox>
 
           {/* Pinned Bottom Action Footer */}
-          <Flexbox className={styles.consoleFoot} gap={6}>
+          <Flexbox className={styles.consoleFoot} gap={8}>
             <Button
               block
               disabled={!description.trim() || busy || missingRequiredRef}
@@ -911,21 +953,14 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
         {/* Right Inspection Stage */}
         <div className={styles.stage}>
           {/* Top Inspection Bar */}
-          <Flexbox align={'center'} className={styles.stageBar} gap={8} horizontal justify={'space-between'}>
-            <Flexbox align={'center'} gap={8} horizontal style={{ minWidth: 0 }}>
-              <Text ellipsis fontSize={12} weight={600}>
-                {selectedCandidate
-                  ? `${t('wb.stage.candidate').replace('{n}', String(candidates.length - selectedIndex))} · ${selectedCandidate.modelName} · ${t(`wb.framing.${selectedCandidate.framing}`)}`
-                  : t('wb.result')}
-              </Text>
-              {selectedCandidate && (
-                <Text fontSize={11} style={{ flex: 'none' }} type={'secondary'}>
-                  {t('wb.stage.savedHint')}
-                </Text>
-              )}
-            </Flexbox>
+          <Flexbox align={'center'} className={styles.stageBar} gap={12} horizontal justify={'space-between'}>
+            <Text ellipsis fontSize={13} style={{ minWidth: 0 }} weight={500}>
+              {selectedCandidate
+                ? `${t('wb.stage.candidate').replace('{n}', String(candidates.length - selectedIndex))} · ${selectedCandidate.modelName}`
+                : t('wb.result')}
+            </Text>
 
-            <Flexbox align={'center'} gap={6} horizontal style={{ flex: 'none' }}>
+            <Flexbox align={'center'} gap={8} horizontal style={{ flex: 'none' }}>
               <div data-testid="wb-stage-bg">
                 <Segmented
                   onChange={(v) => setBackdrop(v as StageBackdrop)}
@@ -938,26 +973,30 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
                   value={backdrop}
                 />
               </div>
-              <Button
-                data-testid="wb-stage-zoom"
-                disabled={!selectedCandidate || showCompareView}
-                icon={ZoomIn}
-                onClick={() => setZoomFace((v) => !v)}
-                size={'small'}
-                type={zoomFace ? 'primary' : 'default'}
-              >
-                {t('wb.stage.zoom')}
-              </Button>
-              {candidates.length >= 2 && (
+              <Tooltip title={t('wb.stage.zoomTip')}>
                 <Button
-                  data-testid="wb-stage-grid"
-                  icon={LayoutGrid}
-                  onClick={() => { setCompareGrid((v) => !v); setZoomFace(false); }}
+                  data-testid="wb-stage-zoom"
+                  disabled={!selectedCandidate || showCompareView}
+                  icon={ZoomIn}
+                  onClick={() => setZoomFace((v) => !v)}
                   size={'small'}
-                  type={compareGrid ? 'primary' : 'default'}
+                  type={zoomFace ? 'primary' : 'default'}
                 >
-                  {t('wb.stage.grid')}
+                  {t('wb.stage.zoom')}
                 </Button>
+              </Tooltip>
+              {candidates.length >= 2 && (
+                <Tooltip title={t('wb.stage.gridTip')}>
+                  <Button
+                    data-testid="wb-stage-grid"
+                    icon={LayoutGrid}
+                    onClick={() => { setCompareGrid((v) => !v); setZoomFace(false); }}
+                    size={'small'}
+                    type={compareGrid ? 'primary' : 'default'}
+                  >
+                    {t('wb.stage.grid')}
+                  </Button>
+                </Tooltip>
               )}
             </Flexbox>
           </Flexbox>
@@ -965,10 +1004,9 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
           {/* Main Canvas */}
           <div className={styles.canvasArea}>
             {phase === 'generating' ? (
-              <Flexbox align={'center'} gap={10} style={{ padding: 20, textAlign: 'center' }}>
-                <style>{'@keyframes l2d-pulse{0%,100%{opacity:.45}50%{opacity:1}}'}</style>
-                <Wand2 size={30} style={{ animation: 'l2d-pulse 1.4s ease-in-out infinite' }} />
-                <Text weight={600}>
+              <Flexbox align={'center'} gap={12} style={{ padding: 24, textAlign: 'center' }}>
+                <Loader2 size={28} style={{ color: cssVar.colorTextSecondary }} />
+                <Text weight={500}>
                   {imageCount > 1 ? t('wb.generatingBatch').replace('{n}', String(imageCount)) : t('wb.generating')}
                 </Text>
                 {status && <Text className="mono" fontSize={12} type={'secondary'}>{status}</Text>}
@@ -977,13 +1015,13 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
               <div className={styles.compareGrid} data-testid="wb-compare-grid">
                 {candidates.map((c, idx) => (
                   <button
-                    className={[styles.compareCard, c.id === selectedCandidate?.id ? styles.compareCardActive : ''].filter(Boolean).join(' ')}
+                    className={[styles.compareCard, canvasBackdropClass, c.id === selectedCandidate?.id ? styles.compareCardActive : ''].filter(Boolean).join(' ')}
                     key={c.id}
                     onClick={() => { wb.selectCandidate(c.id); setCompareGrid(false); }}
                     type="button"
                   >
                     <img alt="" src={generatedImageUrl(c.url)} style={{ height: '100%', objectFit: 'contain', width: '100%' }} />
-                    <span style={{ background: 'rgba(0,0,0,0.68)', borderRadius: 4, color: '#fff', fontSize: 10, fontWeight: 600, left: 6, padding: '1px 6px', position: 'absolute', top: 6 }}>
+                    <span className={styles.compareBadge}>
                       {`#${candidates.length - idx}`}
                     </span>
                   </button>
@@ -991,14 +1029,13 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
               </div>
             ) : image ? (
               <div
-                className={backdrop === 'grid' ? styles.checkerBg : undefined}
+                className={canvasBackdropClass}
                 data-state="image"
                 style={{
                   alignItems: 'center',
                   aspectRatio: frame,
-                  background: backdrop === 'white' ? '#ffffff' : backdrop === 'dark' ? '#141418' : undefined,
-                  border: `1px solid ${cssVar.colorBorder}`,
-                  borderRadius: 14,
+                  border: `1px solid ${cssVar.colorBorderSecondary}`,
+                  borderRadius: 16,
                   display: 'flex',
                   height: '100%',
                   justifyContent: 'center',
@@ -1007,45 +1044,15 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
                   position: 'relative',
                 }}
               >
-                {selectedCandidate?.rigFriendly && (
-                  <span
-                    style={{
-                      alignItems: 'center',
-                      backdropFilter: 'blur(8px)',
-                      background: 'rgba(15, 23, 42, 0.78)',
-                      border: '1px solid rgba(34, 197, 94, 0.38)',
-                      borderRadius: 999,
-                      color: '#bbf7d0',
-                      display: 'inline-flex',
-                      fontSize: 11,
-                      gap: 4,
-                      left: 10,
-                      padding: '2px 9px',
-                      position: 'absolute',
-                      top: 10,
-                      zIndex: 2,
-                    }}
-                  >
-                    <Check size={12} />
-                    {t('wb.stage.rigReady')}
-                  </span>
-                )}
                 <img
                   alt=""
+                  className={[styles.stageImg, zoomFace ? styles.stageImgZoom : ''].filter(Boolean).join(' ')}
                   data-testid="wb-image"
                   src={generatedImageUrl(image.url)}
-                  style={{
-                    height: '100%',
-                    objectFit: 'contain',
-                    transform: zoomFace ? 'scale(2.05) translateY(20%)' : 'none',
-                    transformOrigin: 'center center',
-                    transition: 'transform 220ms ease',
-                    width: '100%',
-                  }}
                 />
               </div>
             ) : phase === 'error' ? (
-              <Flexbox align={'center'} gap={6} style={{ maxWidth: 420, padding: 20, textAlign: 'center', width: '100%' }}>
+              <Flexbox align={'center'} gap={8} style={{ maxWidth: 420, padding: 24, textAlign: 'center', width: '100%' }}>
                 <CreditNotice error={errorObj ?? error} onRetry={() => void wb.run()} requiredUsd={requiredUsd} wb={wb} />
                 {!isInsufficientCredits(errorObj ?? error) && <Text fontSize={12} type={'secondary'}>{t('wb.errorHint')}</Text>}
               </Flexbox>
@@ -1057,7 +1064,7 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
                   aspectRatio: frame,
                   background: cssVar.colorFillQuaternary,
                   border: `1px dashed ${cssVar.colorBorder}`,
-                  borderRadius: 14,
+                  borderRadius: 16,
                   display: 'flex',
                   height: '100%',
                   justifyContent: 'center',
@@ -1068,7 +1075,7 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
                 }}
               >
                 <Flexbox align={'center'} gap={8} style={{ maxWidth: 280 }}>
-                  <ImagePlus size={30} style={{ opacity: 0.45 }} />
+                  <ImagePlus size={28} style={{ opacity: 0.45 }} />
                   <Text fontSize={13} weight={500}>{t('wb.stage.emptyTitle')}</Text>
                   <Text fontSize={12} type={'secondary'}>{t('wb.stage.emptySub')}</Text>
                 </Flexbox>
@@ -1076,53 +1083,54 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
             )}
           </div>
 
-          {/* Candidate Action Bar */}
-          {image && (
-            <Flexbox align={'center'} className={styles.actionBar} gap={8} horizontal>
-              <Button disabled={busy} icon={Wand2} id="wb-ai-split" onClick={() => onAiSplit(image.url)} size={'small'} variant={'primary'}>
-                {t('split.open')}
-              </Button>
-              {referenceCap && (
-                <Button
-                  disabled={busy || refining}
-                  icon={Paintbrush}
-                  id="wb-refine"
-                  loading={refining}
-                  onClick={() => void wb.refineCandidate(selectedCandidate)}
-                  size={'small'}
-                >
-                  {t('wb.refineThis')}
-                </Button>
+          {/* Unified Bottom Dock: Session Filmstrip (left) + Candidate Actions (right) */}
+          {(image || candidates.length > 0) && (
+            <Flexbox align={'center'} className={styles.dock} gap={12} horizontal justify={'space-between'}>
+              {candidates.length > 0 ? (
+                <Flexbox align={'center'} className={styles.filmTrack} data-testid="wb-filmstrip" gap={8} horizontal>
+                  {candidates.map((c, idx) => (
+                    <button
+                      className={[styles.filmThumb, c.id === selectedCandidate?.id ? styles.filmThumbActive : ''].filter(Boolean).join(' ')}
+                      key={c.id}
+                      onClick={() => { wb.selectCandidate(c.id); setCompareGrid(false); }}
+                      title={`${c.modelName} · ${t(`wb.framing.${c.framing}`)}`}
+                      type="button"
+                    >
+                      <img alt="" src={generatedImageUrl(c.url)} style={{ height: '100%', objectFit: 'cover', objectPosition: 'top', width: '100%' }} />
+                      <span className={styles.filmBadge}>{candidates.length - idx}</span>
+                    </button>
+                  ))}
+                </Flexbox>
+              ) : (
+                <div />
               )}
-              <Button disabled={busy} icon={ScanFace} id="wb-use" loading={phase === 'loading'} onClick={() => void wb.rig(image)} size={'small'}>
-                {t('wb.useThis')}
-              </Button>
-              <Button href={generatedImageUrl(image.url)} icon={Download} size={'small'} style={{ marginLeft: 'auto' }} target="_blank">
-                {t('wb.download')}
-              </Button>
-            </Flexbox>
-          )}
 
-          {/* Session Candidate Filmstrip */}
-          {candidates.length > 0 && (
-            <Flexbox align={'center'} className={styles.filmstrip} data-testid="wb-filmstrip" gap={8} horizontal>
-              <Text fontSize={11} style={{ flex: 'none' }} type={'secondary'}>
-                {t('wb.stage.session').replace('{n}', String(candidates.length))}
-              </Text>
-              {candidates.map((c, idx) => (
-                <button
-                  className={[styles.filmThumb, c.id === selectedCandidate?.id ? styles.filmThumbActive : ''].filter(Boolean).join(' ')}
-                  key={c.id}
-                  onClick={() => { wb.selectCandidate(c.id); setCompareGrid(false); }}
-                  title={`${c.modelName} · ${t(`wb.framing.${c.framing}`)}`}
-                  type="button"
-                >
-                  <img alt="" src={generatedImageUrl(c.url)} style={{ height: '100%', objectFit: 'cover', objectPosition: 'top', width: '100%' }} />
-                  <span style={{ background: 'rgba(0,0,0,0.68)', borderRadius: 3, color: '#fff', fontSize: 9, fontWeight: 700, left: 2, lineHeight: '13px', padding: '0 3px', position: 'absolute', top: 2 }}>
-                    {candidates.length - idx}
-                  </span>
-                </button>
-              ))}
+              {image && (
+                <Flexbox align={'center'} gap={8} horizontal style={{ flex: 'none' }}>
+                  <Button disabled={busy} icon={Wand2} id="wb-ai-split" onClick={() => onAiSplit(image.url)} variant={'primary'}>
+                    {t('split.open')}
+                  </Button>
+                  {referenceCap && (
+                    <Button
+                      disabled={busy || refining}
+                      icon={Paintbrush}
+                      id="wb-refine"
+                      loading={refining}
+                      onClick={() => void wb.refineCandidate(selectedCandidate)}
+                    >
+                      {t('wb.refineThis')}
+                    </Button>
+                  )}
+                  <Tooltip title={t('wb.useThis')}>
+                    <Button disabled={busy} icon={ScanFace} id="wb-use" loading={phase === 'loading'} onClick={() => void wb.rig(image)}>
+                      {t('wb.useThisShort')}
+                    </Button>
+                  </Tooltip>
+                  <Tooltip title={t('wb.download')}>
+                    <Button aria-label={t('wb.download')} href={generatedImageUrl(image.url)} icon={Download} target="_blank" />
+                  </Tooltip>
+                </Flexbox>
+              )}
             </Flexbox>
           )}
         </div>

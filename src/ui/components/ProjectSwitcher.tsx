@@ -44,7 +44,7 @@ const BUILTIN = 'builtin:';
 /** “AI Character Studio”: two-column character workbench with structured art direction, batch generation & inspection stage. */
 function GenerateModal({ onAiSplit, onClose, open, wb }: { onAiSplit: (url: string) => void; onClose: () => void; open: boolean; wb: Workbench }) {
   return (
-    <Modal footer={null} onCancel={onClose} open={open} styles={{ body: { padding: 0 } }} title={t('wb.workbenchTitle')} width={'min(1140px, 94vw)'}>
+    <Modal footer={null} onCancel={onClose} open={open} styles={{ body: { padding: 0 } }} title={t('wb.workbenchTitle')} width={'min(1160px, 94vw)'}>
       <div data-testid="new-work-generate">
         <GeneratePane onAiSplit={(url) => { onClose(); onAiSplit(url); }} wb={wb} />
       </div>
