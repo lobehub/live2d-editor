@@ -2,12 +2,16 @@ import { describe, expect, it } from 'vitest';
 
 import {
   buildImageGenerateParams,
+  curateCharacterImageModels,
   DEFAULT_IMAGE_MODEL_KEY,
   deriveImageModels,
+  describeCharacterEngine,
   estimatePreviewAspectRatio,
   extractImageParamDefaults,
   FALLBACK_IMAGE_MODEL,
+  findDualComparePair,
   imageModelKey,
+  isAnimeComfyModel,
   pickDefaultImageModel,
   referenceCapability,
   visibleImageParams,
@@ -39,7 +43,7 @@ describe('image model catalog derivation & defaults', () => {
     expect(models[3].providerName).toBe('Fal AI');
   });
 
-  it('picks preferred model when available and falls back to Nano Banana 3 or fallback model', () => {
+  it('picks preferred model when available, prefers WAI Illustrious v17 by default, else Nano Banana 3 or fallback', () => {
     const models = [
       { displayName: 'GPT Image 1.5', id: 'gpt-image-1.5', providerId: 'lobehub' },
       { displayName: 'Nano Banana 3', id: 'gemini-nano-banana-3:image', providerId: 'lobehub' },
@@ -47,6 +51,49 @@ describe('image model catalog derivation & defaults', () => {
     expect(imageModelKey(pickDefaultImageModel(models, 'lobehub/gpt-image-1.5'))).toBe('lobehub/gpt-image-1.5');
     expect(imageModelKey(pickDefaultImageModel(models, 'lobehub/removed-model'))).toBe(DEFAULT_IMAGE_MODEL_KEY);
     expect(pickDefaultImageModel([])).toEqual(FALLBACK_IMAGE_MODEL);
+
+    const withAnime = [
+      ...models,
+      { displayName: 'WAI Illustrious v17', id: 'wai-illustrious-v17', providerId: 'lobehub' },
+    ];
+    expect(imageModelKey(pickDefaultImageModel(withAnime))).toBe('lobehub/wai-illustrious-v17');
+  });
+
+  it('curates LobeHub character models to top 4 proven engines while preserving custom providers and safe fallback', () => {
+    const raw = [
+      { displayName: 'Nano Banana 3', id: 'gemini-nano-banana-3:image', providerId: 'lobehub' },
+      { displayName: 'Nano Banana 2 Lite', id: 'gemini-3.1-flash-lite-image:image', providerId: 'lobehub' },
+      { displayName: 'Nano Banana Pro', id: 'gemini-3-pro-image-preview:image', providerId: 'lobehub' },
+      { displayName: 'GPT Image 1', id: 'gpt-image-1', providerId: 'lobehub' },
+      { displayName: 'GPT Image 2', id: 'gpt-image-2', providerId: 'lobehub' },
+      { displayName: 'GPT Image 2.6 Sunburst', id: 'gpt-image-2.6-sunburst', providerId: 'lobehub' },
+      { displayName: 'FLUX.1 Pro', id: 'flux-pro', providerId: 'lobehub' },
+      { displayName: 'Seedream 5', id: 'seedream-5-0-260128', providerId: 'lobehub' },
+      { displayName: 'NetaYume Lumina v4', id: 'netayume-lumina-v4', providerId: 'lobehub' },
+      { displayName: 'WAI Illustrious v17', id: 'wai-illustrious-v17', providerId: 'lobehub' },
+      { displayName: 'Custom Fal', id: 'flux-dev', providerId: 'fal', providerName: 'Fal AI' },
+    ];
+
+    const curated = curateCharacterImageModels(raw);
+    expect(curated.map(imageModelKey)).toEqual([
+      'lobehub/wai-illustrious-v17',
+      'lobehub/netayume-lumina-v4',
+      'lobehub/gemini-nano-banana-3:image',
+      'lobehub/gpt-image-2.6-sunburst',
+      'fal/flux-dev',
+    ]);
+
+    const pair = findDualComparePair(curated);
+    expect(pair?.map((m) => m.id)).toEqual(['wai-illustrious-v17', 'netayume-lumina-v4']);
+    expect(isAnimeComfyModel('wai-illustrious-v17')).toBe(true);
+    expect(isAnimeComfyModel('netayume-lumina-v4')).toBe(true);
+    expect(isAnimeComfyModel('gemini-nano-banana-3:image')).toBe(false);
+    expect(describeCharacterEngine({ id: 'wai-illustrious-v17' })?.isPrimaryRecommended).toBe(true);
+    expect(describeCharacterEngine({ id: 'flux-pro' })).toBeNull();
+
+    // Falls back to original list if no curated LobeHub models exist
+    const nonCuratedOnly = [{ displayName: 'Legacy', id: 'legacy-img', providerId: 'lobehub' }];
+    expect(curateCharacterImageModels(nonCuratedOnly)).toEqual(nonCuratedOnly);
   });
 });
 

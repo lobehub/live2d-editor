@@ -36,15 +36,23 @@ export {
 } from './lib/characterPrompt.ts';
 export {
   buildImageGenerateParams,
+  curateCharacterImageModels,
   DEFAULT_IMAGE_MODEL_KEY,
   deriveImageModels,
+  describeCharacterEngine,
   estimatePreviewAspectRatio,
   extractImageParamDefaults,
   FALLBACK_IMAGE_MODEL,
+  findDualComparePair,
+  GPT_IMAGE_FLAGSHIP_IDS,
   imageModelKey,
+  isAnimeComfyModel,
   LOBEHUB_IMAGE_PROVIDER,
+  NETAYUME_LUMINA_V4_ID,
   pickDefaultImageModel,
   referenceCapability,
+  WAI_ILLUSTRIOUS_V17_ID,
+  type CharacterEngineMeta,
   type RuntimeImageModelInput,
   type RuntimeImageStateInput,
 } from './lib/imageModels.ts';

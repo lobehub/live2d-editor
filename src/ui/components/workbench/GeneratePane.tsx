@@ -1,5 +1,6 @@
 import { Button, createStaticStyles, cssVar, Flexbox, Input, Modal, Segmented, Select, Slider, Switch, Tag, Text, TextArea, Tooltip } from '@lobehub/ui';
 import {
+  Check,
   ChevronDown,
   ChevronUp,
   Dices,
@@ -29,10 +30,12 @@ import {
 } from '../../../lib/characterPrompt.ts';
 import { CREDITS_PER_DOLLAR, describeImageModelPrice, formatCredits, formatUsd } from '../../../lib/imageCost.ts';
 import {
+  describeCharacterEngine,
   estimatePreviewAspectRatio,
   formatParamChoice,
   humanizeParamKey,
   imageModelKey,
+  isAnimeComfyModel,
   LOBEHUB_IMAGE_PROVIDER,
   referenceCapability,
   type VisibleImageParam,
@@ -113,12 +116,16 @@ const styles = createStaticStyles(({ css }) => ({
     position: absolute;
     top: 8px;
     left: 8px;
-    padding: 2px 6px;
-    border-radius: 4px;
+    max-width: calc(100% - 16px);
+    padding: 2px 8px;
+    border-radius: 6px;
     background: ${cssVar.colorBgMask};
     color: ${cssVar.colorTextLightSolid};
     font-size: 11px;
     font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   `,
   compareCard: css`
     position: relative;
@@ -129,7 +136,7 @@ const styles = createStaticStyles(({ css }) => ({
     background: ${cssVar.colorBgElevated};
     cursor: pointer;
     padding: 0;
-    transition: border-color 150ms ease;
+    transition: border-color 150ms ease, box-shadow 150ms ease;
 
     &:hover {
       border-color: ${cssVar.colorTextSecondary};
@@ -137,16 +144,103 @@ const styles = createStaticStyles(({ css }) => ({
   `,
   compareCardActive: css`
     border-color: ${cssVar.colorPrimary};
+    box-shadow: 0 0 0 2px ${cssVar.colorPrimaryBg};
+  `,
+  compareFoot: css`
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    padding: 16px 12px 8px;
+    background: linear-gradient(transparent, ${cssVar.colorBgMask} 60%);
+    color: ${cssVar.colorTextLightSolid};
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    font-size: 11px;
   `,
   compareGrid: css`
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 16px;
     width: 100%;
-    max-width: 560px;
+    max-width: 620px;
     max-height: 100%;
     overflow-y: auto;
     padding: 4px;
+  `,
+  dualBar: css`
+    padding: 8px 12px;
+    border-radius: 10px;
+    border: 1px solid ${cssVar.colorBorderSecondary};
+    background: ${cssVar.colorFillQuaternary};
+  `,
+  dualBarActive: css`
+    border-color: ${cssVar.colorPrimaryBorder};
+    background: ${cssVar.colorPrimaryBg};
+  `,
+  engineCard: css`
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 8px 12px;
+    border-radius: 10px;
+    border: 1px solid ${cssVar.colorBorderSecondary};
+    background: ${cssVar.colorBgElevated};
+    color: inherit;
+    text-align: left;
+    cursor: pointer;
+    transition: border-color 150ms ease, background 150ms ease;
+
+    &:hover {
+      border-color: ${cssVar.colorBorder};
+    }
+  `,
+  engineCardActive: css`
+    border-color: ${cssVar.colorPrimaryBorder};
+    background: ${cssVar.colorPrimaryBg};
+  `,
+  progressBarFill: css`
+    width: 100%;
+    height: 100%;
+    border-radius: 999px;
+    background: ${cssVar.colorPrimary};
+    transform-origin: left center;
+    transition: transform 250ms ease;
+  `,
+  progressBarTrack: css`
+    width: 100%;
+    height: 6px;
+    border-radius: 999px;
+    background: ${cssVar.colorFillSecondary};
+    overflow: hidden;
+  `,
+  progressCard: css`
+    width: 100%;
+    max-width: 440px;
+    padding: 20px 24px;
+    border-radius: 16px;
+    border: 1px solid ${cssVar.colorBorderSecondary};
+    background: ${cssVar.colorBgContainer};
+  `,
+  progressHint: css`
+    padding: 8px 12px;
+    border-radius: 10px;
+    background: ${cssVar.colorFillQuaternary};
+    border: 1px solid ${cssVar.colorBorderSecondary};
+  `,
+  progressStep: css`
+    padding: 8px 12px;
+    border-radius: 8px;
+    border: 1px solid ${cssVar.colorBorderSecondary};
+    background: ${cssVar.colorBgElevated};
+  `,
+  progressStepActive: css`
+    border-color: ${cssVar.colorPrimaryBorder};
+    background: ${cssVar.colorPrimaryBg};
   `,
   console: css`
     display: flex;
@@ -654,6 +748,108 @@ function ModelOptionRow({ model }: { model: ImageModelOption }) {
   );
 }
 
+function ColdStartProgressCard({
+  dual,
+  onCancel,
+  startedAt,
+  status,
+}: {
+  dual: boolean;
+  onCancel: () => void;
+  startedAt: number | null;
+  status: string;
+}) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const elapsedSec = startedAt ? Math.max(0, Math.floor((now - startedAt) / 1000)) : 0;
+  const stageIdx =
+    status === 'upload' || elapsedSec < 2
+      ? 0
+      : elapsedSec < 14
+        ? 1
+        : 2;
+  const progressPct = Math.min(92, Math.max(12, Math.round((elapsedSec / 34) * 100)));
+
+  const stages = [
+    { key: 's1', label: t('wb.cold.step1') },
+    { key: 's2', label: t('wb.cold.step2') },
+    { key: 's3', label: t('wb.cold.step3') },
+  ];
+
+  return (
+    <Flexbox className={styles.progressCard} data-testid="wb-coldstart-progress" gap={14}>
+      <Flexbox align={'center'} gap={8} horizontal justify={'space-between'}>
+        <Flexbox align={'center'} gap={8} horizontal>
+          <Loader2 size={16} style={{ color: cssVar.colorPrimary, flex: 'none' }} />
+          <Text fontSize={13} weight={600}>
+            {dual ? t('wb.dual.generating') : t('wb.cold.title')}
+          </Text>
+        </Flexbox>
+        <Tag className="mono" color={'blue'} size={'small'} style={{ margin: 0 }}>
+          {t('wb.cold.elapsed').replace('{s}', String(elapsedSec))}
+        </Tag>
+      </Flexbox>
+
+      <div className={styles.progressBarTrack}>
+        <div className={styles.progressBarFill} style={{ transform: `scaleX(${progressPct / 100})` }} />
+      </div>
+
+      <Flexbox gap={8}>
+        {stages.map((st, idx) => {
+          const done = idx < stageIdx;
+          const active = idx === stageIdx;
+          return (
+            <Flexbox
+              align={'center'}
+              className={[styles.progressStep, active ? styles.progressStepActive : ''].filter(Boolean).join(' ')}
+              gap={8}
+              horizontal
+              justify={'space-between'}
+              key={st.key}
+            >
+              <Flexbox align={'center'} gap={8} horizontal style={{ minWidth: 0 }}>
+                {done ? (
+                  <Check size={13} style={{ color: cssVar.colorSuccess, flex: 'none' }} />
+                ) : active ? (
+                  <Loader2 size={13} style={{ color: cssVar.colorPrimary, flex: 'none' }} />
+                ) : (
+                  <span
+                    style={{
+                      background: cssVar.colorFillSecondary,
+                      borderRadius: '50%',
+                      flex: 'none',
+                      height: 8,
+                      marginInline: 2.5,
+                      width: 8,
+                    }}
+                  />
+                )}
+                <Text ellipsis fontSize={12} weight={active ? 600 : 400}>{st.label}</Text>
+              </Flexbox>
+              <Text className="mono" fontSize={11} style={{ flex: 'none' }} type={'secondary'}>
+                {done ? t('wb.cold.done') : active ? t('wb.cold.running') : t('wb.cold.waiting')}
+              </Text>
+            </Flexbox>
+          );
+        })}
+      </Flexbox>
+
+      <div className={styles.progressHint}>
+        <Text fontSize={11} type={'secondary'}>{t('wb.cold.hint')}</Text>
+      </div>
+
+      <Flexbox align={'center'} gap={8} horizontal justify={'space-between'}>
+        <Text fontSize={11} type={'secondary'}>{t('wb.cold.refundNote')}</Text>
+        <Button onClick={onCancel} size={'small'}>{t('wb.cold.cancel')}</Button>
+      </Flexbox>
+    </Flexbox>
+  );
+}
+
 function ShareRecipeModal({
   defaultFraming,
   onClose,
@@ -779,13 +975,18 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
     activeRecipe,
     artStyle,
     busy,
+    cancelRun,
     candidates,
     description,
+    dualCompare,
+    dualComparePair,
     error,
     errorObj,
     framing,
+    generationStartedAt,
     image,
     imageCount,
+    lastRunWasDual,
     maxReferences,
     modelKey,
     modelParams,
@@ -807,12 +1008,15 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
     user,
   } = wb;
 
-  // Auto-switch right stage to Preview when generation starts or errors
+  // Auto-switch right stage to Preview when generation starts or errors; open Compare Grid after dual-engine runs
   useEffect(() => {
     if (phase === 'generating' || phase === 'error') {
       setStageMode('preview');
+    } else if (phase === 'idle' && lastRunWasDual && candidates.length >= 2) {
+      setStageMode('preview');
+      setCompareGrid(true);
     }
-  }, [phase]);
+  }, [candidates.length, lastRunWasDual, phase]);
 
   const loadCommunity = useCallback(async () => {
     if (!communityEnabled) return;
@@ -862,24 +1066,36 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
   const advancedParams = useMemo(() => allParams.filter((p) => p.advanced), [allParams]);
 
   const modelByKey = useMemo(() => new Map(models.map((m) => [imageModelKey(m), m])), [models]);
+  const featuredModels = useMemo(
+    () => models.filter((m) => m.providerId === LOBEHUB_IMAGE_PROVIDER && describeCharacterEngine(m) !== null),
+    [models],
+  );
+  const extraModels = useMemo(
+    () => models.filter((m) => !(m.providerId === LOBEHUB_IMAGE_PROVIDER && describeCharacterEngine(m) !== null)),
+    [models],
+  );
+  const useEngineCards = featuredModels.length > 0;
+  const animeComfyActive = dualCompare || isAnimeComfyModel(selectedModel.id);
+
   const selectOptions = useMemo(() => {
-    const hasCustomProviders = models.some((m) => m.providerId !== LOBEHUB_IMAGE_PROVIDER);
+    const source = useEngineCards ? extraModels : models;
+    const hasCustomProviders = source.some((m) => m.providerId !== LOBEHUB_IMAGE_PROVIDER);
     const toOpt = (m: ImageModelOption) => ({
       label: m.displayName,
       title: `${m.displayName} ${m.id} ${m.providerName ?? m.providerId}`,
       value: imageModelKey(m),
     });
-    if (!hasCustomProviders) return models.map(toOpt);
+    if (!hasCustomProviders) return source.map(toOpt);
 
     const groups = new Map<string, { label: string; options: ReturnType<typeof toOpt>[] }>();
-    for (const m of models) {
+    for (const m of source) {
       const gid = m.providerId;
       const g = groups.get(gid) ?? { label: m.providerName || m.providerId, options: [] };
       g.options.push(toOpt(m));
       groups.set(gid, g);
     }
     return [...groups.values()];
-  }, [models]);
+  }, [extraModels, models, useEngineCards]);
 
   const styleByKey = useMemo(() => new Map(CHARACTER_ART_STYLES.map((s) => [s.id, s])), []);
   const styleOptions = CHARACTER_ART_STYLES.map((preset) => ({ label: t(preset.labelKey), value: preset.id }));
@@ -929,7 +1145,14 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
             {/* Zone 1: Character Description (Hero) */}
             <Flexbox gap={8}>
               <Flexbox align={'center'} gap={8} horizontal justify={'space-between'}>
-                <Text fontSize={13} weight={600}>{t('wb.prompt')}</Text>
+                <Flexbox align={'center'} gap={6} horizontal style={{ minWidth: 0 }}>
+                  <Text fontSize={13} weight={600}>{t('wb.prompt')}</Text>
+                  {animeComfyActive && (
+                    <Tag color={'blue'} size={'small'} style={{ flex: 'none', fontSize: 10, lineHeight: '16px', margin: 0 }}>
+                      {t('wb.prompt.cnAutoTag')}
+                    </Tag>
+                  )}
+                </Flexbox>
                 <Flexbox align={'center'} gap={4} horizontal>
                   {polishUndo !== null && (
                     <Button
@@ -1150,52 +1373,168 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
               </Flexbox>
             )}
 
-            {/* Zone 4: Model, Batch Count & Output Parameters */}
+            {/* Zone 4: Curated Character Engines, Dual-Engine Compare, Batch Count & Output Parameters */}
             <Flexbox gap={12}>
-              <Flexbox data-testid="wb-model-picker" gap={6}>
+              <Flexbox data-model={selectedModel.id} data-testid="wb-model-picker" gap={8}>
                 <Flexbox align={'center'} gap={8} horizontal justify={'space-between'}>
-                  <Text fontSize={12} type={'secondary'}>{t('wb.model')}</Text>
-                  {selectedPriceSummary && (
-                    <Text className="mono" fontSize={11} type={'secondary'}>{selectedPriceSummary}</Text>
+                  <Flexbox align={'baseline'} gap={6} horizontal>
+                    <Text fontSize={12} weight={600}>
+                      {useEngineCards ? t('wb.engine.title') : t('wb.model')}
+                    </Text>
+                    {useEngineCards && (
+                      <Text fontSize={11} type={'secondary'}>{t('wb.engine.curatedHint')}</Text>
+                    )}
+                  </Flexbox>
+                  {!dualCompare && (
+                    <div data-testid="wb-batch-count" style={{ width: 126 }}>
+                      <Segmented
+                        block
+                        onChange={(v) => wb.setImageCount(Number(v) as 1 | 2 | 4)}
+                        options={[
+                          { label: t('wb.batchUnit').replace('{n}', '1'), value: '1' },
+                          { label: t('wb.batchUnit').replace('{n}', '2'), value: '2' },
+                          { label: t('wb.batchUnit').replace('{n}', '4'), value: '4' },
+                        ]}
+                        size={'small'}
+                        value={String(imageCount)}
+                      />
+                    </div>
                   )}
                 </Flexbox>
-                <div style={{ display: 'grid', gap: 8, gridTemplateColumns: 'minmax(0, 1fr) 136px' }}>
-                  <Select
-                    data-model={selectedModel.id}
-                    filterOption={(input, option) => {
-                      const q = input.trim().toLowerCase();
-                      if (!q) return true;
-                      const hay = (option.title || String(option.label ?? '') || String(option.value ?? '')).toLowerCase();
-                      return hay.includes(q);
-                    }}
-                    id="wb-model"
-                    loading={modelsLoading}
-                    onChange={(v) => { if (typeof v === 'string') wb.setModel(v); }}
-                    optionRender={(option) => {
-                      const m = modelByKey.get(String(option.value));
-                      return m ? <ModelOptionRow model={m} /> : option.label;
-                    }}
-                    options={selectOptions}
-                    popupMatchSelectWidth={340}
-                    showSearch={models.length > 5}
-                    size={'small'}
-                    style={{ width: '100%' }}
-                    value={modelKey}
-                  />
-                  <div data-testid="wb-batch-count">
-                    <Segmented
-                      block
-                      onChange={(v) => wb.setImageCount(Number(v) as 1 | 2 | 4)}
-                      options={[
-                        { label: t('wb.batchUnit').replace('{n}', '1'), value: '1' },
-                        { label: t('wb.batchUnit').replace('{n}', '2'), value: '2' },
-                        { label: t('wb.batchUnit').replace('{n}', '4'), value: '4' },
-                      ]}
+
+                {useEngineCards ? (
+                  <Flexbox data-testid="wb-engine-cards" gap={6}>
+                    {featuredModels.map((m) => {
+                      const k = imageModelKey(m);
+                      const meta = describeCharacterEngine(m);
+                      const price = describeImageModelPrice(m.pricing);
+                      const active = !dualCompare && k === modelKey;
+                      const dualHighlight = dualCompare && Boolean(dualComparePair?.some((p) => imageModelKey(p) === k));
+                      return (
+                        <button
+                          aria-pressed={active || dualHighlight}
+                          className={[styles.engineCard, active || dualHighlight ? styles.engineCardActive : ''].filter(Boolean).join(' ')}
+                          data-engine-id={m.id}
+                          key={k}
+                          onClick={() => {
+                            if (dualCompare) wb.setDualCompare(false);
+                            wb.setModel(k);
+                          }}
+                          type="button"
+                        >
+                          <Flexbox gap={2} style={{ flex: 1, minWidth: 0 }}>
+                            <Flexbox align={'center'} gap={6} horizontal style={{ minWidth: 0 }}>
+                              <Text ellipsis fontSize={12} weight={600}>{m.displayName}</Text>
+                              {meta && (
+                                <Tag
+                                  color={meta.isPrimaryRecommended ? 'blue' : undefined}
+                                  size={'small'}
+                                  style={{ flex: 'none', fontSize: 10, lineHeight: '16px', margin: 0, paddingInline: 5 }}
+                                >
+                                  {t(meta.badgeKey)}
+                                </Tag>
+                              )}
+                            </Flexbox>
+                            {meta && (
+                              <Text ellipsis fontSize={11} type={'secondary'}>
+                                {t(meta.descKey)}
+                              </Text>
+                            )}
+                          </Flexbox>
+                          {price && (
+                            <Text className="mono" fontSize={11} style={{ flex: 'none' }} type={active || dualHighlight ? undefined : 'secondary'}>
+                              {price}
+                            </Text>
+                          )}
+                        </button>
+                      );
+                    })}
+
+                    {dualComparePair && (
+                      <Flexbox
+                        align={'center'}
+                        className={[styles.dualBar, dualCompare ? styles.dualBarActive : ''].filter(Boolean).join(' ')}
+                        data-testid="wb-dual-compare"
+                        gap={10}
+                        horizontal
+                        justify={'space-between'}
+                      >
+                        <Flexbox gap={1} style={{ flex: 1, minWidth: 0 }}>
+                          <Text fontSize={12} weight={600}>{t('wb.dual.title')}</Text>
+                          <Text ellipsis fontSize={11} type={'secondary'}>{t('wb.dual.desc')}</Text>
+                        </Flexbox>
+                        <Switch
+                          checked={dualCompare}
+                          onChange={(checked) => wb.setDualCompare(checked)}
+                          size={'small'}
+                        />
+                      </Flexbox>
+                    )}
+
+                    {extraModels.length > 0 && (
+                      <Flexbox gap={4} style={{ marginTop: 2 }}>
+                        <Text fontSize={11} type={'secondary'}>{t('wb.model.customMore')}</Text>
+                        <Select
+                          allowClear
+                          data-model={selectedModel.id}
+                          filterOption={(input, option) => {
+                            const q = input.trim().toLowerCase();
+                            if (!q) return true;
+                            const hay = (option.title || String(option.label ?? '') || String(option.value ?? '')).toLowerCase();
+                            return hay.includes(q);
+                          }}
+                          id="wb-model"
+                          loading={modelsLoading}
+                          onChange={(v) => {
+                            if (typeof v === 'string') {
+                              if (dualCompare) wb.setDualCompare(false);
+                              wb.setModel(v);
+                            }
+                          }}
+                          optionRender={(option) => {
+                            const m = modelByKey.get(String(option.value));
+                            return m ? <ModelOptionRow model={m} /> : option.label;
+                          }}
+                          options={selectOptions}
+                          placeholder={t('wb.model.customMore')}
+                          popupMatchSelectWidth={340}
+                          showSearch={extraModels.length > 5}
+                          size={'small'}
+                          style={{ width: '100%' }}
+                          value={extraModels.some((m) => imageModelKey(m) === modelKey) ? modelKey : undefined}
+                        />
+                      </Flexbox>
+                    )}
+                  </Flexbox>
+                ) : (
+                  <div style={{ display: 'grid', gap: 8, gridTemplateColumns: 'minmax(0, 1fr)' }}>
+                    <Select
+                      data-model={selectedModel.id}
+                      filterOption={(input, option) => {
+                        const q = input.trim().toLowerCase();
+                        if (!q) return true;
+                        const hay = (option.title || String(option.label ?? '') || String(option.value ?? '')).toLowerCase();
+                        return hay.includes(q);
+                      }}
+                      id="wb-model"
+                      loading={modelsLoading}
+                      onChange={(v) => { if (typeof v === 'string') wb.setModel(v); }}
+                      optionRender={(option) => {
+                        const m = modelByKey.get(String(option.value));
+                        return m ? <ModelOptionRow model={m} /> : option.label;
+                      }}
+                      options={selectOptions}
+                      popupMatchSelectWidth={340}
+                      showSearch={models.length > 5}
                       size={'small'}
-                      value={String(imageCount)}
+                      style={{ width: '100%' }}
+                      value={modelKey}
                     />
                   </div>
-                </div>
+                )}
+                {!useEngineCards && selectedPriceSummary && (
+                  <Text className="mono" fontSize={11} type={'secondary'}>{selectedPriceSummary}</Text>
+                )}
               </Flexbox>
 
               {primaryParams.length > 0 && (
@@ -1257,7 +1596,7 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
           <Flexbox className={styles.consoleFoot} gap={8}>
             <Button
               block
-              disabled={!description.trim() || busy || missingRequiredRef}
+              disabled={!description.trim() || busy || (!dualCompare && missingRequiredRef)}
               icon={Sparkles}
               id="wb-generate"
               loading={phase === 'generating'}
@@ -1266,10 +1605,18 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
               variant={'primary'}
             >
               {phase === 'generating'
-                ? (imageCount > 1 ? t('wb.generatingBatch').replace('{n}', String(imageCount)) : t('wb.generating'))
-                : (imageCount > 1 ? t('wb.generateBatch').replace('{n}', String(imageCount)) : t('wb.generate'))}
+                ? (dualCompare
+                    ? t('wb.dual.generating')
+                    : imageCount > 1
+                      ? t('wb.generatingBatch').replace('{n}', String(imageCount))
+                      : t('wb.generating'))
+                : (dualCompare
+                    ? t('wb.dual.generate')
+                    : imageCount > 1
+                      ? t('wb.generateBatch').replace('{n}', String(imageCount))
+                      : t('wb.generate'))}
             </Button>
-            {missingRequiredRef && (
+            {!dualCompare && missingRequiredRef && (
               <Text fontSize={12} style={{ textAlign: 'center' }} type={'warning'}>
                 {t('wb.reference.needOne')}
               </Text>
@@ -1277,11 +1624,11 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
             <Text data-testid="wb-credit" fontSize={11} style={{ textAlign: 'center' }} type={'secondary'}>
               {totalCredits === undefined
                 ? t('wb.credit')
-                : imageCount > 1
+                : (dualCompare ? 2 : imageCount) > 1
                   ? t('wb.creditEstimateBatch')
                       .replace('{usd}', formatUsd(totalCredits))
                       .replace('{n}', formatCredits(totalCredits))
-                      .replace('{count}', String(imageCount))
+                      .replace('{count}', String(dualCompare ? 2 : imageCount))
                   : t('wb.creditEstimate')
                       .replace('{usd}', formatUsd(totalCredits))
                       .replace('{n}', formatCredits(totalCredits))}
@@ -1585,28 +1932,48 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
             <>
               <div className={styles.canvasArea}>
                 {phase === 'generating' ? (
-                  <Flexbox align={'center'} gap={12} style={{ padding: 24, textAlign: 'center' }}>
-                    <Loader2 size={28} style={{ color: cssVar.colorTextSecondary }} />
-                    <Text weight={500}>
-                      {imageCount > 1 ? t('wb.generatingBatch').replace('{n}', String(imageCount)) : t('wb.generating')}
-                    </Text>
-                    {status && <Text className="mono" fontSize={12} type={'secondary'}>{status}</Text>}
-                  </Flexbox>
+                  animeComfyActive ? (
+                    <ColdStartProgressCard
+                      dual={dualCompare}
+                      onCancel={cancelRun}
+                      startedAt={generationStartedAt}
+                      status={status}
+                    />
+                  ) : (
+                    <Flexbox align={'center'} gap={12} style={{ padding: 24, textAlign: 'center' }}>
+                      <Loader2 size={28} style={{ color: cssVar.colorTextSecondary }} />
+                      <Text weight={500}>
+                        {imageCount > 1 ? t('wb.generatingBatch').replace('{n}', String(imageCount)) : t('wb.generating')}
+                      </Text>
+                      {status && <Text className="mono" fontSize={12} type={'secondary'}>{status}</Text>}
+                      <Button onClick={cancelRun} size={'small'}>{t('wb.cold.cancel')}</Button>
+                    </Flexbox>
+                  )
                 ) : showCompareView ? (
                   <div className={styles.compareGrid} data-testid="wb-compare-grid">
-                    {candidates.map((c, idx) => (
-                      <button
-                        className={[styles.compareCard, canvasBackdropClass, c.id === selectedCandidate?.id ? styles.compareCardActive : ''].filter(Boolean).join(' ')}
-                        key={c.id}
-                        onClick={() => { wb.selectCandidate(c.id); setCompareGrid(false); }}
-                        type="button"
-                      >
-                        <img alt="" src={generatedImageUrl(c.url)} style={{ height: '100%', objectFit: 'contain', width: '100%' }} />
-                        <span className={styles.compareBadge}>
-                          {`#${candidates.length - idx}`}
-                        </span>
-                      </button>
-                    ))}
+                    {candidates.map((c, idx) => {
+                      const isSel = c.id === selectedCandidate?.id;
+                      const sec = typeof c.elapsedMs === 'number' ? `${(c.elapsedMs / 1000).toFixed(1)}s` : null;
+                      return (
+                        <button
+                          className={[styles.compareCard, canvasBackdropClass, isSel ? styles.compareCardActive : ''].filter(Boolean).join(' ')}
+                          key={c.id}
+                          onClick={() => { wb.selectCandidate(c.id); setCompareGrid(false); }}
+                          type="button"
+                        >
+                          <img alt="" src={generatedImageUrl(c.url)} style={{ height: '100%', objectFit: 'contain', width: '100%' }} />
+                          <span className={styles.compareBadge}>
+                            {c.modelName ? `${c.modelName}${sec ? ` · ${sec}` : ''}` : `#${candidates.length - idx}`}
+                          </span>
+                          <div className={styles.compareFoot}>
+                            <span>{`#${candidates.length - idx}`}</span>
+                            <span style={{ fontWeight: isSel ? 600 : 400 }}>
+                              {isSel ? t('wb.compare.selected') : t('wb.compare.clickSelect')}
+                            </span>
+                          </div>
+                        </button>
+                      );
+                    })}
                   </div>
                 ) : image ? (
                   <div

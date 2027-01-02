@@ -5,9 +5,11 @@ import { appendCharacterTrait, polishCharacterPrompt } from '../../../lib/charac
 import { imageCredits, type ModelPricing } from '../../../lib/imageCost.ts';
 import {
   buildImageGenerateParams,
+  curateCharacterImageModels,
   DEFAULT_IMAGE_MODEL_KEY,
   extractImageParamDefaults,
   FALLBACK_IMAGE_MODEL,
+  findDualComparePair,
   imageModelKey,
   pickDefaultImageModel,
   referenceCapability,
@@ -61,8 +63,10 @@ export interface ActiveRecipeBanner {
 export interface SessionCandidate extends GeneratedImage {
   artStyle: CharacterArtStyle;
   createdAt: number;
+  elapsedMs?: number;
   framing: CharacterFraming;
   id: string;
+  modelId?: string;
   modelName: string;
   prompt: string;
   rigFriendly: boolean;
@@ -108,7 +112,10 @@ export function useWorkbench(active: boolean) {
   const [polishUndo, setPolishUndo] = useState<string | null>(null);
   const [models, setModels] = useState<ImageModelOption[]>([FALLBACK_IMAGE_MODEL]);
   const [modelsLoading, setModelsLoading] = useState(false);
-  const [selectedModelKey, setSelectedModelKey] = useState<string>(() => readStoredModelKey() ?? DEFAULT_IMAGE_MODEL_KEY);
+  const [selectedModelKey, setSelectedModelKey] = useState<string>(() => readStoredModelKey() ?? '');
+  const [dualCompare, setDualCompare] = useState(false);
+  const [lastRunWasDual, setLastRunWasDual] = useState(false);
+  const [generationStartedAt, setGenerationStartedAt] = useState<number | null>(null);
   const [modelParams, setModelParams] = useState<Record<string, unknown>>(() =>
     extractImageParamDefaults(FALLBACK_IMAGE_MODEL.parameters),
   );
@@ -134,6 +141,8 @@ export function useWorkbench(active: boolean) {
     () => pickDefaultImageModel(models, selectedModelKey),
     [models, selectedModelKey],
   );
+  const dualComparePair = useMemo(() => findDualComparePair(models), [models]);
+  const activeDualCompare = Boolean(dualCompare && dualComparePair);
   const modelKey = imageModelKey(selectedModel);
   const referenceCap = useMemo(
     () => referenceCapability(selectedModel.parameters),
@@ -185,13 +194,14 @@ export function useWorkbench(active: boolean) {
     void listImageModels()
       .then((list) => {
         if (cancelled) return;
-        const resolved = list.length > 0 ? list : [FALLBACK_IMAGE_MODEL];
+        const curated = curateCharacterImageModels(list);
+        const resolved = curated.length > 0 ? curated : [FALLBACK_IMAGE_MODEL];
         setModels(resolved);
         const picked = pickDefaultImageModel(resolved, preferredKeyRef.current);
         const pickedKey = imageModelKey(picked);
         setSelectedModelKey(pickedKey);
         setModelParams((prev) => extractImageParamDefaults(picked.parameters, prev));
-        const defaultEntry = resolved.find((m) => imageModelKey(m) === DEFAULT_IMAGE_MODEL_KEY);
+        const defaultEntry = list.find((m) => imageModelKey(m) === DEFAULT_IMAGE_MODEL_KEY);
         if (defaultEntry?.pricing) setPricing(defaultEntry.pricing);
         else void fetchImagePricing().then((p) => { if (!cancelled && p) setPricing(p); }, () => undefined);
       })
@@ -453,12 +463,22 @@ export function useWorkbench(active: boolean) {
     }
   }, [addReference, refining, selectedCandidate, studio]);
 
+  const cancelRun = useCallback(() => {
+    abort.current?.abort();
+    abort.current = null;
+    setPhase('idle');
+    setStatus('');
+    setGenerationStartedAt(null);
+  }, []);
+
   const run = useCallback(async () => {
     const activeRefs = referenceCap ? references.slice(0, maxReferences) : [];
-    if (referenceCap?.required && activeRefs.length === 0) return;
+    if (!activeDualCompare && referenceCap?.required && activeRefs.length === 0) return;
     abort.current?.abort();
     const ctl = (abort.current = new AbortController());
+    const startedAt = Date.now();
     setPhase('generating');
+    setGenerationStartedAt(startedAt);
     setError('');
     setErrorObj(null);
     setStatus('');
@@ -475,48 +495,110 @@ export function useWorkbench(active: boolean) {
           uploadedUrls.push(item.url);
         }
       }
-      const builtParams = buildImageGenerateParams(selectedModel.parameters, modelParams, uploadedUrls);
       const fullPrompt = buildPrototypePrompt(description, {
         artStyle,
         framing,
         references: activeRefs.map((r) => r.mode),
         rigFriendly,
       });
-      const results = await generateImages(
-        {
-          imageNum: imageCount,
-          model: selectedModel.id,
-          params: builtParams,
-          prompt: fullPrompt,
-          provider: selectedModel.providerId,
-          ...(typeof builtParams.aspectRatio === 'string' ? { aspectRatio: builtParams.aspectRatio } : {}),
-          ...(typeof builtParams.resolution === 'string' ? { resolution: builtParams.resolution } : {}),
-          ...(typeof builtParams.imageUrl === 'string' ? { imageUrl: builtParams.imageUrl } : {}),
-          ...(Array.isArray(builtParams.imageUrls) ? { imageUrls: builtParams.imageUrls as string[] } : {}),
-        },
-        { onStatus: setStatus, signal: ctl.signal },
-      );
 
-      const now = Date.now();
-      const added: SessionCandidate[] = results.map((img) => ({
-        ...img,
-        artStyle,
-        createdAt: now,
-        framing,
-        id: `cand_${++candSeq}`,
-        modelName: selectedModel.displayName,
-        prompt: description.trim(),
-        rigFriendly,
-      }));
+      let added: SessionCandidate[] = [];
+      let rawResults: GeneratedImage[] = [];
+
+      if (activeDualCompare && dualComparePair) {
+        const settled = await Promise.allSettled(
+          dualComparePair.map(async (targetModel) => {
+            const mStart = Date.now();
+            const mDefaults = extractImageParamDefaults(targetModel.parameters, modelParams);
+            const builtParams = buildImageGenerateParams(targetModel.parameters, mDefaults, uploadedUrls);
+            const results = await generateImages(
+              {
+                imageNum: 1,
+                model: targetModel.id,
+                params: builtParams,
+                prompt: fullPrompt,
+                provider: targetModel.providerId,
+                ...(typeof builtParams.aspectRatio === 'string' ? { aspectRatio: builtParams.aspectRatio } : {}),
+                ...(typeof builtParams.resolution === 'string' ? { resolution: builtParams.resolution } : {}),
+                ...(typeof builtParams.imageUrl === 'string' ? { imageUrl: builtParams.imageUrl } : {}),
+                ...(Array.isArray(builtParams.imageUrls) ? { imageUrls: builtParams.imageUrls as string[] } : {}),
+              },
+              { onStatus: setStatus, signal: ctl.signal },
+            );
+            const elapsedMs = Date.now() - mStart;
+            return results.map((img) => ({ elapsedMs, img, targetModel }));
+          }),
+        );
+
+        const fulfilled = settled.flatMap((res) => (res.status === 'fulfilled' ? res.value : []));
+        const rejected = settled.filter((res): res is PromiseRejectedResult => res.status === 'rejected');
+
+        if (fulfilled.length === 0) {
+          throw rejected[0]?.reason ?? new Error('Dual-engine generation failed');
+        }
+        if (rejected.length > 0) {
+          studio.say(t('wb.dual.partialWarn'));
+        }
+
+        const now = Date.now();
+        rawResults = fulfilled.map((f) => f.img);
+        added = fulfilled.map(({ elapsedMs, img, targetModel }) => ({
+          ...img,
+          artStyle,
+          createdAt: now,
+          elapsedMs,
+          framing,
+          id: `cand_${++candSeq}`,
+          modelId: targetModel.id,
+          modelName: targetModel.displayName,
+          prompt: description.trim(),
+          rigFriendly,
+        }));
+        setLastRunWasDual(added.length >= 2);
+      } else {
+        const builtParams = buildImageGenerateParams(selectedModel.parameters, modelParams, uploadedUrls);
+        const results = await generateImages(
+          {
+            imageNum: imageCount,
+            model: selectedModel.id,
+            params: builtParams,
+            prompt: fullPrompt,
+            provider: selectedModel.providerId,
+            ...(typeof builtParams.aspectRatio === 'string' ? { aspectRatio: builtParams.aspectRatio } : {}),
+            ...(typeof builtParams.resolution === 'string' ? { resolution: builtParams.resolution } : {}),
+            ...(typeof builtParams.imageUrl === 'string' ? { imageUrl: builtParams.imageUrl } : {}),
+            ...(Array.isArray(builtParams.imageUrls) ? { imageUrls: builtParams.imageUrls as string[] } : {}),
+          },
+          { onStatus: setStatus, signal: ctl.signal },
+        );
+        const now = Date.now();
+        const elapsedMs = now - startedAt;
+        rawResults = results;
+        added = results.map((img) => ({
+          ...img,
+          artStyle,
+          createdAt: now,
+          elapsedMs,
+          framing,
+          id: `cand_${++candSeq}`,
+          modelId: selectedModel.id,
+          modelName: selectedModel.displayName,
+          prompt: description.trim(),
+          rigFriendly,
+        }));
+        setLastRunWasDual(false);
+      }
+
       if (added.length > 0) {
         setCandidates((prev) => [...added, ...prev].slice(0, 24));
         setSelectedCandidateId(added[0].id);
       }
       setPhase('idle');
+      setGenerationStartedAt(null);
       void account.refreshBilling();
 
       // Save all generated candidates to Gallery in background
-      for (const img of results) {
+      for (const img of rawResults) {
         void fetchGeneratedBlob(img.url)
           .then((blob) =>
             addToGallery(blob, {
@@ -535,9 +617,10 @@ export function useWorkbench(active: boolean) {
       else if (isInsufficientCredits(e)) void account.refreshBilling();
       setErrorObj(e);
       setError((e as Error).message);
+      setGenerationStartedAt(null);
       setPhase('error');
     }
-  }, [account, artStyle, description, framing, imageCount, maxReferences, modelParams, referenceCap, references, rigFriendly, selectedModel]);
+  }, [account, activeDualCompare, artStyle, description, dualComparePair, framing, imageCount, maxReferences, modelParams, referenceCap, references, rigFriendly, selectedModel, studio]);
 
   /** Fetch a generated picture and hand it to the splitter. */
   const rig = useCallback(async (target: { url: string } | null = image) => {
@@ -565,7 +648,18 @@ export function useWorkbench(active: boolean) {
     ...modelParams,
     inputImages: activeRefsCount,
   });
-  const totalCredits = creditsPerImage !== undefined ? creditsPerImage * imageCount : undefined;
+  const dualTotalCredits = useMemo(() => {
+    if (!activeDualCompare || !dualComparePair) return undefined;
+    const c1 = imageCredits(dualComparePair[0].pricing, { ...modelParams, inputImages: activeRefsCount });
+    const c2 = imageCredits(dualComparePair[1].pricing, { ...modelParams, inputImages: activeRefsCount });
+    if (c1 === undefined || c2 === undefined) return undefined;
+    return c1 + c2;
+  }, [activeDualCompare, activeRefsCount, dualComparePair, modelParams]);
+  const totalCredits = activeDualCompare
+    ? dualTotalCredits
+    : creditsPerImage !== undefined
+      ? creditsPerImage * imageCount
+      : undefined;
 
   return {
     activePresetId: activeRecipe?.id ?? null,
@@ -578,17 +672,22 @@ export function useWorkbench(active: boolean) {
     applyPreset,
     artStyle,
     busy: phase === 'generating' || phase === 'loading',
+    cancelRun,
     candidates,
     clearActivePreset,
     clearReferences,
     creditsPerImage,
     description,
+    dualCompare: activeDualCompare,
+    dualComparePair,
     error,
     errorObj,
     expire: account.expire,
     framing,
+    generationStartedAt,
     image,
     imageCount,
+    lastRunWasDual,
     leave,
     maxReferences,
     modelKey,
@@ -621,6 +720,7 @@ export function useWorkbench(active: boolean) {
     session,
     setArtStyle,
     setDescription,
+    setDualCompare,
     setFraming,
     setImageCount,
     setModel,
