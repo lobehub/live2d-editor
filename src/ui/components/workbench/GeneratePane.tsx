@@ -6,6 +6,7 @@ import {
   Dices,
   Download,
   Heart,
+  HelpCircle,
   ImagePlus,
   LayoutGrid,
   Loader2,
@@ -183,9 +184,8 @@ const styles = createStaticStyles(({ css }) => ({
   engineCard: css`
     width: 100%;
     display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
+    flex-direction: column;
+    gap: 6px;
     padding: 8px 12px;
     border-radius: 10px;
     border: 1px solid ${cssVar.colorBorderSecondary};
@@ -202,6 +202,25 @@ const styles = createStaticStyles(({ css }) => ({
   engineCardActive: css`
     border-color: ${cssVar.colorPrimaryBorder};
     background: ${cssVar.colorPrimaryBg};
+  `,
+  engineGuideCard: css`
+    padding: 12px 16px;
+    border-radius: 12px;
+    border: 1px solid ${cssVar.colorBorderSecondary};
+    background: ${cssVar.colorBgElevated};
+  `,
+  engineGuideCardActive: css`
+    border-color: ${cssVar.colorPrimaryBorder};
+    background: ${cssVar.colorPrimaryBg};
+  `,
+  engineTraitPill: css`
+    padding: 0 6px;
+    border-radius: 4px;
+    border: 1px solid ${cssVar.colorBorderSecondary};
+    background: ${cssVar.colorBgContainer};
+    color: ${cssVar.colorTextSecondary};
+    font-size: 10px;
+    line-height: 18px;
   `,
   progressBarFill: css`
     width: 100%;
@@ -956,6 +975,7 @@ function ShareRecipeModal({
 export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => void; wb: Workbench }) {
   const [picking, setPicking] = useState(false);
   const [sharingModal, setSharingModal] = useState(false);
+  const [engineGuideOpen, setEngineGuideOpen] = useState(false);
   const [showMoreParams, setShowMoreParams] = useState(false);
   const [backdrop, setBackdrop] = useState<StageBackdrop>('white');
   const [zoomFace, setZoomFace] = useState(false);
@@ -1377,12 +1397,21 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
             <Flexbox gap={12}>
               <Flexbox data-model={selectedModel.id} data-testid="wb-model-picker" gap={8}>
                 <Flexbox align={'center'} gap={8} horizontal justify={'space-between'}>
-                  <Flexbox align={'baseline'} gap={6} horizontal>
+                  <Flexbox align={'center'} gap={6} horizontal>
                     <Text fontSize={12} weight={600}>
                       {useEngineCards ? t('wb.engine.title') : t('wb.model')}
                     </Text>
                     {useEngineCards && (
-                      <Text fontSize={11} type={'secondary'}>{t('wb.engine.curatedHint')}</Text>
+                      <Button
+                        icon={HelpCircle}
+                        id="wb-engine-guide-open"
+                        onClick={() => setEngineGuideOpen(true)}
+                        size={'small'}
+                        style={{ paddingInline: 4 }}
+                        variant={'text'}
+                      >
+                        {t('wb.engine.guideBtn')}
+                      </Button>
                     )}
                   </Flexbox>
                   {!dualCompare && (
@@ -1410,10 +1439,11 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
                       const price = describeImageModelPrice(m.pricing);
                       const active = !dualCompare && k === modelKey;
                       const dualHighlight = dualCompare && Boolean(dualComparePair?.some((p) => imageModelKey(p) === k));
+                      const expanded = active || dualHighlight;
                       return (
                         <button
-                          aria-pressed={active || dualHighlight}
-                          className={[styles.engineCard, active || dualHighlight ? styles.engineCardActive : ''].filter(Boolean).join(' ')}
+                          aria-pressed={expanded}
+                          className={[styles.engineCard, expanded ? styles.engineCardActive : ''].filter(Boolean).join(' ')}
                           data-engine-id={m.id}
                           key={k}
                           onClick={() => {
@@ -1422,29 +1452,43 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
                           }}
                           type="button"
                         >
-                          <Flexbox gap={2} style={{ flex: 1, minWidth: 0 }}>
-                            <Flexbox align={'center'} gap={6} horizontal style={{ minWidth: 0 }}>
+                          <Flexbox align={'center'} gap={8} horizontal justify={'space-between'} style={{ width: '100%' }}>
+                            <Flexbox align={'center'} gap={6} horizontal style={{ flex: 1, minWidth: 0 }}>
                               <Text ellipsis fontSize={12} weight={600}>{m.displayName}</Text>
                               {meta && (
                                 <Tag
                                   color={meta.isPrimaryRecommended ? 'blue' : undefined}
                                   size={'small'}
-                                  style={{ flex: 'none', fontSize: 10, lineHeight: '16px', margin: 0, paddingInline: 5 }}
+                                  style={{ flex: 'none', fontSize: 10, lineHeight: '16px', margin: 0, paddingInline: 6 }}
                                 >
                                   {t(meta.badgeKey)}
                                 </Tag>
                               )}
                             </Flexbox>
-                            {meta && (
-                              <Text ellipsis fontSize={11} type={'secondary'}>
-                                {t(meta.descKey)}
+                            {price && (
+                              <Text className="mono" fontSize={11} style={{ flex: 'none' }} type={expanded ? undefined : 'secondary'}>
+                                {price}
                               </Text>
                             )}
                           </Flexbox>
-                          {price && (
-                            <Text className="mono" fontSize={11} style={{ flex: 'none' }} type={active || dualHighlight ? undefined : 'secondary'}>
-                              {price}
+                          {meta && (
+                            <Text ellipsis={!expanded} fontSize={11} type={'secondary'}>
+                              {t(meta.descKey)}
                             </Text>
+                          )}
+                          {expanded && meta && (
+                            <Flexbox gap={6} style={{ width: '100%' }}>
+                              <Flexbox gap={4} horizontal wrap={'wrap'}>
+                                {meta.traitKeys.map((tk) => (
+                                  <span className={styles.engineTraitPill} key={tk}>
+                                    {t(tk)}
+                                  </span>
+                                ))}
+                              </Flexbox>
+                              <Text fontSize={11} type={'secondary'}>
+                                {t(meta.bestForKey)}
+                              </Text>
+                            </Flexbox>
                           )}
                         </button>
                       );
@@ -1954,6 +1998,7 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
                     {candidates.map((c, idx) => {
                       const isSel = c.id === selectedCandidate?.id;
                       const sec = typeof c.elapsedMs === 'number' ? `${(c.elapsedMs / 1000).toFixed(1)}s` : null;
+                      const cMeta = c.modelId ? describeCharacterEngine({ id: c.modelId }) : null;
                       return (
                         <button
                           className={[styles.compareCard, canvasBackdropClass, isSel ? styles.compareCardActive : ''].filter(Boolean).join(' ')}
@@ -1966,8 +2011,10 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
                             {c.modelName ? `${c.modelName}${sec ? ` · ${sec}` : ''}` : `#${candidates.length - idx}`}
                           </span>
                           <div className={styles.compareFoot}>
-                            <span>{`#${candidates.length - idx}`}</span>
-                            <span style={{ fontWeight: isSel ? 600 : 400 }}>
+                            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                              {cMeta ? t(cMeta.badgeKey) : `#${candidates.length - idx}`}
+                            </span>
+                            <span style={{ flex: 'none', fontWeight: isSel ? 600 : 400 }}>
                               {isSel ? t('wb.compare.selected') : t('wb.compare.clickSelect')}
                             </span>
                           </div>
@@ -2100,6 +2147,74 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
           )}
         </div>
       </div>
+
+      <Modal
+        destroyOnHidden
+        footer={null}
+        onCancel={() => setEngineGuideOpen(false)}
+        open={engineGuideOpen}
+        title={t('wb.engine.guideTitle')}
+        width={620}
+      >
+        <Flexbox data-testid="wb-engine-guide-modal" gap={12}>
+          <Text fontSize={12} type={'secondary'}>{t('wb.engine.guideSub')}</Text>
+          <Flexbox gap={8}>
+            {featuredModels.map((m) => {
+              const k = imageModelKey(m);
+              const meta = describeCharacterEngine(m);
+              if (!meta) return null;
+              const price = describeImageModelPrice(m.pricing);
+              const isCurrent = !dualCompare && k === modelKey;
+              return (
+                <Flexbox
+                  className={[styles.engineGuideCard, isCurrent ? styles.engineGuideCardActive : ''].filter(Boolean).join(' ')}
+                  gap={8}
+                  key={k}
+                >
+                  <Flexbox align={'center'} gap={8} horizontal justify={'space-between'}>
+                    <Flexbox align={'center'} gap={8} horizontal style={{ minWidth: 0 }}>
+                      <Text ellipsis fontSize={13} weight={600}>{m.displayName}</Text>
+                      <Tag
+                        color={meta.isPrimaryRecommended ? 'blue' : undefined}
+                        size={'small'}
+                        style={{ flex: 'none', margin: 0 }}
+                      >
+                        {t(meta.badgeKey)}
+                      </Tag>
+                    </Flexbox>
+                    <Flexbox align={'center'} gap={8} horizontal style={{ flex: 'none' }}>
+                      {price && <Text className="mono" fontSize={12} type={'secondary'}>{price}</Text>}
+                      <Button
+                        disabled={isCurrent}
+                        onClick={() => {
+                          if (dualCompare) wb.setDualCompare(false);
+                          wb.setModel(k);
+                          setEngineGuideOpen(false);
+                        }}
+                        size={'small'}
+                        variant={isCurrent ? undefined : 'primary'}
+                      >
+                        {isCurrent ? t('wb.engine.using') : t('wb.engine.useThis')}
+                      </Button>
+                    </Flexbox>
+                  </Flexbox>
+                  <Text fontSize={12}>{t(meta.descKey)}</Text>
+                  <Flexbox align={'center'} gap={8} horizontal justify={'space-between'} wrap={'wrap'}>
+                    <Flexbox gap={4} horizontal wrap={'wrap'}>
+                      {meta.traitKeys.map((tk) => (
+                        <span className={styles.engineTraitPill} key={tk}>
+                          {t(tk)}
+                        </span>
+                      ))}
+                    </Flexbox>
+                    <Text fontSize={11} type={'secondary'}>{t(meta.bestForKey)}</Text>
+                  </Flexbox>
+                </Flexbox>
+              );
+            })}
+          </Flexbox>
+        </Flexbox>
+      </Modal>
 
       {communityEnabled && (
         <ShareRecipeModal

@@ -88,7 +88,13 @@ describe('image model catalog derivation & defaults', () => {
     expect(isAnimeComfyModel('wai-illustrious-v17')).toBe(true);
     expect(isAnimeComfyModel('netayume-lumina-v4')).toBe(true);
     expect(isAnimeComfyModel('gemini-nano-banana-3:image')).toBe(false);
-    expect(describeCharacterEngine({ id: 'wai-illustrious-v17' })?.isPrimaryRecommended).toBe(true);
+    const waiMeta = describeCharacterEngine({ id: 'wai-illustrious-v17' });
+    expect(waiMeta?.isPrimaryRecommended).toBe(true);
+    expect(waiMeta?.traitKeys.length).toBeGreaterThanOrEqual(2);
+    expect(waiMeta?.bestForKey).toBe('wb.engine.bestFor.waiV17');
+    expect(describeCharacterEngine({ id: 'netayume-lumina-v4' })?.traitKeys.length).toBeGreaterThanOrEqual(2);
+    expect(describeCharacterEngine({ id: 'gemini-nano-banana-3:image' })?.traitKeys.length).toBeGreaterThanOrEqual(2);
+    expect(describeCharacterEngine({ id: 'gpt-image-2.6-sunburst' })?.traitKeys.length).toBeGreaterThanOrEqual(2);
     expect(describeCharacterEngine({ id: 'flux-pro' })).toBeNull();
 
     // Falls back to original list if no curated LobeHub models exist
