@@ -217,7 +217,14 @@ function LayersTab({ onPaintPart }: { onPaintPart: (id: string) => void }) {
     for (const rp of list) {
       const tex = s.model.textures.get(rp.id);
       if (!tex) continue;
-      items.push({ id: rp.id, label: layerName(rp), src: rp.id === previewId ? tex.toDataURL('image/png') : '', subtitle: `Z${rp.z}` });
+      const label = layerName(rp);
+      items.push({
+        downloadName: s.model.name ? `${s.model.name}-${label}` : label,
+        id: rp.id,
+        label,
+        src: rp.id === previewId ? tex.toDataURL('image/png') : '',
+        subtitle: `Z${rp.z}`,
+      });
     }
     return items;
   }, [filter, previewId, s.lang, s.model, s.modelId]);
