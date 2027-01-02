@@ -1,13 +1,29 @@
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
 
 import { clampFloatingPos, defaultExplodePanelPos, EXPLODE_PANEL_MARGIN } from '../src/ui/components/ExplodePanel.tsx';
-import { hasActiveViewOverlay, voiceButtonState } from '../src/ui/components/TopBar.tsx';
+import { nextFraming, voiceButtonState } from '../src/ui/components/TopBar.tsx';
 import { Studio } from '../src/ui/runtime.ts';
 
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+
 describe('TopBar compact view helpers', () => {
-  it('flags active view overlay only when mesh (inside View menu) is enabled', () => {
-    expect(hasActiveViewOverlay({ mesh: false })).toBe(false);
-    expect(hasActiveViewOverlay({ mesh: true })).toBe(true);
+  it('toggles framing directly between full and half body', () => {
+    expect(nextFraming('full')).toBe('half');
+    expect(nextFraming('half')).toBe('full');
+  });
+
+  it('exposes mesh, framing, stage background, and 3D explode as icon-only top bar controls without a view dropdown', () => {
+    const src = readFileSync(resolve(ROOT, 'src/ui/components/TopBar.tsx'), 'utf8');
+    expect(src).not.toContain('data-testid="view-menu"');
+    expect(src).not.toContain('data-testid="view-popover"');
+    expect(src).toMatch(/data-icon-only=""[\s\S]{0,120}data-toggle="mesh"/);
+    expect(src).toMatch(/data-icon-only=""[\s\S]{0,120}data-testid="framing"/);
+    expect(src).toMatch(/data-icon-only=""[\s\S]{0,120}data-testid="stage-bg"/);
+    expect(src).toMatch(/data-icon-only=""[\s\S]{0,120}data-toggle="explode"/);
+    expect(src).not.toContain("{t('explode.btn')}\n          </Button>");
   });
 
   it('allows setting the stage background directly without cycling', () => {

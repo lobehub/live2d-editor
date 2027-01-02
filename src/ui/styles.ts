@@ -173,7 +173,7 @@ export const styles = createStaticStyles(({ css, cssVar }) => ({
       background: ${cssVar.colorFillSecondary};
       color: ${cssVar.colorText};
     }
-    button[data-icon-only][aria-pressed='false']:not([data-primary]) {
+    &[data-top-island='project'] button[data-icon-only][aria-pressed='false']:not([data-primary]) {
       color: ${cssVar.colorTextTertiary};
     }
     button[data-saved] {
@@ -187,41 +187,35 @@ export const styles = createStaticStyles(({ css, cssVar }) => ({
     margin-inline: 2px;
     background: ${cssVar.colorBorderSecondary};
   `,
-  topDot: css`
-    position: absolute;
-    inset-block-start: 4px;
-    inset-inline-end: 4px;
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: ${cssVar.colorPrimary};
-    box-shadow: 0 0 0 2px ${cssVar.colorBgContainer};
-    pointer-events: none;
-  `,
-  topPopRow: css`
-    display: flex;
-    gap: 8px;
-    align-items: center;
-    justify-content: space-between;
-    padding: 4px 6px;
-    border-radius: ${cssVar.borderRadiusSM};
-    cursor: pointer;
+  stageBgSwatch: css`
+    display: inline-block;
+    flex: none;
+    width: 11px;
+    height: 11px;
+    border: 1px solid ${cssVar.colorBorder};
+    border-radius: 3px;
 
-    &:hover {
-      background: ${cssVar.colorFillTertiary};
+    &[data-stage-swatch='grid'] {
+      background-color: ${cssVar.colorBgLayout};
+      background-image:
+        linear-gradient(${cssVar.colorBorder} 1px, transparent 1px),
+        linear-gradient(90deg, ${cssVar.colorBorder} 1px, transparent 1px);
+      background-size: 5px 5px;
     }
-  `,
-  topPopSub: css`
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    padding: 8px;
-    border-radius: ${cssVar.borderRadiusSM};
-    background: ${cssVar.colorFillQuaternary};
-  `,
-  topPopDivider: css`
-    height: 1px;
-    background: ${cssVar.colorBorderSecondary};
+
+    &[data-stage-swatch='alpha'] {
+      background-color: #fff;
+      background-image: repeating-conic-gradient(#d4d4d8 0% 25%, #fff 0% 50%);
+      background-size: 6px 6px;
+    }
+
+    &[data-stage-swatch='green'] {
+      background: #00b140;
+    }
+
+    &[data-stage-swatch='dark'] {
+      background: #0b0b0e;
+    }
   `,
   explodeHud: css`
     position: fixed;

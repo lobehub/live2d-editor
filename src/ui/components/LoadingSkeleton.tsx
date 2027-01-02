@@ -20,7 +20,7 @@ function Grid({ cells }: { cells: number }) {
 }
 
 const TOPBAR_ISLANDS = [
-  [64, 72, 24, 24],
+  [24, 24, 24, 24, 24, 24, 24],
   [54, 62, 82],
   [24, 24, 58],
 ];
