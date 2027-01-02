@@ -167,6 +167,7 @@ export {
   evaluateSourceAlignment,
   extendArmUnderBody,
   extendHairRootsUnderParent,
+  extendLegUnderSkirt,
   extendNeckUnderFace,
   extendShoulderCapUnderTorso,
   facialFeatureBoxesOf,
@@ -325,10 +326,28 @@ export {
   alignEyeScleraToPeers,
   ensureEyeIrisesInSclera,
   sanitizeEyeHighlightsInSclera,
+  separateBackSkirt,
   stripOpaqueFlatBackdrop,
   type EyeHighlightSanitizeResult,
   type EyeIrisRecoveryResult,
   type EyeScleraAlignResult,
 } from './core/splitRefine.ts';
+export { buildMesh, buildPhysics, buildRig, depthOf, headRollFromEyes, isHeadPart } from './core/rig.ts';
+export {
+  assembleLayered,
+  buildPartsZip,
+  layoutFromParts,
+  makeManifest,
+  PART_ALIASES,
+  readZip,
+  resolvePartId,
+  rigToJson,
+  trimTransparent,
+  type AssembleResult,
+  type LayeredEntry,
+  type PartManifest,
+} from './core/zip.ts';
+export { clampParam, defaultValues, PARAM_BY_ID, PARAMS, type Values } from './core/params.ts';
+export type { Layout, ParamDef, Part, PhysicsDef, RawImage, Rig } from './core/types.ts';
 export { createLocalPlatform, type LocalPlatformOptions } from './platform/local.ts';
 export { indexedDb, type LocalDb, memoryDb } from './platform/localDb.ts';
