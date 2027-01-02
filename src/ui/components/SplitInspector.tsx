@@ -76,7 +76,14 @@ export function SplitInspector() {
     const items: PreviewLayerItem[] = [];
     for (const p of list) {
       const src = p.id === previewId ? (m.textures.get(p.id) ?? rawToCanvas(p.image)).toDataURL('image/png') : '';
-      items.push({ id: p.id, label: partDisplayName(p), src, subtitle: `${p.image.width}×${p.image.height}` });
+      const label = partDisplayName(p);
+      items.push({
+        downloadName: m.name ? `${m.name}-${label}` : label,
+        id: p.id,
+        label,
+        src,
+        subtitle: `${p.image.width}×${p.image.height}`,
+      });
     }
     return items;
   }, [cat, m, previewId, s.lang, s.modelId]);

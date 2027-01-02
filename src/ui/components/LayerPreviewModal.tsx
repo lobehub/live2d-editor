@@ -1,11 +1,14 @@
 import { Button, Flexbox, Modal, Segmented, Tag, Text } from '@lobehub/ui';
-import { ChevronLeft, ChevronRight, RotateCcw, ZoomIn, ZoomOut } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Download, RotateCcw, ZoomIn, ZoomOut } from 'lucide-react';
 import { type CSSProperties, type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 
 import { t } from '../i18n.ts';
+import { downloadImageUrl } from '../imageio.ts';
 import { styles } from '../styles.ts';
 
 export interface PreviewLayerItem {
+  downloadName?: string;
+  downloadSrc?: string;
   id: string;
   label: string;
   src: string;
@@ -76,6 +79,7 @@ export function LayerPreviewModal({
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [bg, setBg] = useState<PreviewBg>('checker');
   const [naturalSize, setNaturalSize] = useState<{ h: number; w: number } | null>(null);
+  const [downloading, setDownloading] = useState(false);
   const [dragging, setDragging] = useState(false);
   const dragRef = useRef<{ ox: number; oy: number; sx: number; sy: number } | null>(null);
   const [stageEl, setStageEl] = useState<HTMLDivElement | null>(null);
@@ -88,7 +92,19 @@ export function LayerPreviewModal({
   useEffect(() => {
     resetView();
     setNaturalSize(null);
+    setDownloading(false);
   }, [item?.id, item?.src, resetView]);
+
+  const downloadUrl = item ? (item.downloadSrc || item.src) : '';
+  const handleDownload = useCallback(async () => {
+    if (!item || !downloadUrl || downloading) return;
+    setDownloading(true);
+    try {
+      await downloadImageUrl(downloadUrl, item.downloadName || item.label);
+    } finally {
+      setDownloading(false);
+    }
+  }, [downloadUrl, downloading, item]);
 
   const step = useCallback(
     (delta: number) => {
@@ -228,7 +244,7 @@ export function LayerPreviewModal({
             />
           </div>
           <Flexbox align={'center'} gap={8} horizontal justify={'space-between'} wrap={'wrap'}>
-            <Flexbox align={'center'} gap={6} horizontal>
+            <Flexbox align={'center'} gap={6} horizontal wrap={'wrap'}>
               {items.length > 1 && (
                 <>
                   <Button data-testid="preview-prev" icon={ChevronLeft} onClick={() => step(-1)} size={'small'} title={t('preview.prev')} variant={'outline'} />
@@ -236,9 +252,20 @@ export function LayerPreviewModal({
                   <Button data-testid="preview-next" icon={ChevronRight} onClick={() => step(1)} size={'small'} title={t('preview.next')} variant={'outline'} />
                 </>
               )}
-              <Text fontSize={12} type={'secondary'}>{t('preview.hint')}</Text>
+              <Button
+                data-testid="preview-download"
+                disabled={!downloadUrl || downloading}
+                icon={Download}
+                loading={downloading}
+                onClick={() => void handleDownload()}
+                size={'small'}
+                title={t('preview.download')}
+                variant={'outline'}
+              >
+                {t('preview.download')}
+              </Button>
             </Flexbox>
-            <Flexbox align={'center'} gap={6} horizontal>
+            <Flexbox align={'center'} gap={6} horizontal wrap={'wrap'}>
               <Segmented
                 data-testid="preview-bg"
                 onChange={(v) => setBg(v as PreviewBg)}
@@ -256,6 +283,7 @@ export function LayerPreviewModal({
               <Button data-testid="preview-reset" disabled={zoom === 1 && pan.x === 0 && pan.y === 0} icon={RotateCcw} onClick={resetView} size={'small'} title={t('preview.reset')} variant={'outline'} />
             </Flexbox>
           </Flexbox>
+          <Text fontSize={12} type={'secondary'}>{t('preview.hint')}</Text>
         </Flexbox>
       )}
     </Modal>

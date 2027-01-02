@@ -1150,13 +1150,22 @@ function WizardBody({
     const items: PreviewLayerItem[] = [];
     if (displaySourceUrl) {
       items.push({
+        downloadSrc: snap.sourceUrl || displaySourceUrl,
         id: '__source__',
         label: snap.name,
         src: displaySourceUrl,
       });
     }
     for (const l of snap.layers) {
-      if (l.thumb) items.push({ id: l.id, label: layerDisplayLabel(l, lang), src: l.thumb });
+      if (l.thumb) {
+        const label = layerDisplayLabel(l, lang);
+        items.push({
+          downloadName: snap.name ? `${snap.name}-${label}` : label,
+          id: l.id,
+          label,
+          src: l.thumb,
+        });
+      }
     }
     return items;
   }, [
@@ -1164,6 +1173,7 @@ function WizardBody({
     lang,
     snap.layers,
     snap.name,
+    snap.sourceUrl,
   ]);
 
   const suitability = snap.analysis?.suitability ?? null;

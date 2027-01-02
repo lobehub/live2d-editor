@@ -177,7 +177,10 @@ function Body({ onClose, onOpenWizard, session, wb }: { onClose: () => void; onO
     if (snap.sourceUrl) items.push({ id: '__source__', label: snap.name, src: snap.sourceUrl });
     for (const g of GROUPS) {
       for (const l of snap.layers) {
-        if (l.thumb && g.match(l.id)) items.push({ id: l.id, label: layerDisplayLabel(l, lang), src: l.thumb });
+        if (l.thumb && g.match(l.id)) {
+          const label = layerDisplayLabel(l, lang);
+          items.push({ downloadName: snap.name ? `${snap.name}-${label}` : label, id: l.id, label, src: l.thumb });
+        }
       }
     }
     return items;
