@@ -264,8 +264,8 @@ export const styles = createStaticStyles(({ css, cssVar }) => ({
   `,
   explodePresetRow: css`
     display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 6px;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 5px;
   `,
   explodeToggleRow: css`
     display: grid;
@@ -278,7 +278,8 @@ export const styles = createStaticStyles(({ css, cssVar }) => ({
     align-items: center;
     justify-content: center;
     height: 26px;
-    padding: 0 8px;
+    padding: 0 6px;
+    white-space: nowrap;
     border: 1px solid ${cssVar.colorBorderSecondary};
     border-radius: ${cssVar.borderRadiusSM};
     background: color-mix(in srgb, ${cssVar.colorFillQuaternary} 80%, transparent);
