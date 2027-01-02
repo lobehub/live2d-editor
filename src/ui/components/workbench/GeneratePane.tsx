@@ -39,6 +39,7 @@ import {
   isAnimeComfyModel,
   LOBEHUB_IMAGE_PROVIDER,
   referenceCapability,
+  styleLoraHintKey,
   type VisibleImageParam,
   visibleImageParams,
 } from '../../../lib/imageModels.ts';
@@ -1259,6 +1260,7 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
 
   const modelByKey = useMemo(() => new Map(models.map((m) => [imageModelKey(m), m])), [models]);
   const animeComfyActive = dualCompare || isAnimeComfyModel(selectedModel.id);
+  const activeStyleLoraKey = styleLoraHintKey(selectedModel.id, artStyle, dualCompare);
 
   const selectOptions = useMemo(() => {
     const hasCustomProviders = models.some((m) => m.providerId !== LOBEHUB_IMAGE_PROVIDER);
@@ -1425,25 +1427,51 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
                 </Flexbox>
 
                 <Flexbox data-testid="wb-art-style" gap={6}>
-                  <Text fontSize={12} type={'secondary'}>{t('wb.artStyle')}</Text>
+                  <Flexbox align={'center'} gap={6} horizontal justify={'space-between'}>
+                    <Text fontSize={12} type={'secondary'}>{t('wb.artStyle')}</Text>
+                    {activeStyleLoraKey && (
+                      <Tooltip title={t(activeStyleLoraKey)}>
+                        <Tag
+                          color={'purple'}
+                          data-testid="wb-style-lora-tag"
+                          size={'small'}
+                          style={{ flex: 'none', fontSize: 10, lineHeight: '16px', margin: 0, paddingInline: 6 }}
+                        >
+                          {t('wb.style.loraTag')}
+                        </Tag>
+                      </Tooltip>
+                    )}
+                  </Flexbox>
                   <Select
                     onChange={(v) => { if (typeof v === 'string') wb.setArtStyle(v as CharacterArtStyle); }}
                     optionRender={(option) => {
                       const preset = styleByKey.get(option.value as CharacterArtStyle);
+                      const optionLoraKey = preset ? styleLoraHintKey(selectedModel.id, preset.id, dualCompare) : null;
                       return (
-                        <Flexbox align={'center'} gap={8} horizontal>
-                          {preset && (
-                            <span
-                              style={{
-                                background: preset.gradient,
-                                borderRadius: 999,
-                                flex: 'none',
-                                height: 10,
-                                width: 10,
-                              }}
-                            />
+                        <Flexbox align={'center'} gap={8} horizontal justify={'space-between'} style={{ width: '100%' }}>
+                          <Flexbox align={'center'} gap={8} horizontal style={{ minWidth: 0 }}>
+                            {preset && (
+                              <span
+                                style={{
+                                  background: preset.gradient,
+                                  borderRadius: 999,
+                                  flex: 'none',
+                                  height: 10,
+                                  width: 10,
+                                }}
+                              />
+                            )}
+                            <Text fontSize={12}>{option.label}</Text>
+                          </Flexbox>
+                          {optionLoraKey && (
+                            <Tag
+                              color={'purple'}
+                              size={'small'}
+                              style={{ flex: 'none', fontSize: 10, lineHeight: '16px', margin: 0, paddingInline: 6 }}
+                            >
+                              {t('wb.style.loraTag')}
+                            </Tag>
                           )}
-                          <Text fontSize={12}>{option.label}</Text>
                         </Flexbox>
                       );
                     }}
