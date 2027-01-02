@@ -1,7 +1,19 @@
 import { describe, expect, it } from 'vitest';
 
-import { configureEditor, configuredAgentSplitUrl } from '../src/config.ts';
-import { extractImportFileName, normalizeImportUrl, parseImportParams, stripImportParams } from '../src/lib/importUrl.ts';
+import {
+  configureEditor,
+  configuredAgentSplitUrl,
+  customAgentSplitUrl,
+  effectiveAgentSplitUrl,
+  setCustomAgentSplitUrl,
+} from '../src/config.ts';
+import {
+  extractImportFileName,
+  normalizeAgentSplitUrl,
+  normalizeImportUrl,
+  parseImportParams,
+  stripImportParams,
+} from '../src/lib/importUrl.ts';
 
 describe('importUrl helpers', () => {
   it('validates http(s) URLs and rejects unsafe schemes', () => {
@@ -47,11 +59,41 @@ describe('importUrl helpers', () => {
     ).toBe('miku.psd');
   });
 
-  it('exposes configuredAgentSplitUrl when set via configureEditor', () => {
-    configureEditor({ agentSplitUrl: undefined });
-    expect(configuredAgentSplitUrl()).toBeUndefined();
-    configureEditor({ agentSplitUrl: '  https://lobehub.com/a/live2d  ' });
-    expect(configuredAgentSplitUrl()).toBe('https://lobehub.com/a/live2d');
-    configureEditor({ agentSplitUrl: undefined });
+  it('exposes configuredAgentSplitUrl and local custom override helpers', () => {
+    const store = new Map<string, string>();
+    const prevStorage = globalThis.localStorage;
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      value: {
+        getItem: (k: string) => store.get(k) ?? null,
+        removeItem: (k: string) => store.delete(k),
+        setItem: (k: string, v: string) => store.set(k, v),
+      },
+    });
+    try {
+      configureEditor({ agentSplitUrl: undefined });
+      expect(configuredAgentSplitUrl()).toBeUndefined();
+      expect(effectiveAgentSplitUrl()).toBeUndefined();
+
+      configureEditor({ agentSplitUrl: '  https://lobehub.com/a/live2d  ' });
+      expect(configuredAgentSplitUrl()).toBe('https://lobehub.com/a/live2d');
+      expect(effectiveAgentSplitUrl()).toBe('https://lobehub.com/a/live2d');
+
+      expect(normalizeAgentSplitUrl('https://lobehub.com/lobehub/agent/agt_123')).toBe('https://lobehub.com/lobehub/agent/agt_123');
+      expect(normalizeAgentSplitUrl('http://localhost:3010/agent/1')).toBe('http://localhost:3010/agent/1');
+      expect(normalizeAgentSplitUrl('http://evil.example.com/a')).toBeNull();
+      expect(normalizeAgentSplitUrl('javascript:alert(1)')).toBeNull();
+
+      expect(setCustomAgentSplitUrl('https://lobehub.com/lobehub/agent/agt_123')).toBe('https://lobehub.com/lobehub/agent/agt_123');
+      expect(customAgentSplitUrl()).toBe('https://lobehub.com/lobehub/agent/agt_123');
+      expect(effectiveAgentSplitUrl()).toBe('https://lobehub.com/lobehub/agent/agt_123');
+
+      expect(setCustomAgentSplitUrl(null)).toBeUndefined();
+      expect(customAgentSplitUrl()).toBeUndefined();
+      expect(effectiveAgentSplitUrl()).toBe('https://lobehub.com/a/live2d');
+      configureEditor({ agentSplitUrl: undefined });
+    } finally {
+      Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: prevStorage });
+    }
   });
 });
