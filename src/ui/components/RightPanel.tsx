@@ -1,4 +1,4 @@
-import { ActionIcon, Button, Flexbox, Segmented, Slider, Switch, Tabs, Tag, Text, TextArea } from '@lobehub/ui';
+import { ActionIcon, Button, Flexbox, Segmented, Slider, Switch, Tabs, Tag, Text, TextArea, createStaticStyles } from '@lobehub/ui';
 import { RightSkeleton, useBooting } from './LoadingSkeleton.tsx';
 import { PanelBlock } from './PanelBlock';
 import { LayerPreviewModal, type PreviewLayerItem, PreviewThumbButton } from './LayerPreviewModal.tsx';
@@ -28,6 +28,24 @@ import { ask, runActions } from '../assistant.ts';
 import { type KV, loadTurns, saveTurns, type Turn, turnsToHistory, visibleTurnNotes } from '../../lib/assistantChat.ts';
 
 const GROUPS = ['head', 'eyes', 'brows', 'mouth', 'body', 'physics'] as const;
+
+const rightTabStyles = createStaticStyles(({ css }) => ({
+  tabBar: css`
+    flex: none;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+
+    &::-webkit-scrollbar {
+      display: none;
+    }
+
+    [role='tab'] {
+      padding-inline: 8px;
+      white-space: nowrap;
+    }
+  `,
+}));
 
 /** one parameter: label + value badge on a row, slider below; double-click resets */
 const ParamRow = memo(function ParamRow({ def, resetRev, value }: { def: ParamDef; lang: string; resetRev: number; value: number }) {
@@ -528,7 +546,7 @@ function PhysicsTab() {
 }
 
 /** The work being edited: its saved versions (go back to any of them). */
-function SettingsTab() {
+function HistoryTab() {
   const studio = useStudio();
   const s = useSnapshot();
   const [project, setProject] = useState<ProjectRow | null>(null);
@@ -659,7 +677,10 @@ export function RightPanel() {
   const [paintId, setPaintId] = useState<string | null>(null);
   const booting = useBooting();
   useEffect(() => {
-    const on = (e: Event) => setTab((e as CustomEvent<string>).detail);
+    const on = (e: Event) => {
+      const next = (e as CustomEvent<string>).detail;
+      setTab(next === 'settings' ? 'history' : next);
+    };
     const onPaint = (e: Event) => setPaintId((e as CustomEvent<string>).detail);
     window.addEventListener('studio:right-tab', on);
     window.addEventListener('studio:paint-part', onPaint);
@@ -677,7 +698,7 @@ export function RightPanel() {
   return (
     <Flexbox className={styles.right} data-panel="right" gap={8}>
       {!booting && (
-        <PanelBlock padding={4} style={{ flex: 'none' }}>
+        <PanelBlock className={rightTabStyles.tabBar} padding={4}>
           <Tabs
             activeKey={tab}
             items={[
@@ -685,7 +706,7 @@ export function RightPanel() {
               { key: 'layers', label: t('tab.layers') },
               { key: 'physics', label: t('tab.physics') },
               { key: 'assistant', label: t('tab.assistant') },
-              { key: 'settings', label: t('tab.settings') },
+              { key: 'history', label: t('tab.history') },
             ]}
             onChange={setTab}
             size={'small'}
@@ -696,7 +717,7 @@ export function RightPanel() {
       <Flexbox gap={8} style={{ flex: 1, minHeight: 0, overflowY: 'auto', scrollbarWidth: 'thin' }}>
         {/* the chat stays mounted so a conversation (and a redraw in flight) survives a visit to another tab */}
         <div hidden={booting || tab !== 'assistant'}><AssistantTab /></div>
-        {booting ? <RightSkeleton /> : tab === 'params' ? <ParamsTab /> : tab === 'layers' ? <LayersTab onPaintPart={setPaintId} /> : tab === 'settings' ? <SettingsTab /> : tab === 'physics' ? <PhysicsTab /> : null}
+        {booting ? <RightSkeleton /> : tab === 'params' ? <ParamsTab /> : tab === 'layers' ? <LayersTab onPaintPart={setPaintId} /> : tab === 'history' ? <HistoryTab /> : tab === 'physics' ? <PhysicsTab /> : null}
       </Flexbox>
       <LayerPaintModal
         canvasSize={s.model?.canvas ?? { height: 1, width: 1 }}
