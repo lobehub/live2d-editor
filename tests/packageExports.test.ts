@@ -5,6 +5,7 @@ import {
   buildRig,
   CLOSEUPS,
   deriveProceduralLayers,
+  extendLegUnderSkirt,
   LAYERS,
   makeManifest,
   PARAMS,
@@ -37,6 +38,7 @@ describe('package root exports for headless / Agent skill pipelines', () => {
     expect(typeof planLayerBatches).toBe('function');
     expect(typeof applyCommercialStage2).toBe('function');
     expect(typeof deriveProceduralLayers).toBe('function');
+    expect(typeof extendLegUnderSkirt).toBe('function');
     expect(typeof separateBackSkirt).toBe('function');
     expect(typeof trimTransparent).toBe('function');
   });

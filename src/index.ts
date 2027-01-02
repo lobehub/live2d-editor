@@ -167,6 +167,7 @@ export {
   evaluateSourceAlignment,
   extendArmUnderBody,
   extendHairRootsUnderParent,
+  extendLegUnderSkirt,
   extendNeckUnderFace,
   extendShoulderCapUnderTorso,
   facialFeatureBoxesOf,
