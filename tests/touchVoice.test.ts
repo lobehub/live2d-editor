@@ -121,8 +121,13 @@ it('hosts CharacterPane, VoicePane, and TouchPane in LeftPanel tabs and retires 
   expect(leftPanel).toMatch(/studio:edit-voice[\s\S]{0,120}setTab\('voice'\)|setTab\('voice'\)[\s\S]{0,120}studio:edit-voice/);
   expect(leftPanel).toContain("mode === 'clone' ? 'clone' : 'list'");
 
+  expect(charPane).toContain('<NameBlock />');
   expect(charPane).toContain('<LooksBlock />');
+  expect(charPane).toContain('data-testid="character-name-card"');
   expect(charPane).toContain('data-testid="character-info-card"');
+  expect(charPane.indexOf('<NameBlock />')).toBeLessThan(charPane.indexOf('<LooksBlock />'));
+  expect(charPane.indexOf('<LooksBlock />')).toBeLessThan(charPane.indexOf('<InfoBlock />'));
+  expect(charPane.indexOf('data-testid="char-name"')).toBeLessThan(charPane.indexOf('data-testid="character-info-card"'));
   expect(looksBlock).toContain('data-testid="character-looks-card"');
   expect(looksBlock).toContain('data-testid="look-item"');
   expect(looksBlock).toContain('data-testid="look-more"');
@@ -170,18 +175,21 @@ it('hosts CharacterPane, VoicePane, and TouchPane in LeftPanel tabs and retires 
   expect(touchPane).toContain('data-testid="touch-canvas"');
 
   setLang('zh');
+  expect(t('char.nameTitle')).toBe('名称');
   expect(t('tab.character')).toBe('角色');
   expect(t('tab.voice')).toBe('语音');
   expect(t('tab.touch')).toBe('触摸');
   expect(t('tab.history')).toBe('历史版本');
   expect(t('pack.descriptionPh')).not.toContain('LobePet');
   setLang('en');
+  expect(t('char.nameTitle')).toBe('Name');
   expect(t('tab.character')).toBe('Info');
   expect(t('tab.voice')).toBe('Voice');
   expect(t('tab.touch')).toBe('Touch');
   expect(t('tab.history')).toBe('History');
   expect(t('pack.descriptionPh')).not.toContain('LobePet');
   setLang('ja');
+  expect(t('char.nameTitle')).toBe('名前');
   expect(t('tab.character')).toBe('キャラ');
   expect(t('tab.voice')).toBe('ボイス');
   expect(t('tab.touch')).toBe('タッチ');

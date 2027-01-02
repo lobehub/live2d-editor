@@ -83,16 +83,14 @@ function Field({
   );
 }
 
-/** 角色信息: identity, description, author, and collapsible read-only pack ID */
-export function InfoBlock() {
+/** 角色名称：独立置顶卡片，放在形象上方 */
+export function NameBlock() {
   const studio = useStudio();
   const pack = studio.pack;
   const p = usePack(pack);
   const { modelId, projectId, projectName } = useSnapshot();
   void projectName;
-  const [showIdEdit, setShowIdEdit] = useState(false);
   const fallbackName = studio.characterName();
-  const who = packIdentity(p, fallbackName);
   const syncedName = p.profile.name || fallbackName;
   const targetKey = `${modelId}:${projectId ?? ''}`;
   const [nameDraft, setNameDraft] = useState(() => syncedName);
@@ -136,6 +134,43 @@ export function InfoBlock() {
   useEffect(() => () => { commitNameRef.current(true); }, []);
 
   return (
+    <PanelBlock data-testid="character-name-card" gap={8} padding={12}>
+      <Text fontSize={12} type={'secondary'} weight={600}>{t('char.nameTitle')}</Text>
+      <Input
+        aria-label={t('char.nameTitle')}
+        data-testid="char-name"
+        maxLength={40}
+        onBlur={() => commitName(true)}
+        onChange={(e) => {
+          const next = e.target.value;
+          editingNameRef.current = true;
+          dirtyNameRef.current = true;
+          setNameDraft(next);
+          if (projectId) pack.syncProfileName(next);
+          else pack.setProfile({ name: next });
+        }}
+        onFocus={() => { editingNameRef.current = true; }}
+        onPressEnter={() => commitName(false)}
+        placeholder={fallbackName || t('proj.namePlaceholder')}
+        size={'small'}
+        value={nameDraft}
+      />
+    </PanelBlock>
+  );
+}
+
+/** 角色信息: gender, description, author, and collapsible read-only pack ID */
+export function InfoBlock() {
+  const studio = useStudio();
+  const pack = studio.pack;
+  const p = usePack(pack);
+  const { modelId, projectName } = useSnapshot();
+  void modelId;
+  void projectName;
+  const [showIdEdit, setShowIdEdit] = useState(false);
+  const who = packIdentity(p, studio.characterName());
+
+  return (
     <PanelBlock data-testid="character-info-card" gap={8} padding={12}>
       <Flexbox align={'center'} gap={6} horizontal justify={'space-between'}>
         <Text fontSize={12} type={'secondary'} weight={600}>{t('pack.infoTitle')}</Text>
@@ -150,28 +185,6 @@ export function InfoBlock() {
           </Tag>
         </Tooltip>
       </Flexbox>
-
-      <Field label={t('pack.name')}>
-        <Input
-          aria-label={t('pack.name')}
-          data-testid="char-name"
-          maxLength={40}
-          onBlur={() => commitName(true)}
-          onChange={(e) => {
-            const next = e.target.value;
-            editingNameRef.current = true;
-            dirtyNameRef.current = true;
-            setNameDraft(next);
-            if (projectId) pack.syncProfileName(next);
-            else pack.setProfile({ name: next });
-          }}
-          onFocus={() => { editingNameRef.current = true; }}
-          onPressEnter={() => commitName(false)}
-          placeholder={fallbackName || t('proj.namePlaceholder')}
-          size={'small'}
-          value={nameDraft}
-        />
-      </Field>
 
       <Field label={t('pack.gender')}>
         <Segmented
@@ -309,7 +322,7 @@ function AdvancedBlock() {
   );
 }
 
-/** 左侧边栏「角色」Tab：形象衣柜 + 角色基础信息 + 统一导出（角色包 / 模型资源）+ 高级管理 */
+/** 左侧边栏「角色」Tab：名称卡片 + 形象衣柜 + 角色基础信息 + 统一导出（角色包 / 模型资源）+ 高级管理 */
 export function CharacterPane() {
   const { model } = useSnapshot();
   if (!model) {
@@ -324,6 +337,7 @@ export function CharacterPane() {
   }
   return (
     <>
+      <NameBlock />
       <LooksBlock />
       <InfoBlock />
       <ExportBlock />
