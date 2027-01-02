@@ -103,7 +103,7 @@ export function useWorkbench(active: boolean) {
   const { session, user } = account;
   const [description, setDescription] = useState(t('wb.promptDefault'));
   const [framing, setFraming] = useState<CharacterFraming>('full');
-  const [artStyle, setArtStyle] = useState<CharacterArtStyle>('cel');
+  const [artStyle, setArtStyle] = useState<CharacterArtStyle>('korean_soft');
   const [rigFriendly, setRigFriendly] = useState(true);
   const [imageCount, setImageCount] = useState<1 | 2 | 4>(1);
   const [activeRecipe, setActiveRecipe] = useState<ActiveRecipeBanner | null>(null);

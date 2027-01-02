@@ -8,7 +8,7 @@ import gothLordBoyCover from '../../assets/presets/goth-lord-boy.webp';
 import guofengJadeCover from '../../assets/presets/guofeng-jade.webp';
 import impastoWitchCover from '../../assets/presets/impasto-witch.webp';
 import koreanIdolCover from '../../assets/presets/korean-idol.webp';
-import porcelainLolitaCover from '../../assets/presets/porcelain-lolita.webp';
+import mintEarsCoutureCover from '../../assets/presets/mint-ears-couture.webp';
 import retroSailorCover from '../../assets/presets/retro-sailor.webp';
 import streetWolfBoyCover from '../../assets/presets/street-wolf-boy.webp';
 
@@ -41,17 +41,17 @@ export const PRESET_GENDER_FILTERS: readonly { id: PresetGenderFilter; labelKey:
  */
 export const VISUAL_CHARACTER_PRESETS: readonly VisualCharacterPreset[] = [
   {
-    artStyle: 'semi_impasto',
-    cover: porcelainLolitaCover,
+    artStyle: 'korean_soft',
+    cover: mintEarsCoutureCover,
     danbooruPrompt:
-      '1girl, solo, pale porcelain skin, soft matte skin shading, delicate fine hair strands, long pink curly ringlets hair, blunt bangs, deep crimson eyes, delicate eyelashes, dark navy lace bonnet with red roses, white puffy long-sleeve blouse with red trim, high-waisted navy corset pleated lolita skirt, intricate white lace hem embroidery, red ribbon bows, crisp realistic fabric folds',
+      '1girl, solo, mint-green fluffy short wolf-cut hair, small animal ears, round tortoiseshell glasses, floral hairband, bright warm amber anime eyes, pale milky porcelain skin, soft peach blush, gentle sweet smile, black and emerald haute couture corset lolita dress with gold floral embroidery, sheer black puffed sleeves, layered dark satin ruffled skirt with gold flower trim, crisp realistic satin folds',
     framing: 'half',
     gender: 'girl',
-    id: 'porcelain-lolita',
-    nameKey: 'wb.preset.porcelainLolita.name',
-    promptKey: 'wb.preset.porcelainLolita.prompt',
+    id: 'mint-ears-couture',
+    nameKey: 'wb.preset.mintEarsCouture.name',
+    promptKey: 'wb.preset.mintEarsCouture.prompt',
     recommendedRatio: '3:4',
-    tagsKey: 'wb.preset.porcelainLolita.tags',
+    tagsKey: 'wb.preset.mintEarsCouture.tags',
   },
   {
     artStyle: 'korean_soft',
