@@ -21,6 +21,7 @@ import {
   ZoomIn,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 
 import { creditsUrl, formatBalanceUsd, isInsufficientCredits, plansUrl } from '../../../lib/billing.ts';
 import {
@@ -180,20 +181,38 @@ const styles = createStaticStyles(({ css }) => ({
     border-color: ${cssVar.colorPrimaryBorder};
     background: ${cssVar.colorPrimaryBg};
   `,
+  engineDetailPanel: css`
+    position: fixed;
+    z-index: 1500;
+    width: 288px;
+    padding: 12px;
+    border-radius: 12px;
+    border: 1px solid ${cssVar.colorBorderSecondary};
+    background: ${cssVar.colorBgElevated};
+    box-shadow: ${cssVar.boxShadowSecondary};
+    pointer-events: none;
+
+    @media (max-width: 720px) {
+      display: none;
+    }
+  `,
+  engineDetailSpecs: css`
+    padding-top: 8px;
+    border-top: 1px solid ${cssVar.colorSplit};
+  `,
   engineOptionRow: css`
-    padding: 4px 0;
     width: 100%;
     min-width: 0;
-    white-space: normal;
+    padding: 4px 0;
   `,
   engineTraitPill: css`
-    padding: 0 6px;
+    padding: 0 8px;
     border-radius: 4px;
     border: 1px solid ${cssVar.colorBorderSecondary};
-    background: ${cssVar.colorBgContainer};
+    background: ${cssVar.colorFillQuaternary};
     color: ${cssVar.colorTextSecondary};
-    font-size: 10px;
-    line-height: 18px;
+    font-size: 11px;
+    line-height: 20px;
   `,
   progressBarFill: css`
     width: 100%;
@@ -718,17 +737,30 @@ function ParamField({
   );
 }
 
-function ModelOptionRow({ model }: { model: ImageModelOption }) {
+interface HoveredEnginePreview {
+  left: number;
+  model: ImageModelOption;
+  top: number;
+}
+
+function ModelDetailPanel({ preview }: { preview: HoveredEnginePreview }) {
+  const { left, model, top } = preview;
   const price = describeImageModelPrice(model.pricing);
   const meta = describeCharacterEngine(model);
-  const supportsRef = referenceCapability(model.parameters) !== null;
+  const refCap = referenceCapability(model.parameters);
 
-  if (meta) {
-    return (
-      <Flexbox className={styles.engineOptionRow} data-engine-id={model.id} gap={4}>
-        <Flexbox align={'center'} gap={8} horizontal justify={'space-between'} style={{ minWidth: 0, width: '100%' }}>
-          <Flexbox align={'center'} gap={6} horizontal style={{ flex: 1, minWidth: 0 }}>
-            <Text ellipsis fontSize={12} weight={600}>{model.displayName}</Text>
+  return (
+    <Flexbox
+      className={styles.engineDetailPanel}
+      data-engine-detail={model.id}
+      data-testid="wb-engine-detail-panel"
+      gap={12}
+      style={{ left, top }}
+    >
+      <Flexbox gap={4}>
+        <Flexbox align={'center'} gap={8} horizontal justify={'space-between'}>
+          <Text fontSize={13} weight={600}>{model.displayName}</Text>
+          {meta && (
             <Tag
               color={meta.isPrimaryRecommended ? 'blue' : undefined}
               size={'small'}
@@ -736,16 +768,16 @@ function ModelOptionRow({ model }: { model: ImageModelOption }) {
             >
               {t(meta.badgeKey)}
             </Tag>
-          </Flexbox>
-          {price && (
-            <Text className="mono" fontSize={11} style={{ flex: 'none' }} type={'secondary'}>
-              {price}
-            </Text>
           )}
         </Flexbox>
-        <Text fontSize={11} style={{ lineHeight: 1.4 }} type={'secondary'}>
-          {t(meta.descKey)}
-        </Text>
+        {meta && (
+          <Text fontSize={12} style={{ lineHeight: 1.5 }} type={'secondary'}>
+            {t(meta.descKey)}
+          </Text>
+        )}
+      </Flexbox>
+
+      {meta && (
         <Flexbox align={'center'} gap={4} horizontal wrap={'wrap'}>
           {meta.traitKeys.map((tk) => (
             <span className={styles.engineTraitPill} key={tk}>
@@ -753,20 +785,82 @@ function ModelOptionRow({ model }: { model: ImageModelOption }) {
             </span>
           ))}
         </Flexbox>
-        <Text fontSize={11} type={'secondary'}>{t(meta.bestForKey)}</Text>
+      )}
+
+      {meta && (
+        <Text fontSize={11} type={'secondary'}>
+          {t(meta.bestForKey)}
+        </Text>
+      )}
+
+      <Flexbox className={styles.engineDetailSpecs} gap={4}>
+        {price && (
+          <Flexbox align={'center'} gap={8} horizontal justify={'space-between'}>
+            <Text fontSize={11} type={'secondary'}>{t('wb.engine.detail.price')}</Text>
+            <Text className="mono" fontSize={11} weight={500}>
+              {t('wb.engine.detail.perImage').replace('{price}', price)}
+            </Text>
+          </Flexbox>
+        )}
+        <Flexbox align={'center'} gap={8} horizontal justify={'space-between'}>
+          <Text fontSize={11} type={'secondary'}>{t('wb.engine.detail.reference')}</Text>
+          <Text fontSize={11} weight={500}>
+            {refCap
+              ? t('wb.engine.detail.refUpTo').replace('{n}', String(refCap.max))
+              : t('wb.engine.detail.textOnly')}
+          </Text>
+        </Flexbox>
+        {meta?.isAnimeComfy && (
+          <Flexbox align={'center'} gap={8} horizontal justify={'space-between'}>
+            <Text fontSize={11} type={'secondary'}>{t('wb.engine.detail.prompt')}</Text>
+            <Text fontSize={11} weight={500}>{t('wb.engine.detail.cnAutoTag')}</Text>
+          </Flexbox>
+        )}
       </Flexbox>
-    );
-  }
+    </Flexbox>
+  );
+}
+
+function ModelOptionRow({
+  model,
+  onHoverEnter,
+  onHoverLeave,
+}: {
+  model: ImageModelOption;
+  onHoverEnter: (model: ImageModelOption, el: HTMLElement) => void;
+  onHoverLeave: () => void;
+}) {
+  const price = describeImageModelPrice(model.pricing);
+  const meta = describeCharacterEngine(model);
+  const refCap = referenceCapability(model.parameters);
+  const hasDetail = Boolean(meta || price || refCap);
 
   return (
-    <Flexbox align={'center'} gap={8} horizontal justify={'space-between'} style={{ minWidth: 0, width: '100%' }}>
-      <Flexbox align={'center'} gap={6} horizontal style={{ minWidth: 0, overflow: 'hidden' }}>
+    <Flexbox
+      align={'center'}
+      className={styles.engineOptionRow}
+      data-engine-id={model.id}
+      gap={8}
+      horizontal
+      justify={'space-between'}
+      onMouseEnter={hasDetail ? (e) => onHoverEnter(model, e.currentTarget) : undefined}
+      onMouseLeave={hasDetail ? onHoverLeave : undefined}
+    >
+      <Flexbox align={'center'} gap={6} horizontal style={{ flex: 1, minWidth: 0 }}>
         <Text ellipsis fontSize={12} weight={500}>{model.displayName}</Text>
-        {supportsRef && (
+        {meta?.isPrimaryRecommended ? (
+          <Tag
+            color={'blue'}
+            size={'small'}
+            style={{ flex: 'none', fontSize: 10, lineHeight: '16px', margin: 0, paddingInline: 6 }}
+          >
+            {t('wb.engine.recommended')}
+          </Tag>
+        ) : !meta && refCap ? (
           <Tag size={'small'} style={{ flex: 'none', fontSize: 10, lineHeight: '16px', margin: 0, paddingInline: 4 }}>
             {t('wb.model.i2i')}
           </Tag>
-        )}
+        ) : null}
       </Flexbox>
       {price && (
         <Text className="mono" fontSize={11} style={{ flex: 'none' }} type={'secondary'}>
@@ -784,13 +878,13 @@ function ModelTriggerLabel({ model }: { model: ImageModelOption }) {
     <Flexbox align={'center'} gap={6} horizontal justify={'space-between'} style={{ minWidth: 0, width: '100%' }}>
       <Flexbox align={'center'} gap={6} horizontal style={{ flex: 1, minWidth: 0 }}>
         <Text ellipsis fontSize={12} weight={600}>{model.displayName}</Text>
-        {meta && (
+        {meta?.isPrimaryRecommended && (
           <Tag
-            color={meta.isPrimaryRecommended ? 'blue' : undefined}
+            color={'blue'}
             size={'small'}
             style={{ flex: 'none', fontSize: 10, lineHeight: '16px', margin: 0, paddingInline: 6 }}
           >
-            {t(meta.badgeKey)}
+            {t('wb.engine.recommended')}
           </Tag>
         )}
       </Flexbox>
@@ -1120,8 +1214,50 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
   const primaryParams = useMemo(() => allParams.filter((p) => !p.advanced), [allParams]);
   const advancedParams = useMemo(() => allParams.filter((p) => p.advanced), [allParams]);
 
+  const [hoveredEngine, setHoveredEngine] = useState<HoveredEnginePreview | null>(null);
+  const hoverClearTimerRef = useRef<number | null>(null);
+
+  const clearHoveredEngine = useCallback(() => {
+    if (hoverClearTimerRef.current !== null) {
+      window.clearTimeout(hoverClearTimerRef.current);
+      hoverClearTimerRef.current = null;
+    }
+    setHoveredEngine(null);
+  }, []);
+
+  const handleEngineHoverEnter = useCallback((model: ImageModelOption, el: HTMLElement) => {
+    if (hoverClearTimerRef.current !== null) {
+      window.clearTimeout(hoverClearTimerRef.current);
+      hoverClearTimerRef.current = null;
+    }
+    const rowRect = el.getBoundingClientRect();
+    const popupEl = el.closest('[data-side]') ?? el.closest('[role="listbox"]');
+    const popupRect = popupEl ? popupEl.getBoundingClientRect() : rowRect;
+    const panelWidth = 288;
+    const gap = 8;
+    const preferredLeft = popupRect.right + gap;
+    const left =
+      preferredLeft + panelWidth <= window.innerWidth - 12
+        ? preferredLeft
+        : Math.max(12, popupRect.left - panelWidth - gap);
+    const estimatedHeight = 236;
+    const top = Math.max(12, Math.min(rowRect.top - 8, window.innerHeight - estimatedHeight - 12));
+    setHoveredEngine({ left, model, top });
+  }, []);
+
+  const handleEngineHoverLeave = useCallback(() => {
+    if (hoverClearTimerRef.current !== null) window.clearTimeout(hoverClearTimerRef.current);
+    hoverClearTimerRef.current = window.setTimeout(() => {
+      hoverClearTimerRef.current = null;
+      setHoveredEngine(null);
+    }, 60);
+  }, []);
+
+  useEffect(() => () => {
+    if (hoverClearTimerRef.current !== null) window.clearTimeout(hoverClearTimerRef.current);
+  }, []);
+
   const modelByKey = useMemo(() => new Map(models.map((m) => [imageModelKey(m), m])), [models]);
-  const activeEngineMeta = useMemo(() => describeCharacterEngine(selectedModel), [selectedModel]);
   const animeComfyActive = dualCompare || isAnimeComfyModel(selectedModel.id);
 
   const selectOptions = useMemo(() => {
@@ -1455,26 +1591,34 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
                   }}
                   loading={modelsLoading}
                   onChange={(v) => {
+                    clearHoveredEngine();
                     if (typeof v === 'string') {
                       if (dualCompare) wb.setDualCompare(false);
                       wb.setModel(v);
                     }
                   }}
+                  onOpenChange={(open) => {
+                    if (!open) clearHoveredEngine();
+                  }}
                   optionRender={(option) => {
                     const m = modelByKey.get(String(option.value));
-                    return m ? <ModelOptionRow model={m} /> : option.label;
+                    return m ? (
+                      <ModelOptionRow
+                        model={m}
+                        onHoverEnter={handleEngineHoverEnter}
+                        onHoverLeave={handleEngineHoverLeave}
+                      />
+                    ) : option.label;
                   }}
                   options={selectOptions}
-                  popupMatchSelectWidth={380}
+                  popupMatchSelectWidth={true}
                   showSearch={models.length > 5}
                   style={{ width: '100%' }}
                   value={modelKey}
                 />
-
-                {!dualCompare && activeEngineMeta && (
-                  <Text fontSize={11} type={'secondary'}>
-                    {t(activeEngineMeta.descKey)}
-                  </Text>
+                {hoveredEngine && typeof document !== 'undefined' && createPortal(
+                  <ModelDetailPanel preview={hoveredEngine} />,
+                  document.body,
                 )}
 
                 {dualComparePair && (
