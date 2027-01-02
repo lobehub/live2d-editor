@@ -1696,7 +1696,7 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
                       size={'small'}
                       variant={'text'}
                     >
-                      {t('wb.reference.remove')}
+                      {t('wb.neg.clear')}
                     </Button>
                   )}
                 </Flexbox>
