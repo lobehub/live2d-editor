@@ -132,7 +132,7 @@ describe('character & look renaming', () => {
     await studio.saveProject('蔷薇少女');
     const projectId = studio.getSnapshot().projectId!;
 
-    // Single look starts with no custom lookName -> currentLookName() is empty (CharacterCard falls back to "默认")
+    // Single look starts with no custom lookName -> currentLookName() is empty (CharacterCard falls back to "默认形象")
     expect(studio.getSnapshot().looks).toEqual([]);
     expect(studio.currentLookName()).toBe('');
 
