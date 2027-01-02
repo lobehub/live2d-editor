@@ -20,9 +20,9 @@ function Grid({ cells }: { cells: number }) {
 }
 
 const TOPBAR_ISLANDS = [
-  [58, 58, 76, 24, 24, 24, 24],
+  [58, 58, 76, 58],
   [54, 62, 82],
-  [24, 24, 58],
+  [24, 24, 24, 24, 24, 58],
 ];
 
 /** the top toolbar while loading: three floating island placeholders matching the grouped top bar */

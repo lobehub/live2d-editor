@@ -226,7 +226,7 @@ export function TopBar() {
 
   return (
     <Flexbox className={styles.top} data-top="" horizontal>
-      {/* Island 1: Labeled view controls (framing, stage bg, 3D explode) + icon-only mesh, reset, snapshot & QA */}
+      {/* Island 1: Labeled view controls (framing, stage bg, 3D explode, mesh) */}
       <div className={styles.topIsland} data-top-island="view">
         <Tooltip title={framingLabel}>
           <Button
@@ -282,16 +282,76 @@ export function TopBar() {
             {t('explode.btn')}
           </Button>
         </Tooltip>
-        <div aria-hidden className={styles.topSep} />
-        <Tooltip title={t('meshBtn')}>
+        <Tooltip title={t('mesh')}>
           <Button
-            aria-label={t('meshBtn')}
             aria-pressed={s.mesh}
             data-active={s.mesh ? '' : undefined}
-            data-icon-only=""
             data-toggle="mesh"
             icon={Grid3x3}
             onClick={() => studio.setMesh(!s.mesh)}
+            shape={'round'}
+            size={'small'}
+            variant={'text'}
+          >
+            {t('meshBtn')}
+          </Button>
+        </Tooltip>
+      </div>
+
+      {/* Island 2: Global asset libraries & host slot (e.g. Creator Workshop) */}
+      <div className={styles.topIsland} data-top-island="library">
+        <Button
+          data-testid="gallery-open"
+          icon={Images}
+          onClick={() => window.dispatchEvent(new CustomEvent('studio:gallery'))}
+          shape={'round'}
+          size={'small'}
+          variant={'text'}
+        >
+          {t('tab.works')}
+        </Button>
+        {hasVoiceLibrary() && (
+          <Button
+            data-testid="voices-open"
+            icon={AudioLines}
+            onClick={() => window.dispatchEvent(new CustomEvent('studio:voices'))}
+            shape={'round'}
+            size={'small'}
+            variant={'text'}
+          >
+            {t('tab.voices')}
+          </Button>
+        )}
+        {slots.topBar}
+      </div>
+
+      {/* Island 3: Independent touch reaction, stage voice, reset, snapshot & QA icons + save status */}
+      <div className={styles.topIsland} data-top-island="project">
+        <Tooltip title={s.touch ? t('touch.tryOn') : t('touch.tryOff')}>
+          <Button
+            aria-label={t('touch.try')}
+            aria-pressed={s.touch}
+            data-active={s.touch ? '' : undefined}
+            data-icon-only=""
+            data-testid="touch-try"
+            disabled={!s.model}
+            icon={Hand}
+            onClick={() => studio.setTouch(!s.touch)}
+            shape={'round'}
+            size={'small'}
+            variant={'text'}
+          />
+        </Tooltip>
+        <Tooltip title={t(voiceState.tooltipKey)}>
+          <Button
+            aria-label={t('touch.voice')}
+            aria-pressed={voiceState.active}
+            data-active={voiceState.active ? '' : undefined}
+            data-icon-only=""
+            data-testid="stage-voice"
+            disabled={voiceState.disabled}
+            icon={voiceState.active ? Volume2 : VolumeX}
+            onClick={() => (voiceState.needsSetup ? openSetupModal() : studio.setVoice(!s.voice))}
             shape={'round'}
             size={'small'}
             variant={'text'}
@@ -330,67 +390,6 @@ export function TopBar() {
             disabled={!s.model}
             icon={ShieldCheck}
             onClick={() => setQaOpen(true)}
-            shape={'round'}
-            size={'small'}
-            variant={'text'}
-          />
-        </Tooltip>
-      </div>
-
-      {/* Island 2: Global asset libraries & host slot (e.g. Creator Workshop) */}
-      <div className={styles.topIsland} data-top-island="library">
-        <Button
-          data-testid="gallery-open"
-          icon={Images}
-          onClick={() => window.dispatchEvent(new CustomEvent('studio:gallery'))}
-          shape={'round'}
-          size={'small'}
-          variant={'text'}
-        >
-          {t('tab.works')}
-        </Button>
-        {hasVoiceLibrary() && (
-          <Button
-            data-testid="voices-open"
-            icon={AudioLines}
-            onClick={() => window.dispatchEvent(new CustomEvent('studio:voices'))}
-            shape={'round'}
-            size={'small'}
-            variant={'text'}
-          >
-            {t('tab.voices')}
-          </Button>
-        )}
-        {slots.topBar}
-      </div>
-
-      {/* Island 3: Independent touch reaction & stage voice toggles + save status */}
-      <div className={styles.topIsland} data-top-island="project">
-        <Tooltip title={s.touch ? t('touch.tryOn') : t('touch.tryOff')}>
-          <Button
-            aria-label={t('touch.try')}
-            aria-pressed={s.touch}
-            data-active={s.touch ? '' : undefined}
-            data-icon-only=""
-            data-testid="touch-try"
-            disabled={!s.model}
-            icon={Hand}
-            onClick={() => studio.setTouch(!s.touch)}
-            shape={'round'}
-            size={'small'}
-            variant={'text'}
-          />
-        </Tooltip>
-        <Tooltip title={t(voiceState.tooltipKey)}>
-          <Button
-            aria-label={t('touch.voice')}
-            aria-pressed={voiceState.active}
-            data-active={voiceState.active ? '' : undefined}
-            data-icon-only=""
-            data-testid="stage-voice"
-            disabled={voiceState.disabled}
-            icon={voiceState.active ? Volume2 : VolumeX}
-            onClick={() => (voiceState.needsSetup ? openSetupModal() : studio.setVoice(!s.voice))}
             shape={'round'}
             size={'small'}
             variant={'text'}

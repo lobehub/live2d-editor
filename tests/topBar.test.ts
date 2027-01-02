@@ -15,15 +15,28 @@ describe('TopBar compact view helpers', () => {
     expect(nextFraming('half')).toBe('full');
   });
 
-  it('exposes framing, stage background, and 3D explode with visible labels and mesh as icon-only without a view dropdown', () => {
+  it('exposes framing, stage background, 3D explode, and mesh with visible labels in the view island and groups reset, snapshot, and QA with touch/voice in the project island', () => {
     const src = readFileSync(resolve(ROOT, 'src/ui/components/TopBar.tsx'), 'utf8');
     expect(src).not.toContain('data-testid="view-menu"');
     expect(src).not.toContain('data-testid="view-popover"');
-    expect(src).toMatch(/data-testid="framing"[\s\S]{0,120}icon=\{s\.framing === 'half' \? Crop : Scan\}/);
-    expect(src).toMatch(/data-testid="framing"[\s\S]{0,360}\{t\(`framing\.\$\{s\.framing\}`\)\}/);
-    expect(src).toMatch(/data-testid="stage-bg"[\s\S]{0,360}\{t\('stageBg\.short'\)\}/);
-    expect(src).toMatch(/data-toggle="explode"[\s\S]{0,360}\{t\('explode\.btn'\)\}/);
-    expect(src).toMatch(/data-icon-only=""[\s\S]{0,120}data-toggle="mesh"/);
+    const viewIsland = src.match(/data-top-island="view"[\s\S]*?(?=data-top-island="library")/)?.[0] ?? '';
+    const projectIsland = src.match(/data-top-island="project"[\s\S]*?(?=<ProductionQaModal)/)?.[0] ?? '';
+
+    expect(viewIsland).toMatch(/data-testid="framing"[\s\S]{0,120}icon=\{s\.framing === 'half' \? Crop : Scan\}/);
+    expect(viewIsland).toMatch(/data-testid="framing"[\s\S]{0,360}\{t\(`framing\.\$\{s\.framing\}`\)\}/);
+    expect(viewIsland).toMatch(/data-testid="stage-bg"[\s\S]{0,360}\{t\('stageBg\.short'\)\}/);
+    expect(viewIsland).toMatch(/data-toggle="explode"[\s\S]{0,360}\{t\('explode\.btn'\)\}/);
+    expect(viewIsland).toMatch(/data-toggle="mesh"[\s\S]{0,360}\{t\('meshBtn'\)\}/);
+    expect(viewIsland).not.toContain('data-icon-only=""');
+    expect(viewIsland).not.toContain('data-toggle="view"');
+    expect(viewIsland).not.toContain('data-testid="snapshot"');
+    expect(viewIsland).not.toContain('data-testid="topbar-prod-qa"');
+
+    expect(projectIsland).toContain('data-testid="touch-try"');
+    expect(projectIsland).toContain('data-testid="stage-voice"');
+    expect(projectIsland).toContain('data-toggle="view"');
+    expect(projectIsland).toContain('data-testid="snapshot"');
+    expect(projectIsland).toContain('data-testid="topbar-prod-qa"');
   });
 
   it('allows setting the stage background directly without cycling', () => {
