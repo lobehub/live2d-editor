@@ -1,12 +1,11 @@
 import { Button, CopyButton, Flexbox, Input, Segmented, Tag, Text, TextArea, Tooltip, createStaticStyles } from '@lobehub/ui';
-import { Camera, ChevronRight, FileArchive, FileJson, Layers, ShieldCheck, Trash2 } from 'lucide-react';
+import { ChevronRight, FileArchive, FileJson, Layers, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
 import { t } from '../../i18n.ts';
 import { usePack } from '../../packDraft.ts';
 import { useSnapshot, useStudio } from '../../store.tsx';
 import { PanelBlock } from '../PanelBlock.tsx';
-import { ProductionQaModal } from '../ProductionQaModal.tsx';
 import { PackExport, packIdentity } from './PackExport.tsx';
 
 const charStyles = createStaticStyles(({ css, cssVar }) => ({
@@ -250,36 +249,24 @@ export function InfoBlock() {
   );
 }
 
-/** 统一导出卡片：LobePet 角色包发布/导出 + 生产质检 / Cubism PSD / 模型资源导出 */
+/** 统一导出卡片：LobePet 角色包发布/导出 + 模型资源导出（分层 PSD / PNG 部件包 / JSON） */
 function ExportBlock() {
   const studio = useStudio();
   const s = useSnapshot();
-  const [qaOpen, setQaOpen] = useState(false);
   const rows = [
-    { icon: Camera, id: 'btn-export-png', label: t('snapshot'), run: () => void studio.takeSnapshot() },
     { icon: Layers, id: 'btn-export-psd', label: t('exportPsd'), run: () => studio.exportPsd() },
     { icon: FileArchive, id: 'btn-export-zip', label: t('exportZip'), run: () => void studio.exportZip() },
     { icon: FileJson, id: 'btn-export-json', label: t('exportJson'), run: () => studio.exportJson() },
   ];
   return (
-    <>
-      <PanelBlock data-testid="character-export" gap={8} padding={12}>
-        <Text fontSize={12} type={'secondary'} weight={600}>{t('tab.export')}</Text>
-        <PackExport embedded />
-        <div className={charStyles.divider} />
-        <Button block data-testid="settings-prod-qa" disabled={!s.model} icon={ShieldCheck} onClick={() => setQaOpen(true)} size={'small'} variant={'secondary'}>
-          {t('prodQa.openBtn')}
-        </Button>
-        {rows.map((r) => (
-          <Button block disabled={!s.model} icon={r.icon} id={r.id} key={r.id} onClick={r.run} size={'small'}>{r.label}</Button>
-        ))}
-      </PanelBlock>
-      <ProductionQaModal
-        onClose={() => setQaOpen(false)}
-        onTouchUpPart={(id) => window.dispatchEvent(new CustomEvent('studio:paint-part', { detail: id }))}
-        open={qaOpen}
-      />
-    </>
+    <PanelBlock data-testid="character-export" gap={8} padding={12}>
+      <Text fontSize={12} type={'secondary'} weight={600}>{t('tab.export')}</Text>
+      <PackExport embedded />
+      <div className={charStyles.divider} />
+      {rows.map((r) => (
+        <Button block disabled={!s.model} icon={r.icon} id={r.id} key={r.id} onClick={r.run} size={'small'}>{r.label}</Button>
+      ))}
+    </PanelBlock>
   );
 }
 
