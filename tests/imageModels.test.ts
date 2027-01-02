@@ -1,19 +1,25 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  appendNaturalNegativePrompt,
   buildImageGenerateParams,
+  COMMERCIAL_STYLE_LORAS,
   curateCharacterImageModels,
   DEFAULT_IMAGE_MODEL_KEY,
+  defaultLorasForArtStyle,
   deriveImageModels,
   describeCharacterEngine,
+  encodeComfyDirectives,
   estimatePreviewAspectRatio,
   extractImageParamDefaults,
   FALLBACK_IMAGE_MODEL,
   findDualComparePair,
+  formatModelShortName,
   imageModelKey,
   isAnimeComfyModel,
   pickDefaultImageModel,
   referenceCapability,
+  stripComfyDirectives,
   styleLoraHintKey,
   visibleImageParams,
 } from '../src/lib/imageModels.ts';
@@ -178,5 +184,48 @@ describe('image model parameter schemas & reference capability', () => {
     expect(estimatePreviewAspectRatio({ size: '1024x1536' })).toBe('1024 / 1536');
     expect(estimatePreviewAspectRatio({ height: 1280, width: 768 })).toBe('768 / 1280');
     expect(estimatePreviewAspectRatio({ aspectRatio: 'auto' })).toBe('3 / 4');
+  });
+
+  it('encodes & strips Liblib ComfyUI directives, maps style LoRA defaults, and formats short engine names', () => {
+    expect(COMMERCIAL_STYLE_LORAS.map((l) => l.id)).toEqual([
+      'usnr_thin',
+      'semi_realism',
+      'micro_details',
+      'yottea_wai',
+      'screencap',
+    ]);
+    expect(defaultLorasForArtStyle('korean_soft')).toEqual([
+      { id: 'usnr_thin', weight: 0.7 },
+      { id: 'semi_realism', weight: 0.35 },
+      { id: 'micro_details', weight: 0.3 },
+    ]);
+    expect(defaultLorasForArtStyle('cel')).toEqual([]);
+
+    const encoded = encodeComfyDirectives('1girl, solo, silver hair', {
+      artStyle: 'korean_soft',
+      denoise: 0.62,
+      hiresFix: false,
+      loras: [
+        { id: 'usnr_thin', weight: 0.75 },
+        { id: 'unknown_bad', weight: 0.9 },
+        { id: 'micro_details', weight: 0.3 },
+      ],
+      negativePrompt: 'glasses, [hat]',
+    });
+    expect(encoded).toContain('[l2d:style=korean_soft]');
+    expect(encoded).toContain('[l2d:loras=usnr_thin:0.75,micro_details:0.30]');
+    expect(encoded).toContain('[l2d:hires=off]');
+    expect(encoded).toContain('[l2d:denoise=0.62]');
+    expect(encoded).toContain('[l2d:neg=glasses, hat]');
+    expect(stripComfyDirectives(encoded)).toBe('1girl, solo, silver hair');
+
+    // Explicit empty LoRA list encodes `none` so backend disables style LoRAs
+    expect(encodeComfyDirectives('1girl', { loras: [] })).toContain('[l2d:loras=none]');
+
+    expect(appendNaturalNegativePrompt('1girl, dress', 'glasses, hat')).toBe('1girl, dress Avoid: glasses, hat.');
+    expect(formatModelShortName('wai-illustrious-v17')).toBe('WAI v17');
+    expect(formatModelShortName('netayume-lumina-v4')).toBe('NetaYume v4');
+    expect(formatModelShortName('gemini-nano-banana-3:image')).toBe('Nano Banana 3');
+    expect(formatModelShortName('gpt-image-2.6-sunburst')).toBe('GPT Image 2.6');
   });
 });

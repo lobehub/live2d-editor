@@ -146,6 +146,37 @@ export type CharacterArtStyle = 'cel' | 'semi_impasto' | 'korean_soft' | 'guofen
 
 export type CommunityRecipeSort = 'hot' | 'new';
 
+/** One commercial-safe LoRA weight entry stored with a generation or community recipe. */
+export interface RecipeLoraWeight {
+  id: string;
+  weight: number;
+}
+
+/** Structured, reproducible generation parameters attached to a community character recipe (Liblib-style PNG info). */
+export interface RecipeGenParams {
+  aspectRatio?: string;
+  cfg?: number;
+  denoise?: number;
+  hiresFix?: boolean;
+  loras?: RecipeLoraWeight[];
+  rigFriendly?: boolean;
+  seed?: number;
+  steps?: number;
+}
+
+/** Filter parameters accepted by `listRecipes` / `GET /api/recipes`. */
+export interface ListCommunityRecipesFilter {
+  authorId?: string;
+  gender?: CharacterGender | 'all';
+  limit?: number;
+  mine?: boolean;
+  modelId?: string;
+  parentId?: string;
+  query?: string;
+  sort?: CommunityRecipeSort;
+  style?: CharacterArtStyle | 'all';
+}
+
 /** A community-shared character generation recipe published by a creator for one-click remixing. */
 export interface CommunityRecipe {
   artStyle: CharacterArtStyle;
@@ -155,10 +186,13 @@ export interface CommunityRecipe {
   createdAt: string;
   framing: CharacterFraming;
   gender: CharacterGender;
+  genParams?: RecipeGenParams;
   id: string;
   liked?: boolean;
   likesCount: number;
   modelId: string;
+  negativePrompt?: string;
+  parentRecipeId?: string | null;
   prompt: string;
   remixCount: number;
   tags: string[];
@@ -170,10 +204,28 @@ export interface PublishRecipeInput {
   coverBlob: Blob;
   framing: CharacterFraming;
   gender: CharacterGender;
+  genParams?: RecipeGenParams;
   modelId: string;
+  negativePrompt?: string;
+  parentRecipeId?: string | null;
   prompt: string;
   tags: string[];
   title: string;
+}
+
+/** Cross-shell event dispatched by Community views to open the AI Character Workbench pre-loaded with a full recipe. */
+export const REMIX_RECIPE_EVENT = 'studio:remix-recipe';
+
+export interface RemixRecipeDetail {
+  mode?: 'full' | 'style';
+  recipe: CommunityRecipe;
+}
+
+/** Cross-shell event to open the AI Character Workbench pre-filled with a raw prompt (e.g. from Gallery history). */
+export const REUSE_PROMPT_EVENT = 'studio:reuse-prompt';
+
+export interface ReusePromptDetail {
+  prompt: string;
 }
 
 export interface PrototypePromptOptions {

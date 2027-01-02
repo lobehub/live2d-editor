@@ -2,7 +2,7 @@ import { Button, DropdownMenu, Flexbox, Segmented, Text } from '@lobehub/ui';
 import { Download, ImagePlus, Loader2, MoreHorizontal, ScanFace, Sparkles, Trash2, Wand2 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { addToGallery, deleteGalleryItem, fetchGalleryBlob, type GalleryItem, galleryFileUrl, listGallery } from '../../../platform/index.ts';
+import { addToGallery, deleteGalleryItem, fetchGalleryBlob, type GalleryItem, galleryFileUrl, listGallery, REUSE_PROMPT_EVENT } from '../../../platform/index.ts';
 import { t } from '../../i18n.ts';
 import { useStudio } from '../../store.tsx';
 import { Gate } from './Gate.tsx';
@@ -160,6 +160,17 @@ function Gallery({ onAiSplit, onClose, onGenerate, refreshKey }: { onAiSplit: (i
               </Button>
               <DropdownMenu
                 items={[
+                  ...(c.description
+                    ? [{
+                        icon: Sparkles,
+                        key: 'reuse',
+                        label: t('wb.gallery.reusePrompt'),
+                        onClick: () => {
+                          onClose?.();
+                          window.dispatchEvent(new CustomEvent(REUSE_PROMPT_EVENT, { detail: { prompt: c.description } }));
+                        },
+                      }]
+                    : []),
                   { icon: ScanFace, key: 'quick', label: t('wb.useThis'), onClick: () => void withBlob(c, (b) => studio.loadImageFile(new File([b], `${c.name}.${b.type === 'image/jpeg' ? 'jpg' : b.type === 'image/webp' ? 'webp' : 'png'}`, { type: b.type }))) },
                   { icon: Download, key: 'download', label: t('wb.download'), onClick: () => { window.open(galleryFileUrl(c.id, 'full'), '_blank', 'noopener'); } },
                   { type: 'divider' },

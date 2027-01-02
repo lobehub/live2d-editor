@@ -4,7 +4,7 @@ import { Check, MoreHorizontal, Pencil, Plus, Search, Trash2 } from 'lucide-reac
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 
 import { cachedSamples, fetchSamples, type SampleEntry } from '../../lib/samples.ts';
-import { type DraftRow, getProject, type ProjectDetail, listDrafts, listProjects, type ProjectRow, projectFileUrl } from '../../platform/index.ts';
+import { type DraftRow, getProject, type ProjectDetail, listDrafts, listProjects, type ProjectRow, projectFileUrl, REMIX_RECIPE_EVENT, type RemixRecipeDetail, REUSE_PROMPT_EVENT, type ReusePromptDetail } from '../../platform/index.ts';
 import { t } from '../i18n.ts';
 import { usePack } from '../packDraft.ts';
 import { packIdentity } from './pack/PackExport.tsx';
@@ -55,10 +55,32 @@ function GenerateModal({ onAiSplit, onClose, open, wb }: { onAiSplit: (url: stri
 /** The brand header (logo, theme, GitHub) with the generate dialog, which other panels can open. */
 export function ProjectSwitcher({ actions, onAiSplit, wb }: { actions?: ReactNode; onAiSplit: (url: string) => void; wb: Workbench }) {
   const [dialog, setDialog] = useState<'generate' | null>(null);
+  const wbRef = useRef(wb);
+  wbRef.current = wb;
   useEffect(() => {
     const on = () => setDialog('generate');
+    const onRemix = (ev: Event) => {
+      const detail = (ev as CustomEvent<RemixRecipeDetail>).detail;
+      if (detail?.recipe) {
+        wbRef.current.applyCommunityRecipe(detail.recipe, detail.mode ?? 'full');
+      }
+      setDialog('generate');
+    };
+    const onReuse = (ev: Event) => {
+      const detail = (ev as CustomEvent<ReusePromptDetail>).detail;
+      if (detail?.prompt) {
+        wbRef.current.loadRawPrompt(detail.prompt);
+      }
+      setDialog('generate');
+    };
     window.addEventListener('studio:newwork', on);
-    return () => window.removeEventListener('studio:newwork', on);
+    window.addEventListener(REMIX_RECIPE_EVENT, onRemix);
+    window.addEventListener(REUSE_PROMPT_EVENT, onReuse);
+    return () => {
+      window.removeEventListener('studio:newwork', on);
+      window.removeEventListener(REMIX_RECIPE_EVENT, onRemix);
+      window.removeEventListener(REUSE_PROMPT_EVENT, onReuse);
+    };
   }, []);
   return (
     <>

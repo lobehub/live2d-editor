@@ -4,13 +4,18 @@ import { isInsufficientCredits } from '../../../lib/billing.ts';
 import { appendCharacterTrait, hasCjkText, polishCharacterPrompt } from '../../../lib/characterPrompt.ts';
 import { imageCredits, type ModelPricing } from '../../../lib/imageCost.ts';
 import {
+  appendNaturalNegativePrompt,
   buildImageGenerateParams,
   curateCharacterImageModels,
   DEFAULT_IMAGE_MODEL_KEY,
+  defaultLorasForArtStyle,
+  encodeComfyDirectives,
   extractImageParamDefaults,
   FALLBACK_IMAGE_MODEL,
+  findCommercialLora,
   findDualComparePair,
   imageModelKey,
+  isAnimeComfyModel,
   pickDefaultImageModel,
   referenceCapability,
   WAI_ILLUSTRIOUS_V17_ID,
@@ -31,6 +36,8 @@ import {
   listImageModels,
   NotSignedInError,
   publishCommunityRecipe,
+  type RecipeGenParams,
+  type RecipeLoraWeight,
   type ReferenceMode,
   remixCommunityRecipe,
   uploadReference,
@@ -58,19 +65,29 @@ export interface ActiveRecipeBanner {
   id: string;
   mode: 'full' | 'style';
   name: string;
+  parentRecipeId?: string;
+  seed?: number;
   source: 'official' | 'community';
 }
 
 export interface SessionCandidate extends GeneratedImage {
   artStyle: CharacterArtStyle;
+  aspectRatio?: string;
+  cfg?: number;
   createdAt: number;
+  denoise?: number;
   elapsedMs?: number;
   framing: CharacterFraming;
+  hiresFix?: boolean;
   id: string;
+  loras?: RecipeLoraWeight[];
   modelId?: string;
   modelName: string;
+  negativePrompt?: string;
   prompt: string;
   rigFriendly: boolean;
+  seed?: number;
+  steps?: number;
 }
 
 const MODEL_STORAGE_KEY = 'live2d-studio:image-model:v1';
@@ -102,11 +119,16 @@ export function useWorkbench(active: boolean) {
   const account = useAccount();
   const { session, user } = account;
   const [description, setDescription] = useState(t('wb.promptDefault'));
+  const [negativePrompt, setNegativePrompt] = useState('');
   const [framing, setFraming] = useState<CharacterFraming>('full');
-  const [artStyle, setArtStyle] = useState<CharacterArtStyle>('korean_soft');
+  const [artStyle, setArtStyleState] = useState<CharacterArtStyle>('korean_soft');
+  const [customLoras, setCustomLoras] = useState<RecipeLoraWeight[]>(() => defaultLorasForArtStyle('korean_soft'));
+  const [hiresFix, setHiresFix] = useState(true);
+  const [denoise, setDenoise] = useState(0.68);
   const [rigFriendly, setRigFriendly] = useState(true);
   const [imageCount, setImageCount] = useState<1 | 2 | 4>(1);
   const [activeRecipe, setActiveRecipe] = useState<ActiveRecipeBanner | null>(null);
+  const pendingModelIdRef = useRef<string | null>(null);
   const [sharing, setSharing] = useState(false);
   const [polishing, setPolishing] = useState(false);
   const [polishError, setPolishError] = useState('');
@@ -198,7 +220,10 @@ export function useWorkbench(active: boolean) {
         const curated = curateCharacterImageModels(list);
         const resolved = curated.length > 0 ? curated : [FALLBACK_IMAGE_MODEL];
         setModels(resolved);
-        const picked = pickDefaultImageModel(resolved, preferredKeyRef.current);
+        const pendingId = pendingModelIdRef.current;
+        const pendingMatch = pendingId ? resolved.find((m) => m.id === pendingId) : null;
+        if (pendingMatch) pendingModelIdRef.current = null;
+        const picked = pendingMatch ?? pickDefaultImageModel(resolved, preferredKeyRef.current);
         const pickedKey = imageModelKey(picked);
         setSelectedModelKey(pickedKey);
         setModelParams((prev) => extractImageParamDefaults(picked.parameters, prev));
@@ -215,6 +240,37 @@ export function useWorkbench(active: boolean) {
       });
     return () => { cancelled = true; };
   }, [active, user]);
+
+  const setArtStyle = useCallback((next: CharacterArtStyle) => {
+    setArtStyleState(next);
+    setCustomLoras(defaultLorasForArtStyle(next));
+  }, []);
+
+  const addLora = useCallback((loraId: string) => {
+    const spec = findCommercialLora(loraId);
+    if (!spec) return;
+    setCustomLoras((prev) => {
+      if (prev.length >= 3 || prev.some((item) => item.id === spec.id)) return prev;
+      return [...prev, { id: spec.id, weight: spec.defaultWeight }];
+    });
+  }, []);
+
+  const removeLora = useCallback((loraId: string) => {
+    setCustomLoras((prev) => prev.filter((item) => item.id !== loraId));
+  }, []);
+
+  const setLoraWeight = useCallback((loraId: string, weight: number) => {
+    const clamped = Math.round(Math.max(0.05, Math.min(1.2, weight)) * 20) / 20;
+    setCustomLoras((prev) => prev.map((item) => (item.id === loraId ? { ...item, weight: clamped } : item)));
+  }, []);
+
+  const resetLorasToStyle = useCallback(() => {
+    setCustomLoras(defaultLorasForArtStyle(artStyle));
+  }, [artStyle]);
+
+  const appendNegativeTrait = useCallback((trait: string) => {
+    setNegativePrompt((cur) => appendCharacterTrait(cur, trait, ', '));
+  }, []);
 
   const setModel = useCallback((nextKey: string) => {
     const next = models.find((m) => imageModelKey(m) === nextKey);
@@ -287,6 +343,7 @@ export function useWorkbench(active: boolean) {
     if (mode === 'full') {
       restoredPromptRef.current = true;
       setDescription(t(preset.promptKey));
+      setNegativePrompt('');
       setPolishUndo(null);
       setPolishError('');
     }
@@ -303,14 +360,57 @@ export function useWorkbench(active: boolean) {
         ? t('wb.preset.appliedFull').replace('{name}', t(preset.nameKey))
         : t('wb.preset.appliedStyle').replace('{style}', t(`wb.style.${preset.artStyle}`)),
     );
-  }, [attachCoverAsStyleRef, selectedModel.parameters, setModelParam, studio]);
+  }, [attachCoverAsStyleRef, selectedModel.parameters, setArtStyle, setModelParam, studio]);
 
   const applyCommunityRecipe = useCallback((recipe: CommunityRecipe, mode: 'full' | 'style') => {
+    const gp = recipe.genParams;
     setFraming(recipe.framing);
-    setArtStyle(recipe.artStyle);
+    setArtStyleState(recipe.artStyle);
+    setCustomLoras(
+      Array.isArray(gp?.loras)
+        ? gp.loras.filter((l) => findCommercialLora(l.id)).slice(0, 3)
+        : defaultLorasForArtStyle(recipe.artStyle),
+    );
+    if (typeof gp?.hiresFix === 'boolean') setHiresFix(gp.hiresFix);
+    if (typeof gp?.denoise === 'number') setDenoise(gp.denoise);
+
+    // Switch back to the recipe's model when available (or queue it until models finish loading)
+    if (recipe.modelId) {
+      const matched = models.find((m) => m.id === recipe.modelId);
+      if (matched) {
+        const nextKey = imageModelKey(matched);
+        preferredKeyRef.current = nextKey;
+        setSelectedModelKey(nextKey);
+        setDualCompare(false);
+        setModelParams((prev) => ({
+          ...extractImageParamDefaults(matched.parameters, prev),
+          ...(gp?.aspectRatio ? { aspectRatio: gp.aspectRatio } : {}),
+          ...(typeof gp?.steps === 'number' ? { steps: gp.steps } : {}),
+          ...(typeof gp?.cfg === 'number' ? { cfg: gp.cfg } : {}),
+        }));
+      } else {
+        pendingModelIdRef.current = recipe.modelId;
+        setModelParams((prev) => ({
+          ...prev,
+          ...(gp?.aspectRatio ? { aspectRatio: gp.aspectRatio } : {}),
+          ...(typeof gp?.steps === 'number' ? { steps: gp.steps } : {}),
+          ...(typeof gp?.cfg === 'number' ? { cfg: gp.cfg } : {}),
+        }));
+      }
+    } else if (gp) {
+      setModelParams((prev) => ({
+        ...prev,
+        ...(gp.aspectRatio ? { aspectRatio: gp.aspectRatio } : {}),
+        ...(typeof gp.steps === 'number' ? { steps: gp.steps } : {}),
+        ...(typeof gp.cfg === 'number' ? { cfg: gp.cfg } : {}),
+      }));
+    }
+
     if (mode === 'full') {
       restoredPromptRef.current = true;
       setDescription(recipe.prompt);
+      setNegativePrompt(recipe.negativePrompt ?? '');
+      if (typeof gp?.rigFriendly === 'boolean') setRigFriendly(gp.rigFriendly);
       setPolishUndo(null);
       setPolishError('');
     }
@@ -319,6 +419,8 @@ export function useWorkbench(active: boolean) {
       id: recipe.id,
       mode,
       name: recipe.title,
+      parentRecipeId: recipe.id,
+      seed: gp?.seed,
       source: 'community',
     });
     if (mode === 'style') void attachCoverAsStyleRef(recipe.coverUrl);
@@ -328,7 +430,52 @@ export function useWorkbench(active: boolean) {
         ? t('wb.preset.appliedFull').replace('{name}', recipe.title)
         : t('wb.preset.appliedStyle').replace('{style}', t(`wb.style.${recipe.artStyle}`)),
     );
-  }, [attachCoverAsStyleRef, studio]);
+  }, [attachCoverAsStyleRef, models, studio]);
+
+  const loadRawPrompt = useCallback((rawPrompt: string) => {
+    const clean = rawPrompt.trim();
+    if (!clean) return;
+    restoredPromptRef.current = true;
+    setDescription(clean);
+    setActiveRecipe(null);
+    setPolishUndo(null);
+    setPolishError('');
+  }, []);
+
+  const lockCandidateSeed = useCallback((cand: SessionCandidate | null = selectedCandidate) => {
+    if (!cand || typeof cand.seed !== 'number') return;
+    setModelParam('seed', cand.seed);
+    studio.say(t('wb.seed.lockedToast').replace('{seed}', String(cand.seed)));
+  }, [selectedCandidate, setModelParam, studio]);
+
+  const reuseCandidateParams = useCallback((cand: SessionCandidate | null = selectedCandidate) => {
+    if (!cand) return;
+    restoredPromptRef.current = true;
+    setDescription(cand.prompt);
+    setNegativePrompt(cand.negativePrompt ?? '');
+    setFraming(cand.framing);
+    setArtStyleState(cand.artStyle);
+    setRigFriendly(cand.rigFriendly);
+    if (Array.isArray(cand.loras)) setCustomLoras(cand.loras);
+    if (typeof cand.hiresFix === 'boolean') setHiresFix(cand.hiresFix);
+    if (typeof cand.denoise === 'number') setDenoise(cand.denoise);
+    if (cand.modelId) {
+      const matched = models.find((m) => m.id === cand.modelId);
+      if (matched) {
+        const nextKey = imageModelKey(matched);
+        preferredKeyRef.current = nextKey;
+        setSelectedModelKey(nextKey);
+      }
+    }
+    setModelParams((prev) => ({
+      ...prev,
+      ...(cand.aspectRatio ? { aspectRatio: cand.aspectRatio } : {}),
+      ...(typeof cand.steps === 'number' ? { steps: cand.steps } : {}),
+      ...(typeof cand.cfg === 'number' ? { cfg: cand.cfg } : {}),
+      ...(typeof cand.seed === 'number' ? { seed: cand.seed } : {}),
+    }));
+    studio.say(t('wb.info.reused'));
+  }, [models, selectedCandidate, studio]);
 
   const clearActivePreset = useCallback(() => {
     setActiveRecipe(null);
@@ -342,12 +489,25 @@ export function useWorkbench(active: boolean) {
     setSharing(true);
     try {
       const coverBlob = await fetchGeneratedBlob(cand.url);
+      const genParams: RecipeGenParams = {
+        ...(cand.aspectRatio ? { aspectRatio: cand.aspectRatio } : {}),
+        ...(typeof cand.cfg === 'number' ? { cfg: cand.cfg } : {}),
+        ...(typeof cand.denoise === 'number' ? { denoise: cand.denoise } : {}),
+        ...(typeof cand.hiresFix === 'boolean' ? { hiresFix: cand.hiresFix } : {}),
+        ...(cand.loras ? { loras: cand.loras } : {}),
+        rigFriendly: cand.rigFriendly,
+        ...(typeof cand.seed === 'number' ? { seed: cand.seed } : {}),
+        ...(typeof cand.steps === 'number' ? { steps: cand.steps } : {}),
+      };
       const published = await publishCommunityRecipe({
         artStyle: cand.artStyle,
         coverBlob,
         framing: cand.framing,
         gender: input.gender,
-        modelId: selectedModel.id,
+        genParams,
+        modelId: cand.modelId || selectedModel.id,
+        negativePrompt: (cand.negativePrompt ?? negativePrompt).trim() || undefined,
+        parentRecipeId: activeRecipe?.source === 'community' ? activeRecipe.parentRecipeId ?? activeRecipe.id : null,
         prompt: cand.prompt || description.trim(),
         tags: input.tags,
         title: input.title,
@@ -357,7 +517,7 @@ export function useWorkbench(active: boolean) {
     } finally {
       setSharing(false);
     }
-  }, [description, selectedCandidate, selectedModel.id, studio]);
+  }, [activeRecipe, description, negativePrompt, selectedCandidate, selectedModel.id, studio]);
 
   const addReference = useCallback(async (file: Blob, mode: ReferenceMode = 'style', replaceAll = false) => {
     setReferenceError('');
@@ -532,14 +692,45 @@ export function useWorkbench(active: boolean) {
 
       let added: SessionCandidate[] = [];
       let rawResults: GeneratedImage[] = [];
+      const explicitSeed =
+        typeof modelParams.seed === 'number' && Number.isFinite(modelParams.seed) && modelParams.seed >= 0
+          ? Math.trunc(modelParams.seed)
+          : null;
+      const runBaseSeed = explicitSeed ?? (Math.floor(Math.random() * 2_147_483_640) + 1);
+      const cleanNeg = negativePrompt.trim();
+
+      const preparePromptForTarget = (targetModel: ImageModelOption): string => {
+        const rawTargetPrompt = targetModel.id === WAI_ILLUSTRIOUS_V17_ID ? sdxlPrompt : fullPrompt;
+        if (isAnimeComfyModel(targetModel.id)) {
+          return encodeComfyDirectives(rawTargetPrompt, {
+            artStyle,
+            denoise: uploadedUrls.length > 0 ? denoise : undefined,
+            hiresFix: targetModel.id === WAI_ILLUSTRIOUS_V17_ID ? hiresFix : undefined,
+            loras: targetModel.id === WAI_ILLUSTRIOUS_V17_ID ? customLoras : undefined,
+            negativePrompt: cleanNeg || undefined,
+          });
+        }
+        return cleanNeg ? appendNaturalNegativePrompt(rawTargetPrompt, cleanNeg) : rawTargetPrompt;
+      };
+
+      const withConcreteSeed = (
+        targetModel: ImageModelOption,
+        builtParams: Record<string, unknown>,
+      ): { params: Record<string, unknown>; seed?: number } => {
+        if (targetModel.parameters && 'seed' in targetModel.parameters) {
+          return { params: { ...builtParams, seed: runBaseSeed }, seed: runBaseSeed };
+        }
+        return { params: builtParams, seed: undefined };
+      };
 
       if (activeDualCompare && dualComparePair) {
         const settled = await Promise.allSettled(
           dualComparePair.map(async (targetModel) => {
             const mStart = Date.now();
             const mDefaults = extractImageParamDefaults(targetModel.parameters, modelParams);
-            const builtParams = buildImageGenerateParams(targetModel.parameters, mDefaults, uploadedUrls);
-            const targetPrompt = targetModel.id === WAI_ILLUSTRIOUS_V17_ID ? sdxlPrompt : fullPrompt;
+            const rawBuilt = buildImageGenerateParams(targetModel.parameters, mDefaults, uploadedUrls);
+            const { params: builtParams, seed: usedSeed } = withConcreteSeed(targetModel, rawBuilt);
+            const targetPrompt = preparePromptForTarget(targetModel);
             const results = await generateImages(
               {
                 imageNum: 1,
@@ -555,7 +746,13 @@ export function useWorkbench(active: boolean) {
               { onStatus: setStatus, signal: ctl.signal },
             );
             const elapsedMs = Date.now() - mStart;
-            return results.map((img) => ({ elapsedMs, img, targetModel }));
+            return results.map((img, idx) => ({
+              builtParams,
+              elapsedMs,
+              img,
+              seed: usedSeed !== undefined ? usedSeed + idx : undefined,
+              targetModel,
+            }));
           }),
         );
 
@@ -571,27 +768,36 @@ export function useWorkbench(active: boolean) {
 
         const now = Date.now();
         rawResults = fulfilled.map((f) => f.img);
-        added = fulfilled.map(({ elapsedMs, img, targetModel }) => ({
+        added = fulfilled.map(({ builtParams, elapsedMs, img, seed: usedSeed, targetModel }) => ({
           ...img,
           artStyle,
+          aspectRatio: typeof builtParams.aspectRatio === 'string' ? builtParams.aspectRatio : ratio,
+          cfg: typeof builtParams.cfg === 'number' ? builtParams.cfg : undefined,
           createdAt: now,
+          denoise: uploadedUrls.length > 0 ? denoise : undefined,
           elapsedMs,
           framing,
+          hiresFix: targetModel.id === WAI_ILLUSTRIOUS_V17_ID ? hiresFix : undefined,
           id: `cand_${++candSeq}`,
+          loras: targetModel.id === WAI_ILLUSTRIOUS_V17_ID ? customLoras.map((l) => ({ ...l })) : undefined,
           modelId: targetModel.id,
           modelName: targetModel.displayName,
+          negativePrompt: cleanNeg || undefined,
           prompt: description.trim(),
           rigFriendly,
+          seed: usedSeed,
+          steps: typeof builtParams.steps === 'number' ? builtParams.steps : undefined,
         }));
         setLastRunWasDual(added.length >= 2);
       } else {
-        const builtParams = buildImageGenerateParams(selectedModel.parameters, modelParams, uploadedUrls);
+        const rawBuilt = buildImageGenerateParams(selectedModel.parameters, modelParams, uploadedUrls);
+        const { params: builtParams, seed: usedSeed } = withConcreteSeed(selectedModel, rawBuilt);
         const results = await generateImages(
           {
             imageNum: imageCount,
             model: selectedModel.id,
             params: builtParams,
-            prompt: selectedModel.id === WAI_ILLUSTRIOUS_V17_ID ? sdxlPrompt : fullPrompt,
+            prompt: preparePromptForTarget(selectedModel),
             provider: selectedModel.providerId,
             ...(typeof builtParams.aspectRatio === 'string' ? { aspectRatio: builtParams.aspectRatio } : {}),
             ...(typeof builtParams.resolution === 'string' ? { resolution: builtParams.resolution } : {}),
@@ -603,17 +809,25 @@ export function useWorkbench(active: boolean) {
         const now = Date.now();
         const elapsedMs = now - startedAt;
         rawResults = results;
-        added = results.map((img) => ({
+        added = results.map((img, idx) => ({
           ...img,
           artStyle,
+          aspectRatio: typeof builtParams.aspectRatio === 'string' ? builtParams.aspectRatio : ratio,
+          cfg: typeof builtParams.cfg === 'number' ? builtParams.cfg : undefined,
           createdAt: now,
+          denoise: uploadedUrls.length > 0 ? denoise : undefined,
           elapsedMs,
           framing,
+          hiresFix: selectedModel.id === WAI_ILLUSTRIOUS_V17_ID ? hiresFix : undefined,
           id: `cand_${++candSeq}`,
+          loras: selectedModel.id === WAI_ILLUSTRIOUS_V17_ID ? customLoras.map((l) => ({ ...l })) : undefined,
           modelId: selectedModel.id,
           modelName: selectedModel.displayName,
+          negativePrompt: cleanNeg || undefined,
           prompt: description.trim(),
           rigFriendly,
+          seed: usedSeed !== undefined ? usedSeed + idx : undefined,
+          steps: typeof builtParams.steps === 'number' ? builtParams.steps : undefined,
         }));
         setLastRunWasDual(false);
       }
@@ -649,7 +863,7 @@ export function useWorkbench(active: boolean) {
       setGenerationStartedAt(null);
       setPhase('error');
     }
-  }, [account, activeDualCompare, artStyle, description, dualComparePair, framing, imageCount, maxReferences, modelParams, referenceCap, references, rigFriendly, selectedModel, studio]);
+  }, [account, activeDualCompare, activeRecipe, artStyle, customLoras, denoise, description, dualComparePair, framing, hiresFix, imageCount, maxReferences, modelParams, negativePrompt, ratio, referenceCap, references, rigFriendly, selectedModel, studio]);
 
   /** Fetch a generated picture and hand it to the splitter. */
   const rig = useCallback(async (target: { url: string } | null = image) => {
@@ -695,7 +909,9 @@ export function useWorkbench(active: boolean) {
     activePresetMode: activeRecipe?.mode ?? null,
     activePricing,
     activeRecipe,
+    addLora,
     addReference,
+    appendNegativeTrait,
     appendTrait,
     applyCommunityRecipe,
     applyPreset,
@@ -706,6 +922,8 @@ export function useWorkbench(active: boolean) {
     clearActivePreset,
     clearReferences,
     creditsPerImage,
+    customLoras,
+    denoise,
     description,
     dualCompare: activeDualCompare,
     dualComparePair,
@@ -714,15 +932,19 @@ export function useWorkbench(active: boolean) {
     expire: account.expire,
     framing,
     generationStartedAt,
+    hiresFix,
     image,
     imageCount,
     lastRunWasDual,
     leave,
+    loadRawPrompt,
+    lockCandidateSeed,
     maxReferences,
     modelKey,
     modelParams,
     models,
     modelsLoading,
+    negativePrompt,
     phase,
     polishError,
     polishPrompt,
@@ -739,7 +961,10 @@ export function useWorkbench(active: boolean) {
     refineCandidate,
     refining,
     refreshKey,
+    removeLora,
     removeReference,
+    resetLorasToStyle,
+    reuseCandidateParams,
     rig,
     rigFriendly,
     run,
@@ -748,12 +973,16 @@ export function useWorkbench(active: boolean) {
     selectedModel,
     session,
     setArtStyle,
+    setDenoise,
     setDescription,
     setDualCompare,
     setFraming,
+    setHiresFix,
     setImageCount,
+    setLoraWeight,
     setModel,
     setModelParam,
+    setNegativePrompt,
     setQuality,
     setRatio,
     setReference,

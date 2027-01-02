@@ -32,6 +32,18 @@ export const CHARACTER_TRAIT_IDS = [
 
 export type CharacterTraitId = (typeof CHARACTER_TRAIT_IDS)[number];
 
+/** Quick one-click negative prompt exclusions (Liblib-style "do not include" chips). */
+export const NEGATIVE_TRAIT_IDS = [
+  'glasses',
+  'hat',
+  'weapon',
+  'wings',
+  'complex_bg',
+  'realistic_3d',
+] as const;
+
+export type NegativeTraitId = (typeof NEGATIVE_TRAIT_IDS)[number];
+
 /** Appends a quick character trait phrase cleanly without duplicating an existing mention. */
 export function appendCharacterTrait(current: string, trait: string, separator = ', '): string {
   const cleanTrait = trait.trim();
