@@ -380,6 +380,7 @@ export interface VoiceLibraryItem {
   sampleHash: string | null;
   sampleSec: number;
   sourceVendor: VoiceVendor;
+  sourceWorkshopId?: string | null;
   tags: string[];
   updatedAt: string;
   visibility: 'private' | 'workshop';

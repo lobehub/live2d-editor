@@ -14,6 +14,8 @@ export type { EditorSlots } from './ui/slots.tsx';
 export { addMessages, detectLang, getLang, localeOf, setLang, subscribeLang, t, useLang, type Lang } from './ui/i18n.ts';
 export { type Account, useAccount } from './ui/account.tsx';
 export { configureEditor, configuredAgentSplitUrl, type EditorConfig } from './config.ts';
+export { formatClipTime, generateVoiceSignatureBars } from './lib/voiceCloneAudio.ts';
+export { notifyVoicesChanged, OPEN_WORKSHOP_EVENT, openWorkshopModal, type OpenWorkshopDetail } from './ui/components/pack/VoiceLibraryView.tsx';
 export { extractImportFileName, normalizeImportUrl, parseImportParams, stripImportParams, type ImportUrlRequest } from './lib/importUrl.ts';
 export * from './platform/contract.ts';
 export { getPlatform, hasCommunityRecipes, hasStore, hasVoiceClone, hasWorkshop, setPlatform } from './platform/index.ts';
