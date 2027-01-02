@@ -1,4 +1,4 @@
-import { Button, Flexbox, Text } from '@lobehub/ui';
+import { Button, cssVar, Flexbox, Text } from '@lobehub/ui';
 import { Check, LogIn, RefreshCw } from 'lucide-react';
 import type { ReactNode } from 'react';
 
@@ -29,9 +29,9 @@ export function InlineSignInBar({ intent, messageKey = 'wb.signInInline' }: { in
       horizontal
       justify={'space-between'}
       style={{
-        background: 'var(--lobe-color-fill-quaternary, rgba(128,128,128,.08))',
+        background: cssVar.colorFillQuaternary,
         borderRadius: 8,
-        padding: '8px 10px',
+        padding: '8px 12px',
       }}
     >
       <Text fontSize={12} type={'secondary'}>{t(messageKey)}</Text>
@@ -56,14 +56,22 @@ export function Gate({ children, flush = false, intent, loadingFallback, wb }: {
   const session = wb?.session ?? account.session;
   const user = wb?.user ?? account.user;
 
-  if (session === 'loading') return loadingFallback ?? <PanelBlock padding={12}><Text type={'secondary'}>{t('wb.loading')}</Text></PanelBlock>;
+  if (session === 'loading') {
+    const fallback = loadingFallback ?? <PanelBlock padding={12}><Text type={'secondary'}>{t('wb.loading')}</Text></PanelBlock>;
+    return flush ? (
+      <Flexbox align={'center'} flex={1} justify={'center'} style={{ minHeight: 0, padding: 24 }}>{fallback}</Flexbox>
+    ) : fallback;
+  }
   if (session === 'down') {
-    return (
-      <PanelBlock gap={8} padding={12}>
+    const downCard = (
+      <PanelBlock gap={8} padding={16} style={flush ? { maxWidth: 400, width: '100%' } : undefined}>
         <Text type={'danger'}>{t('wb.unreachable')}</Text>
         <Button icon={RefreshCw} onClick={() => void account.refreshSession()} size={'small'}>{t('account.retry')}</Button>
       </PanelBlock>
     );
+    return flush ? (
+      <Flexbox align={'center'} flex={1} justify={'center'} style={{ minHeight: 0, padding: 24 }}>{downCard}</Flexbox>
+    ) : downCard;
   }
   if (!user) {
     const goSignIn = () => {
@@ -73,8 +81,8 @@ export function Gate({ children, flush = false, intent, loadingFallback, wb }: {
       });
       location.href = signInUrl(location.pathname + location.search);
     };
-    return (
-      <PanelBlock gap={12} padding={16}>
+    const signInCard = (
+      <PanelBlock gap={12} padding={20} style={flush ? { maxWidth: 420, width: '100%' } : undefined}>
         <Text weight={600}>{t('wb.signInTitle')}</Text>
         <Text fontSize={12} type={'secondary'}>{t('wb.signInBody')}</Text>
         <Flexbox gap={6}>
@@ -91,9 +99,19 @@ export function Gate({ children, flush = false, intent, loadingFallback, wb }: {
         <Text fontSize={12} type={'secondary'}>{t('wb.signInAfter')}</Text>
       </PanelBlock>
     );
+    return flush ? (
+      <Flexbox align={'center'} flex={1} justify={'center'} style={{ minHeight: 0, padding: 24 }}>{signInCard}</Flexbox>
+    ) : signInCard;
   }
   if (flush) {
-    return <div data-testid="workbench" style={{ width: '100%' }}>{children}</div>;
+    return (
+      <div
+        data-testid="workbench"
+        style={{ display: 'flex', flex: 1, flexDirection: 'column', minHeight: 0, width: '100%' }}
+      >
+        {children}
+      </div>
+    );
   }
   return (
     <PanelBlock data-testid="workbench" gap={12} padding={12}>
