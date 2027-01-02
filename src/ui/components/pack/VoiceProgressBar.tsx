@@ -1,5 +1,5 @@
-import { Flexbox, Progress } from '@lobehub/ui';
-import { Loader2 } from 'lucide-react';
+import { Button, Flexbox, Progress, Text } from '@lobehub/ui';
+import { Loader2, Square } from 'lucide-react';
 
 export interface VoiceProgressMetrics {
   complete: boolean;
@@ -25,16 +25,20 @@ export function voiceProgressMetrics(done: number, total: number): VoiceProgress
 }
 
 export interface VoiceProgressBarProps {
+  cancelLabel?: string;
+  canceling?: boolean;
+  detail?: string;
   done: number;
   label: string;
+  onCancel?: () => void;
   testId?: string;
   total: number;
 }
 
-export function VoiceProgressBar({ done, label, testId, total }: VoiceProgressBarProps) {
+export function VoiceProgressBar({ cancelLabel, canceling, detail, done, label, onCancel, testId, total }: VoiceProgressBarProps) {
   const m = voiceProgressMetrics(done, total);
   return (
-    <div data-testid={testId} role="status">
+    <Flexbox data-testid={testId} gap={4} role="status">
       <Progress
         format={() => (m.indeterminate ? '…' : `${m.done} / ${m.total} · ${m.percent}%`)}
         label={
@@ -48,6 +52,30 @@ export function VoiceProgressBar({ done, label, testId, total }: VoiceProgressBa
         size={'middle'}
         status={m.complete ? 'success' : 'active'}
       />
-    </div>
+      {(detail || (onCancel && !m.complete)) && (
+        <Flexbox align={'center'} gap={8} horizontal justify={'space-between'}>
+          <Text
+            data-testid={testId ? `${testId}-detail` : undefined}
+            fontSize={11}
+            style={{ fontVariantNumeric: 'tabular-nums', minWidth: 0 }}
+            type={'secondary'}
+          >
+            {detail ?? ''}
+          </Text>
+          {onCancel && !m.complete && (
+            <Button
+              data-testid={testId ? `${testId}-cancel` : undefined}
+              disabled={canceling}
+              icon={Square}
+              onClick={onCancel}
+              size={'small'}
+              variant={'text'}
+            >
+              {cancelLabel ?? 'Stop'}
+            </Button>
+          )}
+        </Flexbox>
+      )}
+    </Flexbox>
   );
 }

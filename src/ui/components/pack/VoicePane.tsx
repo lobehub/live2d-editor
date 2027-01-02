@@ -1,14 +1,23 @@
 import { ActionIcon, Button, Flexbox, Input, Segmented, Tag, Text, TextArea, Tooltip, createStaticStyles } from '@lobehub/ui';
 import { ChevronRight, Download, Loader2, Mic, Play, Sparkles, Square, Trash2, Upload } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import type { VoicePresetId } from '../../../core/voicePresets.ts';
 import { isInsufficientCredits } from '../../../lib/billing.ts';
+import {
+  estimateSpeechCost,
+  formatRatePer1kCharsUsd,
+  formatSpeechUsd,
+  resolveSpeechModel,
+  ttsRatePerMillionCharsUsd,
+} from '../../../lib/voiceCost.ts';
 import { hasVoiceClone, hasVoiceLibrary, NotSignedInError } from '../../../platform/index.ts';
 import { useAccount } from '../../account.tsx';
 import { t } from '../../i18n.ts';
-import { usePack } from '../../packDraft.ts';
-import { useStudio } from '../../store.tsx';
+import { hasVoiceAudio, usePack } from '../../packDraft.ts';
+import { useSnapshot, useStudio } from '../../store.tsx';
+import { useTtsPricing } from '../../useTtsPricing.ts';
+import { pickQuickTouchSampleLines, resolveBoundVoice } from '../../voiceGuidance.ts';
 import { PanelBlock } from '../PanelBlock.tsx';
 import { CreditNotice } from '../workbench/CreditNotice.tsx';
 import { InlineSignInBar } from '../workbench/Gate.tsx';
@@ -96,31 +105,60 @@ const voiceStyles = createStaticStyles(({ css, cssVar }) => ({
   `,
 }));
 
-/** Extract a concise display label for the currently active character voice. */
-function activeVoiceLabel(preset: VoicePresetId | null, speech: { credit?: string; voice?: string }): { custom: boolean; text: string } {
-  if (preset === 'female') return { custom: false, text: t('pack.genVoice.female') };
-  if (preset === 'male') return { custom: false, text: t('pack.genVoice.male') };
-  if (speech.voice) {
-    const match = speech.credit?.match(/[：:]\s*([^）)]+)[）)]$/);
-    return { custom: true, text: match?.[1]?.trim() || t('voice.customActive') };
-  }
-  return { custom: false, text: t('pack.genVoice.default') };
+interface BatchProgress {
+  done: number;
+  spentUsd: number;
+  stopping: boolean;
+  total: number;
+  totalUsd: number | undefined;
 }
 
 export function VoicePane() {
   const studio = useStudio();
+  const s = useSnapshot();
   const account = useAccount();
+  const ttsPricing = useTtsPricing();
   const pack = studio.pack;
   const p = usePack(pack);
+  const preset = pack.presetOf();
+  const activeVoice = resolveBoundVoice(preset, p.speech);
+  const todo = pack.missingLines();
+  const todoAll = [...todo.touch, ...todo.preset];
+  const todoCount = todoAll.length;
+
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const [billingError, setBillingError] = useState<unknown>(null);
   const [showAdvanced, setShowAdvanced] = useState(false);
-  const [linesTab, setLinesTab] = useState<'recorded' | 'todo'>('recorded');
+  const [linesTab, setLinesTab] = useState<'recorded' | 'todo'>(() =>
+    p.lines.length === 0 && activeVoice.custom && todoCount > 0 ? 'todo' : 'recorded',
+  );
   const [showAllTodo, setShowAllTodo] = useState(false);
   const lastAction = useRef<(() => void) | null>(null);
+  const cancelBatchRef = useRef(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const clean = text.trim();
+
+  // When a custom voice is bound (or another panel asks to focus pending lines), jump straight to 待录 when 0 lines exist.
+  useEffect(() => {
+    const onVoiceBound = () => {
+      const state = pack.get();
+      const missing = pack.missingLines();
+      if (state.lines.length === 0 && (missing.touch.length > 0 || missing.preset.length > 0)) {
+        setLinesTab('todo');
+      }
+    };
+    const onEditVoice = (e: Event) => {
+      const tab = (e as CustomEvent<{ tab?: 'recorded' | 'todo' } | undefined>).detail?.tab;
+      if (tab === 'todo' || tab === 'recorded') setLinesTab(tab);
+    };
+    window.addEventListener('studio:voice-bound', onVoiceBound);
+    window.addEventListener('studio:edit-voice', onEditVoice);
+    return () => {
+      window.removeEventListener('studio:voice-bound', onVoiceBound);
+      window.removeEventListener('studio:edit-voice', onEditVoice);
+    };
+  }, [pack]);
 
   const handleAiError = (e: unknown) => {
     if (e instanceof NotSignedInError) {
@@ -144,6 +182,7 @@ export function VoicePane() {
       await pack.generateLine(clean);
       setText('');
       setLinesTab('recorded');
+      if (hasVoiceAudio(pack.get()) && !studio.getSnapshot().voice) studio.setVoice(true);
       void account.refreshBilling();
     } catch (e) {
       handleAiError(e);
@@ -152,28 +191,58 @@ export function VoicePane() {
     }
   };
 
-  const todo = pack.missingLines();
-  const todoAll = [...todo.touch, ...todo.preset];
-  const todoCount = todoAll.length;
   const visibleTodo = showAllTodo ? todoAll : todoAll.slice(0, 12);
+  const quickTouch = pickQuickTouchSampleLines(p, s.touchTier, 6);
 
-  const [batch, setBatch] = useState<{ done: number; total: number } | null>(null);
+  const speechModel = resolveSpeechModel(p.speech);
+  const ratePerMillion = ttsRatePerMillionCharsUsd(speechModel, ttsPricing);
+  const singleCost = clean ? estimateSpeechCost(clean, p.speech, ttsPricing) : undefined;
+  const quickTouchCost = quickTouch.length > 0 ? estimateSpeechCost(quickTouch, p.speech, ttsPricing) : undefined;
+  const touchAllCost = todo.touch.length > 0 ? estimateSpeechCost(todo.touch, p.speech, ttsPricing) : undefined;
+  const presetAllCost = todo.preset.length > 0 ? estimateSpeechCost(todo.preset, p.speech, ttsPricing) : undefined;
+
+  const [batch, setBatch] = useState<BatchProgress | null>(null);
   const generateMany = async (lines: string[]) => {
     if (!account.user || !lines.length) return;
+    const modelId = studio.getSnapshot().modelId;
+    const totalEst = estimateSpeechCost(lines, p.speech, ttsPricing);
+    cancelBatchRef.current = false;
     lastAction.current = () => { void generateMany(lines); };
     setBillingError(null);
-    setBatch({ done: 0, total: lines.length });
+    setBatch({ done: 0, spentUsd: 0, stopping: false, total: lines.length, totalUsd: totalEst?.usd });
+    let recordedNow = 0;
+    let spentUsd = 0;
     try {
       for (const [i, l] of lines.entries()) {
+        if (cancelBatchRef.current || studio.getSnapshot().modelId !== modelId) break;
         await pack.generateLine(l);
-        setBatch({ done: i + 1, total: lines.length });
+        recordedNow += 1;
+        spentUsd += estimateSpeechCost(l, p.speech, ttsPricing)?.usd ?? 0;
+        setBatch((cur) => (cur ? { ...cur, done: i + 1, spentUsd } : null));
       }
-      void account.refreshBilling();
+      if (recordedNow > 0) {
+        if (studio.getSnapshot().modelId === modelId && hasVoiceAudio(pack.get()) && !studio.getSnapshot().voice) {
+          studio.setVoice(true);
+        }
+        if (cancelBatchRef.current) {
+          studio.say(t('voice.recordingStopped').replace('{n}', String(recordedNow)));
+        }
+        void account.refreshBilling();
+      }
     } catch (e) {
+      if (recordedNow > 0 && studio.getSnapshot().modelId === modelId && hasVoiceAudio(pack.get()) && !studio.getSnapshot().voice) {
+        studio.setVoice(true);
+      }
       handleAiError(e);
     } finally {
+      cancelBatchRef.current = false;
       setBatch(null);
     }
+  };
+
+  const stopBatch = () => {
+    cancelBatchRef.current = true;
+    setBatch((cur) => (cur ? { ...cur, stopping: true } : null));
   };
 
   const [applying, setApplying] = useState<{ done: number; id: VoicePresetId; total: number } | null>(null);
@@ -190,8 +259,6 @@ export function VoicePane() {
     }
   };
 
-  const preset = pack.presetOf();
-  const activeVoice = activeVoiceLabel(preset, p.speech);
   const hasCustomSpeech = !preset && !!(p.speech.model || p.speech.voice);
 
   const upload = (f: File) => {
@@ -203,6 +270,28 @@ export function VoicePane() {
   };
 
   const showLibrarySection = hasVoiceLibrary() || hasVoiceClone();
+
+  const batchCostParts: string[] = [];
+  if (touchAllCost) {
+    batchCostParts.push(
+      t('voice.batchCostTouch')
+        .replace('{n}', String(todo.touch.length))
+        .replace('{usd}', formatSpeechUsd(touchAllCost.usd)),
+    );
+  }
+  if (presetAllCost) {
+    batchCostParts.push(
+      t('voice.batchCostPreset')
+        .replace('{n}', String(todo.preset.length))
+        .replace('{usd}', formatSpeechUsd(presetAllCost.usd)),
+    );
+  }
+
+  const batchProgressDetail = batch && batch.totalUsd !== undefined
+    ? t('voice.batchProgressCost')
+      .replace('{spent}', formatSpeechUsd(batch.spentUsd))
+      .replace('{total}', formatSpeechUsd(batch.totalUsd))
+    : undefined;
 
   return (
     <>
@@ -216,7 +305,7 @@ export function VoicePane() {
             size={'small'}
             style={{ margin: 0, maxWidth: 180, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
           >
-            {activeVoice.text}
+            {activeVoice.label}
           </Tag>
         </Flexbox>
 
@@ -348,6 +437,19 @@ export function VoicePane() {
           </Button>
         </Flexbox>
 
+        {(singleCost || ratePerMillion !== undefined) && (
+          <Text className={voiceStyles.num} data-testid="voice-speak-cost" fontSize={11} type={'secondary'}>
+            {singleCost
+              ? t('voice.speakCostLine')
+                .replace('{voice}', activeVoice.label)
+                .replace('{usd}', formatSpeechUsd(singleCost.usd))
+                .replace('{chars}', String(singleCost.chars))
+              : t('voice.speakCostRate')
+                .replace('{voice}', activeVoice.label)
+                .replace('{usd}', formatRatePer1kCharsUsd(ratePerMillion!))}
+          </Text>
+        )}
+
         <button
           aria-expanded={showAdvanced}
           className={voiceStyles.advToggle}
@@ -414,7 +516,24 @@ export function VoicePane() {
 
         {linesTab === 'recorded' ? (
           p.lines.length === 0 ? (
-            <Text fontSize={12} type={'secondary'}>{t('voice.recordedEmpty')}</Text>
+            activeVoice.custom && todoCount > 0 ? (
+              <Flexbox data-testid="voice-bound-empty-guide" gap={8}>
+                <Text fontSize={12} type={'secondary'}>
+                  {t('voice.recordedEmptyBound').replace('{voice}', activeVoice.label)}
+                </Text>
+                <Button
+                  block
+                  icon={Sparkles}
+                  onClick={() => setLinesTab('todo')}
+                  size={'small'}
+                  variant={'primary'}
+                >
+                  {t('voice.goRecordTodo').replace('{voice}', activeVoice.label)}
+                </Button>
+              </Flexbox>
+            ) : (
+              <Text fontSize={12} type={'secondary'}>{t('voice.recordedEmpty')}</Text>
+            )
           ) : (
             <div className={voiceStyles.listScroll}>
               {p.lines.map((l) => {
@@ -453,6 +572,25 @@ export function VoicePane() {
               <Text fontSize={12} type={'secondary'}>{t('voice.todoEmpty')}</Text>
             ) : (
               <>
+                {p.lines.length === 0 && activeVoice.custom && quickTouch.length > 0 && (
+                  <Button
+                    block
+                    className={voiceStyles.num}
+                    data-testid="voice-quick-record"
+                    disabled={!!batch || !account.user}
+                    icon={Sparkles}
+                    onClick={() => void generateMany(quickTouch)}
+                    size={'small'}
+                    variant={'primary'}
+                  >
+                    {quickTouchCost
+                      ? t('voice.quickRecordWithCost')
+                        .replace('{n}', String(quickTouch.length))
+                        .replace('{usd}', formatSpeechUsd(quickTouchCost.usd))
+                      : t('voice.quickRecordShort').replace('{n}', String(quickTouch.length))}
+                  </Button>
+                )}
+
                 <Flexbox gap={6} horizontal wrap={'wrap'}>
                   <Button
                     className={voiceStyles.num}
@@ -474,10 +612,20 @@ export function VoicePane() {
                   </Button>
                 </Flexbox>
 
+                {batchCostParts.length > 0 && (
+                  <Text className={voiceStyles.num} data-testid="voice-batch-cost" fontSize={11} type={'secondary'}>
+                    {t('voice.batchCostEstimate').replace('{parts}', batchCostParts.join(' · '))}
+                  </Text>
+                )}
+
                 {batch && (
                   <VoiceProgressBar
+                    cancelLabel={batch.stopping ? t('voice.stoppingRecording') : t('voice.stopRecording')}
+                    canceling={batch.stopping}
+                    detail={batchProgressDetail}
                     done={batch.done}
                     label={t('pack.recordingLabel')}
+                    onCancel={stopBatch}
                     testId="record-voice-progress"
                     total={batch.total}
                   />
