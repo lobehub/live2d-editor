@@ -1,5 +1,5 @@
 import { Button, Flexbox, Modal, Popover, Segmented, Switch, Text, Tooltip } from '@lobehub/ui';
-import { AudioLines, Box, Camera, Check, ChevronDown, Eye, Grid3x3, Hand, Images, LogIn, RotateCcw, Save, Volume2, VolumeX } from 'lucide-react';
+import { AudioLines, Box, Camera, Check, ChevronDown, Eye, Grid3x3, Hand, Images, LogIn, RotateCcw, Save, ShieldCheck, Volume2, VolumeX } from 'lucide-react';
 import { useState } from 'react';
 
 import type { Framing } from '../../core/framing.ts';
@@ -15,6 +15,7 @@ import { useSnapshot, useStudio } from '../store.tsx';
 import { styles } from '../styles.ts';
 import { TopBarSkeleton, useBooting } from './LoadingSkeleton.tsx';
 import { NameModal } from './NameModal.tsx';
+import { ProductionQaModal } from './ProductionQaModal.tsx';
 import { VoiceProgressBar } from './pack/VoiceProgressBar.tsx';
 
 export interface SaveButtonState {
@@ -71,6 +72,7 @@ export function TopBar() {
   const booting = useBooting();
   const audioReady = hasVoiceAudio(usePack(studio.pack));
   const [viewOpen, setViewOpen] = useState(false);
+  const [qaOpen, setQaOpen] = useState(false);
   const [setup, setSetup] = useState(false);
   const [applying, setApplying] = useState<{ done: number; id: VoicePresetId; total: number } | null>(null);
   const applyVoice = async (id: VoicePresetId) => {
@@ -161,7 +163,7 @@ export function TopBar() {
 
   return (
     <Flexbox className={styles.top} data-top="" horizontal>
-      {/* Island 1: Canvas view dropdown + standalone 3D explode + icon-only reset & snapshot */}
+      {/* Island 1: Canvas view dropdown + standalone 3D explode + icon-only reset, snapshot & QA */}
       <div className={styles.topIsland} data-top-island="view">
         <Popover
           content={viewPopover}
@@ -220,6 +222,19 @@ export function TopBar() {
             disabled={!s.model}
             icon={Camera}
             onClick={() => void studio.takeSnapshot()}
+            shape={'round'}
+            size={'small'}
+            variant={'text'}
+          />
+        </Tooltip>
+        <Tooltip title={t('prodQa.openBtn')}>
+          <Button
+            aria-label={t('prodQa.openBtn')}
+            data-icon-only=""
+            data-testid="topbar-prod-qa"
+            disabled={!s.model}
+            icon={ShieldCheck}
+            onClick={() => setQaOpen(true)}
             shape={'round'}
             size={'small'}
             variant={'text'}
@@ -339,6 +354,12 @@ export function TopBar() {
           )
         )}
       </div>
+
+      <ProductionQaModal
+        onClose={() => setQaOpen(false)}
+        onTouchUpPart={(id) => window.dispatchEvent(new CustomEvent('studio:paint-part', { detail: id }))}
+        open={qaOpen}
+      />
 
       <Modal footer={null} open={setup} onCancel={() => { if (!applying) setSetup(false); }} closable={!applying} title={t('touch.setup')} width={400}>
         <Flexbox gap={14}>

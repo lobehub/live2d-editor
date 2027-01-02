@@ -122,14 +122,19 @@ it('hosts CharacterPane, VoicePane, and TouchPane in LeftPanel tabs and retires 
   expect(charPane).toContain('<PackExport embedded />');
   expect(charPane).toContain('<ExportBlock />');
   expect(charPane).toContain('data-testid="character-export"');
-  expect(charPane).toContain('data-testid="settings-prod-qa"');
-  expect(charPane).toContain('btn-export-png');
+  expect(charPane).not.toContain('settings-prod-qa');
+  expect(charPane).not.toContain('btn-export-png');
   expect(charPane).toContain('btn-export-psd');
   expect(charPane).toContain('btn-export-zip');
   expect(charPane).toContain('btn-export-json');
   expect(charPane).toContain('data-testid="settings-advanced"');
   expect(charPane).toContain('data-testid="delete-project"');
-  expect(charPane).toContain("studio:paint-part");
+
+  const topBar = readFileSync(resolve(ROOT, 'src/ui/components/TopBar.tsx'), 'utf8');
+  expect(topBar).toContain('data-testid="snapshot"');
+  expect(topBar).toContain('data-testid="topbar-prod-qa"');
+  expect(topBar).toContain('<ProductionQaModal');
+  expect(topBar).toContain("studio:paint-part");
 
   const rightPanel = readFileSync(resolve(ROOT, 'src/ui/components/RightPanel.tsx'), 'utf8');
   expect(rightPanel).toContain("{ key: 'history', label: t('tab.history') }");
