@@ -211,13 +211,20 @@ describe('image model parameter schemas & reference capability', () => {
         { id: 'micro_details', weight: 0.3 },
       ],
       negativePrompt: 'glasses, [hat]',
+      pose: 'a_pose',
+      poseStrength: 0.76,
     });
     expect(encoded).toContain('[l2d:style=korean_soft]');
     expect(encoded).toContain('[l2d:loras=usnr_thin:0.75,micro_details:0.30]');
     expect(encoded).toContain('[l2d:hires=off]');
     expect(encoded).toContain('[l2d:denoise=0.62]');
+    expect(encoded).toContain('[l2d:pose=a_pose]');
+    expect(encoded).toContain('[l2d:pose_strength=0.76]');
     expect(encoded).toContain('[l2d:neg=glasses, hat]');
     expect(stripComfyDirectives(encoded)).toBe('1girl, solo, silver hair');
+
+    // `pose: 'none'` never emits OpenPose directives
+    expect(encodeComfyDirectives('1girl', { pose: 'none', poseStrength: 0.8 })).not.toContain('[l2d:pose');
 
     // Explicit empty LoRA list encodes `none` so backend disables style LoRAs
     expect(encodeComfyDirectives('1girl', { loras: [] })).toContain('[l2d:loras=none]');

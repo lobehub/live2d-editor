@@ -52,6 +52,7 @@ import {
   humanizeParamKey,
   imageModelKey,
   isAnimeComfyModel,
+  LIVE2D_POSE_TEMPLATES,
   LOBEHUB_IMAGE_PROVIDER,
   referenceCapability,
   styleLoraHintKey,
@@ -71,6 +72,7 @@ import {
   hasCommunityRecipes,
   type ImageModelOption,
   listCommunityRecipes,
+  type Live2dPoseTemplate,
   toggleLikeCommunityRecipe,
 } from '../../../platform/index.ts';
 import { useAccount } from '../../account.tsx';
@@ -567,6 +569,45 @@ const styles = createStaticStyles(({ css }) => ({
     justify-content: space-between;
     gap: 4px;
   `,
+  poseBtn: css`
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    padding: 6px 4px;
+    border-radius: 8px;
+    border: 1px solid ${cssVar.colorBorderSecondary};
+    background: ${cssVar.colorBgContainer};
+    color: ${cssVar.colorTextSecondary};
+    font-size: 11px;
+    line-height: 1.25;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: border-color 150ms ease, background 150ms ease, color 150ms ease;
+
+    &:hover {
+      border-color: ${cssVar.colorBorder};
+      color: ${cssVar.colorText};
+    }
+  `,
+  poseBtnActive: css`
+    border-color: ${cssVar.colorPrimary};
+    background: ${cssVar.colorPrimaryBg};
+    color: ${cssVar.colorPrimary};
+    font-weight: 600;
+  `,
+  poseGrid: css`
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 6px;
+  `,
+  poseRack: css`
+    padding: 8px 12px;
+    border-radius: 10px;
+    border: 1px solid ${cssVar.colorBorderSecondary};
+    background: ${cssVar.colorFillQuaternary};
+  `,
   qaCard: css`
     width: 320px;
   `,
@@ -741,6 +782,41 @@ const styles = createStaticStyles(({ css }) => ({
     }
   `,
 }));
+
+function PoseSkeletonGlyph({ pose }: { pose: Live2dPoseTemplate }) {
+  if (pose === 'none') {
+    return (
+      <svg aria-hidden="true" fill="none" height={24} viewBox="0 0 24 24" width={24}>
+        <circle cx="12" cy="12" r="7" stroke="currentColor" strokeDasharray="3 2.5" strokeWidth="1.5" />
+        <circle cx="12" cy="12" fill="currentColor" r="1.5" />
+      </svg>
+    );
+  }
+  if (pose === 'a_pose') {
+    return (
+      <svg aria-hidden="true" fill="none" height={24} viewBox="0 0 24 24" width={24}>
+        <circle cx="12" cy="4.2" r="2.2" stroke="currentColor" strokeWidth="1.5" />
+        <path d="M12 6.6V13.4M8.2 8.4H15.8M8.2 8.4L5.6 14.2M15.8 8.4L18.4 14.2M10.2 13.4L9.5 21.2M13.8 13.4L14.5 21.2M10.2 13.4H13.8" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" />
+      </svg>
+    );
+  }
+  if (pose === 'half_live') {
+    return (
+      <svg aria-hidden="true" fill="none" height={24} viewBox="0 0 24 24" width={24}>
+        <circle cx="12" cy="6.2" r="3" stroke="currentColor" strokeWidth="1.5" />
+        <path d="M12 9.5V20M7 12.2H17M7 12.2L4.8 20.5M17 12.2L19.2 20.5" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" />
+        <path d="M4 21.2H20" stroke="currentColor" strokeDasharray="2 2" strokeWidth="1.2" />
+      </svg>
+    );
+  }
+  // chibi_stand: cute 2.8-head proportions
+  return (
+    <svg aria-hidden="true" fill="none" height={24} viewBox="0 0 24 24" width={24}>
+      <circle cx="12" cy="7.2" r="4.2" stroke="currentColor" strokeWidth="1.5" />
+      <path d="M12 11.6V16.6M8.6 13H15.4M8.6 13L5.6 16.2M15.4 13L18.4 16.2M10.3 16.6L9.8 21.2M13.7 16.6L14.2 21.2M10.3 16.6H13.7" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" />
+    </svg>
+  );
+}
 
 const shouldUseSegmented = (labels: string[], compact = false): boolean => {
   const maxCount = compact ? 3 : 4;
@@ -1502,6 +1578,8 @@ export function GeneratePane({
     polishError,
     polishUndo,
     polishing,
+    poseStrength,
+    poseTemplate,
     readiness,
     readinessLoading,
     referenceCap,
@@ -2229,6 +2307,62 @@ export function GeneratePane({
                   size={'small'}
                 />
               </Flexbox>
+
+              {/* Live2D OpenPose Skeleton Lock (WAI v17 / Dual Compare) */}
+              {waiLoraActive && (
+                <Flexbox className={styles.poseRack} data-testid="wb-pose-lock" gap={8}>
+                  <Flexbox align={'center'} gap={6} horizontal justify={'space-between'}>
+                    <Text fontSize={12} weight={500}>{t('wb.pose.title')}</Text>
+                    <Tag
+                      color={poseTemplate !== 'none' ? 'blue' : undefined}
+                      size={'small'}
+                      style={{ flex: 'none', fontSize: 10, lineHeight: '16px', margin: 0, paddingInline: 6 }}
+                    >
+                      {t('wb.pose.badge')}
+                    </Tag>
+                  </Flexbox>
+
+                  <div className={styles.poseGrid}>
+                    {LIVE2D_POSE_TEMPLATES.map((item) => {
+                      const activePose = poseTemplate === item.id;
+                      return (
+                        <Tooltip key={item.id} title={t(item.tipKey)}>
+                          <button
+                            aria-pressed={activePose}
+                            className={[styles.poseBtn, activePose ? styles.poseBtnActive : ''].filter(Boolean).join(' ')}
+                            data-pose-id={item.id}
+                            onClick={() => wb.setPoseTemplate(item.id)}
+                            type="button"
+                          >
+                            <PoseSkeletonGlyph pose={item.id} />
+                            <span>{t(item.shortKey)}</span>
+                          </button>
+                        </Tooltip>
+                      );
+                    })}
+                  </div>
+
+                  {poseTemplate !== 'none' && (
+                    <Flexbox data-testid="wb-pose-strength" gap={4}>
+                      <Flexbox align={'center'} horizontal justify={'space-between'}>
+                        <Tooltip title={t('wb.pose.strengthTip')}>
+                          <Text fontSize={11} type={'secondary'}>{t('wb.pose.strength')}</Text>
+                        </Tooltip>
+                        <Text className="mono" fontSize={11} type={'secondary'}>
+                          {poseStrength.toFixed(2)}
+                        </Text>
+                      </Flexbox>
+                      <Slider
+                        max={0.95}
+                        min={0.35}
+                        onChange={(val) => { if (typeof val === 'number') wb.setPoseStrength(val); }}
+                        step={0.05}
+                        value={poseStrength}
+                      />
+                    </Flexbox>
+                  )}
+                </Flexbox>
+              )}
 
               {/* Liblib-style Commercial-Safe LoRA Stack Rack (WAI v17 / Dual Compare) */}
               {waiLoraActive && (
@@ -3045,6 +3179,11 @@ export function GeneratePane({
                         {`${findCommercialLora(l.id)?.shortName ?? l.id} ${l.weight.toFixed(2)}`}
                       </span>
                     ))}
+                    {selectedCandidate.poseTemplate && selectedCandidate.poseTemplate !== 'none' && (
+                      <span className={styles.infoChip}>
+                        {`${t(`wb.pose.${selectedCandidate.poseTemplate}.short`)} ${(selectedCandidate.poseStrength ?? 0.72).toFixed(2)}`}
+                      </span>
+                    )}
                     {selectedCandidate.hiresFix && (
                       <span className={styles.infoChip}>{t('wb.info.hiresBadge')}</span>
                     )}

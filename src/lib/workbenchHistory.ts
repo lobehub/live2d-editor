@@ -1,4 +1,4 @@
-import type { CharacterArtStyle, CharacterFraming, RecipeLoraWeight } from '../platform/index.ts';
+import type { CharacterArtStyle, CharacterFraming, Live2dPoseTemplate, RecipeLoraWeight } from '../platform/index.ts';
 
 export interface PersistedCandidate {
   artStyle: CharacterArtStyle;
@@ -15,6 +15,8 @@ export interface PersistedCandidate {
   modelId?: string;
   modelName: string;
   negativePrompt?: string;
+  poseStrength?: number;
+  poseTemplate?: Live2dPoseTemplate;
   prompt: string;
   rigFriendly: boolean;
   seed?: number;
@@ -58,6 +60,8 @@ function sanitizeCandidate(raw: unknown): PersistedCandidate | null {
     ...(typeof r.modelId === 'string' ? { modelId: r.modelId } : {}),
     modelName: r.modelName,
     ...(typeof r.negativePrompt === 'string' ? { negativePrompt: r.negativePrompt } : {}),
+    ...(typeof r.poseStrength === 'number' ? { poseStrength: r.poseStrength } : {}),
+    ...(typeof r.poseTemplate === 'string' ? { poseTemplate: r.poseTemplate as Live2dPoseTemplate } : {}),
     prompt: r.prompt,
     rigFriendly: typeof r.rigFriendly === 'boolean' ? r.rigFriendly : true,
     ...(typeof r.seed === 'number' ? { seed: r.seed } : {}),

@@ -1,9 +1,11 @@
 import {
   type CharacterArtStyle,
+  type CharacterFraming,
   DEFAULT_MODEL,
   type ImageModelOption,
   type ImageModelParamConstraint,
   type ImageModelParamsSchema,
+  type Live2dPoseTemplate,
   type RecipeLoraWeight,
 } from '../platform/contract.ts';
 import type { ModelPricing } from './imageCost.ts';
@@ -140,7 +142,56 @@ export function formatModelShortName(modelId: string | undefined | null): string
   return id.length > 24 ? `${id.slice(0, 22)}…` : id;
 }
 
-const COMFY_DIRECTIVE_RE = /\s*\[l2d:(?:style|loras|neg|hires|denoise)=[^\]]*\]/gi;
+export interface Live2dPoseTemplateMeta {
+  defaultStrength: number;
+  framing: CharacterFraming | null;
+  id: Live2dPoseTemplate;
+  labelKey: string;
+  shortKey: string;
+  tipKey: string;
+}
+
+export const LIVE2D_POSE_TEMPLATES: readonly Live2dPoseTemplateMeta[] = [
+  {
+    defaultStrength: 0.72,
+    framing: null,
+    id: 'none',
+    labelKey: 'wb.pose.none',
+    shortKey: 'wb.pose.none',
+    tipKey: 'wb.pose.none.tip',
+  },
+  {
+    defaultStrength: 0.72,
+    framing: 'full',
+    id: 'a_pose',
+    labelKey: 'wb.pose.a_pose',
+    shortKey: 'wb.pose.a_pose.short',
+    tipKey: 'wb.pose.a_pose.tip',
+  },
+  {
+    defaultStrength: 0.72,
+    framing: 'half',
+    id: 'half_live',
+    labelKey: 'wb.pose.half_live',
+    shortKey: 'wb.pose.half_live.short',
+    tipKey: 'wb.pose.half_live.tip',
+  },
+  {
+    defaultStrength: 0.7,
+    framing: 'chibi',
+    id: 'chibi_stand',
+    labelKey: 'wb.pose.chibi_stand',
+    shortKey: 'wb.pose.chibi_stand.short',
+    tipKey: 'wb.pose.chibi_stand.tip',
+  },
+] as const;
+
+const LIVE2D_POSE_SET = new Set<string>(LIVE2D_POSE_TEMPLATES.map((p) => p.id));
+
+export const isLive2dPoseTemplate = (v: unknown): v is Live2dPoseTemplate =>
+  typeof v === 'string' && LIVE2D_POSE_SET.has(v);
+
+const COMFY_DIRECTIVE_RE = /\s*\[l2d:(?:style|loras|neg|hires|denoise|pose|pose_strength)=[^\]]*\]/gi;
 
 /** Removes `[l2d:...]` worker control directives from a prompt string for display or translation. */
 export const stripComfyDirectives = (prompt: string): string =>
@@ -153,6 +204,8 @@ export interface ComfyDirectiveOptions {
   /** Pass explicit array (including `[]` to disable LoRAs), or `undefined` to let backend resolve from style. */
   loras?: readonly RecipeLoraWeight[];
   negativePrompt?: string;
+  pose?: Live2dPoseTemplate;
+  poseStrength?: number;
 }
 
 /**
@@ -178,6 +231,12 @@ export function encodeComfyDirectives(prompt: string, opts: ComfyDirectiveOption
   }
   if (typeof opts.denoise === 'number' && Number.isFinite(opts.denoise)) {
     tags.push(`[l2d:denoise=${Math.max(0.25, Math.min(0.95, opts.denoise)).toFixed(2)}]`);
+  }
+  if (opts.pose && opts.pose !== 'none' && isLive2dPoseTemplate(opts.pose)) {
+    tags.push(`[l2d:pose=${opts.pose}]`);
+    if (typeof opts.poseStrength === 'number' && Number.isFinite(opts.poseStrength)) {
+      tags.push(`[l2d:pose_strength=${Math.max(0.25, Math.min(1.0, opts.poseStrength)).toFixed(2)}]`);
+    }
   }
   const cleanNeg = (opts.negativePrompt ?? '').replaceAll('[', '').replaceAll(']', '').replaceAll(/\s+/g, ' ').trim();
   if (cleanNeg) {

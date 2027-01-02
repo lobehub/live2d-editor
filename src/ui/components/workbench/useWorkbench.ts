@@ -17,6 +17,8 @@ import {
   findDualComparePair,
   imageModelKey,
   isAnimeComfyModel,
+  isLive2dPoseTemplate,
+  LIVE2D_POSE_TEMPLATES,
   pickDefaultImageModel,
   referenceCapability,
   WAI_ILLUSTRIOUS_V17_ID,
@@ -49,6 +51,7 @@ import {
   type GeneratedImage,
   type ImageModelOption,
   listImageModels,
+  type Live2dPoseTemplate,
   NotSignedInError,
   publishCommunityRecipe,
   type RecipeGenParams,
@@ -102,6 +105,8 @@ export interface SessionCandidate extends GeneratedImage {
   modelId?: string;
   modelName: string;
   negativePrompt?: string;
+  poseStrength?: number;
+  poseTemplate?: Live2dPoseTemplate;
   prompt: string;
   rigFriendly: boolean;
   seed?: number;
@@ -144,6 +149,8 @@ export function useWorkbench(active: boolean) {
   const [hiresFix, setHiresFix] = useState(true);
   const [denoise, setDenoise] = useState(0.68);
   const [rigFriendly, setRigFriendly] = useState(true);
+  const [poseTemplate, setPoseTemplateState] = useState<Live2dPoseTemplate>('none');
+  const [poseStrength, setPoseStrengthState] = useState(0.72);
   const [imageCount, setImageCount] = useState<1 | 2 | 4>(1);
   const [activeRecipe, setActiveRecipe] = useState<ActiveRecipeBanner | null>(null);
   const pendingModelIdRef = useRef<string | null>(null);
@@ -330,6 +337,18 @@ export function useWorkbench(active: boolean) {
     setCustomLoras(defaultLorasForArtStyle(next));
   }, []);
 
+  const setPoseTemplate = useCallback((next: Live2dPoseTemplate) => {
+    setPoseTemplateState(next);
+    const meta = LIVE2D_POSE_TEMPLATES.find((p) => p.id === next);
+    if (meta?.framing) {
+      setFraming(meta.framing);
+    }
+  }, []);
+
+  const setPoseStrength = useCallback((next: number) => {
+    setPoseStrengthState(Math.round(Math.max(0.25, Math.min(1.0, next)) * 20) / 20);
+  }, []);
+
   const addLora = useCallback((loraId: string) => {
     const spec = findCommercialLora(loraId);
     if (!spec) return;
@@ -457,6 +476,8 @@ export function useWorkbench(active: boolean) {
     );
     if (typeof gp?.hiresFix === 'boolean') setHiresFix(gp.hiresFix);
     if (typeof gp?.denoise === 'number') setDenoise(gp.denoise);
+    if (isLive2dPoseTemplate(gp?.poseTemplate)) setPoseTemplateState(gp.poseTemplate);
+    if (typeof gp?.poseStrength === 'number') setPoseStrength(gp.poseStrength);
 
     // Switch back to the recipe's model when available (or queue it until models finish loading)
     if (recipe.modelId) {
@@ -543,6 +564,8 @@ export function useWorkbench(active: boolean) {
     if (Array.isArray(cand.loras)) setCustomLoras(cand.loras);
     if (typeof cand.hiresFix === 'boolean') setHiresFix(cand.hiresFix);
     if (typeof cand.denoise === 'number') setDenoise(cand.denoise);
+    setPoseTemplateState(isLive2dPoseTemplate(cand.poseTemplate) ? cand.poseTemplate : 'none');
+    if (typeof cand.poseStrength === 'number') setPoseStrength(cand.poseStrength);
     if (cand.modelId) {
       const matched = models.find((m) => m.id === cand.modelId);
       if (matched) {
@@ -579,6 +602,9 @@ export function useWorkbench(active: boolean) {
         ...(typeof cand.denoise === 'number' ? { denoise: cand.denoise } : {}),
         ...(typeof cand.hiresFix === 'boolean' ? { hiresFix: cand.hiresFix } : {}),
         ...(cand.loras ? { loras: cand.loras } : {}),
+        ...(cand.poseTemplate && cand.poseTemplate !== 'none'
+          ? { poseStrength: cand.poseStrength ?? 0.72, poseTemplate: cand.poseTemplate }
+          : {}),
         rigFriendly: cand.rigFriendly,
         ...(typeof cand.seed === 'number' ? { seed: cand.seed } : {}),
         ...(typeof cand.steps === 'number' ? { steps: cand.steps } : {}),
@@ -786,12 +812,15 @@ export function useWorkbench(active: boolean) {
       const preparePromptForTarget = (targetModel: ImageModelOption): string => {
         const rawTargetPrompt = targetModel.id === WAI_ILLUSTRIOUS_V17_ID ? sdxlPrompt : fullPrompt;
         if (isAnimeComfyModel(targetModel.id)) {
+          const usePose = targetModel.id === WAI_ILLUSTRIOUS_V17_ID && poseTemplate !== 'none';
           return encodeComfyDirectives(rawTargetPrompt, {
             artStyle,
             denoise: uploadedUrls.length > 0 ? denoise : undefined,
             hiresFix: targetModel.id === WAI_ILLUSTRIOUS_V17_ID ? hiresFix : undefined,
             loras: targetModel.id === WAI_ILLUSTRIOUS_V17_ID ? customLoras : undefined,
             negativePrompt: cleanNeg || undefined,
+            pose: usePose ? poseTemplate : undefined,
+            poseStrength: usePose ? poseStrength : undefined,
           });
         }
         return cleanNeg ? appendNaturalNegativePrompt(rawTargetPrompt, cleanNeg) : rawTargetPrompt;
@@ -867,6 +896,8 @@ export function useWorkbench(active: boolean) {
           modelId: targetModel.id,
           modelName: targetModel.displayName,
           negativePrompt: cleanNeg || undefined,
+          poseStrength: targetModel.id === WAI_ILLUSTRIOUS_V17_ID && poseTemplate !== 'none' ? poseStrength : undefined,
+          poseTemplate: targetModel.id === WAI_ILLUSTRIOUS_V17_ID && poseTemplate !== 'none' ? poseTemplate : undefined,
           prompt: description.trim(),
           rigFriendly,
           seed: usedSeed,
@@ -908,6 +939,8 @@ export function useWorkbench(active: boolean) {
           modelId: selectedModel.id,
           modelName: selectedModel.displayName,
           negativePrompt: cleanNeg || undefined,
+          poseStrength: selectedModel.id === WAI_ILLUSTRIOUS_V17_ID && poseTemplate !== 'none' ? poseStrength : undefined,
+          poseTemplate: selectedModel.id === WAI_ILLUSTRIOUS_V17_ID && poseTemplate !== 'none' ? poseTemplate : undefined,
           prompt: description.trim(),
           rigFriendly,
           seed: usedSeed !== undefined ? usedSeed + idx : undefined,
@@ -947,7 +980,7 @@ export function useWorkbench(active: boolean) {
       setGenerationStartedAt(null);
       setPhase('error');
     }
-  }, [account, activeDualCompare, activeRecipe, artStyle, customLoras, denoise, description, dualComparePair, framing, hiresFix, imageCount, maxReferences, modelParams, negativePrompt, ratio, referenceCap, references, rigFriendly, selectedModel, studio]);
+  }, [account, activeDualCompare, activeRecipe, artStyle, customLoras, denoise, description, dualComparePair, framing, hiresFix, imageCount, maxReferences, modelParams, negativePrompt, poseStrength, poseTemplate, ratio, referenceCap, references, rigFriendly, selectedModel, studio]);
 
   const removeCandidate = useCallback((id: string) => {
     setCandidates((prev) => {
@@ -1201,6 +1234,8 @@ export function useWorkbench(active: boolean) {
     polishPrompt,
     polishUndo,
     polishing,
+    poseStrength,
+    poseTemplate,
     pricing,
     quality,
     ratio,
@@ -1237,6 +1272,8 @@ export function useWorkbench(active: boolean) {
     setModel,
     setModelParam,
     setNegativePrompt,
+    setPoseStrength,
+    setPoseTemplate,
     setQuality,
     setRatio,
     setReference,
