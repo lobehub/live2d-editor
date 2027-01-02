@@ -1,9 +1,9 @@
 import { Button, Flexbox, Input, Modal, Text } from '@lobehub/ui';
-import { ExternalLink, Link2, Upload } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { ExternalLink, Link2, RotateCcw, SlidersHorizontal, Upload } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 
-import { configuredAgentSplitUrl } from '../../../config.ts';
-import { normalizeImportUrl } from '../../../lib/importUrl.ts';
+import { configuredAgentSplitUrl, customAgentSplitUrl, setCustomAgentSplitUrl } from '../../../config.ts';
+import { normalizeAgentSplitUrl, normalizeImportUrl } from '../../../lib/importUrl.ts';
 import { fetchImportFile } from '../../../platform/index.ts';
 import { t } from '../../i18n.ts';
 import { useSnapshot, useStudio } from '../../store.tsx';
@@ -16,21 +16,65 @@ export interface AgentSplitModalProps {
 }
 
 /**
- * Embedded shared LobeHub Agent (e.g. `https://lobehub.com/a/live2d`) as a conversational character/look creation path.
+ * Embedded shared LobeHub Agent (e.g. `https://lobehub.com/a/live2d`, or a user-configured private heterogeneous Agent
+ * URL stored locally) as a conversational character/look creation path.
  * Users chat with the splitter agent directly inside the modal (or open it in a new tab) and load the resulting ZIP/PSD
  * onto the stage by pasting the download URL, picking the file, or dropping it onto the window.
  */
 export function AgentSplitModal({ onClose, open, target }: AgentSplitModalProps) {
   const studio = useStudio();
   const s = useSnapshot();
-  const agentUrl = configuredAgentSplitUrl();
+  const defaultAgentUrl = configuredAgentSplitUrl();
   const fileRef = useRef<HTMLInputElement>(null);
+  const [customUrl, setCustomUrl] = useState<string | undefined>(() => customAgentSplitUrl());
+  const [customOpen, setCustomOpen] = useState(false);
+  const [customDraft, setCustomDraft] = useState(() => customAgentSplitUrl() ?? '');
+  const [customError, setCustomError] = useState<string | null>(null);
   const [urlInput, setUrlInput] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [dropping, setDropping] = useState(false);
 
+  useEffect(() => {
+    if (!open) return;
+    const saved = customAgentSplitUrl();
+    setCustomUrl(saved);
+    setCustomDraft(saved ?? '');
+    setCustomError(null);
+  }, [open]);
+
+  const agentUrl = customUrl ?? defaultAgentUrl;
   if (!agentUrl) return null;
+
+  const saveCustomAgent = () => {
+    const trimmed = customDraft.trim();
+    if (!trimmed) {
+      setCustomAgentSplitUrl(null);
+      setCustomUrl(undefined);
+      setCustomDraft('');
+      setCustomError(null);
+      setCustomOpen(false);
+      return;
+    }
+    const normalized = normalizeAgentSplitUrl(trimmed);
+    if (!normalized) {
+      setCustomError(t('agentSplit.invalidAgentUrl'));
+      return;
+    }
+    setCustomAgentSplitUrl(normalized);
+    setCustomUrl(normalized);
+    setCustomDraft(normalized);
+    setCustomError(null);
+    setCustomOpen(false);
+  };
+
+  const resetCustomAgent = () => {
+    setCustomAgentSplitUrl(null);
+    setCustomUrl(undefined);
+    setCustomDraft('');
+    setCustomError(null);
+    setCustomOpen(false);
+  };
 
   const loadFiles = async (files: File[]) => {
     if (!files.length || busy) return;
@@ -108,15 +152,67 @@ export function AgentSplitModal({ onClose, open, target }: AgentSplitModalProps)
         <Flexbox gap={8} style={{ marginBottom: 10 }}>
           <Flexbox align={'center'} gap={8} horizontal justify={'space-between'} wrap={'wrap'}>
             <Text fontSize={12} type={'secondary'}>{t('agentSplit.hint')}</Text>
-            <Button
-              data-testid="agent-split-open-tab"
-              icon={ExternalLink}
-              onClick={() => window.open(agentUrl, '_blank', 'noopener,noreferrer')}
-              size={'small'}
-            >
-              {t('agentSplit.openTab')}
-            </Button>
+            <Flexbox align={'center'} gap={6} horizontal>
+              <Button
+                data-testid="agent-split-switch-agent"
+                icon={SlidersHorizontal}
+                onClick={() => {
+                  setCustomOpen((v) => !v);
+                  setCustomError(null);
+                }}
+                size={'small'}
+                variant={customUrl ? 'outline' : undefined}
+              >
+                {customUrl ? t('agentSplit.customAgentActive') : t('agentSplit.switchAgent')}
+              </Button>
+              <Button
+                data-testid="agent-split-open-tab"
+                icon={ExternalLink}
+                onClick={() => window.open(agentUrl, '_blank', 'noopener,noreferrer')}
+                size={'small'}
+              >
+                {t('agentSplit.openTab')}
+              </Button>
+            </Flexbox>
           </Flexbox>
+
+          {customOpen && (
+            <Flexbox gap={4}>
+              <Flexbox align={'center'} gap={8} horizontal wrap={'wrap'}>
+                <Input
+                  data-testid="agent-split-custom-agent-input"
+                  onChange={(e) => {
+                    setCustomDraft(e.target.value);
+                    if (customError) setCustomError(null);
+                  }}
+                  onPressEnter={saveCustomAgent}
+                  placeholder={t('agentSplit.customAgentPlaceholder')}
+                  size={'small'}
+                  style={{ flex: 1, minWidth: 240 }}
+                  value={customDraft}
+                />
+                <Button
+                  data-testid="agent-split-custom-agent-apply"
+                  onClick={saveCustomAgent}
+                  size={'small'}
+                  variant={'primary'}
+                >
+                  {t('agentSplit.applyAgent')}
+                </Button>
+                {customUrl && (
+                  <Button
+                    data-testid="agent-split-custom-agent-reset"
+                    icon={RotateCcw}
+                    onClick={resetCustomAgent}
+                    size={'small'}
+                  >
+                    {t('agentSplit.resetAgent')}
+                  </Button>
+                )}
+              </Flexbox>
+              {customError && <Text fontSize={12} type={'danger'}>{customError}</Text>}
+            </Flexbox>
+          )}
 
           <Flexbox align={'center'} gap={8} horizontal wrap={'wrap'}>
             <Input
