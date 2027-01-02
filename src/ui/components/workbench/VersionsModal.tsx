@@ -1,11 +1,34 @@
 import { Button, DropdownMenu, Flexbox, Modal, Tag, Text } from '@lobehub/ui';
 import { MoreHorizontal, Pencil, Pin, PinOff, RotateCcw, Trash2 } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import { listVersions, noteVersion, type ProjectRow, pinVersion, projectFileUrl, removeVersion, restoreVersion, type VersionRow } from '../../../platform/index.ts';
 import { localeOf, t, type Lang } from '../../i18n.ts';
 import { useSnapshot, useStudio } from '../../store.tsx';
+import { VersionListSkeleton } from '../LoadingSkeleton.tsx';
 import { NameModal } from '../NameModal.tsx';
+
+export type VersionListProject = Pick<ProjectRow, 'id' | 'name'> & { version?: number };
+
+export interface VersionListFetchState {
+  error: string;
+  key: string;
+  rows: VersionRow[];
+}
+
+export const versionListRequestKey = (projectId: string, lookId?: string): string => `${projectId}:${lookId ?? ''}`;
+
+/** Resolves what `VersionList` should display for the active `(projectId, lookId)` key without flashing stale rows. */
+export function resolveVersionListState(
+  fetched: VersionListFetchState | null,
+  requestKey: string,
+  actionError = '',
+): { error: string; loading: boolean; rows: VersionRow[] | null } {
+  if (!fetched || fetched.key !== requestKey) {
+    return { error: '', loading: true, rows: null };
+  }
+  return { error: actionError || fetched.error, loading: false, rows: fetched.rows };
+}
 
 const when = (iso: string, lang: Lang) => new Date(iso).toLocaleString(localeOf(lang));
 
@@ -19,34 +42,41 @@ export function VersionsModal({ lookId, onClose, project }: { lookId?: string; o
 }
 
 /** The version timeline for a single look (`形象`): shown inline in the Settings panel and in the versions dialog. */
-export function VersionList({ lookId, maxHeight, onOpen, project, rev }: { lookId?: string; maxHeight?: number; onOpen?: () => void; project: ProjectRow; rev?: number }) {
+export function VersionList({ lookId, maxHeight, onOpen, project, rev }: { lookId?: string; maxHeight?: number; onOpen?: () => void; project: VersionListProject; rev?: number }) {
   const studio = useStudio();
   const { lang, loading } = useSnapshot();
-  const [rows, setRows] = useState<VersionRow[] | null>(null);
-  const [error, setError] = useState('');
+  const [fetched, setFetched] = useState<VersionListFetchState | null>(null);
+  const [actionError, setActionError] = useState('');
+  const [reloadSeq, setReloadSeq] = useState(0);
   const [noting, setNoting] = useState<VersionRow | null>(null);
   const [busyVersion, setBusyVersion] = useState<number | null>(null);
   const id = project.id;
+  const requestKey = versionListRequestKey(id, lookId);
 
-  const load = useCallback(() => {
+  useEffect(() => {
     if (!id) return;
-    setError('');
-    listVersions(id, lookId).then(setRows, (e: Error) => { setError(e.message); setRows([]); });
-  }, [id, lookId, rev]);
-  useEffect(() => { load(); }, [load]);
-  useEffect(() => { setRows(null); }, [id, lookId]);
+    let live = true;
+    setActionError('');
+    listVersions(id, lookId).then(
+      (next) => { if (live) setFetched({ error: '', key: requestKey, rows: next }); },
+      (e: Error) => { if (live) setFetched({ error: e.message, key: requestKey, rows: [] }); },
+    );
+    return () => { live = false; };
+  }, [id, lookId, reloadSeq, requestKey, rev]);
+
+  const { error, loading: loadingVersions, rows } = resolveVersionListState(fetched, requestKey, actionError);
 
   const run = async (version: number, job: () => Promise<unknown>) => {
     if (busyVersion !== null) return;
     setBusyVersion(version);
-    setError('');
+    setActionError('');
     try {
       await job();
       studio.touchProjects();
-      // When `rev` is controlled by the parent (`s.projectsRev`), `touchProjects()` already re-triggers `load` via `rev`.
-      if (rev === undefined) load();
+      // When `rev` is controlled by the parent (`s.projectsRev`), `touchProjects()` already re-triggers the effect via `rev`.
+      if (rev === undefined) setReloadSeq((n) => n + 1);
     } catch (e) {
-      setError((e as Error).message);
+      setActionError((e as Error).message);
     } finally {
       setBusyVersion(null);
     }
@@ -56,13 +86,13 @@ export function VersionList({ lookId, maxHeight, onOpen, project, rev }: { lookI
     <>
       <Flexbox data-testid="versions" gap={8} style={maxHeight ? { maxHeight, overflowY: 'auto' } : undefined}>
         {error && <Text type={'danger'}>{error}</Text>}
-        {rows === null && <Text fontSize={12} type={'secondary'}>{t('proj.loading')}</Text>}
+        {loadingVersions && <VersionListSkeleton />}
         {rows !== null && rows.length === 0 && !error && (
           <Text fontSize={12} type={'secondary'}>{t('ver.lookEmpty')}</Text>
         )}
         {rows?.map((v, idx) => {
           const effectiveLookId = v.lookId ?? lookId;
-          const current = v.current ?? (lookId ? idx === 0 : v.version === project.version);
+          const current = v.current ?? (lookId || project.version === undefined ? idx === 0 : v.version === project.version);
           const busy = busyVersion === v.version;
           const anyBusy = busyVersion !== null || loading;
           return (

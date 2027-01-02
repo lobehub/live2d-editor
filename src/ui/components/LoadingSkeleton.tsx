@@ -170,6 +170,37 @@ export function SplitSkeleton({
   );
 }
 
+const VERSION_SKELETON_META_WIDTHS = ['92%', '76%'];
+
+/** version history rows while loading: thumbnail, version/meta lines and open/more action placeholders */
+export function VersionListSkeleton({ count = 2 }: { count?: number }) {
+  const rows = VERSION_SKELETON_META_WIDTHS.slice(0, Math.max(1, count));
+  return (
+    <Flexbox aria-busy="true" data-testid="versions-skeleton" gap={8}>
+      {rows.map((metaW, i) => (
+        <Flexbox
+          align={'center'}
+          gap={10}
+          horizontal
+          key={i}
+          style={{ borderBottom: '1px solid rgba(128,128,128,.2)', paddingBottom: 8 }}
+        >
+          <Skeleton height={56} radius={6} style={{ flex: 'none' }} width={42} />
+          <Flexbox flex={1} gap={6} style={{ minWidth: 0 }}>
+            <Flexbox align={'center'} gap={6} horizontal>
+              <Skeleton height={16} radius={4} style={{ flex: 'none' }} width={28} />
+              {i === 0 && <Skeleton height={18} radius={4} style={{ flex: 'none' }} width={36} />}
+            </Flexbox>
+            <Skeleton height={12} radius={4} width={metaW} />
+          </Flexbox>
+          <Skeleton height={24} radius={6} style={{ flex: 'none' }} width={48} />
+          <Skeleton height={24} radius={6} style={{ flex: 'none' }} width={24} />
+        </Flexbox>
+      ))}
+    </Flexbox>
+  );
+}
+
 export function StageSkeleton() {
   return (
     <div data-testid="stage-skeleton" style={{ alignItems: 'center', display: 'flex', inset: 0, justifyContent: 'center', pointerEvents: 'none', position: 'absolute' }}>
