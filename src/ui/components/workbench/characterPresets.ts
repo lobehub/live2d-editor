@@ -9,13 +9,23 @@ import guofengJadeCover from '../../assets/presets/guofeng-jade.webp';
 import impastoWitchCover from '../../assets/presets/impasto-witch.webp';
 import koreanIdolCover from '../../assets/presets/korean-idol.webp';
 import mintEarsCoutureCover from '../../assets/presets/mint-ears-couture.webp';
+import modelAbyssWhaleCover from '../../assets/presets/model-abyss-whale.webp';
+import modelCrimsonVampCover from '../../assets/presets/model-crimson-vamp.webp';
+import modelLunarLobeCover from '../../assets/presets/model-lunar-lobe.webp';
+import modelObsidianMaidCover from '../../assets/presets/model-obsidian-maid.webp';
+import modelPorcelainFanCover from '../../assets/presets/model-porcelain-fan.webp';
+import modelStarlightNekoCover from '../../assets/presets/model-starlight-neko.webp';
+import modelSunflowerOracleCover from '../../assets/presets/model-sunflower-oracle.webp';
+import modelVioletDragonCover from '../../assets/presets/model-violet-dragon.webp';
 import retroSailorCover from '../../assets/presets/retro-sailor.webp';
 import streetWolfBoyCover from '../../assets/presets/street-wolf-boy.webp';
 
-export type PresetGenderFilter = 'all' | CharacterGender;
+export type PresetCollection = 'ai_models';
+export type PresetGenderFilter = 'all' | PresetCollection | CharacterGender;
 
 export interface VisualCharacterPreset {
   artStyle: CharacterArtStyle;
+  collection?: PresetCollection;
   cover: string;
   /** Crisp English Danbooru-tag prompt automatically sent to SDXL/Illustrious engines (`wai-illustrious-v17`). */
   danbooruPrompt: string;
@@ -30,16 +40,137 @@ export interface VisualCharacterPreset {
 
 export const PRESET_GENDER_FILTERS: readonly { id: PresetGenderFilter; labelKey: string }[] = [
   { id: 'all', labelKey: 'wb.preset.cat.all' },
+  { id: 'ai_models', labelKey: 'wb.preset.cat.aiModels' },
+  { id: 'girl', labelKey: 'wb.preset.gender.girl' },
+  { id: 'boy', labelKey: 'wb.preset.gender.boy' },
+  { id: 'chibi', labelKey: 'wb.preset.gender.chibi' },
+];
+
+export const COMMUNITY_GENDER_FILTERS: readonly { id: 'all' | CharacterGender; labelKey: string }[] = [
+  { id: 'all', labelKey: 'wb.preset.cat.all' },
   { id: 'girl', labelKey: 'wb.preset.gender.girl' },
   { id: 'boy', labelKey: 'wb.preset.gender.boy' },
   { id: 'chibi', labelKey: 'wb.preset.gender.chibi' },
 ];
 
 /**
- * 12 commercial-grade Live2D character presets (3×4 grid, zero orphan cards) covering all 7 art styles
- * and all 5 commercial-verified WAI v17 LoRA presets, with bilingual UI copy + tested Danbooru prompts.
+ * 20 commercial-grade Live2D character presets (5×4 grid, zero orphan cards):
+ * - 8 original "AI Companion" Live2D full-body A-Pose personas (2×4 grid under the AI Companion filter)
+ * - 12 signature haute-couture / boy / chibi presets covering all 7 art styles & 5 commercial WAI v17 LoRAs
  */
 export const VISUAL_CHARACTER_PRESETS: readonly VisualCharacterPreset[] = [
+  {
+    artStyle: 'korean_soft',
+    collection: 'ai_models',
+    cover: modelVioletDragonCover,
+    danbooruPrompt:
+      '1girl, solo, gentle warm smile, long flowing silver-white wavy hair, small translucent pastel-lavender curved dragon horns, delicate pointed elf ears, bright sparkling violet-amethyst anime eyes, pale milky porcelain skin, soft peach blush, ivory-white and soft-lavender layered lace off-shoulder fairy gown, sheer ruffled sleeves, lavender satin waist ribbons and chest bow, pearl drop accents, white lace strapped heels, crisp satin and lace folds',
+    framing: 'full',
+    gender: 'girl',
+    id: 'model-violet-dragon',
+    nameKey: 'wb.preset.modelVioletDragon.name',
+    promptKey: 'wb.preset.modelVioletDragon.prompt',
+    recommendedRatio: '3:4',
+    tagsKey: 'wb.preset.modelVioletDragon.tags',
+  },
+  {
+    artStyle: 'korean_soft',
+    collection: 'ai_models',
+    cover: modelStarlightNekoCover,
+    danbooruPrompt:
+      '1girl, solo, bright cheerful smile, periwinkle-blue to lavender-purple gradient wavy twintails, fluffy violet-blue cat ears, iridescent four-point star hairpin, sparkling heterochromia anime eyes with one golden-amber and one rose-pink eye, pale milky porcelain skin, soft blush, midnight-indigo and lavender ruffled off-shoulder starlight idol dress, golden four-point star constellation embroidery, layered starry pleated skirt, frilled navy knee socks, indigo Mary Jane shoes',
+    framing: 'full',
+    gender: 'girl',
+    id: 'model-starlight-neko',
+    nameKey: 'wb.preset.modelStarlightNeko.name',
+    promptKey: 'wb.preset.modelStarlightNeko.prompt',
+    recommendedRatio: '3:4',
+    tagsKey: 'wb.preset.modelStarlightNeko.tags',
+  },
+  {
+    artStyle: 'korean_soft',
+    collection: 'ai_models',
+    cover: modelObsidianMaidCover,
+    danbooruPrompt:
+      '1girl, solo, calm confident slight smile, sleek long flowing jet-black hair, delicate white-lace gothic maid headdress, silver geometric diamond hair clip on bangs, luminous crimson-ruby anime eyes, pale milky porcelain skin, obsidian-black and crisp-white layered haute-couture gothic maid dress, tailored corset bodice, sapphire-blue diamond chest brooch, black satin bows on white-cuffed sleeves, tiered lace ruffled skirt, white over-knee stockings, black buckled heels',
+    framing: 'full',
+    gender: 'girl',
+    id: 'model-obsidian-maid',
+    nameKey: 'wb.preset.modelObsidianMaid.name',
+    promptKey: 'wb.preset.modelObsidianMaid.prompt',
+    recommendedRatio: '3:4',
+    tagsKey: 'wb.preset.modelObsidianMaid.tags',
+  },
+  {
+    artStyle: 'korean_soft',
+    collection: 'ai_models',
+    cover: modelAbyssWhaleCover,
+    danbooruPrompt:
+      '1girl, solo, gentle sweet smile, flowing deep ocean-blue hair with aqua-white inner highlights, cute ahoge, translucent blue-and-white aquatic whale-fin ear ornaments, white-lace headband with sky-blue satin bow, clear sparkling sapphire-blue anime eyes, pale milky porcelain skin, deep-navy and crisp-white nautical puff-sleeve maid dress, pearl-accented sailor-lace collar, sapphire teardrop brooch, navy waist bow, ruffled white apron with sea-wave trim, white frilled socks, navy ribbon Mary Janes',
+    framing: 'full',
+    gender: 'girl',
+    id: 'model-abyss-whale',
+    nameKey: 'wb.preset.modelAbyssWhale.name',
+    promptKey: 'wb.preset.modelAbyssWhale.prompt',
+    recommendedRatio: '3:4',
+    tagsKey: 'wb.preset.modelAbyssWhale.tags',
+  },
+  {
+    artStyle: 'korean_soft',
+    collection: 'ai_models',
+    cover: modelSunflowerOracleCover,
+    danbooruPrompt:
+      '1girl, solo, kind gentle warm smile, long silky sunset-orange hair flowing past waist, ornate golden sunflower and black velvet ribbon hair ornament, bright warm amber-honey anime eyes, pale milky porcelain skin, soft peach blush, ivory-cream modern-kimono high-waist dress adorned with terracotta-orange botanical sunburst flower patterns, wide airy cream sleeves, neat black satin waist sash with gold trim, sheer ivory stockings, warm cream lace-up ankle boots',
+    framing: 'full',
+    gender: 'girl',
+    id: 'model-sunflower-oracle',
+    nameKey: 'wb.preset.modelSunflowerOracle.name',
+    promptKey: 'wb.preset.modelSunflowerOracle.prompt',
+    recommendedRatio: '3:4',
+    tagsKey: 'wb.preset.modelSunflowerOracle.tags',
+  },
+  {
+    artStyle: 'guofeng',
+    collection: 'ai_models',
+    cover: modelPorcelainFanCover,
+    danbooruPrompt:
+      '1girl, solo, composed graceful smile, rich cobalt-blue long hair with delicate side braid, white porcelain-blossom hair ornament with pearl drops, soft periwinkle-violet anime eyes, pale milky porcelain skin, white-and-cobalt blue-and-white porcelain patterned modern Chinese guofeng hanfu dress, mandarin collar, silver-blue cloud and floral embroidery, airy wide pleated sleeves, cobalt silk waist sash with carved jade tassel pendant, embroidered white flat shoes',
+    framing: 'full',
+    gender: 'girl',
+    id: 'model-porcelain-fan',
+    nameKey: 'wb.preset.modelPorcelainFan.name',
+    promptKey: 'wb.preset.modelPorcelainFan.prompt',
+    recommendedRatio: '3:4',
+    tagsKey: 'wb.preset.modelPorcelainFan.tags',
+  },
+  {
+    artStyle: 'semi_impasto',
+    collection: 'ai_models',
+    cover: modelCrimsonVampCover,
+    danbooruPrompt:
+      '1girl, solo, cute confident slight smirk, bright golden-blonde high twintails tied with black satin ribbons, miniature black-and-gold gothic crown with ruby gem, tiny pointed elf ears, clear sparkling sky-blue anime eyes, pale porcelain skin, velvet-black and deep-crimson gothic lolita dress with gold filigree trim, ruby heart choker, layered crimson-and-black lace petticoat skirt, black lace thigh-high stockings, black gothic platform shoes',
+    framing: 'full',
+    gender: 'girl',
+    id: 'model-crimson-vamp',
+    nameKey: 'wb.preset.modelCrimsonVamp.name',
+    promptKey: 'wb.preset.modelCrimsonVamp.prompt',
+    recommendedRatio: '3:4',
+    tagsKey: 'wb.preset.modelCrimsonVamp.tags',
+  },
+  {
+    artStyle: 'cel',
+    collection: 'ai_models',
+    cover: modelLunarLobeCover,
+    danbooruPrompt:
+      '1girl, solo, gentle serene smile, luminous silver-white layered shoulder-length hair with ice-blue inner highlights, floating silver crescent-moon and orbital-ring hairpin, radiant starry cyan-violet anime eyes, pale porcelain skin, obsidian-black and pearl-white futuristic academy pleated dress with crisp asymmetrical collar, sleek fitted belt with silver crescent moon charm, white sheer tights, minimalist silver-white mid-calf boots',
+    framing: 'full',
+    gender: 'girl',
+    id: 'model-lunar-lobe',
+    nameKey: 'wb.preset.modelLunarLobe.name',
+    promptKey: 'wb.preset.modelLunarLobe.prompt',
+    recommendedRatio: '3:4',
+    tagsKey: 'wb.preset.modelLunarLobe.tags',
+  },
   {
     artStyle: 'korean_soft',
     cover: mintEarsCoutureCover,
