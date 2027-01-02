@@ -79,6 +79,7 @@ import { useAccount } from '../../account.tsx';
 import { t } from '../../i18n.ts';
 import { ArtworkPickerModal } from './ArtworkPicker.tsx';
 import {
+  COMMUNITY_GENDER_FILTERS,
   PRESET_GENDER_FILTERS,
   type PresetGenderFilter,
   VISUAL_CHARACTER_PRESETS,
@@ -1718,8 +1719,10 @@ export function GeneratePane({
     setCommunityLoading(true);
     setCommunityError('');
     try {
+      const communityGender =
+        genderFilter === 'all' || genderFilter === 'ai_models' ? undefined : genderFilter;
       const items = await listCommunityRecipes({
-        gender: genderFilter === 'all' ? undefined : genderFilter,
+        gender: communityGender,
         query: communityQuery.trim() || undefined,
         sort: communitySort,
         style: communityStyle === 'all' ? undefined : communityStyle,
@@ -1838,7 +1841,9 @@ export function GeneratePane({
   const framingOptions = CHARACTER_FRAMINGS.map((f) => ({ label: t(`wb.framing.${f}`), value: f }));
   const filteredPresets = genderFilter === 'all'
     ? VISUAL_CHARACTER_PRESETS
-    : VISUAL_CHARACTER_PRESETS.filter((p) => p.gender === genderFilter);
+    : genderFilter === 'ai_models'
+      ? VISUAL_CHARACTER_PRESETS.filter((p) => p.collection === 'ai_models')
+      : VISUAL_CHARACTER_PRESETS.filter((p) => p.gender === genderFilter);
 
   const frame = estimatePreviewAspectRatio(modelParams);
   const requiredUsd = totalCredits !== undefined ? totalCredits / CREDITS_PER_DOLLAR : undefined;
@@ -2970,8 +2975,9 @@ export function GeneratePane({
             <>
               <Flexbox align={'center'} className={styles.stageSubBar} gap={12} horizontal justify={'space-between'} wrap={'wrap'}>
                 <Flexbox gap={6} horizontal wrap={'wrap'}>
-                  {PRESET_GENDER_FILTERS.map((cat) => {
-                    const on = genderFilter === cat.id;
+                  {COMMUNITY_GENDER_FILTERS.map((cat) => {
+                    const effectiveCommunityGender = genderFilter === 'ai_models' ? 'all' : genderFilter;
+                    const on = effectiveCommunityGender === cat.id;
                     return (
                       <button
                         aria-pressed={on}

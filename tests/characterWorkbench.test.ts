@@ -89,9 +89,10 @@ describe('structured character prompt builder & AI polish', () => {
     });
   });
 
-  it('provides 12 commercial character presets covering all 7 styles, genders, and Danbooru prompts', () => {
-    expect(VISUAL_CHARACTER_PRESETS).toHaveLength(12);
-    expect(PRESET_GENDER_FILTERS.map((f) => f.id)).toEqual(['all', 'girl', 'boy', 'chibi']);
+  it('provides 20 commercial character presets (8 AI companions + 12 core styles) covering all 7 styles, genders, and Danbooru prompts', () => {
+    expect(VISUAL_CHARACTER_PRESETS).toHaveLength(20);
+    expect(VISUAL_CHARACTER_PRESETS.filter((p) => p.collection === 'ai_models')).toHaveLength(8);
+    expect(PRESET_GENDER_FILTERS.map((f) => f.id)).toEqual(['all', 'ai_models', 'girl', 'boy', 'chibi']);
     const ids = new Set<string>();
     const genders = new Set<string>();
     const styles = new Set<string>();
