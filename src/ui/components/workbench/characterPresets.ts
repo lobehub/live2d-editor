@@ -158,11 +158,11 @@ export const VISUAL_CHARACTER_PRESETS: readonly VisualCharacterPreset[] = [
     tagsKey: 'wb.preset.modelCrimsonVamp.tags',
   },
   {
-    artStyle: 'cel',
+    artStyle: 'korean_soft',
     collection: 'ai_models',
     cover: modelLunarLobeCover,
     danbooruPrompt:
-      '1girl, solo, gentle serene smile, luminous silver-white layered shoulder-length hair with ice-blue inner highlights, floating silver crescent-moon and orbital-ring hairpin, radiant starry cyan-violet anime eyes, pale porcelain skin, obsidian-black and pearl-white futuristic academy pleated dress with crisp asymmetrical collar, sleek fitted belt with silver crescent moon charm, white sheer tights, minimalist silver-white mid-calf boots',
+      '1girl, solo, gentle serene smile, long wavy silver-white hair with starry-indigo inner gradient and black satin side ribbons, delicate silver crescent-moon halo tiara with pearl chains, radiant sparkling cyan-blue anime eyes, pale milky porcelain skin, soft peach blush, obsidian-black and midnight-indigo celestial constellation ruffled dress with sheer starry puff sleeves, pearl chest chains, crescent moon bow brooch, white lace-trimmed knee socks, black Mary Jane shoes with silver crescent buckles',
     framing: 'full',
     gender: 'girl',
     id: 'model-lunar-lobe',
