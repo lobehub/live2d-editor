@@ -18,6 +18,7 @@ import {
   Search,
   Share2,
   Sparkles,
+  Store,
   Trash2,
   Unlock,
   Upload,
@@ -107,7 +108,7 @@ const styles = createStaticStyles(({ css }) => ({
     display: flex;
     align-items: center;
     justify-content: center;
-    padding: 24px 28px;
+    padding: 24px 32px;
   `,
   checkerBg: css`
     /* lobe-design-ignore LOBE-RAW-COLOR: transparency checkerboard canvas surface for inspecting character edge cutouts */
@@ -174,10 +175,10 @@ const styles = createStaticStyles(({ css }) => ({
   `,
   compareGrid: css`
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 16px;
+    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    gap: 20px;
     width: 100%;
-    max-width: 620px;
+    max-width: 1080px;
     max-height: 100%;
     overflow-y: auto;
     padding: 4px;
@@ -272,16 +273,22 @@ const styles = createStaticStyles(({ css }) => ({
     background: ${cssVar.colorBgContainer};
   `,
   consoleFoot: css`
+    flex: none;
     padding: 16px 20px;
     border-top: 1px solid ${cssVar.colorBorderSecondary};
     background: ${cssVar.colorBgContainer};
   `,
   consoleScroll: css`
+    scrollbar-gutter: stable;
     flex: 1;
     min-height: 0;
     overflow-y: auto;
     padding: 20px;
     scrollbar-width: thin;
+  `,
+  consoleSection: css`
+    padding-top: 16px;
+    border-top: 1px solid ${cssVar.colorSplit};
   `,
   darkCanvas: css`
     /* lobe-design-ignore LOBE-RAW-COLOR: dark photographic studio backdrop for inspecting white-fringe artifacts */
@@ -335,7 +342,8 @@ const styles = createStaticStyles(({ css }) => ({
     }
   `,
   infoBar: css`
-    padding: 8px 16px;
+    flex: none;
+    padding: 8px 20px;
     border-top: 1px solid ${cssVar.colorBorderSecondary};
     background: ${cssVar.colorBgElevated};
   `,
@@ -391,6 +399,7 @@ const styles = createStaticStyles(({ css }) => ({
   `,
   likeBtn: css`
     display: inline-flex;
+    flex: none;
     align-items: center;
     gap: 4px;
     border: 0;
@@ -399,6 +408,8 @@ const styles = createStaticStyles(({ css }) => ({
     background: ${cssVar.colorBgMask};
     color: ${cssVar.colorTextLightSolid};
     font-size: 11px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
     cursor: pointer;
   `,
   likeBtnActive: css`
@@ -427,11 +438,10 @@ const styles = createStaticStyles(({ css }) => ({
     overflow: hidden;
     display: flex;
     flex-direction: column;
-    transition: border-color 150ms ease, transform 150ms ease;
+    transition: border-color 150ms ease, box-shadow 150ms ease;
 
     &:hover {
       border-color: ${cssVar.colorBorder};
-      transform: translateY(-2px);
     }
 
     &:hover [data-preset-actions],
@@ -441,14 +451,11 @@ const styles = createStaticStyles(({ css }) => ({
 
     @media (prefers-reduced-motion: reduce) {
       transition: none;
-
-      &:hover {
-        transform: none;
-      }
     }
   `,
   presetCardActive: css`
     border-color: ${cssVar.colorPrimary};
+    box-shadow: 0 0 0 1px ${cssVar.colorPrimary};
   `,
   presetCatBtn: css`
     flex: none;
@@ -488,20 +495,17 @@ const styles = createStaticStyles(({ css }) => ({
     line-height: 14px;
   `,
   presetGallery: css`
+    scrollbar-gutter: stable;
     flex: 1;
     min-height: 0;
     overflow-y: auto;
-    padding: 16px 20px 20px;
+    padding: 20px 24px 28px;
     scrollbar-width: thin;
   `,
   presetGrid: css`
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
     gap: 16px;
-
-    @media (max-width: 1020px) {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
   `,
   presetMeta: css`
     padding: 12px;
@@ -570,12 +574,36 @@ const styles = createStaticStyles(({ css }) => ({
     display: flex;
     flex-direction: column;
     min-height: 0;
+    overflow: hidden;
     background: ${cssVar.colorBgLayout};
   `,
-  stageBar: css`
-    padding: 12px 20px;
+  stageSubBar: css`
+    flex: none;
+    padding: 12px 24px;
     border-bottom: 1px solid ${cssVar.colorBorderSecondary};
     background: ${cssVar.colorBgContainer};
+  `,
+  studioHeader: css`
+    display: flex;
+    flex: none;
+    gap: 16px;
+    align-items: center;
+    justify-content: space-between;
+    height: 52px;
+    padding: 0 16px 0 20px;
+    border-bottom: 1px solid ${cssVar.colorBorderSecondary};
+    background: ${cssVar.colorBgContainer};
+  `,
+  studioShell: css`
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: ${cssVar.colorBgLayout};
+    color: ${cssVar.colorText};
   `,
   stageImg: css`
     width: 100%;
@@ -625,15 +653,14 @@ const styles = createStaticStyles(({ css }) => ({
     background: #ffffff;
   `,
   workbench: css`
+    flex: 1;
+    min-height: 0;
     display: grid;
-    grid-template-columns: 420px minmax(0, 1fr);
-    height: min(740px, 84vh);
-    min-height: 560px;
+    grid-template-columns: 400px minmax(0, 1fr);
+    overflow: hidden;
 
-    @media (max-width: 880px) {
+    @media (max-width: 960px) {
       grid-template-columns: 1fr;
-      height: auto;
-      max-height: 84vh;
       overflow-y: auto;
     }
   `,
@@ -996,7 +1023,7 @@ function ColdStartProgressCard({
   ];
 
   return (
-    <Flexbox className={styles.progressCard} data-testid="wb-coldstart-progress" gap={14}>
+    <Flexbox className={styles.progressCard} data-testid="wb-coldstart-progress" gap={12}>
       <Flexbox align={'center'} gap={8} horizontal justify={'space-between'}>
         <Flexbox align={'center'} gap={8} horizontal>
           <Loader2 size={16} style={{ color: cssVar.colorPrimary, flex: 'none' }} />
@@ -1220,8 +1247,8 @@ function CommunityRecipeDetailModal({
 
   return (
     <Modal footer={null} onCancel={onClose} open={Boolean(recipe)} title={recipe.title} width={560}>
-      <Flexbox gap={14}>
-        <Flexbox gap={14} horizontal style={{ alignItems: 'flex-start' }}>
+      <Flexbox gap={16}>
+        <Flexbox gap={16} horizontal style={{ alignItems: 'flex-start' }}>
           <img
             alt={recipe.title}
             src={recipe.coverUrl}
@@ -1235,7 +1262,7 @@ function CommunityRecipeDetailModal({
               width: 148,
             }}
           />
-          <Flexbox flex={1} gap={10} style={{ minWidth: 0 }}>
+          <Flexbox flex={1} gap={12} style={{ minWidth: 0 }}>
             <Flexbox gap={4} horizontal wrap={'wrap'}>
               <Tag color={'blue'} size={'small'} style={{ margin: 0 }}>{formatModelShortName(recipe.modelId)}</Tag>
               <Tag color={'purple'} size={'small'} style={{ margin: 0 }}>{t(`wb.style.${recipe.artStyle}`)}</Tag>
@@ -1326,12 +1353,23 @@ function CommunityRecipeDetailModal({
 }
 
 /**
- * Professional Live2D Character Creation Workbench:
- * - Left console (4 airy zones): character prompt + active recipe badge + AI polish, framing & art style + rig toggle,
- *   lightweight multi-reference bar (supports auto-attached preset/community cover as style reference), and model/batch/schema settings.
- * - Right stage (multi-mode): 9 commercial-grade Official Live2D Presets + Community Remix Hub + calm Inspection Stage & unified dock.
+ * Full-screen Live2D Character Creation Workbench:
+ * - Unified 52px Studio Header: title + mode switcher (Presets / Community / Preview) + contextual stage tools + Close.
+ * - Left Console (400px, 3 Gestalt sections separated by hairline dividers):
+ *   1) Character description (Cmd/Ctrl+Enter shortcut) + active recipe pill + AI polish + collapsible negative prompt
+ *   2) Framing, Art Style, Live2D rig-friendly pose, compact LoRA stack rack & multi-reference bar
+ *   3) Curated character engine select, batch count, dual-engine compare, 1.5x Hires.fix / denoise & model params
+ * - Right Full-screen Stage: responsive 4-column Presets/Community gallery or distraction-free Inspection Stage + PNG Info + Dock.
  */
-export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => void; wb: Workbench }) {
+export function GeneratePane({
+  onAiSplit,
+  onClose,
+  wb,
+}: {
+  onAiSplit: (url: string) => void;
+  onClose?: () => void;
+  wb: Workbench;
+}) {
   const [picking, setPicking] = useState(false);
   const [sharingModal, setSharingModal] = useState(false);
   const [showMoreParams, setShowMoreParams] = useState(false);
@@ -1569,169 +1607,314 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
     },
   ];
 
+  const canGenerate = Boolean(description.trim()) && !busy && (dualCompare || !missingRequiredRef);
+  const triggerGenerate = () => {
+    if (!canGenerate) return;
+    setStageMode('preview');
+    void wb.run();
+  };
+
   return (
-    <Gate flush intent={{ modal: 'generate' }} wb={wb}>
-      <div className={styles.workbench}>
-        {/* Left Creation Console — 4 airy zones */}
-        <div className={styles.console}>
-          <Flexbox className={styles.consoleScroll} gap={20}>
-            {/* Zone 1: Character Description (Hero) */}
-            <Flexbox gap={8}>
-              <Flexbox align={'center'} gap={8} horizontal justify={'space-between'}>
-                <Flexbox align={'center'} gap={6} horizontal style={{ minWidth: 0 }}>
-                  <Text fontSize={13} weight={600}>{t('wb.prompt')}</Text>
-                  {animeComfyActive && (
-                    <Tag color={'blue'} size={'small'} style={{ flex: 'none', fontSize: 10, lineHeight: '16px', margin: 0 }}>
-                      {t('wb.prompt.cnAutoTag')}
-                    </Tag>
-                  )}
-                </Flexbox>
-                <Flexbox align={'center'} gap={4} horizontal>
-                  {polishUndo !== null && (
-                    <Button
-                      icon={RotateCcw}
-                      onClick={wb.undoPolish}
-                      size={'small'}
-                      variant={'text'}
-                    >
-                      {t('wb.polishUndo')}
-                    </Button>
-                  )}
-                  <Button
-                    disabled={!description.trim() || polishing || busy}
-                    icon={Sparkles}
-                    id="wb-ai-polish"
-                    loading={polishing}
-                    onClick={() => void wb.polishPrompt()}
-                    size={'small'}
-                  >
-                    {polishing ? t('wb.polishing') : t('wb.polish')}
-                  </Button>
-                </Flexbox>
-              </Flexbox>
+    <div className={styles.studioShell}>
+      {/* Unified 52px Full-Screen Studio Header (mirrors Creator Community shell) */}
+      <header className={styles.studioHeader}>
+        <Flexbox align={'center'} gap={12} horizontal style={{ minWidth: 0 }}>
+          <Flexbox align={'center'} gap={8} horizontal style={{ flex: 'none' }}>
+            <Sparkles size={16} style={{ color: cssVar.colorPrimary, flex: 'none' }} />
+            <Text fontSize={14} style={{ whiteSpace: 'nowrap' }} weight={600}>
+              {t('wb.workbenchTitle')}
+            </Text>
+          </Flexbox>
+          <span
+            aria-hidden="true"
+            style={{
+              background: cssVar.colorBorderSecondary,
+              flex: 'none',
+              height: 16,
+              width: 1,
+            }}
+          />
+          <div data-testid="wb-stage-mode" style={{ flex: 'none' }}>
+            <Segmented
+              onChange={(v) => setStageMode(v as StageMode)}
+              options={modeOptions}
+              size={'small'}
+              value={stageMode}
+            />
+          </div>
+          {stageMode === 'preview' && selectedCandidate && (
+            <Text ellipsis fontSize={12} type={'secondary'}>
+              {`${t('wb.stage.candidate').replace('{n}', String(candidates.length - selectedIndex))} · ${selectedCandidate.modelName}`}
+            </Text>
+          )}
+        </Flexbox>
 
-              {activeRecipe && (
-                <Flexbox
-                  align={'center'}
-                  className={styles.activeRecipe}
-                  data-testid="wb-active-preset"
-                  gap={8}
-                  horizontal
-                >
-                  <img alt="" className={styles.activeRecipeThumb} src={activeRecipe.cover} />
-                  <Flexbox gap={2} style={{ flex: 1, minWidth: 0 }}>
-                    <Text ellipsis fontSize={12} weight={600}>{activeRecipe.name}</Text>
-                    <Text ellipsis fontSize={11} type={'secondary'}>
-                      {activeRecipe.mode === 'style' ? t('wb.preset.modeStyleBadge') : t('wb.preset.modeFullBadge')}
-                    </Text>
-                  </Flexbox>
-                  {typeof activeRecipe.seed === 'number' && (
-                    <Tooltip title={`Seed #${activeRecipe.seed}`}>
-                      <Button
-                        icon={modelParams.seed === activeRecipe.seed ? Lock : Unlock}
-                        onClick={() =>
-                          wb.setModelParam(
-                            'seed',
-                            modelParams.seed === activeRecipe.seed ? undefined : activeRecipe.seed,
-                          )
-                        }
-                        size={'small'}
-                        variant={modelParams.seed === activeRecipe.seed ? 'secondary' : 'text'}
-                      >
-                        {t('wb.seed.lockOrigin')}
-                      </Button>
-                    </Tooltip>
-                  )}
-                  <Button
-                    aria-label={t('wb.reference.remove')}
-                    icon={X}
-                    onClick={wb.clearActivePreset}
-                    size={'small'}
-                    variant={'text'}
-                  />
-                </Flexbox>
-              )}
-
-              <TextArea
-                autoSize={{ maxRows: 5, minRows: 3 }}
-                id="wb-prompt"
-                onChange={(e) => wb.setDescription(e.target.value)}
-                placeholder={t('wb.promptCnHint')}
-                value={description}
+        <Flexbox align={'center'} gap={8} horizontal style={{ flex: 'none', minWidth: 0 }}>
+          {stageMode === 'presets' ? (
+            <Text ellipsis fontSize={12} style={{ maxWidth: 360 }} type={'secondary'}>
+              {t('wb.stage.presetHint')}
+            </Text>
+          ) : stageMode === 'community' ? (
+            <Flexbox align={'center'} gap={8} horizontal>
+              <Segmented
+                onChange={(v) => setCommunitySort(v as CommunityRecipeSort)}
+                options={[
+                  { label: t('wb.community.sortHot'), value: 'hot' },
+                  { label: t('wb.community.sortNew'), value: 'new' },
+                ]}
+                size={'small'}
+                value={communitySort}
               />
-
-              {polishError && <Text fontSize={12} type={'danger'}>{polishError}</Text>}
-
-              <Flexbox className={styles.traitRow} data-testid="wb-traits" gap={6} horizontal>
-                {CHARACTER_TRAIT_IDS.map((id) => {
-                  const label = t(`wb.trait.${id}`);
-                  return (
-                    <button
-                      className={styles.traitBtn}
-                      key={id}
-                      onClick={() => wb.appendTrait(label)}
-                      type="button"
-                    >
-                      {`+ ${label}`}
-                    </button>
-                  );
-                })}
-              </Flexbox>
-
-              {/* Liblib-style Collapsible Negative Prompt */}
-              <Flexbox data-testid="wb-negative-prompt" gap={6}>
-                <Flexbox align={'center'} gap={6} horizontal justify={'space-between'}>
+              <Button
+                icon={Store}
+                onClick={() => {
+                  onClose?.();
+                  requestAnimationFrame(() => {
+                    window.dispatchEvent(new CustomEvent('studio:open-community'));
+                  });
+                }}
+                size={'small'}
+                variant={'text'}
+              >
+                {t('wb.community.openFull')}
+              </Button>
+            </Flexbox>
+          ) : (
+            <Flexbox align={'center'} gap={8} horizontal>
+              <div data-testid="wb-stage-bg">
+                <Segmented
+                  onChange={(v) => setBackdrop(v as StageBackdrop)}
+                  options={[
+                    { label: t('wb.stage.bgWhite'), value: 'white' },
+                    { label: t('wb.stage.bgGrid'), value: 'grid' },
+                    { label: t('wb.stage.bgDark'), value: 'dark' },
+                  ]}
+                  size={'small'}
+                  value={backdrop}
+                />
+              </div>
+              <Tooltip title={t('wb.stage.zoomTip')}>
+                <Button
+                  data-testid="wb-stage-zoom"
+                  disabled={!selectedCandidate || showCompareView}
+                  icon={ZoomIn}
+                  onClick={() => setZoomFace((v) => !v)}
+                  size={'small'}
+                  type={zoomFace ? 'primary' : 'default'}
+                >
+                  {t('wb.stage.zoom')}
+                </Button>
+              </Tooltip>
+              {candidates.length >= 2 && (
+                <Tooltip title={t('wb.stage.gridTip')}>
                   <Button
-                    icon={showNegPrompt ? ChevronUp : ChevronDown}
-                    onClick={() => setShowNegPrompt((v) => !v)}
+                    data-testid="wb-stage-grid"
+                    icon={LayoutGrid}
+                    onClick={() => { setCompareGrid((v) => !v); setZoomFace(false); }}
                     size={'small'}
-                    style={{ paddingInline: 4 }}
-                    variant={'text'}
+                    type={compareGrid ? 'primary' : 'default'}
                   >
-                    {t('wb.neg.title')}
+                    {t('wb.stage.grid')}
                   </Button>
-                  {negativePrompt.trim() && (
+                </Tooltip>
+              )}
+            </Flexbox>
+          )}
+
+          {onClose && (
+            <>
+              <span
+                aria-hidden="true"
+                style={{
+                  background: cssVar.colorBorderSecondary,
+                  flex: 'none',
+                  height: 16,
+                  width: 1,
+                }}
+              />
+              <Tooltip title={`${t('wb.close')} (Esc)`}>
+                <Button
+                  aria-label={t('wb.close')}
+                  data-testid="wb-close"
+                  icon={X}
+                  onClick={onClose}
+                  size={'small'}
+                  variant={'text'}
+                />
+              </Tooltip>
+            </>
+          )}
+        </Flexbox>
+      </header>
+
+      <Gate flush intent={{ modal: 'generate' }} wb={wb}>
+        <div className={styles.workbench}>
+          {/* Left Creation Console — 3 Gestalt sections separated by hairline dividers */}
+          <div className={styles.console}>
+            <Flexbox className={styles.consoleScroll} gap={16}>
+              {/* Section 1: Character Description (Hero) */}
+              <Flexbox gap={8}>
+                <Flexbox align={'center'} gap={8} horizontal justify={'space-between'}>
+                  <Flexbox align={'center'} gap={6} horizontal style={{ minWidth: 0 }}>
+                    <Text fontSize={13} weight={600}>{t('wb.prompt')}</Text>
+                    {animeComfyActive && (
+                      <Tag color={'blue'} size={'small'} style={{ flex: 'none', fontSize: 10, lineHeight: '16px', margin: 0 }}>
+                        {t('wb.prompt.cnAutoTag')}
+                      </Tag>
+                    )}
+                  </Flexbox>
+                  <Flexbox align={'center'} gap={4} horizontal>
+                    {polishUndo !== null && (
+                      <Button
+                        icon={RotateCcw}
+                        onClick={wb.undoPolish}
+                        size={'small'}
+                        variant={'text'}
+                      >
+                        {t('wb.polishUndo')}
+                      </Button>
+                    )}
                     <Button
-                      onClick={() => wb.setNegativePrompt('')}
+                      disabled={!description.trim() || polishing || busy}
+                      icon={Sparkles}
+                      id="wb-ai-polish"
+                      loading={polishing}
+                      onClick={() => void wb.polishPrompt()}
+                      size={'small'}
+                    >
+                      {polishing ? t('wb.polishing') : t('wb.polish')}
+                    </Button>
+                  </Flexbox>
+                </Flexbox>
+
+                {activeRecipe && (
+                  <Flexbox
+                    align={'center'}
+                    className={styles.activeRecipe}
+                    data-testid="wb-active-preset"
+                    gap={8}
+                    horizontal
+                  >
+                    <img alt="" className={styles.activeRecipeThumb} src={activeRecipe.cover} />
+                    <Flexbox gap={2} style={{ flex: 1, minWidth: 0 }}>
+                      <Text ellipsis fontSize={12} weight={600}>{activeRecipe.name}</Text>
+                      <Text ellipsis fontSize={11} type={'secondary'}>
+                        {activeRecipe.mode === 'style' ? t('wb.preset.modeStyleBadge') : t('wb.preset.modeFullBadge')}
+                      </Text>
+                    </Flexbox>
+                    {typeof activeRecipe.seed === 'number' && (
+                      <Tooltip title={`Seed #${activeRecipe.seed}`}>
+                        <Button
+                          icon={modelParams.seed === activeRecipe.seed ? Lock : Unlock}
+                          onClick={() =>
+                            wb.setModelParam(
+                              'seed',
+                              modelParams.seed === activeRecipe.seed ? undefined : activeRecipe.seed,
+                            )
+                          }
+                          size={'small'}
+                          variant={modelParams.seed === activeRecipe.seed ? 'secondary' : 'text'}
+                        >
+                          {t('wb.seed.lockOrigin')}
+                        </Button>
+                      </Tooltip>
+                    )}
+                    <Button
+                      aria-label={t('wb.reference.remove')}
+                      icon={X}
+                      onClick={wb.clearActivePreset}
                       size={'small'}
                       variant={'text'}
-                    >
-                      {t('wb.neg.clear')}
-                    </Button>
-                  )}
-                </Flexbox>
-                {showNegPrompt && (
-                  <Flexbox gap={6}>
-                    <TextArea
-                      autoSize={{ maxRows: 3, minRows: 2 }}
-                      id="wb-negative-prompt"
-                      onChange={(e) => wb.setNegativePrompt(e.target.value)}
-                      placeholder={t('wb.neg.placeholder')}
-                      value={negativePrompt}
                     />
-                    <Flexbox className={styles.traitRow} gap={6} horizontal>
-                      {NEGATIVE_TRAIT_IDS.map((id) => {
-                        const val = t(`wb.neg.trait.${id}`);
-                        return (
-                          <button
-                            className={styles.traitBtn}
-                            key={id}
-                            onClick={() => wb.appendNegativeTrait(val)}
-                            type="button"
-                          >
-                            {`− ${val}`}
-                          </button>
-                        );
-                      })}
-                    </Flexbox>
                   </Flexbox>
                 )}
-              </Flexbox>
-            </Flexbox>
 
-            {/* Zone 2: Framing, Art Style & Live2D Rig-Ready Pose */}
-            <Flexbox gap={12}>
-              <div style={{ display: 'grid', gap: 12, gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)' }}>
+                <TextArea
+                  autoSize={{ maxRows: 5, minRows: 3 }}
+                  id="wb-prompt"
+                  onChange={(e) => wb.setDescription(e.target.value)}
+                  onKeyDown={(e) => {
+                    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+                      e.preventDefault();
+                      triggerGenerate();
+                    }
+                  }}
+                  placeholder={t('wb.promptCnHint')}
+                  value={description}
+                />
+
+                {polishError && <Text fontSize={12} type={'danger'}>{polishError}</Text>}
+
+                <Flexbox className={styles.traitRow} data-testid="wb-traits" gap={6} horizontal>
+                  {CHARACTER_TRAIT_IDS.map((id) => {
+                    const label = t(`wb.trait.${id}`);
+                    return (
+                      <button
+                        className={styles.traitBtn}
+                        key={id}
+                        onClick={() => wb.appendTrait(label)}
+                        type="button"
+                      >
+                        {`+ ${label}`}
+                      </button>
+                    );
+                  })}
+                </Flexbox>
+
+                {/* Liblib-style Collapsible Negative Prompt */}
+                <Flexbox data-testid="wb-negative-prompt" gap={6}>
+                  <Flexbox align={'center'} gap={6} horizontal justify={'space-between'}>
+                    <Button
+                      icon={showNegPrompt ? ChevronUp : ChevronDown}
+                      onClick={() => setShowNegPrompt((v) => !v)}
+                      size={'small'}
+                      style={{ paddingInline: 4 }}
+                      variant={'text'}
+                    >
+                      {t('wb.neg.title')}
+                    </Button>
+                    {negativePrompt.trim() && (
+                      <Button
+                        onClick={() => wb.setNegativePrompt('')}
+                        size={'small'}
+                        variant={'text'}
+                      >
+                        {t('wb.neg.clear')}
+                      </Button>
+                    )}
+                  </Flexbox>
+                  {showNegPrompt && (
+                    <Flexbox gap={6}>
+                      <TextArea
+                        autoSize={{ maxRows: 3, minRows: 2 }}
+                        id="wb-negative-prompt"
+                        onChange={(e) => wb.setNegativePrompt(e.target.value)}
+                        placeholder={t('wb.neg.placeholder')}
+                        value={negativePrompt}
+                      />
+                      <Flexbox className={styles.traitRow} gap={6} horizontal>
+                        {NEGATIVE_TRAIT_IDS.map((id) => {
+                          const val = t(`wb.neg.trait.${id}`);
+                          return (
+                            <button
+                              className={styles.traitBtn}
+                              key={id}
+                              onClick={() => wb.appendNegativeTrait(val)}
+                              type="button"
+                            >
+                              {`− ${val}`}
+                            </button>
+                          );
+                        })}
+                      </Flexbox>
+                    </Flexbox>
+                  )}
+                </Flexbox>
+              </Flexbox>
+
+              {/* Section 2: Framing, Art Style, LoRA Stack & Reference */}
+              <Flexbox className={styles.consoleSection} gap={12}>
+              <div style={{ alignItems: 'end', display: 'grid', gap: 12, gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)' }}>
                 <Flexbox data-testid="wb-framing" gap={6}>
                   <Text fontSize={12} type={'secondary'}>{t('wb.framing')}</Text>
                   <Select
@@ -1999,11 +2182,11 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
               </Flexbox>
             )}
 
-            {/* Zone 4: Curated Character Engine Select, Dual-Engine Compare, Batch Count & Output Parameters */}
-            <Flexbox gap={12}>
+            {/* Section 3: Curated Character Engine Select, Dual-Engine Compare, Batch Count & Output Parameters */}
+            <Flexbox className={styles.consoleSection} gap={12}>
               <Flexbox data-model={selectedModel.id} data-testid="wb-model-picker" gap={8}>
                 <Flexbox align={'center'} gap={8} horizontal justify={'space-between'}>
-                  <Text fontSize={12} weight={600}>{t('wb.engine.title')}</Text>
+                  <Text fontSize={13} weight={600}>{t('wb.engine.title')}</Text>
                   {!dualCompare && (
                     <div data-testid="wb-batch-count" style={{ flex: 'none' }}>
                       <Segmented
@@ -2183,28 +2366,32 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
 
           {/* Pinned Bottom Action Footer */}
           <Flexbox className={styles.consoleFoot} gap={8}>
-            <Button
-              block
-              disabled={!description.trim() || busy || (!dualCompare && missingRequiredRef)}
-              icon={Sparkles}
-              id="wb-generate"
-              loading={phase === 'generating'}
-              onClick={() => { setStageMode('preview'); void wb.run(); }}
-              size={'large'}
-              variant={'primary'}
-            >
-              {phase === 'generating'
-                ? (dualCompare
-                    ? t('wb.dual.generating')
-                    : imageCount > 1
-                      ? t('wb.generatingBatch').replace('{n}', String(imageCount))
-                      : t('wb.generating'))
-                : (dualCompare
-                    ? t('wb.dual.generate')
-                    : imageCount > 1
-                      ? t('wb.generateBatch').replace('{n}', String(imageCount))
-                      : t('wb.generate'))}
-            </Button>
+            <Tooltip title={t('wb.shortcut.generate')}>
+              <span style={{ display: 'block', width: '100%' }}>
+                <Button
+                  block
+                  disabled={!canGenerate}
+                  icon={Sparkles}
+                  id="wb-generate"
+                  loading={phase === 'generating'}
+                  onClick={triggerGenerate}
+                  size={'large'}
+                  variant={'primary'}
+                >
+                  {phase === 'generating'
+                    ? (dualCompare
+                        ? t('wb.dual.generating')
+                        : imageCount > 1
+                          ? t('wb.generatingBatch').replace('{n}', String(imageCount))
+                          : t('wb.generating'))
+                    : (dualCompare
+                        ? t('wb.dual.generate')
+                        : imageCount > 1
+                          ? t('wb.generateBatch').replace('{n}', String(imageCount))
+                          : t('wb.generate'))}
+                </Button>
+              </span>
+            </Tooltip>
             {!dualCompare && missingRequiredRef && (
               <Text fontSize={12} style={{ textAlign: 'center' }} type={'warning'}>
                 {t('wb.reference.needOne')}
@@ -2240,105 +2427,36 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
           </Flexbox>
         </div>
 
-        {/* Right Stage: Multi-mode (Official Presets | Community Hub | Inspection Stage) */}
+        {/* Right Full-Screen Stage: Multi-mode (Official Presets | Community Hub | Inspection Stage) */}
         <div className={styles.stage}>
-          {/* Top Stage Bar */}
-          <Flexbox align={'center'} className={styles.stageBar} gap={12} horizontal justify={'space-between'}>
-            <Flexbox align={'center'} gap={12} horizontal style={{ minWidth: 0 }}>
-              <div data-testid="wb-stage-mode" style={{ flex: 'none' }}>
-                <Segmented
-                  onChange={(v) => setStageMode(v as StageMode)}
-                  options={modeOptions}
-                  size={'small'}
-                  value={stageMode}
-                />
-              </div>
-              {stageMode === 'preview' && selectedCandidate && (
-                <Text ellipsis fontSize={12} type={'secondary'}>
-                  {`${t('wb.stage.candidate').replace('{n}', String(candidates.length - selectedIndex))} · ${selectedCandidate.modelName}`}
-                </Text>
-              )}
-            </Flexbox>
-
-            {stageMode === 'presets' ? (
-              <Text ellipsis fontSize={12} type={'secondary'}>
-                {t('wb.stage.presetHint')}
-              </Text>
-            ) : stageMode === 'community' ? (
-              <Segmented
-                onChange={(v) => setCommunitySort(v as CommunityRecipeSort)}
-                options={[
-                  { label: t('wb.community.sortHot'), value: 'hot' },
-                  { label: t('wb.community.sortNew'), value: 'new' },
-                ]}
-                size={'small'}
-                value={communitySort}
-              />
-            ) : (
-              <Flexbox align={'center'} gap={8} horizontal style={{ flex: 'none' }}>
-                <div data-testid="wb-stage-bg">
-                  <Segmented
-                    onChange={(v) => setBackdrop(v as StageBackdrop)}
-                    options={[
-                      { label: t('wb.stage.bgWhite'), value: 'white' },
-                      { label: t('wb.stage.bgGrid'), value: 'grid' },
-                      { label: t('wb.stage.bgDark'), value: 'dark' },
-                    ]}
-                    size={'small'}
-                    value={backdrop}
-                  />
-                </div>
-                <Tooltip title={t('wb.stage.zoomTip')}>
-                  <Button
-                    data-testid="wb-stage-zoom"
-                    disabled={!selectedCandidate || showCompareView}
-                    icon={ZoomIn}
-                    onClick={() => setZoomFace((v) => !v)}
-                    size={'small'}
-                    type={zoomFace ? 'primary' : 'default'}
-                  >
-                    {t('wb.stage.zoom')}
-                  </Button>
-                </Tooltip>
-                {candidates.length >= 2 && (
-                  <Tooltip title={t('wb.stage.gridTip')}>
-                    <Button
-                      data-testid="wb-stage-grid"
-                      icon={LayoutGrid}
-                      onClick={() => { setCompareGrid((v) => !v); setZoomFace(false); }}
-                      size={'small'}
-                      type={compareGrid ? 'primary' : 'default'}
-                    >
-                      {t('wb.stage.grid')}
-                    </Button>
-                  </Tooltip>
-                )}
-              </Flexbox>
-            )}
-          </Flexbox>
-
-          {/* Main Stage Body */}
+          {/* Main Stage Body — Presets & Community get a clean filter sub-bar; Preview maximizes hero canvas */}
           {stageMode === 'presets' ? (
-            <Flexbox className={styles.presetGallery} data-testid="wb-preset-gallery" gap={16}>
-              <Flexbox data-testid="wb-preset-filters" gap={6} horizontal wrap={'wrap'}>
-                {PRESET_GENDER_FILTERS.map((cat) => {
-                  const on = genderFilter === cat.id;
-                  return (
-                    <button
-                      aria-pressed={on}
-                      className={[styles.presetCatBtn, on ? styles.presetCatBtnActive : ''].filter(Boolean).join(' ')}
-                      data-preset-cat={cat.id}
-                      key={cat.id}
-                      onClick={() => setGenderFilter(cat.id)}
-                      type="button"
-                    >
-                      {t(cat.labelKey)}
-                    </button>
-                  );
-                })}
+            <>
+              <Flexbox align={'center'} className={styles.stageSubBar} gap={12} horizontal justify={'space-between'} wrap={'wrap'}>
+                <Flexbox data-testid="wb-preset-filters" gap={6} horizontal wrap={'wrap'}>
+                  {PRESET_GENDER_FILTERS.map((cat) => {
+                    const on = genderFilter === cat.id;
+                    return (
+                      <button
+                        aria-pressed={on}
+                        className={[styles.presetCatBtn, on ? styles.presetCatBtnActive : ''].filter(Boolean).join(' ')}
+                        data-preset-cat={cat.id}
+                        key={cat.id}
+                        onClick={() => setGenderFilter(cat.id)}
+                        type="button"
+                      >
+                        {t(cat.labelKey)}
+                      </button>
+                    );
+                  })}
+                </Flexbox>
+                <Text className="mono" fontSize={12} type={'secondary'}>
+                  {`${filteredPresets.length} / ${VISUAL_CHARACTER_PRESETS.length}`}
+                </Text>
               </Flexbox>
 
-              <div className={styles.presetGrid}>
+              <Flexbox className={styles.presetGallery} data-testid="wb-preset-gallery" gap={16}>
+                <div className={styles.presetGrid}>
                 {filteredPresets.map((preset) => {
                   const selected = activePresetId === preset.id;
                   return (
@@ -2396,45 +2514,50 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
                 })}
               </div>
             </Flexbox>
+            </>
           ) : stageMode === 'community' ? (
-            <Flexbox className={styles.presetGallery} data-testid="wb-community-gallery" gap={14}>
-              <Flexbox align={'center'} gap={8} horizontal wrap={'wrap'}>
-                <Input
-                  data-testid="wb-community-search"
-                  onChange={(e) => setCommunityQuery(e.target.value)}
-                  placeholder={t('wb.community.searchPh')}
-                  prefix={<Search size={13} />}
-                  size={'small'}
-                  style={{ flex: 1, minWidth: 160 }}
-                  value={communityQuery}
-                />
-                <Select
-                  onChange={(v) => setCommunityStyle(v as CharacterArtStyle | 'all')}
-                  options={[
-                    { label: t('wb.community.allStyles'), value: 'all' },
-                    ...CHARACTER_ART_STYLES.map((s) => ({ label: t(s.labelKey), value: s.id })),
-                  ]}
-                  size={'small'}
-                  style={{ width: 120 }}
-                  value={communityStyle}
-                />
+            <>
+              <Flexbox align={'center'} className={styles.stageSubBar} gap={12} horizontal justify={'space-between'} wrap={'wrap'}>
+                <Flexbox gap={6} horizontal wrap={'wrap'}>
+                  {PRESET_GENDER_FILTERS.map((cat) => {
+                    const on = genderFilter === cat.id;
+                    return (
+                      <button
+                        aria-pressed={on}
+                        className={[styles.presetCatBtn, on ? styles.presetCatBtnActive : ''].filter(Boolean).join(' ')}
+                        key={cat.id}
+                        onClick={() => setGenderFilter(cat.id)}
+                        type="button"
+                      >
+                        {t(cat.labelKey)}
+                      </button>
+                    );
+                  })}
+                </Flexbox>
+                <Flexbox align={'center'} gap={8} horizontal style={{ flex: '0 1 auto', minWidth: 0 }}>
+                  <Input
+                    data-testid="wb-community-search"
+                    onChange={(e) => setCommunityQuery(e.target.value)}
+                    placeholder={t('wb.community.searchPh')}
+                    prefix={<Search size={13} />}
+                    size={'small'}
+                    style={{ width: 200 }}
+                    value={communityQuery}
+                  />
+                  <Select
+                    onChange={(v) => setCommunityStyle(v as CharacterArtStyle | 'all')}
+                    options={[
+                      { label: t('wb.community.allStyles'), value: 'all' },
+                      ...CHARACTER_ART_STYLES.map((s) => ({ label: t(s.labelKey), value: s.id })),
+                    ]}
+                    size={'small'}
+                    style={{ width: 132 }}
+                    value={communityStyle}
+                  />
+                </Flexbox>
               </Flexbox>
-              <Flexbox gap={6} horizontal wrap={'wrap'}>
-                {PRESET_GENDER_FILTERS.map((cat) => {
-                  const on = genderFilter === cat.id;
-                  return (
-                    <button
-                      aria-pressed={on}
-                      className={[styles.presetCatBtn, on ? styles.presetCatBtnActive : ''].filter(Boolean).join(' ')}
-                      key={cat.id}
-                      onClick={() => setGenderFilter(cat.id)}
-                      type="button"
-                    >
-                      {t(cat.labelKey)}
-                    </button>
-                  );
-                })}
-              </Flexbox>
+
+              <Flexbox className={styles.presetGallery} data-testid="wb-community-gallery" gap={16}>
 
               {communityLoading ? (
                 <Flexbox align={'center'} gap={8} justify={'center'} style={{ flex: 1, minHeight: 240 }}>
@@ -2547,6 +2670,7 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
                 </div>
               )}
             </Flexbox>
+            </>
           ) : (
             <>
               <div className={styles.canvasArea}>
@@ -2817,5 +2941,6 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
         recipe={inspectRecipe}
       />
     </Gate>
+    </div>
   );
 }

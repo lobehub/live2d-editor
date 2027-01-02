@@ -41,12 +41,28 @@ function CharacterCover({ label, src }: { label: string; src?: string }) {
 
 const BUILTIN = 'builtin:';
 
-/** “AI Character Studio”: two-column character workbench with structured art direction, batch generation & inspection stage. */
+/** “AI Character Studio”: fullscreen two-column character workbench matching Creator Community shell geometry. */
 function GenerateModal({ onAiSplit, onClose, open, wb }: { onAiSplit: (url: string) => void; onClose: () => void; open: boolean; wb: Workbench }) {
   return (
-    <Modal footer={null} onCancel={onClose} open={open} styles={{ body: { padding: 0 } }} title={t('wb.workbenchTitle')} width={'min(1160px, 94vw)'}>
-      <div data-testid="new-work-generate">
-        <GeneratePane onAiSplit={(url) => { onClose(); onAiSplit(url); }} wb={wb} />
+    <Modal
+      closable={false}
+      draggable={false}
+      footer={null}
+      height={'calc(100vh - 24px)'}
+      keyboard
+      maskClosable
+      onCancel={onClose}
+      open={open}
+      style={{ maxHeight: 'calc(100vh - 24px)', width: 'calc(100vw - 24px)' }}
+      styles={{
+        body: { display: 'flex', flexDirection: 'column', minHeight: 0, overflow: 'hidden', padding: 0 },
+        wrapper: { padding: 12 },
+      }}
+      title={false}
+      width={'calc(100vw - 24px)'}
+    >
+      <div data-testid="new-work-generate" style={{ display: 'flex', flex: 1, flexDirection: 'column', minHeight: 0 }}>
+        <GeneratePane onAiSplit={(url) => { onClose(); onAiSplit(url); }} onClose={onClose} wb={wb} />
       </div>
     </Modal>
   );
