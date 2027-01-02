@@ -143,6 +143,7 @@ export interface GeneratedImage {
 export type CharacterFraming = 'full' | 'half' | 'chibi';
 export type CharacterGender = 'girl' | 'boy' | 'chibi';
 export type CharacterArtStyle = 'cel' | 'semi_impasto' | 'korean_soft' | 'guofeng' | 'cyber' | 'retro' | 'watercolor';
+export type Live2dPoseTemplate = 'none' | 'a_pose' | 'half_live' | 'chibi_stand';
 
 export type CommunityRecipeSort = 'hot' | 'new';
 
@@ -159,6 +160,8 @@ export interface RecipeGenParams {
   denoise?: number;
   hiresFix?: boolean;
   loras?: RecipeLoraWeight[];
+  poseStrength?: number;
+  poseTemplate?: Live2dPoseTemplate;
   rigFriendly?: boolean;
   seed?: number;
   steps?: number;
