@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { isInsufficientCredits } from '../../../lib/billing.ts';
-import { appendCharacterTrait, polishCharacterPrompt } from '../../../lib/characterPrompt.ts';
+import { appendCharacterTrait, hasCjkText, polishCharacterPrompt } from '../../../lib/characterPrompt.ts';
 import { imageCredits, type ModelPricing } from '../../../lib/imageCost.ts';
 import {
   buildImageGenerateParams,
@@ -13,6 +13,7 @@ import {
   imageModelKey,
   pickDefaultImageModel,
   referenceCapability,
+  WAI_ILLUSTRIOUS_V17_ID,
 } from '../../../lib/imageModels.ts';
 import { peekSignInIntent } from '../../../lib/signInIntent.ts';
 import {
@@ -38,7 +39,7 @@ import { useAccount } from '../../account.tsx';
 import { t } from '../../i18n.ts';
 import { shrinkForUpload } from '../../refImage.ts';
 import { useSnapshot, useStudio } from '../../store.tsx';
-import type { VisualCharacterPreset } from './characterPresets.ts';
+import { findVisualPreset, type VisualCharacterPreset } from './characterPresets.ts';
 
 export type Phase = 'idle' | 'generating' | 'loading' | 'error';
 
@@ -495,12 +496,39 @@ export function useWorkbench(active: boolean) {
           uploadedUrls.push(item.url);
         }
       }
-      const fullPrompt = buildPrototypePrompt(description, {
+      const promptOpts = {
         artStyle,
         framing,
         references: activeRefs.map((r) => r.mode),
         rigFriendly,
-      });
+      };
+      const fullPrompt = buildPrototypePrompt(description, promptOpts);
+      const needsSdxlPrompt = activeDualCompare
+        ? Boolean(dualComparePair?.some((m) => m.id === WAI_ILLUSTRIOUS_V17_ID))
+        : selectedModel.id === WAI_ILLUSTRIOUS_V17_ID;
+
+      let sdxlPrompt = fullPrompt;
+      if (needsSdxlPrompt) {
+        const matchedPreset =
+          activeRecipe?.source === 'official' ? findVisualPreset(activeRecipe.id) : null;
+        if (matchedPreset && description.trim() === t(matchedPreset.promptKey).trim()) {
+          sdxlPrompt = buildPrototypePrompt(matchedPreset.danbooruPrompt, promptOpts);
+        } else if (hasCjkText(description)) {
+          try {
+            const danbooru = await polishCharacterPrompt({
+              artStyle,
+              description,
+              format: 'danbooru',
+              framing,
+              hasCharacterRef: activeRefs.some((r) => r.mode === 'character'),
+              hasStyleRef: activeRefs.some((r) => r.mode === 'style'),
+            });
+            sdxlPrompt = buildPrototypePrompt(danbooru, promptOpts);
+          } catch {
+            // Non-fatal fallback: proceed with original prompt if assistant translation is unavailable
+          }
+        }
+      }
 
       let added: SessionCandidate[] = [];
       let rawResults: GeneratedImage[] = [];
@@ -511,12 +539,13 @@ export function useWorkbench(active: boolean) {
             const mStart = Date.now();
             const mDefaults = extractImageParamDefaults(targetModel.parameters, modelParams);
             const builtParams = buildImageGenerateParams(targetModel.parameters, mDefaults, uploadedUrls);
+            const targetPrompt = targetModel.id === WAI_ILLUSTRIOUS_V17_ID ? sdxlPrompt : fullPrompt;
             const results = await generateImages(
               {
                 imageNum: 1,
                 model: targetModel.id,
                 params: builtParams,
-                prompt: fullPrompt,
+                prompt: targetPrompt,
                 provider: targetModel.providerId,
                 ...(typeof builtParams.aspectRatio === 'string' ? { aspectRatio: builtParams.aspectRatio } : {}),
                 ...(typeof builtParams.resolution === 'string' ? { resolution: builtParams.resolution } : {}),
@@ -562,7 +591,7 @@ export function useWorkbench(active: boolean) {
             imageNum: imageCount,
             model: selectedModel.id,
             params: builtParams,
-            prompt: fullPrompt,
+            prompt: selectedModel.id === WAI_ILLUSTRIOUS_V17_ID ? sdxlPrompt : fullPrompt,
             provider: selectedModel.providerId,
             ...(typeof builtParams.aspectRatio === 'string' ? { aspectRatio: builtParams.aspectRatio } : {}),
             ...(typeof builtParams.resolution === 'string' ? { resolution: builtParams.resolution } : {}),

@@ -58,10 +58,17 @@ export const POLISH_CHARACTER_PROMPT_SCHEMA = {
 export interface PolishPromptInput {
   artStyle: CharacterArtStyle;
   description: string;
+  /** Output style: natural English visual prose (default) or comma-separated Danbooru tags for SDXL/Illustrious. */
+  format?: 'prose' | 'danbooru';
   framing: CharacterFraming;
   hasCharacterRef?: boolean;
   hasStyleRef?: boolean;
 }
+
+const CJK_RE = /[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/;
+
+/** Returns true when text contains Chinese, Japanese, or Korean characters (which SDXL CLIP cannot read natively). */
+export const hasCjkText = (text: string): boolean => CJK_RE.test(text);
 
 const FRAMING_CONTEXT: Record<CharacterFraming, string> = {
   chibi: 'chibi 2-head-tall standing character',
@@ -87,15 +94,26 @@ export function buildPolishMessages(
   if (input.hasCharacterRef) refNotes.push('A character reference image is attached; focus on requested outfit/detail modifications while preserving character identity.');
   if (input.hasStyleRef) refNotes.push('A style reference image is attached; describe the new character design clearly without conflicting style jargon.');
 
+  const systemContent =
+    input.format === 'danbooru'
+      ? [
+          'You are an expert Illustrious-XL / Danbooru tag prompt engineer.',
+          'Translate the user\'s character description into concise, comma-separated English Danbooru tags (25–55 words) optimised for WAI Illustrious SDXL.',
+          'Start with `1girl, solo` (or `1boy, solo, male focus` for male characters), then hair colour/style (use `double bun`, never `twin buns`), eye colour, expression, outfit, trims, accessories, and footwear.',
+          'Do NOT include camera framing, white background, lighting, symmetrical pose, or negative phrases like "no watermark" — the studio handles those automatically.',
+          'Return JSON matching the schema with a single `prompt` string.',
+        ].join(' ')
+      : [
+          'You are a senior Live2D VTuber character art director.',
+          'Rewrite and enrich the user\'s character idea into one concise, vivid English visual description (40–90 words) optimised for high-precision anime character generation.',
+          'Specify concrete visual traits: hairstyle & hair colour/highlights, eye colour & vibe, outfit silhouette, layers, trims, fabrics, colour palette, and distinctive accessories.',
+          'Do NOT mention camera angle, A-pose, white background, lighting, watermark, or "no text" — the studio appends those automatically.',
+          'Return JSON matching the schema with a single `prompt` string.',
+        ].join(' ');
+
   return [
     {
-      content: [
-        'You are a senior Live2D VTuber character art director.',
-        'Rewrite and enrich the user\'s character idea into one concise, vivid English visual description (40–90 words) optimised for high-precision anime character generation.',
-        'Specify concrete visual traits: hairstyle & hair colour/highlights, eye colour & vibe, outfit silhouette, layers, trims, fabrics, colour palette, and distinctive accessories.',
-        'Do NOT mention camera angle, A-pose, white background, lighting, watermark, or "no text" — the studio appends those automatically.',
-        'Return JSON matching the schema with a single `prompt` string.',
-      ].join(' '),
+      content: systemContent,
       role: 'system',
     },
     {
