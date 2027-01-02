@@ -99,9 +99,14 @@ describe('image model catalog derivation & defaults', () => {
     expect(describeCharacterEngine({ id: 'flux-pro' })).toBeNull();
     expect(styleLoraHintKey('wai-illustrious-v17', 'semi_impasto')).toBe('wb.style.loraSemiImpasto');
     expect(styleLoraHintKey('wai-illustrious-v17', 'korean_soft')).toBe('wb.style.loraKoreanSoft');
+    expect(styleLoraHintKey('wai-illustrious-v17', 'guofeng')).toBe('wb.style.loraGuofeng');
+    expect(styleLoraHintKey('wai-illustrious-v17', 'retro')).toBe('wb.style.loraRetro');
+    expect(styleLoraHintKey('wai-illustrious-v17', 'watercolor')).toBe('wb.style.loraWatercolor');
     expect(styleLoraHintKey('wai-illustrious-v17', 'cel')).toBeNull();
+    expect(styleLoraHintKey('wai-illustrious-v17', 'cyber')).toBeNull();
     expect(styleLoraHintKey('netayume-lumina-v4', 'semi_impasto')).toBeNull();
     expect(styleLoraHintKey('netayume-lumina-v4', 'semi_impasto', true)).toBe('wb.style.loraSemiImpasto');
+    expect(styleLoraHintKey('netayume-lumina-v4', 'retro', true)).toBe('wb.style.loraRetro');
 
     // Falls back to original list if no curated LobeHub models exist
     const nonCuratedOnly = [{ displayName: 'Legacy', id: 'legacy-img', providerId: 'lobehub' }];
