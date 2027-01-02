@@ -1,4 +1,5 @@
 import {
+  type CharacterArtStyle,
   DEFAULT_MODEL,
   type ImageModelOption,
   type ImageModelParamConstraint,
@@ -20,6 +21,21 @@ export const GPT_IMAGE_FLAGSHIP_IDS = [
 const ANIME_COMFY_MODEL_RE = /(?:illustrious|noobai|netayume|lumina)/i;
 
 export const isAnimeComfyModel = (modelId: string): boolean => ANIME_COMFY_MODEL_RE.test(modelId);
+
+/**
+ * Returns the i18n tooltip key when the active character art style automatically attaches
+ * curated Illustrious LoRA weights on the ComfyUI backend (`wai-illustrious-v17` or dual compare).
+ */
+export function styleLoraHintKey(
+  modelId: string,
+  artStyle: CharacterArtStyle,
+  dualCompare = false,
+): string | null {
+  if (!dualCompare && modelId !== WAI_ILLUSTRIOUS_V17_ID) return null;
+  if (artStyle === 'semi_impasto') return 'wb.style.loraSemiImpasto';
+  if (artStyle === 'korean_soft') return 'wb.style.loraKoreanSoft';
+  return null;
+}
 
 export interface CharacterEngineMeta {
   badgeKey: string;
