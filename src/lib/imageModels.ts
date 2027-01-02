@@ -9,6 +9,114 @@ import type { ModelPricing } from './imageCost.ts';
 /** LobeHub's own hosted provider id (billed to the signed-in account or workspace). */
 export const LOBEHUB_IMAGE_PROVIDER = 'lobehub';
 
+export const WAI_ILLUSTRIOUS_V17_ID = 'wai-illustrious-v17';
+export const NETAYUME_LUMINA_V4_ID = 'netayume-lumina-v4';
+export const GPT_IMAGE_FLAGSHIP_IDS = [
+  'gpt-image-2.6-sunburst',
+  'gpt-image-2.5-sunburst',
+  'gpt-image-2',
+] as const;
+
+const ANIME_COMFY_MODEL_RE = /(?:illustrious|noobai|netayume|lumina)/i;
+
+export const isAnimeComfyModel = (modelId: string): boolean => ANIME_COMFY_MODEL_RE.test(modelId);
+
+export interface CharacterEngineMeta {
+  badgeKey: string;
+  descKey: string;
+  isAnimeComfy: boolean;
+  isPrimaryRecommended?: boolean;
+}
+
+/** Curated metadata for the proven anime / Live2D character-generation engines. */
+export function describeCharacterEngine(model: Pick<ImageModelOption, 'id'>): CharacterEngineMeta | null {
+  if (model.id === WAI_ILLUSTRIOUS_V17_ID) {
+    return {
+      badgeKey: 'wb.engine.badge.waiV17',
+      descKey: 'wb.engine.desc.waiV17',
+      isAnimeComfy: true,
+      isPrimaryRecommended: true,
+    };
+  }
+  if (model.id === NETAYUME_LUMINA_V4_ID) {
+    return {
+      badgeKey: 'wb.engine.badge.netayumeV4',
+      descKey: 'wb.engine.desc.netayumeV4',
+      isAnimeComfy: true,
+    };
+  }
+  if (model.id === DEFAULT_MODEL.model) {
+    return {
+      badgeKey: 'wb.engine.badge.nanoBanana3',
+      descKey: 'wb.engine.desc.nanoBanana3',
+      isAnimeComfy: false,
+    };
+  }
+  if ((GPT_IMAGE_FLAGSHIP_IDS as readonly string[]).includes(model.id)) {
+    return {
+      badgeKey: 'wb.engine.badge.gptFlagship',
+      descKey: 'wb.engine.desc.gptFlagship',
+      isAnimeComfy: false,
+    };
+  }
+  if (isAnimeComfyModel(model.id)) {
+    return {
+      badgeKey: 'wb.engine.badge.anime',
+      descKey: 'wb.engine.desc.anime',
+      isAnimeComfy: true,
+    };
+  }
+  return null;
+}
+
+/**
+ * Curates the LobeHub-hosted image model catalog down to models that excel at Live2D / anime character art:
+ *   1. WAI Illustrious v17 — sharpest commercial anime illustration & fastest ComfyUI engine
+ *   2. NetaYume Lumina v4  — highest multi-detail / natural-language prompt adherence & clean cel shading
+ *   3. Nano Banana 3       — multi-reference editing, 2K/4K output, same lineage as AI layer split
+ *   4. Latest GPT Image 2+ flagship (single best available) — stylized / chibi / complex props
+ *
+ * Legacy variants, redundant tiers, and photorealistic-biased models (FLUX, Imagen, Grok, Wanxiang, etc.)
+ * are filtered out of LobeHub-hosted choices so creators pick confidently without guesswork.
+ * User-configured custom providers (BYOK) are always preserved after curated LobeHub models.
+ * Falls back to the full list if none of the curated LobeHub models exist in the current environment.
+ */
+export function curateCharacterImageModels(models: ImageModelOption[]): ImageModelOption[] {
+  const lobehubModels = models.filter((m) => m.providerId === LOBEHUB_IMAGE_PROVIDER);
+  const customModels = models.filter((m) => m.providerId !== LOBEHUB_IMAGE_PROVIDER);
+
+  if (lobehubModels.length === 0) return models;
+
+  const byId = new Map(lobehubModels.map((m) => [m.id, m]));
+  const curated: ImageModelOption[] = [];
+
+  for (const id of [WAI_ILLUSTRIOUS_V17_ID, NETAYUME_LUMINA_V4_ID, DEFAULT_MODEL.model]) {
+    const found = byId.get(id);
+    if (found) curated.push(found);
+  }
+
+  const gptFlagship = GPT_IMAGE_FLAGSHIP_IDS.map((id) => byId.get(id)).find(
+    (m): m is ImageModelOption => Boolean(m),
+  );
+  if (gptFlagship) curated.push(gptFlagship);
+
+  if (curated.length === 0) return models;
+  return [...curated, ...customModels];
+}
+
+/** Returns `[WAI Illustrious v17, NetaYume Lumina v4]` when both anime ComfyUI engines are available. */
+export function findDualComparePair(
+  models: ImageModelOption[],
+): [ImageModelOption, ImageModelOption] | null {
+  const wai = models.find(
+    (m) => m.providerId === LOBEHUB_IMAGE_PROVIDER && m.id === WAI_ILLUSTRIOUS_V17_ID,
+  );
+  const netayume = models.find(
+    (m) => m.providerId === LOBEHUB_IMAGE_PROVIDER && m.id === NETAYUME_LUMINA_V4_ID,
+  );
+  return wai && netayume ? [wai, netayume] : null;
+}
+
 export const imageModelKey = (m: Pick<ImageModelOption, 'id' | 'providerId'>): string =>
   `${m.providerId}/${m.id}`;
 
@@ -77,7 +185,7 @@ export function deriveImageModels(state: RuntimeImageStateInput | null | undefin
   });
 }
 
-/** Picks the active model: preferred key if still available, else Nano Banana 3, else first model, else fallback. */
+/** Picks the active model: preferred key if still available, else WAI Illustrious v17, else Nano Banana 3, else first model, else fallback. */
 export function pickDefaultImageModel(
   models: ImageModelOption[],
   preferredKey?: string | null,
@@ -86,6 +194,10 @@ export function pickDefaultImageModel(
     const preferred = models.find((m) => imageModelKey(m) === preferredKey);
     if (preferred) return preferred;
   }
+  const wai = models.find(
+    (m) => m.providerId === LOBEHUB_IMAGE_PROVIDER && m.id === WAI_ILLUSTRIOUS_V17_ID,
+  );
+  if (wai) return wai;
   const def = models.find(
     (m) => m.providerId === DEFAULT_MODEL.provider && m.id === DEFAULT_MODEL.model,
   );
