@@ -23,9 +23,11 @@ export const isAnimeComfyModel = (modelId: string): boolean => ANIME_COMFY_MODEL
 
 export interface CharacterEngineMeta {
   badgeKey: string;
+  bestForKey: string;
   descKey: string;
   isAnimeComfy: boolean;
   isPrimaryRecommended?: boolean;
+  traitKeys: readonly string[];
 }
 
 /** Curated metadata for the proven anime / Live2D character-generation engines. */
@@ -33,37 +35,47 @@ export function describeCharacterEngine(model: Pick<ImageModelOption, 'id'>): Ch
   if (model.id === WAI_ILLUSTRIOUS_V17_ID) {
     return {
       badgeKey: 'wb.engine.badge.waiV17',
+      bestForKey: 'wb.engine.bestFor.waiV17',
       descKey: 'wb.engine.desc.waiV17',
       isAnimeComfy: true,
       isPrimaryRecommended: true,
+      traitKeys: ['wb.engine.trait.wai1', 'wb.engine.trait.wai2', 'wb.engine.trait.wai3'],
     };
   }
   if (model.id === NETAYUME_LUMINA_V4_ID) {
     return {
       badgeKey: 'wb.engine.badge.netayumeV4',
+      bestForKey: 'wb.engine.bestFor.netayumeV4',
       descKey: 'wb.engine.desc.netayumeV4',
       isAnimeComfy: true,
+      traitKeys: ['wb.engine.trait.neta1', 'wb.engine.trait.neta2', 'wb.engine.trait.neta3'],
     };
   }
   if (model.id === DEFAULT_MODEL.model) {
     return {
       badgeKey: 'wb.engine.badge.nanoBanana3',
+      bestForKey: 'wb.engine.bestFor.nanoBanana3',
       descKey: 'wb.engine.desc.nanoBanana3',
       isAnimeComfy: false,
+      traitKeys: ['wb.engine.trait.nb1', 'wb.engine.trait.nb2', 'wb.engine.trait.nb3'],
     };
   }
   if ((GPT_IMAGE_FLAGSHIP_IDS as readonly string[]).includes(model.id)) {
     return {
       badgeKey: 'wb.engine.badge.gptFlagship',
+      bestForKey: 'wb.engine.bestFor.gptFlagship',
       descKey: 'wb.engine.desc.gptFlagship',
       isAnimeComfy: false,
+      traitKeys: ['wb.engine.trait.gpt1', 'wb.engine.trait.gpt2', 'wb.engine.trait.gpt3'],
     };
   }
   if (isAnimeComfyModel(model.id)) {
     return {
       badgeKey: 'wb.engine.badge.anime',
+      bestForKey: 'wb.engine.bestFor.anime',
       descKey: 'wb.engine.desc.anime',
       isAnimeComfy: true,
+      traitKeys: ['wb.engine.trait.wai2', 'wb.engine.trait.neta2'],
     };
   }
   return null;
