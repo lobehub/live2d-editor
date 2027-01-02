@@ -1,5 +1,5 @@
 import { Button, Flexbox, Modal, Popover, Segmented, Text, Tooltip } from '@lobehub/ui';
-import { AudioLines, Box, Camera, Check, ChevronDown, ChevronRight, Grid3x3, Hand, Images, LogIn, PersonStanding, RotateCcw, Save, ShieldCheck, Sparkles, UserRound, Volume2, VolumeX, Wallpaper } from 'lucide-react';
+import { AudioLines, Box, Camera, Check, ChevronDown, ChevronRight, Crop, Grid3x3, Hand, Images, LogIn, RotateCcw, Save, Scan, ShieldCheck, Sparkles, Volume2, VolumeX, Wallpaper } from 'lucide-react';
 import { useRef, useState } from 'react';
 
 import type { Framing } from '../../core/framing.ts';
@@ -234,7 +234,7 @@ export function TopBar() {
             data-framing={s.framing}
             data-testid="framing"
             disabled={!s.model}
-            icon={s.framing === 'half' ? UserRound : PersonStanding}
+            icon={s.framing === 'half' ? Crop : Scan}
             onClick={() => studio.setFraming(nextFraming(s.framing))}
             shape={'round'}
             size={'small'}
