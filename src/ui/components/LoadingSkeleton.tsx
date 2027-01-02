@@ -1,6 +1,8 @@
 import { Flexbox, Skeleton, Text } from '@lobehub/ui';
 import { Loader2 } from 'lucide-react';
 
+import stageSilhouette from '../assets/stage-loading-silhouette.webp?inline';
+import { t } from '../i18n.ts';
 import { useSnapshot } from '../store.tsx';
 import { styles } from '../styles.ts';
 import { PanelBlock } from './PanelBlock.tsx';
@@ -171,10 +173,149 @@ export function SplitSkeleton({
 }
 
 export function StageSkeleton() {
+  const s = useSnapshot();
+  const loading = s.stageLoading;
+  const isDarkStage = s.stageBg === 'dark' || (s.stageBg === 'grid' && s.theme === 'dark');
+  const isGreenStage = s.stageBg === 'green';
+  const baseTone = isGreenStage
+    ? 'rgba(255, 255, 255, 0.16)'
+    : isDarkStage
+      ? 'rgba(255, 255, 255, 0.08)'
+      : 'rgba(15, 23, 42, 0.08)';
+  const shimmerTone = isGreenStage
+    ? 'rgba(255, 255, 255, 0.34)'
+    : isDarkStage
+      ? 'rgba(255, 255, 255, 0.22)'
+      : 'rgba(15, 23, 42, 0.19)';
+  const pillBg = isDarkStage ? 'rgba(14, 18, 28, 0.72)' : 'rgba(255, 255, 255, 0.84)';
+  const pillBorder = isDarkStage ? 'rgba(255, 255, 255, 0.12)' : 'rgba(15, 23, 42, 0.12)';
+  const pillColor = isDarkStage ? 'rgba(241, 245, 249, 0.9)' : 'rgba(15, 23, 42, 0.88)';
+  const pillTrack = isDarkStage ? 'rgba(255, 255, 255, 0.14)' : 'rgba(15, 23, 42, 0.12)';
+
+  const hasProgress = !!loading && loading.total > 0;
+  const pct = hasProgress ? Math.min(100, Math.round((loading.done / loading.total) * 100)) : 0;
+  const label = loading?.phase === 'build'
+    ? t('stage.building')
+    : loading?.name
+      ? t('stage.loadingNamed').replace('{name}', loading.name)
+      : t('stage.loading');
+
   return (
-    <div data-testid="stage-skeleton" style={{ alignItems: 'center', display: 'flex', inset: 0, justifyContent: 'center', pointerEvents: 'none', position: 'absolute' }}>
-      <img alt="" aria-hidden="true" className="stage-loading-silhouette" src={import.meta.env.BASE_URL + 'stage-loading-girl.png'} style={{ filter: 'grayscale(1)', height: 'min(68vh, 560px)', maxWidth: '70vw', objectFit: 'contain', opacity: .18, width: 'auto', maskImage: 'linear-gradient(transparent, black 12%, black 85%, transparent)' }} />
-      <style>{`@keyframes stage-silhouette-breathe { 50% { opacity: .1; } } .stage-loading-silhouette { animation: stage-silhouette-breathe 2.8s ease-in-out infinite; } @media (prefers-reduced-motion: reduce) { .stage-loading-silhouette { animation: none; } }`}</style>
+    <div
+      data-stage-tone={isDarkStage ? 'dark' : 'light'}
+      data-testid="stage-skeleton"
+      style={{
+        alignItems: 'center',
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 14,
+        inset: 0,
+        justifyContent: 'center',
+        pointerEvents: 'none',
+        position: 'absolute',
+      }}
+    >
+      <div
+        style={{
+          alignItems: 'center',
+          display: 'flex',
+          justifyContent: 'center',
+          maskImage: 'linear-gradient(to bottom, #000 0%, #000 84%, transparent 100%)',
+          WebkitMaskImage: 'linear-gradient(to bottom, #000 0%, #000 84%, transparent 100%)',
+        }}
+      >
+        <div
+          aria-hidden="true"
+          className="stage-loading-silhouette"
+          data-testid="stage-skeleton-silhouette"
+          style={{
+            aspectRatio: '852 / 1846',
+            backgroundColor: baseTone,
+            backgroundImage: `linear-gradient(110deg, transparent 22%, ${shimmerTone} 50%, transparent 78%)`,
+            backgroundRepeat: 'no-repeat',
+            backgroundSize: '220% 100%',
+            height: 'min(62vh, 500px)',
+            maskImage: `url("${stageSilhouette}")`,
+            maskPosition: 'center',
+            maskRepeat: 'no-repeat',
+            maskSize: 'contain',
+            maxWidth: '58vw',
+            WebkitMaskImage: `url("${stageSilhouette}")`,
+            WebkitMaskPosition: 'center',
+            WebkitMaskRepeat: 'no-repeat',
+            WebkitMaskSize: 'contain',
+          }}
+        />
+      </div>
+      <div
+        data-testid="stage-skeleton-status"
+        style={{
+          backdropFilter: 'blur(12px)',
+          background: pillBg,
+          border: `1px solid ${pillBorder}`,
+          borderRadius: 12,
+          boxShadow: isDarkStage ? '0 8px 24px rgba(0, 0, 0, 0.32)' : '0 8px 24px rgba(15, 23, 42, 0.1)',
+          color: pillColor,
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 6,
+          maxWidth: 'min(280px, 72vw)',
+          minWidth: 180,
+          padding: '8px 12px',
+          WebkitBackdropFilter: 'blur(12px)',
+        }}
+      >
+        <div style={{ alignItems: 'center', display: 'flex', gap: 8, justifyContent: 'space-between' }}>
+          <div style={{ alignItems: 'center', display: 'flex', gap: 6, minWidth: 0 }}>
+            <Loader2 className="spin" size={13} style={{ flex: 'none', opacity: 0.78 }} />
+            <span
+              style={{
+                fontSize: 12,
+                fontWeight: 500,
+                lineHeight: 1.3,
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              {label}
+            </span>
+          </div>
+          {hasProgress && (
+            <span
+              data-testid="stage-loading-count"
+              style={{ flex: 'none', fontSize: 11, fontVariantNumeric: 'tabular-nums', opacity: 0.7 }}
+            >
+              {loading.done}/{loading.total}
+            </span>
+          )}
+        </div>
+        {hasProgress && (
+          <div style={{ background: pillTrack, borderRadius: 999, height: 3, overflow: 'hidden', width: '100%' }}>
+            <div
+              style={{
+                background: 'var(--lobe-color-primary, currentColor)',
+                borderRadius: 999,
+                height: '100%',
+                transition: 'width 150ms ease',
+                width: `${Math.max(4, pct)}%`,
+              }}
+            />
+          </div>
+        )}
+      </div>
+      <style>{`
+        @keyframes stage-silhouette-shimmer {
+          0% { background-position: 140% 0; }
+          100% { background-position: -80% 0; }
+        }
+        .stage-loading-silhouette {
+          animation: stage-silhouette-shimmer 1.85s ease-in-out infinite;
+        }
+        @media (prefers-reduced-motion: reduce) {
+          .stage-loading-silhouette { animation: none; background-image: none; }
+        }
+      `}</style>
     </div>
   );
 }

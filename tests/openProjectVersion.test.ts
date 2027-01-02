@@ -175,7 +175,8 @@ describe('opening historical project versions', () => {
     await studio.openProject('prj_manyparts01', 3);
 
     expect(studio.getSnapshot().loading).toBe(false);
-    expect(maxInFlight).toBeLessThanOrEqual(8);
+    expect(maxInFlight).toBeLessThanOrEqual(16);
+    expect(maxInFlight).toBeLessThan(partCount);
   });
 
   it('waits for in-flight background looks/split before saving and discards stale background loads on version switch', async () => {

@@ -139,23 +139,44 @@ export function buildMesh(part: Part): MeshData {
   const eyE = new Float32Array(h);
   const eyS = new Float32Array(h);
   const rowStride = w * 4;
+  const wMinus1 = w - 1;
+  const hMinus1 = h - 1;
   for (let y = 0; y < h; y++) {
     const rowOff = y * rowStride + 3;
-    const topEdge = y === 0;
-    const botEdge = y === h - 1;
+    const isBorderY = y === 0 || y === hMinus1;
     let rowSolid = 0;
     let rowEdge = 0;
-    for (let x = 0; x < w; x++) {
-      const a = rowOff + x * 4;
-      if (data[a] <= 8) continue;
-      exS[x]++;
-      rowSolid++;
-      if (
-        x === 0 || x === w - 1 || topEdge || botEdge ||
-        data[a - 4] <= 8 || data[a + 4] <= 8 ||
-        data[a - rowStride] <= 8 || data[a + rowStride] <= 8
-      ) {
+    if (isBorderY) {
+      for (let x = 0, a = rowOff; x < w; x++, a += 4) {
+        if (data[a] <= 8) continue;
+        exS[x]++;
         exE[x]++;
+        rowSolid++;
+        rowEdge++;
+      }
+    } else {
+      if (data[rowOff] > 8) {
+        exS[0]++;
+        exE[0]++;
+        rowSolid++;
+        rowEdge++;
+      }
+      for (let x = 1, a = rowOff + 4; x < wMinus1; x++, a += 4) {
+        if (data[a] <= 8) continue;
+        exS[x]++;
+        rowSolid++;
+        if (
+          data[a - 4] <= 8 || data[a + 4] <= 8 ||
+          data[a - rowStride] <= 8 || data[a + rowStride] <= 8
+        ) {
+          exE[x]++;
+          rowEdge++;
+        }
+      }
+      if (wMinus1 > 0 && data[rowOff + wMinus1 * 4] > 8) {
+        exS[wMinus1]++;
+        exE[wMinus1]++;
+        rowSolid++;
         rowEdge++;
       }
     }
@@ -177,11 +198,17 @@ export function buildMesh(part: Part): MeshData {
   for (let r = 0; r < rows; r++) {
     const y0 = Math.floor(ys[r]);
     const y1 = Math.min(h, Math.ceil(ys[r + 1]));
+    let bandHasSolid = false;
+    for (let y = y0; y < y1; y++) {
+      if (eyS[y] > 0) { bandHasSolid = true; break; }
+    }
+    if (!bandHasSolid) continue;
     for (let c = 0; c < cols; c++) {
       const x0 = Math.floor(xs[c]);
       const x1 = Math.min(w, Math.ceil(xs[c + 1]));
       let visible = false;
       for (let y = y0; y < y1 && !visible; y++) {
+        if (eyS[y] === 0) continue;
         let a = (y * w + x0) * 4 + 3;
         const end = a + (x1 - x0) * 4;
         for (; a < end; a += 4) {

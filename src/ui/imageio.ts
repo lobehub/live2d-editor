@@ -11,6 +11,13 @@ export function rawToCanvas(img: RawImage): HTMLCanvasElement {
   return c;
 }
 
+const decodedCanvasByRaw = new WeakMap<RawImage, HTMLCanvasElement>();
+
+/** Returns the rasterized canvas originally produced when decoding `img`, if available (avoids duplicate putImageData on load). */
+export function decodedCanvasOf(img: RawImage): HTMLCanvasElement | undefined {
+  return decodedCanvasByRaw.get(img);
+}
+
 export function bitmapToRaw(bmp: ImageBitmap | HTMLImageElement, maxDim = MAX_DIM): RawImage {
   const w0 = 'naturalWidth' in bmp ? bmp.naturalWidth : bmp.width;
   const h0 = 'naturalHeight' in bmp ? bmp.naturalHeight : bmp.height;
@@ -24,7 +31,9 @@ export function bitmapToRaw(bmp: ImageBitmap | HTMLImageElement, maxDim = MAX_DI
   ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(bmp, 0, 0, w, h);
   const d = ctx.getImageData(0, 0, w, h);
-  return { width: w, height: h, data: d.data };
+  const raw: RawImage = { width: w, height: h, data: d.data };
+  decodedCanvasByRaw.set(raw, c);
+  return raw;
 }
 
 export async function blobToRaw(blob: Blob, maxDim = MAX_DIM): Promise<RawImage> {

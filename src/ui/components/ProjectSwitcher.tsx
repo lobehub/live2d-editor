@@ -159,10 +159,17 @@ export function WorksPane({ cards = false, onEdit, onNew, onPicked, wb }: { card
   const currentValue = currentId && mine.some((o) => o.value === currentId) ? currentId : isSample ? `${BUILTIN}${model?.name}` : undefined;
 
   const choose = (id: string) => {
-    if (id.startsWith(BUILTIN)) { void studio.loadSample(id.slice(BUILTIN.length)); onPicked?.(); return; }
+    if (id.startsWith(BUILTIN)) {
+      const sampleId = id.slice(BUILTIN.length);
+      const label = builtin.find((b) => b.value === id)?.label;
+      void studio.loadSample(sampleId, label);
+      onPicked?.();
+      return;
+    }
     if (id === currentId) return;
     const p = items.find((x) => x.id === id);
-    void (p ? (pendingDrafts.has(id) ? studio.openDraft(id, true) : studio.openProject(id)) : studio.openDraft(id));
+    const label = p?.name ?? drafts.find((d) => d.id === id)?.name;
+    void (p ? (pendingDrafts.has(id) ? studio.openDraft(id, true, undefined, { name: label }) : studio.openProject(id, undefined, undefined, { name: label })) : studio.openDraft(id, false, undefined, { name: label }));
     onPicked?.();
   };
 
