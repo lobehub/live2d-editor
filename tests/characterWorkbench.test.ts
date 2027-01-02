@@ -5,6 +5,7 @@ import {
   buildPolishMessages,
   CHARACTER_ART_STYLES,
   CHARACTER_FRAMINGS,
+  hasCjkText,
 } from '../src/lib/characterPrompt.ts';
 import { buildImageGenerateParams } from '../src/lib/imageModels.ts';
 import { buildPrototypePrompt, descriptionFromPrompt } from '../src/platform/contract.ts';
@@ -71,6 +72,16 @@ describe('structured character prompt builder & AI polish', () => {
     expect(msgs[1].content).toContain('白发红瞳哥特少女');
     expect(msgs[1].content).toContain('character reference');
 
+    const danbooruMsgs = buildPolishMessages({
+      artStyle: 'semi_impasto',
+      description: '粉发红瞳哥特洛丽塔少女',
+      format: 'danbooru',
+      framing: 'half',
+    });
+    expect(danbooruMsgs[0].content).toContain('Danbooru');
+    expect(hasCjkText('粉发红瞳哥特洛丽塔少女')).toBe(true);
+    expect(hasCjkText('1girl, solo, pink hair, red eyes')).toBe(false);
+
     const schema = { aspectRatio: { enum: ['3:4', '1:1'] }, imageUrls: { maxCount: 2 }, prompt: { default: '' } };
     expect(buildImageGenerateParams(schema, { aspectRatio: '3:4' }, ['https://a.test/1.png', 'https://a.test/2.png', 'https://a.test/3.png'])).toEqual({
       aspectRatio: '3:4',
@@ -78,16 +89,20 @@ describe('structured character prompt builder & AI polish', () => {
     });
   });
 
-  it('provides 9 commercial character presets covering girl, boy, and chibi with valid i18n keys', () => {
-    expect(VISUAL_CHARACTER_PRESETS).toHaveLength(9);
+  it('provides 12 commercial character presets covering all 7 styles, genders, and Danbooru prompts', () => {
+    expect(VISUAL_CHARACTER_PRESETS).toHaveLength(12);
     expect(PRESET_GENDER_FILTERS.map((f) => f.id)).toEqual(['all', 'girl', 'boy', 'chibi']);
     const ids = new Set<string>();
     const genders = new Set<string>();
+    const styles = new Set<string>();
     for (const preset of VISUAL_CHARACTER_PRESETS) {
       expect(ids.has(preset.id)).toBe(false);
       ids.add(preset.id);
       genders.add(preset.gender);
+      styles.add(preset.artStyle);
       expect(preset.cover).toBeTruthy();
+      expect(preset.danbooruPrompt.length).toBeGreaterThan(30);
+      expect(hasCjkText(preset.danbooruPrompt)).toBe(false);
       expect(CHARACTER_ART_STYLES.some((s) => s.id === preset.artStyle)).toBe(true);
       expect(CHARACTER_FRAMINGS).toContain(preset.framing);
       expect(t(preset.nameKey)).not.toBe(preset.nameKey);
@@ -95,5 +110,6 @@ describe('structured character prompt builder & AI polish', () => {
       expect(t(preset.tagsKey)).not.toBe(preset.tagsKey);
     }
     expect(genders).toEqual(new Set(['girl', 'boy', 'chibi']));
+    expect(styles).toEqual(new Set(CHARACTER_ART_STYLES.map((s) => s.id)));
   });
 });
