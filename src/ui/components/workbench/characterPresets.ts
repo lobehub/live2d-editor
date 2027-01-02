@@ -57,7 +57,7 @@ export const VISUAL_CHARACTER_PRESETS: readonly VisualCharacterPreset[] = [
     artStyle: 'korean_soft',
     cover: gothButterflyCover,
     danbooruPrompt:
-      '1girl, solo, snow white fluffy long twintails, small glossy black demon horns, translucent pink-and-black butterfly hairpins, rose red eyes with detailed lower lashes, white and black multi-layered lace gothic lolita dress, oversized black satin chest bow, sheer puffed sleeves, white lace thighhighs, mary janes',
+      '1girl, solo, gentle sweet mischievous smile, snow white fluffy long wavy twintails, small glossy black curved demon horns, translucent pink-and-black butterfly wings behind back, butterfly hairpins, bright sparkling rose-red anime eyes with delicate lower lashes, pale milky porcelain skin, soft peach blush, ivory and black multi-layered haute couture gothic lolita corset dress, oversized black satin chest bow, sheer white puffed lace sleeves, white lace thighhighs, crisp realistic satin and lace folds',
     framing: 'full',
     gender: 'girl',
     id: 'goth-butterfly',
@@ -70,7 +70,7 @@ export const VISUAL_CHARACTER_PRESETS: readonly VisualCharacterPreset[] = [
     artStyle: 'cel',
     cover: streetWolfBoyCover,
     danbooruPrompt:
-      '1boy, solo, male focus, messy silver-white short hair, wolf ears, sharp amber eyes, silver ear cuff, oversized off-white and charcoal techwear hoodie jacket, bright orange headphones around neck, black graphic tee, dark cargo pants with orange straps, chunky white and orange sneakers',
+      '1boy, solo, male focus, cool relaxed slight smile, messy fluffy chestnut-brown layered hair, soft fluffy wolf ears, thin round glasses, warm golden-amber sparkling anime eyes, pale clean skin, oversized cream-and-charcoal technical streetwear hooded jacket over black graphic tee, bright orange headphones around neck, orange tactical crossbody chest bag, dark multi-pocket cargo pants with straps, crisp realistic cloth folds',
     framing: 'full',
     gender: 'boy',
     id: 'street-wolf-boy',
@@ -83,7 +83,7 @@ export const VISUAL_CHARACTER_PRESETS: readonly VisualCharacterPreset[] = [
     artStyle: 'semi_impasto',
     cover: impastoWitchCover,
     danbooruPrompt:
-      '1girl, solo, long wavy silver-lavender hair, bright detailed violet eyes, black pupils, golden crescent moon hair ornament, midnight blue gothic witch dress, gold star embroidery, sheer black lace detached sleeves, crescent moon brooch, black thighhighs, lace-up ankle boots',
+      '1girl, solo, gentle enchanting smile, long flowing silver-lavender wavy hair, ornate golden crescent moon hairpin, celestial star earrings, bright sparkling violet-blue anime eyes, pale milky porcelain skin, soft peach blush, midnight-blue velvet haute couture gothic corset dress with intricate gold constellation embroidery, sheer black floral lace detached sleeves, golden crescent brooch, dark sheer thighhighs, crisp rich velvet and lace folds',
     framing: 'full',
     gender: 'girl',
     id: 'impasto-witch',
@@ -96,7 +96,7 @@ export const VISUAL_CHARACTER_PRESETS: readonly VisualCharacterPreset[] = [
     artStyle: 'guofeng',
     cover: guofengJadeCover,
     danbooruPrompt:
-      '1girl, solo, jet black long hair, double bun hair style, celadon jade tassel hairpin, clear amber eyes, celadon and ivory gradient modern hanfu dress, gold thread cloud embroidery, flowing translucent silk sleeves, jade waist pendant with red tassel, embroidered flat shoes',
+      '1girl, solo, serene gentle warm smile, glossy jet-black long flowing hair, half-up double bun hair style with ornate celadon-jade and crimson-tassel hairpins, bright clear warm amber anime eyes, pale milky porcelain skin, soft peach blush, porcelain-blue and ivory silk modern couture hanfu dress with intricate gold cloud embroidery, sheer flowing translucent silk sleeves, carved celadon jade waist pendant with red silk tassel, crisp luminous silk fabric folds',
     framing: 'full',
     gender: 'girl',
     id: 'guofeng-jade',
@@ -109,7 +109,7 @@ export const VISUAL_CHARACTER_PRESETS: readonly VisualCharacterPreset[] = [
     artStyle: 'retro',
     cover: retroSailorCover,
     danbooruPrompt:
-      '1girl, solo, wavy honey blonde hair, red ribbon hairband, bright emerald eyes, gentle smile, vintage 1990s anime sailor school uniform, white sailor shirt, navy blue collar, red neckerchief, pleated navy skirt, white crew socks, brown leather loafers',
+      '1girl, solo, bright charming cheerful smile, voluminous wavy honey-blonde hair, glossy red satin ribbon hairband, big sparkling emerald-green 1990s anime eyes with star highlights, soft rosy blush, classic vintage 1990s Japanese sailor school uniform blouse with navy blue collar and crisp white stripes, crimson silk neckerchief, high-waisted pleated navy skirt, crisp fabric folds',
     framing: 'full',
     gender: 'girl',
     id: 'retro-sailor',
@@ -122,7 +122,7 @@ export const VISUAL_CHARACTER_PRESETS: readonly VisualCharacterPreset[] = [
     artStyle: 'watercolor',
     cover: botanicalGirlCover,
     danbooruPrompt:
-      '1girl, solo, soft chestnut hair, side braid, small white flower hairpins, warm hazel eyes, gentle smile, cream linen layered cottagecore dress, sage green lace-up corset bodice, delicate floral embroidery, sheer puffed sleeves, white lace ankle socks, brown strapped shoes',
+      '1girl, solo, gentle warm fairy-tale smile, soft ash-chestnut hair with loose side braid woven with tiny white daisies and sage ribbon, luminous warm hazel anime eyes, soft peach blush, milky porcelain skin, ivory linen eyelet-lace puffed-sleeve blouse, sage-green and brown leather lace-up botanical corset bodice, layered olive-green skirt with delicate white wildflower embroidery, crisp fabric folds',
     framing: 'full',
     gender: 'girl',
     id: 'botanical-girl',
@@ -135,7 +135,7 @@ export const VISUAL_CHARACTER_PRESETS: readonly VisualCharacterPreset[] = [
     artStyle: 'semi_impasto',
     cover: gothLordBoyCover,
     danbooruPrompt:
-      '1boy, solo, male focus, layered silver-ash hair, piercing crimson eyes, silver drop earring, obsidian black and crimson long trench coat with gold filigree embroidery, silver chest chains, white high-collar shirt, black cravat, black leather gloves, slim black trousers, buckled leather boots',
+      '1boy, solo, male focus, cool composed slight smirk, windswept layered silver-ash hair, piercing glowing crimson-ruby anime eyes, delicate silver cross drop earring, refined sharp anime male features, pale porcelain skin, tailored obsidian-black and deep-crimson haute couture long trench coat with gold filigree embroidery, silver chest chains, white high-collar shirt with black silk cravat, fitted black leather gloves, crisp dramatic tailored wool and satin folds',
     framing: 'full',
     gender: 'boy',
     id: 'goth-lord-boy',
@@ -148,7 +148,7 @@ export const VISUAL_CHARACTER_PRESETS: readonly VisualCharacterPreset[] = [
     artStyle: 'cel',
     cover: angelSailorCover,
     danbooruPrompt:
-      '1girl, solo, icy-blue gradient wavy long hair, hair bows, golden angel halo, small white feathered wings, sapphire blue eyes, oversized white and sky-blue sailor hoodie dress with wide moe sleeves, blue satin ribbon tie, white knee-high socks with bows, pastel platform shoes',
+      '1girl, solo, sweet healing gentle smile, silky icy-blue gradient wavy long hair with twin white satin bows, glowing floating golden halo, soft white feathered angel wings behind shoulders, sparkling sapphire-blue anime eyes, pale milky porcelain skin, soft pink blush, oversized sky-blue and pure-white couture sailor hoodie dress with wide moe sleeves, layered blue satin ribbon tie, delicate sheer white lace trim, crisp soft cloth folds',
     framing: 'full',
     gender: 'girl',
     id: 'angel-sailor',
@@ -161,7 +161,7 @@ export const VISUAL_CHARACTER_PRESETS: readonly VisualCharacterPreset[] = [
     artStyle: 'cyber',
     cover: cyberMaidCover,
     danbooruPrompt:
-      '1girl, solo, glossy black high twintails with cyan inner streaks, glowing cyan cyber maid headband, sharp amber-gold eyes, black and white tactical maid dress, translucent holographic pvc apron, detached cyber arm sleeves, thigh utility straps, dark thighhighs, chunky neon combat boots',
+      '1girl, solo, confident playful smirk, glossy jet-black high twintails with luminous cyan inner streaks, sleek glowing cyan cyber maid headband, sharp sparkling golden-amber anime eyes, pale milky porcelain skin, soft peach blush, black-and-white tailored haute couture tactical maid dress, translucent iridescent holo-PVC apron, glossy patent leather corset belt with cyan accents, detached cyber arm sleeves, thigh utility garter straps, crisp specular leather and satin highlights',
     framing: 'full',
     gender: 'girl',
     id: 'cyber-maid',
@@ -174,7 +174,7 @@ export const VISUAL_CHARACTER_PRESETS: readonly VisualCharacterPreset[] = [
     artStyle: 'korean_soft',
     cover: koreanIdolCover,
     danbooruPrompt:
-      '1girl, solo, platinum-white wavy long hair with pastel pink inner highlights, pearl hairpins, rose-gold eyes, delicate silver choker, ivory off-shoulder organza ruffled stage dress with ribbon sashes, pearlescent translucent skin',
+      '1girl, solo, dreamy radiant idol smile, platinum-white wavy long hair with soft sakura-pink inner highlights, delicate pearl and crystal hairpins, sparkling rose-gold anime eyes, pearlescent porcelain skin, soft peach blush, delicate silver pearl choker, ivory off-shoulder organza ruffled haute couture stage dress with layered satin ribbons and pearl chains, luminous airy silk folds',
     framing: 'half',
     gender: 'girl',
     id: 'korean-idol',
@@ -187,7 +187,7 @@ export const VISUAL_CHARACTER_PRESETS: readonly VisualCharacterPreset[] = [
     artStyle: 'watercolor',
     cover: bearPajamaCover,
     danbooruPrompt:
-      '1girl, solo, chibi, 2-head-tall super-deformed proportions, fluffy chestnut short hair, glossy caramel big eyes, pink blush cheeks, milk-tea brown teddy-bear hooded onesie pajama with round bear ears, cream belly patch, tiny bear buttons, plush bear pocket charm, fluffy bear slippers',
+      '1girl, solo, chibi, 2-head-tall adorable chibi proportions, super cute happy sweet smile, fluffy chestnut-brown bob hair, giant sparkling glossy caramel anime eyes, soft pink blush cheeks, fluffy plush milk-tea brown teddy-bear hooded onesie pajama with fuzzy round bear ears, cream belly patch with tiny bear buttons, mini plush teddy bear peeking from pocket, fuzzy bear slippers, soft cozy plush fabric texture',
     framing: 'chibi',
     gender: 'chibi',
     id: 'bear-pajama',
