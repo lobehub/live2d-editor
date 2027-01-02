@@ -15,7 +15,6 @@ import { CreateModal, type CreateTarget } from './workbench/CreateModal.tsx';
 import { SplitPane } from './workbench/SplitPane.tsx';
 import { SplitWizardModal, type WizardTarget } from './workbench/SplitWizardModal.tsx';
 import { LeftSkeleton, useBooting } from './LoadingSkeleton.tsx';
-import { LooksPane } from './LooksPane.tsx';
 import { CharacterCard } from './pack/CharacterCard.tsx';
 import { CharacterPane } from './pack/CharacterPane.tsx';
 import { TouchPane } from './pack/TouchPane.tsx';
@@ -94,7 +93,7 @@ export function LeftPanel() {
   const layerRef = useRef<HTMLInputElement>(null);
   const resplitRef = useRef<() => void>(() => {});
   const repairRef = useRef<(plans: TargetedRedrawPlan[]) => void>(() => {});
-  const [tab, setTab] = useState(s.model ? 'control' : 'looks');
+  const [tab, setTab] = useState(s.model ? 'control' : 'character');
   // what creating is for: a new character, or a new look of the one on the stage; set by every way in, so a later entry never inherits it
   const target = useRef<CreateTarget | 'replace'>('character');
   const [createOpen, setCreateOpen] = useState<CreateTarget | null>(null);
@@ -161,7 +160,7 @@ export function LeftPanel() {
     else if (intent.modal === 'voices') setVoicesModal('list');
     else if (intent.modal === 'create') setCreateOpen('character');
     else if (intent.tab === 'assistant') window.dispatchEvent(new CustomEvent('studio:right-tab', { detail: 'assistant' }));
-    else if (intent.tab) setTab(intent.tab);
+    else if (intent.tab) setTab(intent.tab === 'looks' ? 'character' : intent.tab);
   }, [account.user]);
   const aiRef = useRef<HTMLInputElement>(null);
   // the split in progress: kept while the page is open, so it can be looked at and changed
@@ -373,7 +372,6 @@ export function LeftPanel() {
           activeKey={tab}
           items={[
             { key: 'character', label: t('tab.character') },
-            { key: 'looks', label: t('looks.title') },
             { key: 'control', label: t('tab.control') },
             { key: 'split', label: t('tab.split') },
             { key: 'voice', label: t('tab.voice') },
@@ -386,7 +384,6 @@ export function LeftPanel() {
       </PanelBlock>
 
       {tab === 'character' && <CharacterPane />}
-      {tab === 'looks' && <LooksPane />}
       {tab === 'control' && (
         <>
       <Section title={t('expressions')}>

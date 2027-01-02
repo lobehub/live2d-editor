@@ -96,12 +96,19 @@ it('hosts CharacterPane, VoicePane, and TouchPane in LeftPanel tabs and retires 
   const leftPanel = readFileSync(resolve(ROOT, 'src/ui/components/LeftPanel.tsx'), 'utf8');
   const charCard = readFileSync(resolve(ROOT, 'src/ui/components/pack/CharacterCard.tsx'), 'utf8');
   const charPane = readFileSync(resolve(ROOT, 'src/ui/components/pack/CharacterPane.tsx'), 'utf8');
+  const looksBlock = readFileSync(resolve(ROOT, 'src/ui/components/pack/LooksBlock.tsx'), 'utf8');
   const voicePane = readFileSync(resolve(ROOT, 'src/ui/components/pack/VoicePane.tsx'), 'utf8');
   const touchPane = readFileSync(resolve(ROOT, 'src/ui/components/pack/TouchPane.tsx'), 'utf8');
 
   expect(existsSync(resolve(ROOT, 'src/ui/components/pack/CharacterPanel.tsx'))).toBe(false);
+  expect(existsSync(resolve(ROOT, 'src/ui/components/LooksPane.tsx'))).toBe(false);
   expect(leftPanel).not.toContain('CharacterPanel');
+  expect(leftPanel).not.toContain('LooksPane');
+  expect(leftPanel).not.toContain("{ key: 'looks'");
   expect(charCard).not.toContain('open-character-panel');
+  expect(charCard).toContain('DropdownMenu');
+  expect(charCard).toContain('data-testid="current-look-tag"');
+  expect(charCard).toContain('studio.switchLook');
   // overflow-x: auto inside a column flexbox must not shrink vertically when content overflows
   expect(leftPanel).toMatch(/tabBar:\s*css`[\s\S]*?flex:\s*none;[\s\S]*?overflow-x:\s*auto;[\s\S]*?overflow-y:\s*hidden;/);
   expect(leftPanel).toContain("{ key: 'character', label: t('tab.character') }");
@@ -113,7 +120,13 @@ it('hosts CharacterPane, VoicePane, and TouchPane in LeftPanel tabs and retires 
   expect(leftPanel).toMatch(/studio:edit-voice[\s\S]{0,120}setTab\('voice'\)|setTab\('voice'\)[\s\S]{0,120}studio:edit-voice/);
   expect(leftPanel).toContain("mode === 'clone' ? 'clone' : 'list'");
 
+  expect(charPane).toContain('<LooksBlock />');
   expect(charPane).toContain('data-testid="character-info-card"');
+  expect(looksBlock).toContain('data-testid="character-looks-card"');
+  expect(looksBlock).toContain('data-testid="look-item"');
+  expect(looksBlock).toContain('data-testid="look-more"');
+  expect(looksBlock).toContain('data-testid="create-look"');
+  expect(looksBlock).toContain('studio.setDefaultLook');
   expect(charPane).toContain('data-testid="char-id-toggle"');
   expect(charPane).toContain('readOnly');
   expect(charPane).not.toContain('pack.setId');

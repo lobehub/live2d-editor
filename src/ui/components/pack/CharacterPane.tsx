@@ -1,11 +1,12 @@
 import { Button, CopyButton, Flexbox, Input, Segmented, Tag, Text, TextArea, Tooltip, createStaticStyles } from '@lobehub/ui';
-import { ChevronRight, FileArchive, FileJson, Layers, Trash2 } from 'lucide-react';
+import { ChevronRight, FileArchive, FileJson, Layers, Plus, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
 import { t } from '../../i18n.ts';
 import { usePack } from '../../packDraft.ts';
 import { useSnapshot, useStudio } from '../../store.tsx';
 import { PanelBlock } from '../PanelBlock.tsx';
+import { LooksBlock } from './LooksBlock.tsx';
 import { PackExport, packIdentity } from './PackExport.tsx';
 
 const charStyles = createStaticStyles(({ css, cssVar }) => ({
@@ -135,7 +136,7 @@ export function InfoBlock() {
   useEffect(() => () => { commitNameRef.current(true); }, []);
 
   return (
-    <PanelBlock data-testid="character-info-card" gap={10} padding={12}>
+    <PanelBlock data-testid="character-info-card" gap={8} padding={12}>
       <Flexbox align={'center'} gap={6} horizontal justify={'space-between'}>
         <Text fontSize={12} type={'secondary'} weight={600}>{t('pack.infoTitle')}</Text>
         <Tooltip title={t('char.idTooltip')}>
@@ -308,10 +309,22 @@ function AdvancedBlock() {
   );
 }
 
-/** 左侧边栏「角色」Tab：角色基础信息 + 统一导出（角色包 / 模型资源）+ 高级管理 */
+/** 左侧边栏「角色」Tab：形象衣柜 + 角色基础信息 + 统一导出（角色包 / 模型资源）+ 高级管理 */
 export function CharacterPane() {
+  const { model } = useSnapshot();
+  if (!model) {
+    return (
+      <PanelBlock gap={8} padding={12}>
+        <Text fontSize={12} type={'secondary'}>{t('stage.empty')}</Text>
+        <Button data-testid="create-character" icon={Plus} onClick={() => window.dispatchEvent(new CustomEvent('studio:create', { detail: 'character' }))} variant={'primary'}>
+          {t('create.character')}
+        </Button>
+      </PanelBlock>
+    );
+  }
   return (
     <>
+      <LooksBlock />
       <InfoBlock />
       <ExportBlock />
       <AdvancedBlock />

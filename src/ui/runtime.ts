@@ -1058,6 +1058,25 @@ export class Studio {
     this.rememberCurrentWork();
     this.scheduleDraft();
   };
+  /** Promotes a look to index 0 (the character's default look and primary cover model). */
+  setDefaultLook = (id: string): void => {
+    if (this.lookSet.length <= 1) return;
+    const i = this.lookSet.findIndex((l) => l.id === id);
+    if (i <= 0) return;
+    const [picked] = this.lookSet.splice(i, 1);
+    this.lookSet.unshift(picked);
+    this.pendingPrimaryLookId = picked.id;
+    this.pendingLookName = picked.name;
+    if (this.activeSplitLookId !== picked.id) {
+      this.heldSplit = null;
+      this.pendingSplit = null;
+      this.hasSplitMeta = false;
+    }
+    this.publishLooks();
+    this.set({ lookName: picked.name, unsaved: true });
+    this.rememberCurrentWork();
+    this.scheduleDraft();
+  };
   /** her own picture: the model her project is made of, whichever look is on the stage */
   characterModel = (): Model | null => this.looksWithModels()[0]?.model ?? null;
   /** the name of the look on the stage (custom name if renamed, or empty when on the default unnamed look) */
