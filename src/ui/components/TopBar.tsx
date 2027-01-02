@@ -1,5 +1,5 @@
-import { Button, Flexbox, Modal, Popover, Segmented, Switch, Text, Tooltip } from '@lobehub/ui';
-import { AudioLines, Box, Camera, Check, ChevronDown, Eye, Grid3x3, Hand, Images, LogIn, RotateCcw, Save, ShieldCheck, Volume2, VolumeX } from 'lucide-react';
+import { Button, Flexbox, Modal, Popover, Segmented, Text, Tooltip } from '@lobehub/ui';
+import { AudioLines, Box, Camera, Check, Grid3x3, Hand, Images, LogIn, PersonStanding, RotateCcw, Save, ShieldCheck, UserRound, Volume2, VolumeX, Wallpaper } from 'lucide-react';
 import { useState } from 'react';
 
 import type { Framing } from '../../core/framing.ts';
@@ -40,9 +40,8 @@ export function saveButtonState(s: Pick<Snapshot, 'projectId' | 'saving' | 'unsa
   };
 }
 
-/** True when any diagnostic canvas overlay inside the View menu (wireframe mesh) is active. */
-export function hasActiveViewOverlay(s: Pick<Snapshot, 'mesh'>): boolean {
-  return s.mesh;
+export function nextFraming(current: Framing): Framing {
+  return current === 'half' ? 'full' : 'half';
 }
 
 export interface VoiceButtonState {
@@ -71,7 +70,7 @@ export function TopBar() {
   const s = useSnapshot();
   const booting = useBooting();
   const audioReady = hasVoiceAudio(usePack(studio.pack));
-  const [viewOpen, setViewOpen] = useState(false);
+  const [bgOpen, setBgOpen] = useState(false);
   const [qaOpen, setQaOpen] = useState(false);
   const [setup, setSetup] = useState(false);
   const [applying, setApplying] = useState<{ done: number; id: VoicePresetId; total: number } | null>(null);
@@ -102,94 +101,95 @@ export function TopBar() {
   const showSignInSave = !canSave && !!s.model && account.session !== 'loading';
   const showSaveSlot = canSave || showSignInSave;
   const saveState = saveButtonState(s);
-  const viewActive = hasActiveViewOverlay(s);
   const voiceState = voiceButtonState(s, audioReady);
+  const framingLabel = `${t('top.framing')} · ${t(`framing.${s.framing}`)}`;
+  const stageBgLabel = `${t('stageBg')} · ${t(`stageBg.${s.stageBg}`)}`;
 
   if (booting) return <TopBarSkeleton />;
 
-  const viewPopover = (
-    <Flexbox data-testid="view-popover" gap={10} style={{ maxWidth: 'calc(100vw - 48px)', width: 268 }}>
-      <Flexbox gap={4}>
-        <Text fontSize={11} style={{ paddingInline: 6 }} type={'secondary'} weight={600}>
-          {t('top.inspect')}
-        </Text>
-        <label className={styles.topPopRow}>
-          <Flexbox align={'center'} gap={6} horizontal>
-            <Grid3x3 size={14} />
-            <Text fontSize={12}>{t('meshBtn')}</Text>
-          </Flexbox>
-          <Switch
-            checked={s.mesh}
-            data-toggle="mesh"
-            onChange={(checked) => studio.setMesh(checked)}
-            size={'small'}
-          />
-        </label>
-      </Flexbox>
-
-      <div className={styles.topPopDivider} />
-
-      <Flexbox data-testid="framing" gap={6} title={t('framing.hint')}>
-        <Text fontSize={11} style={{ paddingInline: 6 }} type={'secondary'} weight={600}>
-          {t('top.framing')}
-        </Text>
-        <Segmented
-          block
-          disabled={!s.model}
-          onChange={(v) => studio.setFraming(v as Framing)}
-          options={[
-            { label: t('framing.full'), value: 'full' },
-            { label: t('framing.half'), value: 'half' },
-          ]}
-          size={'small'}
-          value={s.framing}
-        />
-      </Flexbox>
-
-      <Flexbox data-testid="stage-bg" gap={6}>
-        <Text fontSize={11} style={{ paddingInline: 6 }} type={'secondary'} weight={600}>
-          {t('stageBg')}
-        </Text>
-        <Segmented
-          block
-          onChange={(v) => studio.setStageBg(v as StageBg)}
-          options={STAGE_BGS.map((bg) => ({ label: t(`stageBg.${bg}`), value: bg }))}
-          size={'small'}
-          value={s.stageBg}
-        />
-      </Flexbox>
+  const stageBgPopover = (
+    <Flexbox data-testid="stage-bg-popover" gap={6}>
+      <Text fontSize={11} style={{ paddingInline: 4 }} type={'secondary'} weight={600}>
+        {t('stageBg')}
+      </Text>
+      <Segmented
+        onChange={(v) => studio.setStageBg(v as StageBg)}
+        options={STAGE_BGS.map((bg) => ({
+          label: (
+            <Flexbox align={'center'} gap={6} horizontal>
+              <span aria-hidden className={styles.stageBgSwatch} data-stage-swatch={bg} />
+              <span>{t(`stageBg.${bg}`)}</span>
+            </Flexbox>
+          ),
+          value: bg,
+        }))}
+        size={'small'}
+        value={s.stageBg}
+      />
     </Flexbox>
   );
 
   return (
     <Flexbox className={styles.top} data-top="" horizontal>
-      {/* Island 1: Canvas view dropdown + standalone 3D explode + icon-only reset, snapshot & QA */}
+      {/* Island 1: Icon-only view controls (mesh, framing, stage bg, 3D explode) + reset, snapshot & QA */}
       <div className={styles.topIsland} data-top-island="view">
-        <Popover
-          content={viewPopover}
-          onOpenChange={setViewOpen}
-          open={viewOpen}
-          placement={'bottomLeft'}
-          trigger={'click'}
-        >
+        <Tooltip title={t('meshBtn')}>
           <Button
-            data-active={viewOpen || viewActive ? '' : undefined}
-            data-testid="view-menu"
+            aria-label={t('meshBtn')}
+            aria-pressed={s.mesh}
+            data-active={s.mesh ? '' : undefined}
+            data-icon-only=""
+            data-toggle="mesh"
+            icon={Grid3x3}
+            onClick={() => studio.setMesh(!s.mesh)}
             shape={'round'}
             size={'small'}
-            style={{ position: 'relative' }}
             variant={'text'}
-          >
-            <Eye size={14} />
-            {t('top.view')}
-            <ChevronDown size={12} style={{ opacity: 0.7 }} />
-            {viewActive && <span aria-hidden className={styles.topDot} data-testid="view-active-dot" />}
-          </Button>
-        </Popover>
-        <Tooltip title={t('explode.hint')}>
+          />
+        </Tooltip>
+        <Tooltip title={framingLabel}>
           <Button
+            aria-label={framingLabel}
+            data-framing={s.framing}
+            data-icon-only=""
+            data-testid="framing"
+            disabled={!s.model}
+            icon={s.framing === 'half' ? UserRound : PersonStanding}
+            onClick={() => studio.setFraming(nextFraming(s.framing))}
+            shape={'round'}
+            size={'small'}
+            variant={'text'}
+          />
+        </Tooltip>
+        <Popover
+          content={stageBgPopover}
+          onOpenChange={setBgOpen}
+          open={bgOpen}
+          placement={'bottom'}
+          trigger={'click'}
+        >
+          <Tooltip open={bgOpen ? false : undefined} title={stageBgLabel}>
+            <Button
+              aria-expanded={bgOpen}
+              aria-haspopup="dialog"
+              aria-label={stageBgLabel}
+              data-active={bgOpen ? '' : undefined}
+              data-icon-only=""
+              data-stage-bg={s.stageBg}
+              data-testid="stage-bg"
+              icon={Wallpaper}
+              shape={'round'}
+              size={'small'}
+              variant={'text'}
+            />
+          </Tooltip>
+        </Popover>
+        <Tooltip title={`${t('explode.btn')} · ${t('explode.hint')}`}>
+          <Button
+            aria-label={t('explode.btn')}
             aria-pressed={s.explode}
             data-active={s.explode ? '' : undefined}
+            data-icon-only=""
             data-toggle="explode"
             disabled={!s.model}
             icon={Box}
@@ -197,9 +197,7 @@ export function TopBar() {
             shape={'round'}
             size={'small'}
             variant={'text'}
-          >
-            {t('explode.btn')}
-          </Button>
+          />
         </Tooltip>
         <div aria-hidden className={styles.topSep} />
         <Tooltip title={t('resetView')}>
