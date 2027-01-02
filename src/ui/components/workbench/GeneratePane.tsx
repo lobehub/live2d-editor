@@ -6,7 +6,6 @@ import {
   Dices,
   Download,
   Heart,
-  HelpCircle,
   ImagePlus,
   LayoutGrid,
   Loader2,
@@ -181,37 +180,11 @@ const styles = createStaticStyles(({ css }) => ({
     border-color: ${cssVar.colorPrimaryBorder};
     background: ${cssVar.colorPrimaryBg};
   `,
-  engineCard: css`
+  engineOptionRow: css`
+    padding: 4px 0;
     width: 100%;
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    padding: 8px 12px;
-    border-radius: 10px;
-    border: 1px solid ${cssVar.colorBorderSecondary};
-    background: ${cssVar.colorBgElevated};
-    color: inherit;
-    text-align: left;
-    cursor: pointer;
-    transition: border-color 150ms ease, background 150ms ease;
-
-    &:hover {
-      border-color: ${cssVar.colorBorder};
-    }
-  `,
-  engineCardActive: css`
-    border-color: ${cssVar.colorPrimaryBorder};
-    background: ${cssVar.colorPrimaryBg};
-  `,
-  engineGuideCard: css`
-    padding: 12px 16px;
-    border-radius: 12px;
-    border: 1px solid ${cssVar.colorBorderSecondary};
-    background: ${cssVar.colorBgElevated};
-  `,
-  engineGuideCardActive: css`
-    border-color: ${cssVar.colorPrimaryBorder};
-    background: ${cssVar.colorPrimaryBg};
+    min-width: 0;
+    white-space: normal;
   `,
   engineTraitPill: css`
     padding: 0 6px;
@@ -747,7 +720,44 @@ function ParamField({
 
 function ModelOptionRow({ model }: { model: ImageModelOption }) {
   const price = describeImageModelPrice(model.pricing);
+  const meta = describeCharacterEngine(model);
   const supportsRef = referenceCapability(model.parameters) !== null;
+
+  if (meta) {
+    return (
+      <Flexbox className={styles.engineOptionRow} data-engine-id={model.id} gap={4}>
+        <Flexbox align={'center'} gap={8} horizontal justify={'space-between'} style={{ minWidth: 0, width: '100%' }}>
+          <Flexbox align={'center'} gap={6} horizontal style={{ flex: 1, minWidth: 0 }}>
+            <Text ellipsis fontSize={12} weight={600}>{model.displayName}</Text>
+            <Tag
+              color={meta.isPrimaryRecommended ? 'blue' : undefined}
+              size={'small'}
+              style={{ flex: 'none', fontSize: 10, lineHeight: '16px', margin: 0, paddingInline: 6 }}
+            >
+              {t(meta.badgeKey)}
+            </Tag>
+          </Flexbox>
+          {price && (
+            <Text className="mono" fontSize={11} style={{ flex: 'none' }} type={'secondary'}>
+              {price}
+            </Text>
+          )}
+        </Flexbox>
+        <Text fontSize={11} style={{ lineHeight: 1.4 }} type={'secondary'}>
+          {t(meta.descKey)}
+        </Text>
+        <Flexbox align={'center'} gap={4} horizontal wrap={'wrap'}>
+          {meta.traitKeys.map((tk) => (
+            <span className={styles.engineTraitPill} key={tk}>
+              {t(tk)}
+            </span>
+          ))}
+        </Flexbox>
+        <Text fontSize={11} type={'secondary'}>{t(meta.bestForKey)}</Text>
+      </Flexbox>
+    );
+  }
+
   return (
     <Flexbox align={'center'} gap={8} horizontal justify={'space-between'} style={{ minWidth: 0, width: '100%' }}>
       <Flexbox align={'center'} gap={6} horizontal style={{ minWidth: 0, overflow: 'hidden' }}>
@@ -760,6 +770,32 @@ function ModelOptionRow({ model }: { model: ImageModelOption }) {
       </Flexbox>
       {price && (
         <Text className="mono" fontSize={11} style={{ flex: 'none' }} type={'secondary'}>
+          {price}
+        </Text>
+      )}
+    </Flexbox>
+  );
+}
+
+function ModelTriggerLabel({ model }: { model: ImageModelOption }) {
+  const price = describeImageModelPrice(model.pricing);
+  const meta = describeCharacterEngine(model);
+  return (
+    <Flexbox align={'center'} gap={6} horizontal justify={'space-between'} style={{ minWidth: 0, width: '100%' }}>
+      <Flexbox align={'center'} gap={6} horizontal style={{ flex: 1, minWidth: 0 }}>
+        <Text ellipsis fontSize={12} weight={600}>{model.displayName}</Text>
+        {meta && (
+          <Tag
+            color={meta.isPrimaryRecommended ? 'blue' : undefined}
+            size={'small'}
+            style={{ flex: 'none', fontSize: 10, lineHeight: '16px', margin: 0, paddingInline: 6 }}
+          >
+            {t(meta.badgeKey)}
+          </Tag>
+        )}
+      </Flexbox>
+      {price && (
+        <Text className="mono" fontSize={11} style={{ flex: 'none', marginRight: 4 }} type={'secondary'}>
           {price}
         </Text>
       )}
@@ -975,7 +1011,6 @@ function ShareRecipeModal({
 export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => void; wb: Workbench }) {
   const [picking, setPicking] = useState(false);
   const [sharingModal, setSharingModal] = useState(false);
-  const [engineGuideOpen, setEngineGuideOpen] = useState(false);
   const [showMoreParams, setShowMoreParams] = useState(false);
   const [backdrop, setBackdrop] = useState<StageBackdrop>('white');
   const [zoomFace, setZoomFace] = useState(false);
@@ -1086,36 +1121,27 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
   const advancedParams = useMemo(() => allParams.filter((p) => p.advanced), [allParams]);
 
   const modelByKey = useMemo(() => new Map(models.map((m) => [imageModelKey(m), m])), [models]);
-  const featuredModels = useMemo(
-    () => models.filter((m) => m.providerId === LOBEHUB_IMAGE_PROVIDER && describeCharacterEngine(m) !== null),
-    [models],
-  );
-  const extraModels = useMemo(
-    () => models.filter((m) => !(m.providerId === LOBEHUB_IMAGE_PROVIDER && describeCharacterEngine(m) !== null)),
-    [models],
-  );
-  const useEngineCards = featuredModels.length > 0;
+  const activeEngineMeta = useMemo(() => describeCharacterEngine(selectedModel), [selectedModel]);
   const animeComfyActive = dualCompare || isAnimeComfyModel(selectedModel.id);
 
   const selectOptions = useMemo(() => {
-    const source = useEngineCards ? extraModels : models;
-    const hasCustomProviders = source.some((m) => m.providerId !== LOBEHUB_IMAGE_PROVIDER);
+    const hasCustomProviders = models.some((m) => m.providerId !== LOBEHUB_IMAGE_PROVIDER);
     const toOpt = (m: ImageModelOption) => ({
       label: m.displayName,
       title: `${m.displayName} ${m.id} ${m.providerName ?? m.providerId}`,
       value: imageModelKey(m),
     });
-    if (!hasCustomProviders) return source.map(toOpt);
+    if (!hasCustomProviders) return models.map(toOpt);
 
     const groups = new Map<string, { label: string; options: ReturnType<typeof toOpt>[] }>();
-    for (const m of source) {
+    for (const m of models) {
       const gid = m.providerId;
       const g = groups.get(gid) ?? { label: m.providerName || m.providerId, options: [] };
       g.options.push(toOpt(m));
       groups.set(gid, g);
     }
     return [...groups.values()];
-  }, [extraModels, models, useEngineCards]);
+  }, [models]);
 
   const styleByKey = useMemo(() => new Map(CHARACTER_ART_STYLES.map((s) => [s.id, s])), []);
   const styleOptions = CHARACTER_ART_STYLES.map((preset) => ({ label: t(preset.labelKey), value: preset.id }));
@@ -1137,7 +1163,6 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
     availableUsd < requiredUsd;
   const activeRefs = referenceCap ? references.slice(0, maxReferences) : [];
   const missingRequiredRef = Boolean(referenceCap?.required && activeRefs.length === 0);
-  const selectedPriceSummary = describeImageModelPrice(wb.activePricing);
   const canPairPrimary = primaryParams.length === 2 && primaryParams.every((p) => p.control === 'chips');
   const selectedIndex = selectedCandidate ? candidates.findIndex((c) => c.id === selectedCandidate.id) : -1;
   const showCompareView = compareGrid && candidates.length >= 2 && phase !== 'generating';
@@ -1393,31 +1418,14 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
               </Flexbox>
             )}
 
-            {/* Zone 4: Curated Character Engines, Dual-Engine Compare, Batch Count & Output Parameters */}
+            {/* Zone 4: Curated Character Engine Select, Dual-Engine Compare, Batch Count & Output Parameters */}
             <Flexbox gap={12}>
               <Flexbox data-model={selectedModel.id} data-testid="wb-model-picker" gap={8}>
                 <Flexbox align={'center'} gap={8} horizontal justify={'space-between'}>
-                  <Flexbox align={'center'} gap={6} horizontal>
-                    <Text fontSize={12} weight={600}>
-                      {useEngineCards ? t('wb.engine.title') : t('wb.model')}
-                    </Text>
-                    {useEngineCards && (
-                      <Button
-                        icon={HelpCircle}
-                        id="wb-engine-guide-open"
-                        onClick={() => setEngineGuideOpen(true)}
-                        size={'small'}
-                        style={{ paddingInline: 4 }}
-                        variant={'text'}
-                      >
-                        {t('wb.engine.guideBtn')}
-                      </Button>
-                    )}
-                  </Flexbox>
+                  <Text fontSize={12} weight={600}>{t('wb.engine.title')}</Text>
                   {!dualCompare && (
-                    <div data-testid="wb-batch-count" style={{ width: 126 }}>
+                    <div data-testid="wb-batch-count" style={{ flex: 'none' }}>
                       <Segmented
-                        block
                         onChange={(v) => wb.setImageCount(Number(v) as 1 | 2 | 4)}
                         options={[
                           { label: t('wb.batchUnit').replace('{n}', '1'), value: '1' },
@@ -1431,153 +1439,63 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
                   )}
                 </Flexbox>
 
-                {useEngineCards ? (
-                  <Flexbox data-testid="wb-engine-cards" gap={6}>
-                    {featuredModels.map((m) => {
-                      const k = imageModelKey(m);
-                      const meta = describeCharacterEngine(m);
-                      const price = describeImageModelPrice(m.pricing);
-                      const active = !dualCompare && k === modelKey;
-                      const dualHighlight = dualCompare && Boolean(dualComparePair?.some((p) => imageModelKey(p) === k));
-                      const expanded = active || dualHighlight;
-                      return (
-                        <button
-                          aria-pressed={expanded}
-                          className={[styles.engineCard, expanded ? styles.engineCardActive : ''].filter(Boolean).join(' ')}
-                          data-engine-id={m.id}
-                          key={k}
-                          onClick={() => {
-                            if (dualCompare) wb.setDualCompare(false);
-                            wb.setModel(k);
-                          }}
-                          type="button"
-                        >
-                          <Flexbox align={'center'} gap={8} horizontal justify={'space-between'} style={{ width: '100%' }}>
-                            <Flexbox align={'center'} gap={6} horizontal style={{ flex: 1, minWidth: 0 }}>
-                              <Text ellipsis fontSize={12} weight={600}>{m.displayName}</Text>
-                              {meta && (
-                                <Tag
-                                  color={meta.isPrimaryRecommended ? 'blue' : undefined}
-                                  size={'small'}
-                                  style={{ flex: 'none', fontSize: 10, lineHeight: '16px', margin: 0, paddingInline: 6 }}
-                                >
-                                  {t(meta.badgeKey)}
-                                </Tag>
-                              )}
-                            </Flexbox>
-                            {price && (
-                              <Text className="mono" fontSize={11} style={{ flex: 'none' }} type={expanded ? undefined : 'secondary'}>
-                                {price}
-                              </Text>
-                            )}
-                          </Flexbox>
-                          {meta && (
-                            <Text ellipsis={!expanded} fontSize={11} type={'secondary'}>
-                              {t(meta.descKey)}
-                            </Text>
-                          )}
-                          {expanded && meta && (
-                            <Flexbox gap={6} style={{ width: '100%' }}>
-                              <Flexbox gap={4} horizontal wrap={'wrap'}>
-                                {meta.traitKeys.map((tk) => (
-                                  <span className={styles.engineTraitPill} key={tk}>
-                                    {t(tk)}
-                                  </span>
-                                ))}
-                              </Flexbox>
-                              <Text fontSize={11} type={'secondary'}>
-                                {t(meta.bestForKey)}
-                              </Text>
-                            </Flexbox>
-                          )}
-                        </button>
-                      );
-                    })}
+                <Select
+                  data-model={selectedModel.id}
+                  disabled={dualCompare}
+                  filterOption={(input, option) => {
+                    const q = input.trim().toLowerCase();
+                    if (!q) return true;
+                    const hay = (option.title || String(option.label ?? '') || String(option.value ?? '')).toLowerCase();
+                    return hay.includes(q);
+                  }}
+                  id="wb-model"
+                  labelRender={(option) => {
+                    const m = modelByKey.get(String(option.value));
+                    return m ? <ModelTriggerLabel model={m} /> : option.label;
+                  }}
+                  loading={modelsLoading}
+                  onChange={(v) => {
+                    if (typeof v === 'string') {
+                      if (dualCompare) wb.setDualCompare(false);
+                      wb.setModel(v);
+                    }
+                  }}
+                  optionRender={(option) => {
+                    const m = modelByKey.get(String(option.value));
+                    return m ? <ModelOptionRow model={m} /> : option.label;
+                  }}
+                  options={selectOptions}
+                  popupMatchSelectWidth={380}
+                  showSearch={models.length > 5}
+                  style={{ width: '100%' }}
+                  value={modelKey}
+                />
 
-                    {dualComparePair && (
-                      <Flexbox
-                        align={'center'}
-                        className={[styles.dualBar, dualCompare ? styles.dualBarActive : ''].filter(Boolean).join(' ')}
-                        data-testid="wb-dual-compare"
-                        gap={10}
-                        horizontal
-                        justify={'space-between'}
-                      >
-                        <Flexbox gap={1} style={{ flex: 1, minWidth: 0 }}>
-                          <Text fontSize={12} weight={600}>{t('wb.dual.title')}</Text>
-                          <Text ellipsis fontSize={11} type={'secondary'}>{t('wb.dual.desc')}</Text>
-                        </Flexbox>
-                        <Switch
-                          checked={dualCompare}
-                          onChange={(checked) => wb.setDualCompare(checked)}
-                          size={'small'}
-                        />
-                      </Flexbox>
-                    )}
-
-                    {extraModels.length > 0 && (
-                      <Flexbox gap={4} style={{ marginTop: 2 }}>
-                        <Text fontSize={11} type={'secondary'}>{t('wb.model.customMore')}</Text>
-                        <Select
-                          allowClear
-                          data-model={selectedModel.id}
-                          filterOption={(input, option) => {
-                            const q = input.trim().toLowerCase();
-                            if (!q) return true;
-                            const hay = (option.title || String(option.label ?? '') || String(option.value ?? '')).toLowerCase();
-                            return hay.includes(q);
-                          }}
-                          id="wb-model"
-                          loading={modelsLoading}
-                          onChange={(v) => {
-                            if (typeof v === 'string') {
-                              if (dualCompare) wb.setDualCompare(false);
-                              wb.setModel(v);
-                            }
-                          }}
-                          optionRender={(option) => {
-                            const m = modelByKey.get(String(option.value));
-                            return m ? <ModelOptionRow model={m} /> : option.label;
-                          }}
-                          options={selectOptions}
-                          placeholder={t('wb.model.customMore')}
-                          popupMatchSelectWidth={340}
-                          showSearch={extraModels.length > 5}
-                          size={'small'}
-                          style={{ width: '100%' }}
-                          value={extraModels.some((m) => imageModelKey(m) === modelKey) ? modelKey : undefined}
-                        />
-                      </Flexbox>
-                    )}
-                  </Flexbox>
-                ) : (
-                  <div style={{ display: 'grid', gap: 8, gridTemplateColumns: 'minmax(0, 1fr)' }}>
-                    <Select
-                      data-model={selectedModel.id}
-                      filterOption={(input, option) => {
-                        const q = input.trim().toLowerCase();
-                        if (!q) return true;
-                        const hay = (option.title || String(option.label ?? '') || String(option.value ?? '')).toLowerCase();
-                        return hay.includes(q);
-                      }}
-                      id="wb-model"
-                      loading={modelsLoading}
-                      onChange={(v) => { if (typeof v === 'string') wb.setModel(v); }}
-                      optionRender={(option) => {
-                        const m = modelByKey.get(String(option.value));
-                        return m ? <ModelOptionRow model={m} /> : option.label;
-                      }}
-                      options={selectOptions}
-                      popupMatchSelectWidth={340}
-                      showSearch={models.length > 5}
-                      size={'small'}
-                      style={{ width: '100%' }}
-                      value={modelKey}
-                    />
-                  </div>
+                {!dualCompare && activeEngineMeta && (
+                  <Text fontSize={11} type={'secondary'}>
+                    {t(activeEngineMeta.descKey)}
+                  </Text>
                 )}
-                {!useEngineCards && selectedPriceSummary && (
-                  <Text className="mono" fontSize={11} type={'secondary'}>{selectedPriceSummary}</Text>
+
+                {dualComparePair && (
+                  <Flexbox
+                    align={'center'}
+                    className={[styles.dualBar, dualCompare ? styles.dualBarActive : ''].filter(Boolean).join(' ')}
+                    data-testid="wb-dual-compare"
+                    gap={12}
+                    horizontal
+                    justify={'space-between'}
+                  >
+                    <Flexbox gap={2} style={{ flex: 1, minWidth: 0 }}>
+                      <Text fontSize={12} weight={600}>{t('wb.dual.title')}</Text>
+                      <Text ellipsis fontSize={11} type={'secondary'}>{t('wb.dual.desc')}</Text>
+                    </Flexbox>
+                    <Switch
+                      checked={dualCompare}
+                      onChange={(checked) => wb.setDualCompare(checked)}
+                      size={'small'}
+                    />
+                  </Flexbox>
                 )}
               </Flexbox>
 
@@ -2147,74 +2065,6 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
           )}
         </div>
       </div>
-
-      <Modal
-        destroyOnHidden
-        footer={null}
-        onCancel={() => setEngineGuideOpen(false)}
-        open={engineGuideOpen}
-        title={t('wb.engine.guideTitle')}
-        width={620}
-      >
-        <Flexbox data-testid="wb-engine-guide-modal" gap={12}>
-          <Text fontSize={12} type={'secondary'}>{t('wb.engine.guideSub')}</Text>
-          <Flexbox gap={8}>
-            {featuredModels.map((m) => {
-              const k = imageModelKey(m);
-              const meta = describeCharacterEngine(m);
-              if (!meta) return null;
-              const price = describeImageModelPrice(m.pricing);
-              const isCurrent = !dualCompare && k === modelKey;
-              return (
-                <Flexbox
-                  className={[styles.engineGuideCard, isCurrent ? styles.engineGuideCardActive : ''].filter(Boolean).join(' ')}
-                  gap={8}
-                  key={k}
-                >
-                  <Flexbox align={'center'} gap={8} horizontal justify={'space-between'}>
-                    <Flexbox align={'center'} gap={8} horizontal style={{ minWidth: 0 }}>
-                      <Text ellipsis fontSize={13} weight={600}>{m.displayName}</Text>
-                      <Tag
-                        color={meta.isPrimaryRecommended ? 'blue' : undefined}
-                        size={'small'}
-                        style={{ flex: 'none', margin: 0 }}
-                      >
-                        {t(meta.badgeKey)}
-                      </Tag>
-                    </Flexbox>
-                    <Flexbox align={'center'} gap={8} horizontal style={{ flex: 'none' }}>
-                      {price && <Text className="mono" fontSize={12} type={'secondary'}>{price}</Text>}
-                      <Button
-                        disabled={isCurrent}
-                        onClick={() => {
-                          if (dualCompare) wb.setDualCompare(false);
-                          wb.setModel(k);
-                          setEngineGuideOpen(false);
-                        }}
-                        size={'small'}
-                        variant={isCurrent ? undefined : 'primary'}
-                      >
-                        {isCurrent ? t('wb.engine.using') : t('wb.engine.useThis')}
-                      </Button>
-                    </Flexbox>
-                  </Flexbox>
-                  <Text fontSize={12}>{t(meta.descKey)}</Text>
-                  <Flexbox align={'center'} gap={8} horizontal justify={'space-between'} wrap={'wrap'}>
-                    <Flexbox gap={4} horizontal wrap={'wrap'}>
-                      {meta.traitKeys.map((tk) => (
-                        <span className={styles.engineTraitPill} key={tk}>
-                          {t(tk)}
-                        </span>
-                      ))}
-                    </Flexbox>
-                    <Text fontSize={11} type={'secondary'}>{t(meta.bestForKey)}</Text>
-                  </Flexbox>
-                </Flexbox>
-              );
-            })}
-          </Flexbox>
-        </Flexbox>
-      </Modal>
 
       {communityEnabled && (
         <ShareRecipeModal
