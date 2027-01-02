@@ -119,7 +119,9 @@ it('hosts CharacterPane, VoicePane, and TouchPane in LeftPanel tabs and retires 
   expect(charPane).not.toContain('pack.setId');
   expect(charPane).not.toContain('pack.framing');
   expect(charPane).toContain('studio.renameCharacter');
-  expect(charPane).toContain('<PackExport />');
+  expect(charPane).toContain('<PackExport embedded />');
+  expect(charPane).toContain('<ExportBlock />');
+  expect(charPane).toContain('data-testid="character-export"');
   expect(charPane).toContain('data-testid="settings-prod-qa"');
   expect(charPane).toContain('btn-export-png');
   expect(charPane).toContain('btn-export-psd');
@@ -130,6 +132,8 @@ it('hosts CharacterPane, VoicePane, and TouchPane in LeftPanel tabs and retires 
   expect(charPane).toContain("studio:paint-part");
 
   const rightPanel = readFileSync(resolve(ROOT, 'src/ui/components/RightPanel.tsx'), 'utf8');
+  expect(rightPanel).toContain("{ key: 'history', label: t('tab.history') }");
+  expect(rightPanel).not.toContain("t('tab.settings')");
   expect(rightPanel).toContain('data-testid="settings-versions"');
   expect(rightPanel).not.toContain('data-testid="settings-name"');
   expect(rightPanel).not.toContain('data-testid="settings-prod-qa"');
@@ -150,15 +154,18 @@ it('hosts CharacterPane, VoicePane, and TouchPane in LeftPanel tabs and retires 
   expect(t('tab.character')).toBe('角色');
   expect(t('tab.voice')).toBe('语音');
   expect(t('tab.touch')).toBe('触摸');
+  expect(t('tab.history')).toBe('历史版本');
   expect(t('pack.descriptionPh')).not.toContain('LobePet');
   setLang('en');
   expect(t('tab.character')).toBe('Info');
   expect(t('tab.voice')).toBe('Voice');
   expect(t('tab.touch')).toBe('Touch');
+  expect(t('tab.history')).toBe('History');
   expect(t('pack.descriptionPh')).not.toContain('LobePet');
   setLang('ja');
   expect(t('tab.character')).toBe('キャラ');
   expect(t('tab.voice')).toBe('ボイス');
   expect(t('tab.touch')).toBe('タッチ');
+  expect(t('tab.history')).toBe('履歴');
   expect(t('pack.descriptionPh')).not.toContain('LobePet');
 });

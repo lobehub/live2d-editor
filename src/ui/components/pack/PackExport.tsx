@@ -233,7 +233,7 @@ function StorePublish({
 }
 
 /** the button that downloads the LobePet character pack */
-export function PackExport() {
+export function PackExport({ embedded = false }: { embedded?: boolean } = {}) {
   const studio = useStudio();
   const s = useSnapshot();
   const p = usePack(studio.pack);
@@ -245,9 +245,8 @@ export function PackExport() {
   const disabled = !m || (looks.length > 1 && picked.length === 0);
   const author = p.profile.author.trim();
   const lookIds = looks.length > 1 ? picked : undefined;
-  return (
-    <PanelBlock gap={8} padding={12}>
-      <Text fontSize={12} type={'secondary'} weight={600}>{t('pack.exportTitle')}</Text>
+  const body = (
+    <>
       <Text fontSize={12} type={'secondary'}>{t('pack.exportHint')}</Text>
       {looks.length > 1 && (
         <Flexbox gap={4}>
@@ -268,6 +267,13 @@ export function PackExport() {
         />
       )}
       <Button block data-testid="export-pack" disabled={disabled} icon={PackageOpen} onClick={() => void studio.exportPack({ ...who, ...(author ? { author } : {}) }, lookIds)} size={'small'} variant={'primary'}>{t('pack.export')}</Button>
+    </>
+  );
+  if (embedded) return body;
+  return (
+    <PanelBlock gap={8} padding={12}>
+      <Text fontSize={12} type={'secondary'} weight={600}>{t('pack.exportTitle')}</Text>
+      {body}
     </PanelBlock>
   );
 }

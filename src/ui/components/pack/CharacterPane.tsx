@@ -250,8 +250,8 @@ export function InfoBlock() {
   );
 }
 
-/** 模型导出：生产质检 / Cubism PSD、拍照、分层 PSD、PNG 部件包、模型 JSON */
-function ModelExportBlock() {
+/** 统一导出卡片：LobePet 角色包发布/导出 + 生产质检 / Cubism PSD / 模型资源导出 */
+function ExportBlock() {
   const studio = useStudio();
   const s = useSnapshot();
   const [qaOpen, setQaOpen] = useState(false);
@@ -265,7 +265,9 @@ function ModelExportBlock() {
     <>
       <PanelBlock data-testid="character-export" gap={8} padding={12}>
         <Text fontSize={12} type={'secondary'} weight={600}>{t('tab.export')}</Text>
-        <Button block data-testid="settings-prod-qa" disabled={!s.model} icon={ShieldCheck} onClick={() => setQaOpen(true)} size={'small'} variant={'primary'}>
+        <PackExport embedded />
+        <div className={charStyles.divider} />
+        <Button block data-testid="settings-prod-qa" disabled={!s.model} icon={ShieldCheck} onClick={() => setQaOpen(true)} size={'small'} variant={'secondary'}>
           {t('prodQa.openBtn')}
         </Button>
         {rows.map((r) => (
@@ -319,13 +321,12 @@ function AdvancedBlock() {
   );
 }
 
-/** 左侧边栏「角色」Tab：角色基础信息 + 导出 / 发布角色包 + 模型导出 + 高级管理 */
+/** 左侧边栏「角色」Tab：角色基础信息 + 统一导出（角色包 / 模型资源）+ 高级管理 */
 export function CharacterPane() {
   return (
     <>
       <InfoBlock />
-      <PackExport />
-      <ModelExportBlock />
+      <ExportBlock />
       <AdvancedBlock />
     </>
   );
