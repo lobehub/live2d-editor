@@ -1,11 +1,13 @@
 import { Button, Flexbox, Modal, Popover, Segmented, Text, Tooltip } from '@lobehub/ui';
-import { AudioLines, Box, Camera, Check, Grid3x3, Hand, Images, LogIn, PersonStanding, RotateCcw, Save, ShieldCheck, UserRound, Volume2, VolumeX, Wallpaper } from 'lucide-react';
-import { useState } from 'react';
+import { AudioLines, Box, Camera, Check, ChevronDown, ChevronRight, Grid3x3, Hand, Images, LogIn, PersonStanding, RotateCcw, Save, ShieldCheck, Sparkles, UserRound, Volume2, VolumeX, Wallpaper } from 'lucide-react';
+import { useRef, useState } from 'react';
 
 import type { Framing } from '../../core/framing.ts';
 import type { VoicePresetId } from '../../core/voicePresets.ts';
+import { isInsufficientCredits } from '../../lib/billing.ts';
 import { saveSignInIntent } from '../../lib/signInIntent.ts';
-import { hasVoiceLibrary, signInUrl } from '../../platform/index.ts';
+import { estimateSpeechCost, formatSpeechUsd } from '../../lib/voiceCost.ts';
+import { hasVoiceLibrary, NotSignedInError, signInUrl } from '../../platform/index.ts';
 import { useAccount } from '../account.tsx';
 import { t } from '../i18n.ts';
 import { hasVoiceAudio, usePack } from '../packDraft.ts';
@@ -13,10 +15,14 @@ import { STAGE_BGS, type Snapshot, type StageBg } from '../runtime.ts';
 import { useSlots } from '../slots.tsx';
 import { useSnapshot, useStudio } from '../store.tsx';
 import { styles } from '../styles.ts';
+import { useTtsPricing } from '../useTtsPricing.ts';
+import { openVoiceEditor, pickQuickTouchSampleLines, resolveBoundVoice } from '../voiceGuidance.ts';
 import { TopBarSkeleton, useBooting } from './LoadingSkeleton.tsx';
 import { NameModal } from './NameModal.tsx';
 import { ProductionQaModal } from './ProductionQaModal.tsx';
 import { VoiceProgressBar } from './pack/VoiceProgressBar.tsx';
+import { CreditNotice } from './workbench/CreditNotice.tsx';
+import { InlineSignInBar } from './workbench/Gate.tsx';
 
 export interface SaveButtonState {
   disabled: boolean;
@@ -65,15 +71,52 @@ export function voiceButtonState(
   };
 }
 
+/** Chooses whether the stage voice setup modal guides TTS line generation for a bound custom voice or offers default packs. */
+export function voiceSetupMode(
+  preset: VoicePresetId | null,
+  speech: { credit?: string; model?: string; provider?: string; voice?: string },
+): 'bound' | 'default' {
+  return resolveBoundVoice(preset, speech).custom ? 'bound' : 'default';
+}
+
 export function TopBar() {
   const studio = useStudio();
   const s = useSnapshot();
   const booting = useBooting();
-  const audioReady = hasVoiceAudio(usePack(studio.pack));
+  const packState = usePack(studio.pack);
+  const audioReady = hasVoiceAudio(packState);
+  const account = useAccount();
+  const ttsPricing = useTtsPricing();
   const [bgOpen, setBgOpen] = useState(false);
   const [qaOpen, setQaOpen] = useState(false);
   const [setup, setSetup] = useState(false);
+  const [showGenericFallback, setShowGenericFallback] = useState(false);
+  const [billingError, setBillingError] = useState<unknown>(null);
   const [applying, setApplying] = useState<{ done: number; id: VoicePresetId; total: number } | null>(null);
+  const [recording, setRecording] = useState<{
+    done: number;
+    spentUsd: number;
+    stopping: boolean;
+    total: number;
+    totalUsd: number | undefined;
+  } | null>(null);
+  const cancelRecordRef = useRef(false);
+  const lastRecordAction = useRef<(() => void) | null>(null);
+
+  const boundVoice = resolveBoundVoice(studio.pack.presetOf(), packState.speech);
+  const setupMode = voiceSetupMode(studio.pack.presetOf(), packState.speech);
+  const missing = studio.pack.missingLines();
+  const quickTouch = pickQuickTouchSampleLines(packState, s.touchTier, 6);
+  const quickTouchEst = quickTouch.length > 0 ? estimateSpeechCost(quickTouch, packState.speech, ttsPricing) : undefined;
+  const allTouchEst = missing.touch.length > 0 ? estimateSpeechCost(missing.touch, packState.speech, ttsPricing) : undefined;
+  const setupBusy = !!applying || !!recording;
+
+  const openSetupModal = () => {
+    setShowGenericFallback(false);
+    setBillingError(null);
+    setSetup(true);
+  };
+
   const applyVoice = async (id: VoicePresetId) => {
     const modelId = s.modelId;
     setApplying({ done: 0, id, total: 0 });
@@ -94,7 +137,59 @@ export function TopBar() {
       setApplying(null);
     }
   };
-  const account = useAccount();
+
+  const recordBoundLines = async (lines: string[]) => {
+    if (!account.user || !lines.length) return;
+    const modelId = s.modelId;
+    const speech = studio.pack.get().speech;
+    const totalEst = estimateSpeechCost(lines, speech, ttsPricing);
+    cancelRecordRef.current = false;
+    lastRecordAction.current = () => { void recordBoundLines(lines); };
+    setBillingError(null);
+    setRecording({ done: 0, spentUsd: 0, stopping: false, total: lines.length, totalUsd: totalEst?.usd });
+    let recordedNow = 0;
+    let spentUsd = 0;
+    try {
+      for (const [i, line] of lines.entries()) {
+        if (cancelRecordRef.current || studio.getSnapshot().modelId !== modelId) break;
+        await studio.pack.generateLine(line);
+        recordedNow += 1;
+        spentUsd += estimateSpeechCost(line, speech, ttsPricing)?.usd ?? 0;
+        setRecording((cur) => (cur ? { ...cur, done: i + 1, spentUsd } : null));
+      }
+      if (studio.getSnapshot().modelId === modelId && hasVoiceAudio(studio.pack.get())) {
+        studio.setVoice(true);
+        studio.say(
+          cancelRecordRef.current
+            ? t('voice.recordingStopped').replace('{n}', String(recordedNow))
+            : t('touch.ready'),
+        );
+        setSetup(false);
+      }
+      if (recordedNow > 0) void account.refreshBilling();
+    } catch (error) {
+      if (recordedNow > 0 && studio.getSnapshot().modelId === modelId && hasVoiceAudio(studio.pack.get())) {
+        studio.setVoice(true);
+      }
+      if (error instanceof NotSignedInError) {
+        account.expire();
+      } else if (isInsufficientCredits(error)) {
+        setBillingError(error);
+        void account.refreshBilling();
+      } else {
+        studio.say(`${t('failed')}: ${(error as Error).message}`);
+      }
+    } finally {
+      cancelRecordRef.current = false;
+      setRecording(null);
+    }
+  };
+
+  const stopRecording = () => {
+    cancelRecordRef.current = true;
+    setRecording((cur) => (cur ? { ...cur, stopping: true } : null));
+  };
+
   const [naming, setNaming] = useState(false);
   const slots = useSlots();
   const canSave = !!s.model && !!account.user;
@@ -293,7 +388,7 @@ export function TopBar() {
             data-testid="stage-voice"
             disabled={voiceState.disabled}
             icon={voiceState.active ? Volume2 : VolumeX}
-            onClick={() => (voiceState.needsSetup ? setSetup(true) : studio.setVoice(!s.voice))}
+            onClick={() => (voiceState.needsSetup ? openSetupModal() : studio.setVoice(!s.voice))}
             shape={'round'}
             size={'small'}
             variant={'text'}
@@ -359,23 +454,138 @@ export function TopBar() {
         open={qaOpen}
       />
 
-      <Modal footer={null} open={setup} onCancel={() => { if (!applying) setSetup(false); }} closable={!applying} title={t('touch.setup')} width={400}>
-        <Flexbox gap={14}>
-          <Text>{t('touch.setupHint')}</Text>
-          <Flexbox horizontal gap={8}>
-            <Button block disabled={!!applying} loading={applying?.id === 'female'} onClick={() => void applyVoice('female')}>{t('pack.applyFemale')}</Button>
-            <Button block disabled={!!applying} loading={applying?.id === 'male'} onClick={() => void applyVoice('male')}>{t('pack.applyMale')}</Button>
+      <Modal
+        closable={!setupBusy}
+        footer={null}
+        onCancel={() => { if (!setupBusy) setSetup(false); }}
+        open={setup}
+        title={setupMode === 'bound' ? t('voice.setupBoundTitle') : t('touch.setup')}
+        width={420}
+      >
+        {setupMode === 'bound' ? (
+          <Flexbox data-testid="voice-setup-bound-modal" gap={12}>
+            <Text>{t('voice.setupBoundHint').replace('{voice}', boundVoice.label)}</Text>
+            <InlineSignInBar intent={{ tab: 'voice' }} messageKey="wb.signInInlineVoice" />
+            {!!billingError && <CreditNotice error={billingError} onRetry={lastRecordAction.current ?? undefined} />}
+
+            {quickTouch.length > 0 && (
+              <Button
+                block
+                data-testid="setup-quick-record"
+                disabled={setupBusy || !account.user}
+                icon={Sparkles}
+                onClick={() => void recordBoundLines(quickTouch)}
+                variant={'primary'}
+              >
+                {quickTouchEst
+                  ? t('voice.quickRecordWithCost')
+                    .replace('{n}', String(quickTouch.length))
+                    .replace('{usd}', formatSpeechUsd(quickTouchEst.usd))
+                  : t('voice.quickRecordShort').replace('{n}', String(quickTouch.length))}
+              </Button>
+            )}
+
+            {missing.touch.length > quickTouch.length && (
+              <Button
+                block
+                data-testid="setup-touch-record"
+                disabled={setupBusy || !account.user}
+                onClick={() => void recordBoundLines(missing.touch)}
+              >
+                {allTouchEst
+                  ? t('voice.recordTouchAllWithCost')
+                    .replace('{n}', String(missing.touch.length))
+                    .replace('{usd}', formatSpeechUsd(allTouchEst.usd))
+                  : t('voice.recordTouchAll').replace('{n}', String(missing.touch.length))}
+              </Button>
+            )}
+
+            {recording && (
+              <VoiceProgressBar
+                cancelLabel={recording.stopping ? t('voice.stoppingRecording') : t('voice.stopRecording')}
+                canceling={recording.stopping}
+                detail={
+                  recording.totalUsd !== undefined
+                    ? t('voice.batchProgressCost')
+                      .replace('{spent}', formatSpeechUsd(recording.spentUsd))
+                      .replace('{total}', formatSpeechUsd(recording.totalUsd))
+                    : undefined
+                }
+                done={recording.done}
+                label={t('pack.recordingLabel')}
+                onCancel={stopRecording}
+                testId="touch-voice-progress"
+                total={recording.total}
+              />
+            )}
+
+            <Button
+              block
+              data-testid="setup-open-voice-todo"
+              disabled={setupBusy}
+              onClick={() => {
+                setSetup(false);
+                openVoiceEditor('todo');
+              }}
+            >
+              {t('voice.openTodoPanel')}
+            </Button>
+
+            <Flexbox gap={8} style={{ paddingTop: 2 }}>
+              <Button
+                data-testid="setup-generic-fallback-toggle"
+                disabled={setupBusy}
+                icon={showGenericFallback ? ChevronDown : ChevronRight}
+                onClick={() => setShowGenericFallback((v) => !v)}
+                size={'small'}
+                style={{ alignSelf: 'flex-start', paddingInline: 4 }}
+                variant={'text'}
+              >
+                {t('voice.fallbackGenericToggle')}
+              </Button>
+              {showGenericFallback && (
+                <Flexbox data-testid="setup-generic-fallback" gap={8}>
+                  <Text fontSize={12} type={'secondary'}>
+                    {t('voice.fallbackGenericWarn').replace('{voice}', boundVoice.label)}
+                  </Text>
+                  <Flexbox gap={8} horizontal>
+                    <Button block disabled={setupBusy} loading={applying?.id === 'female'} onClick={() => void applyVoice('female')} size={'small'}>
+                      {t('pack.applyFemale')}
+                    </Button>
+                    <Button block disabled={setupBusy} loading={applying?.id === 'male'} onClick={() => void applyVoice('male')} size={'small'}>
+                      {t('pack.applyMale')}
+                    </Button>
+                  </Flexbox>
+                  {applying && (
+                    <VoiceProgressBar
+                      done={applying.done}
+                      label={t(applying.id === 'female' ? 'pack.applyingFemale' : 'pack.applyingMale')}
+                      testId="touch-voice-progress"
+                      total={applying.total}
+                    />
+                  )}
+                </Flexbox>
+              )}
+            </Flexbox>
           </Flexbox>
-          <Button disabled={!!applying} onClick={() => { setSetup(false); window.dispatchEvent(new CustomEvent('studio:edit-voice')); }}>{t('touch.editVoice')}</Button>
-          {applying && (
-            <VoiceProgressBar
-              done={applying.done}
-              label={t(applying.id === 'female' ? 'pack.applyingFemale' : 'pack.applyingMale')}
-              testId="touch-voice-progress"
-              total={applying.total}
-            />
-          )}
-        </Flexbox>
+        ) : (
+          <Flexbox data-testid="voice-setup-default-modal" gap={14}>
+            <Text>{t('touch.setupHint')}</Text>
+            <Flexbox gap={8} horizontal>
+              <Button block disabled={!!applying} loading={applying?.id === 'female'} onClick={() => void applyVoice('female')}>{t('pack.applyFemale')}</Button>
+              <Button block disabled={!!applying} loading={applying?.id === 'male'} onClick={() => void applyVoice('male')}>{t('pack.applyMale')}</Button>
+            </Flexbox>
+            <Button disabled={!!applying} onClick={() => { setSetup(false); openVoiceEditor(); }}>{t('touch.editVoice')}</Button>
+            {applying && (
+              <VoiceProgressBar
+                done={applying.done}
+                label={t(applying.id === 'female' ? 'pack.applyingFemale' : 'pack.applyingMale')}
+                testId="touch-voice-progress"
+                total={applying.total}
+              />
+            )}
+          </Flexbox>
+        )}
       </Modal>
     </Flexbox>
   );

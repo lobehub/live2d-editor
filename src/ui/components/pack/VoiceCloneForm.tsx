@@ -4,6 +4,13 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { isInsufficientCredits } from '../../../lib/billing.ts';
 import {
+  estimateSpeechCost,
+  estimateVoiceCloneCost,
+  formatRatePer1kCharsUsd,
+  formatSpeechUsd,
+  ttsRatePerMillionCharsUsd,
+} from '../../../lib/voiceCost.ts';
+import {
   CLONE_MEDIA_ACCEPT,
   type ClipRange,
   type DecodedCloneAudio,
@@ -26,6 +33,8 @@ import {
 import { useAccount } from '../../account.tsx';
 import { t } from '../../i18n.ts';
 import { useSnapshot, useStudio } from '../../store.tsx';
+import { useTtsPricing } from '../../useTtsPricing.ts';
+import { notifyVoiceBound } from '../../voiceGuidance.ts';
 import { CreditNotice } from '../workbench/CreditNotice.tsx';
 import { VoiceCloneTrimmer } from './VoiceCloneTrimmer.tsx';
 import { notifyVoicesChanged } from './VoiceLibraryView.tsx';
@@ -567,6 +576,7 @@ export function VoiceCloneForm({
 }: VoiceCloneFormProps) {
   const studio = useStudio();
   const account = useAccount();
+  const ttsPricing = useTtsPricing();
   const snap = useSnapshot();
   const hasStageModel = !!snap.model;
   const stageCharName = snap.projectName || snap.model?.name || '';
@@ -729,6 +739,7 @@ export function VoiceCloneForm({
           provider: res.provider,
           voice: res.voiceId,
         });
+        notifyVoiceBound(res.name);
       }
       let saved: VoiceLibraryItem | undefined;
       if (hasVoiceLibrary()) {
@@ -836,6 +847,7 @@ export function VoiceCloneForm({
         provider: audition.provider,
         voice: audition.voiceId,
       });
+      notifyVoiceBound(audition.name);
       studio.say(t('voices.applied').replace('{name}', audition.name));
       applied = true;
     }
@@ -856,6 +868,29 @@ export function VoiceCloneForm({
     setCloneTags([]);
     onSuccess?.(result);
   };
+
+  const currentCloneCost = estimateVoiceCloneCost(providerMeta.model, cloneText, ttsPricing);
+  const auditionEst = audition && auditionText.trim()
+    ? estimateSpeechCost(auditionText, { model: audition.model, provider: audition.provider }, ttsPricing)
+    : undefined;
+
+  const formatEnginePriceSummary = (modelId: string): string => {
+    const est = estimateVoiceCloneCost(modelId, undefined, ttsPricing);
+    const clonePart = est.cloneFeeUsd > 0
+      ? t('voices.eng.cloneFee').replace('{usd}', formatSpeechUsd(est.cloneFeeUsd))
+      : t('voices.eng.cloneFree');
+    const rate = ttsRatePerMillionCharsUsd(modelId, ttsPricing);
+    const synthPart = rate !== undefined
+      ? t('voices.eng.synthRate').replace('{usd}', formatRatePer1kCharsUsd(rate))
+      : t('voices.eng.creditNote');
+    return `${clonePart} · ${synthPart}`;
+  };
+
+  const cloneCostValueText = currentCloneCost.cloneFeeUsd > 0
+    ? formatSpeechUsd(currentCloneCost.totalUsd)
+    : currentCloneCost.previewUsd > 0
+      ? `${t('voices.cloneCostFree')} + ${formatSpeechUsd(currentCloneCost.previewUsd)}`
+      : t('voices.cloneCostFree');
 
   const cloningLabel =
     cloningStage === 'prep'
@@ -978,6 +1013,9 @@ export function VoiceCloneForm({
             />
           </Flexbox>
         )}
+        <Text data-testid="clone-compact-cost" fontSize={11} style={{ fontVariantNumeric: 'tabular-nums' }} type={'secondary'}>
+          {formatEnginePriceSummary(providerMeta.model)}
+        </Text>
         <Flexbox gap={6} horizontal wrap={'wrap'}>
           <Button
             data-testid="clone-pick"
@@ -1308,7 +1346,7 @@ export function VoiceCloneForm({
                   <Text fontSize={11} type={'secondary'}>{t(eng.descKey)}</Text>
                   <div className={styles.engFoot}>
                     <span>{t('voices.eng.sampleRec').replace('{range}', eng.idealRange)}</span>
-                    <span>{t('voices.eng.creditNote')}</span>
+                    <span data-testid={`clone-engine-price-${eng.value}`}>{formatEnginePriceSummary(eng.model)}</span>
                   </div>
                 </button>
               );
@@ -1485,6 +1523,17 @@ export function VoiceCloneForm({
             )}
 
             <Flexbox gap={8} style={{ borderTop: `1px solid ${cssVar.colorBorderSecondary}`, marginTop: 'auto', paddingTop: 12 }}>
+              <Flexbox align={'center'} data-testid="clone-cost-summary" horizontal justify={'space-between'}>
+                <Text fontSize={11} type={'secondary'}>{t('voices.cloneCostLabel')}</Text>
+                <Text fontSize={11.5} style={{ fontVariantNumeric: 'tabular-nums' }} weight={600}>
+                  {cloneCostValueText}
+                </Text>
+              </Flexbox>
+              {currentCloneCost.ratePerMillionUsd !== undefined && (
+                <Text fontSize={10.5} style={{ fontVariantNumeric: 'tabular-nums' }} type={'secondary'}>
+                  {t('voices.cloneCostSynthNote').replace('{usd}', formatRatePer1kCharsUsd(currentCloneCost.ratePerMillionUsd))}
+                </Text>
+              )}
               {typeof balanceUsd === 'number' && (
                 <Flexbox align={'center'} horizontal justify={'space-between'}>
                   <Text fontSize={11} type={'secondary'}>{t('voices.balanceLabel')}</Text>
@@ -1671,6 +1720,13 @@ export function VoiceCloneForm({
                     </Button>
                   )}
                 </Flexbox>
+                {auditionEst && (
+                  <Text data-testid="audition-cost-hint" fontSize={11} style={{ fontVariantNumeric: 'tabular-nums' }} type={'secondary'}>
+                    {t('voices.auditionCostEst')
+                      .replace('{usd}', formatSpeechUsd(auditionEst.usd))
+                      .replace('{chars}', String(auditionEst.chars))}
+                  </Text>
+                )}
               </div>
             </div>
           </Flexbox>

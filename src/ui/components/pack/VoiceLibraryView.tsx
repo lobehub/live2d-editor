@@ -3,6 +3,7 @@ import { AudioLines, Check, Download, Loader2, Mic, MoreHorizontal, Pause, Penci
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { isInsufficientCredits } from '../../../lib/billing.ts';
+import { estimateSpeechCost, formatSpeechUsd } from '../../../lib/voiceCost.ts';
 import { formatClipTime, generateVoiceSignatureBars } from '../../../lib/voiceCloneAudio.ts';
 import {
   deleteVoice,
@@ -21,6 +22,8 @@ import { useAccount } from '../../account.tsx';
 import { t } from '../../i18n.ts';
 import { usePack } from '../../packDraft.ts';
 import { useSnapshot, useStudio } from '../../store.tsx';
+import { useTtsPricing } from '../../useTtsPricing.ts';
+import { notifyVoiceBound, openVoiceEditor } from '../../voiceGuidance.ts';
 import { CreditNotice } from '../workbench/CreditNotice.tsx';
 import { Gate } from '../workbench/Gate.tsx';
 import type { Workbench } from '../workbench/useWorkbench.ts';
@@ -383,6 +386,7 @@ export interface VoiceLibraryViewProps {
 export function VoiceLibraryView({ compact = false, initialMode = 'list', onClose, refreshKey = 0 }: VoiceLibraryViewProps) {
   const studio = useStudio();
   const account = useAccount();
+  const ttsPricing = useTtsPricing();
   const s = useSnapshot();
   const pack = studio.pack;
   const p = usePack(pack);
@@ -573,8 +577,12 @@ export function VoiceLibraryView({ compact = false, initialMode = 'list', onClos
       provider: item.provider,
       voice: item.voiceId,
     });
+    notifyVoiceBound(item.name);
     studio.say(t('voices.applied').replace('{name}', item.name));
-    if (!compact) onClose?.();
+    if (!compact) {
+      if (pack.get().lines.length === 0) openVoiceEditor('todo');
+      onClose?.();
+    }
   };
 
   const exportSample = (item: VoiceLibraryItem) => {
@@ -738,6 +746,12 @@ export function VoiceLibraryView({ compact = false, initialMode = 'list', onClos
           onBack={() => setMode('list')}
           onSuccess={(result) => {
             if (result.saved?.id) setSelectedId(result.saved.id);
+            if (result.applied && pack.get().lines.length === 0) {
+              notifyVoiceBound(result.name);
+              openVoiceEditor('todo');
+              onClose?.();
+              return;
+            }
             setMode('list');
             load();
           }}
@@ -1304,6 +1318,18 @@ export function VoiceLibraryView({ compact = false, initialMode = 'list', onClos
                     {t('voices.auditionRef')}
                   </Button>
                 </Flexbox>
+                {(() => {
+                  const est = auditionText.trim()
+                    ? estimateSpeechCost(auditionText, { model: selectedItem.model, provider: selectedItem.provider }, ttsPricing)
+                    : undefined;
+                  return est ? (
+                    <Text data-testid="inspector-audition-cost" fontSize={11} style={{ fontVariantNumeric: 'tabular-nums' }} type={'secondary'}>
+                      {t('voices.auditionCostEst')
+                        .replace('{usd}', formatSpeechUsd(est.usd))
+                        .replace('{chars}', String(est.chars))}
+                    </Text>
+                  ) : null;
+                })()}
               </div>
 
               {/* Inspector Footer */}
