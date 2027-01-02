@@ -54,7 +54,7 @@ export interface PlatformServices {
   projects: {
     deleteDraft(id: string): Promise<void>;
     deleteProject(id: string): Promise<void>;
-    fetchProjectFile(id: string, name: string, version?: number, draft?: boolean, lookId?: string): Promise<Blob>;
+    fetchProjectFile(id: string, name: string, version?: number, draft?: boolean, lookId?: string, hash?: string): Promise<Blob>;
     getDraft(id: string): Promise<DraftDetail>;
     getProject(id: string, version?: number, lookId?: string): Promise<ProjectDetail>;
     listDrafts(): Promise<DraftRow[]>;

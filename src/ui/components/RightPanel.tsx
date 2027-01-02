@@ -737,7 +737,7 @@ export function RightPanel() {
         }}
         onClose={() => setPaintId(null)}
         part={paintTarget}
-        source={s.model?.source ?? null}
+        source={paintTarget && s.model ? s.model.source : null}
       />
     </Flexbox>
   );

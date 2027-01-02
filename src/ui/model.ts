@@ -7,7 +7,7 @@ import { anchorArmShoulderPivots, carveDuplicateLimbsFromBody, cleanFaceFeatureR
 import type { Box, Layout, Part, RawImage, Rig } from '../core/types.ts';
 import { assembleLayered, buildPartsZip, layoutFromParts, makeManifest, type PartManifest, readZip, rigToJson } from '../core/zip.ts';
 import { createImage } from '../core/image.ts';
-import { blobToRaw, canvasToPngBytes, rawToCanvas, rawToPngBytes } from './imageio.ts';
+import { blobToRaw, canvasToPngBytes, decodedCanvasOf, rawToCanvas, rawToPngBytes } from './imageio.ts';
 
 export type SplitMode = 'local' | 'layered' | 'ai';
 
@@ -26,25 +26,64 @@ export interface Model {
 
 export function makeModel(
   name: string,
-  source: RawImage,
+  source: RawImage | (() => RawImage),
   parts: Part[],
   layout: Layout,
   owner: Uint8Array | null,
   mode: SplitMode,
   notes: string[] = [],
   existingTextures?: Map<string, HTMLCanvasElement>,
+  canvasSize?: { width: number; height: number },
 ): Model {
-  const canvas = { width: source.width, height: source.height };
+  const isLazy = typeof source === 'function';
+  const canvas = canvasSize ?? (isLazy ? { width: 1, height: 1 } : { width: source.width, height: source.height });
   const rig = buildRig(parts, layout, canvas);
   const textures = new Map<string, HTMLCanvasElement>();
   for (const p of parts) textures.set(p.id, existingTextures?.get(p.id) ?? rawToCanvas(p.image));
-  return { name, source, canvas, parts, layout, owner, rig, textures, mode, notes };
+  const model: Model = {
+    name,
+    source: isLazy ? (null as unknown as RawImage) : source,
+    canvas,
+    parts,
+    layout,
+    owner,
+    rig,
+    textures,
+    mode,
+    notes,
+  };
+  if (isLazy) {
+    let cached: RawImage | null = null;
+    Object.defineProperty(model, 'source', {
+      configurable: true,
+      enumerable: true,
+      get() {
+        return (cached ??= source());
+      },
+      set(v: RawImage) {
+        cached = v;
+      },
+    });
+  }
+  return model;
 }
 
 /** Build part canvases once so both composite() and makeModel() share them without duplicating putImageData. */
-function buildPartTextures(parts: Part[], existing?: Map<string, HTMLCanvasElement>): Map<string, HTMLCanvasElement> {
+function buildPartTextures(
+  parts: Part[],
+  existing?: Map<string, HTMLCanvasElement>,
+  invalidatedIds?: ReadonlySet<string>,
+  allowDecodedReuse = false,
+): Map<string, HTMLCanvasElement> {
   const textures = new Map<string, HTMLCanvasElement>();
-  for (const p of parts) textures.set(p.id, existing?.get(p.id) ?? rawToCanvas(p.image));
+  for (const p of parts) {
+    const canReuse = !invalidatedIds?.has(p.id);
+    const tex =
+      (canReuse ? existing?.get(p.id) : undefined) ??
+      (allowDecodedReuse && canReuse ? decodedCanvasOf(p.image) : undefined) ??
+      rawToCanvas(p.image);
+    textures.set(p.id, tex);
+  }
   return textures;
 }
 
@@ -219,41 +258,50 @@ export function layeredModel(
     parts = closedSan.parts;
     invalidatedIds = closedSan.repairedIds;
   }
-  let reuseTextures = opts?.refine === false ? opts.textures : undefined;
-  if (reuseTextures && invalidatedIds.length > 0) {
-    reuseTextures = new Map(reuseTextures);
-    for (const id of invalidatedIds) reuseTextures.delete(id);
-  }
-  const textures = buildPartTextures(parts, reuseTextures);
-  const source = composite(parts, res.canvas, textures);
+  const invalidatedSet = invalidatedIds.length > 0 ? new Set(invalidatedIds) : undefined;
+  const reuseTextures = opts?.refine === false ? opts.textures : undefined;
+  const textures = buildPartTextures(parts, reuseTextures, invalidatedSet, opts?.refine === false);
+  const lazySource = () => composite(parts, res.canvas, textures);
   void PART_IDS;
-  return makeModel(name, source, parts, layout, null, 'layered', res.warnings, textures);
+  return makeModel(name, lazySource, parts, layout, null, 'layered', res.warnings, textures, res.canvas);
+}
+
+export interface LoadLayeredUrlOptions {
+  /** Pre-fetched manifest.json object so callers do not fetch it twice. */
+  manifest?: PartManifest | null;
+  /** Called as each part image finishes fetching and decoding. */
+  onProgress?: (done: number, total: number) => void;
 }
 
 /** load a pre-layered model (parts PNGs + manifest.json) hosted at baseUrl */
-export async function loadLayeredFromUrl(name: string, baseUrl: string): Promise<Model> {
+export async function loadLayeredFromUrl(name: string, baseUrl: string, opts?: LoadLayeredUrlOptions): Promise<Model> {
   // `window.__loadTimes` records how long each stage took (milliseconds), for diagnosing a slow load
   const T0 = performance.now();
   const times: Record<string, number> = ((window as unknown as { __loadTimes?: Record<string, number> }).__loadTimes = {});
   const mark = (k: string) => (times[k] = Math.round(performance.now() - T0));
-  const manifest = await (await fetch(`${baseUrl}manifest.json`)).json();
-  // Fetch and decode every layer at the same time: one after another, each request waits for the previous one, so the page
-  // pays the network round trip 33 times over (5+ seconds on a typical connection; the layers are only ~10 MB in total).
+  const manifest = opts?.manifest ?? (await (await fetch(`${baseUrl}manifest.json`)).json());
+  const manifestParts = (manifest.parts as { file: string }[]) ?? [];
+  const total = manifestParts.length;
+  let done = 0;
+  opts?.onProgress?.(0, total);
+  // Fetch and decode every layer concurrently so the browser pipelines requests instead of waiting round-trip by round-trip.
   const entries: { name: string; image: RawImage }[] = await Promise.all(
-    (manifest.parts as { file: string }[]).map(async (m) => {
+    manifestParts.map(async (m) => {
       const res = await fetch(`${baseUrl}${m.file}`);
       if (!res.ok) throw new Error(`fetch ${m.file}: ${res.status}`);
-      return { name: m.file, image: await blobToRaw(await res.blob(), 4096) };
+      const image = await blobToRaw(await res.blob(), 4096);
+      opts?.onProgress?.(++done, total);
+      return { name: m.file, image };
     }),
   );
   mark('fetch+decode');
   const res = assembleLayered(entries, manifest);
   const layout = res.layout ?? layoutFromParts(res.parts, res.canvas);
   mark('assemble');
-  const textures = buildPartTextures(res.parts);
-  const src = composite(res.parts, res.canvas, textures);
+  const textures = buildPartTextures(res.parts, undefined, undefined, true);
+  const lazySource = () => composite(res.parts, res.canvas, textures);
   mark('composite');
-  const model = makeModel(name, src, res.parts, layout, null, 'layered', res.warnings, textures);
+  const model = makeModel(name, lazySource, res.parts, layout, null, 'layered', res.warnings, textures, res.canvas);
   mark('makeModel');
   return model;
 }

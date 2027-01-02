@@ -5,6 +5,7 @@ import * as m from 'motion/react-m';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { parseImportParams, stripImportParams } from '../lib/importUrl.ts';
+import { fetchSamples } from '../lib/samples.ts';
 import { fetchImportFile } from '../platform/index.ts';
 import { AccountProvider, useAccount } from './account.tsx';
 import { ExplodeGizmo } from './components/ExplodeGizmo.tsx';
@@ -61,6 +62,8 @@ function Shell({ studio }: { studio: Studio }) {
     const wheel = (e: WheelEvent) => { e.preventDefault(); studio.onWheel(e); };
     canvas.addEventListener('wheel', wheel, { passive: false });
     if (!bootedRef.current) studio.setBootLoading(true);
+    // Warm the sample index immediately in parallel with session bootstrap so signed-out boots and sample switches never serialize behind auth.
+    void fetchSamples();
     return () => {
       canvas.removeEventListener('wheel', wheel);
       detach();

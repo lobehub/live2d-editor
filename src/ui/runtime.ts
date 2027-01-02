@@ -36,14 +36,14 @@ import { forgetLastWork, readLastLook, readLastWork, writeLastWork } from './las
 import { readThemeMode, rememberThemeMode, resolveTheme, type Theme, type ThemeMode } from './themeMode.ts';
 import { blobToRaw, downloadBytes } from './imageio.ts';
 import { canvasToPngBytes } from './imageio.ts';
-import { deleteDraft, deleteProject, fetchProjectFile, getDraft, listDrafts, listProjects, getProject, newProjectId, primaryLookIdOf, ProjectError, renameProject as renamePlatformProject, saveDraft, saveProject, type ProjectRow, type SaveFile, type SplitMeta } from '../platform/index.ts';
+import { deleteDraft, deleteProject, fetchProjectFile, getDraft, listDrafts, listProjects, getProject, newProjectId, primaryLookIdOf, ProjectError, renameProject as renamePlatformProject, saveDraft, saveProject, type DraftDetail, type ProjectDetail, type ProjectRow, type SaveFile, type SplitMeta } from '../platform/index.ts';
 
 const SHA256_HEX = /^[a-f0-9]{64}$/;
 
 const isNotFoundError = (e: unknown): boolean =>
   (e instanceof ProjectError && e.status === 404) || (typeof e === 'object' && e !== null && (e as { status?: unknown }).status === 404);
 
-const FILE_FETCH_CONCURRENCY = 8;
+const FILE_FETCH_CONCURRENCY = 16;
 
 async function mapConcurrent<T, R>(items: readonly T[], limit: number, fn: (item: T, index: number) => Promise<R>): Promise<R[]> {
   const out = new Array<R>(items.length);
@@ -60,7 +60,7 @@ async function mapConcurrent<T, R>(items: readonly T[], limit: number, fn: (item
 import { fetchSamples, layoutHintOf, readSampleSplit, splitCropsOf, splitSourceFrameOf, type SplitLayoutHint } from '../lib/samples.ts';
 import type { CloseupGeom, Rect } from '../lib/splitPlan.ts';
 import { PackDraft, type Tier } from './packDraft.ts';
-import { clearWorksCache, removeWorkFromCache, renameWorkInCache, writeWorksCache } from './worksCache.ts';
+import { clearWorksCache, readWorksCache, removeWorkFromCache, renameWorkInCache, writeWorksCache } from './worksCache.ts';
 import { blobThumbnail, compositeRestParts, makeModel, exportPartsPsd, exportPartsZip, projectManifest, projectThumbnail, exportRigJson, importLayered, layeredModel, loadLayeredFromUrl, rebuildFromLayout, splitLocal, type Model } from './model.ts';
 
 export type { Theme } from './themeMode.ts';
@@ -76,6 +76,13 @@ export interface ExplodeOverlayFrame {
   darkStage: boolean;
   focusId: string | null;
   pinnedId: string | null;
+}
+
+export interface StageLoadingState {
+  done: number;
+  name?: string;
+  phase: 'meta' | 'parts' | 'build';
+  total: number;
 }
 
 /** everything the React tree needs to re-render on; replaced (never mutated) so useSyncExternalStore sees a change */
@@ -126,6 +133,7 @@ export interface Snapshot {
   fps: number;
   triangles: number;
   loading: boolean;
+  stageLoading: StageLoadingState | null;
   message: { text: string; id: number } | null;
   inspector: boolean;
   /** the loaded model has changes that were never saved or exported */
@@ -248,7 +256,7 @@ export class Studio {
     const mode = readThemeMode();
     this.snap = {
       lang: getLang(), theme: resolveTheme(mode), themeMode: mode, model: null, modelId: 0, toggles: { ...this.controller.toggles }, mesh: false, browOverlay: true, explode: false, explodeAmount: 0.62, explodeAxis: 'z', explodePreset: 'perspective', explodeView: null, explodeGuides: true, explodeLabels: true, explodeHover: null, explodeFocus: null, framing: 'full', touch: true, voice: false, touchTier: 'mid', bubble: null, stageBg: 'grid',
-      expression: 'normal', playing: [], fps: 0, triangles: 0, loading: false, message: null, inspector: false, unsaved: false, loadRev: 0, splitCancelRev: 0, splitReadyRev: 0, splitLoading: null, projectId: null, projectName: '', draftId: null, draftAt: null, saving: null, projectsRev: 0, confirmLoad: false,
+      expression: 'normal', playing: [], fps: 0, triangles: 0, loading: false, stageLoading: null, message: null, inspector: false, unsaved: false, loadRev: 0, splitCancelRev: 0, splitReadyRev: 0, splitLoading: null, projectId: null, projectName: '', draftId: null, draftAt: null, saving: null, projectsRev: 0, confirmLoad: false,
       hidden: this.hidden, opacity: this.opacity, solo: null, canUndo: false, canRedo: false, rev: 0, looks: [], lookId: 'main', lookName: '', paramResetRev: 0,
     };
   }
@@ -338,12 +346,18 @@ export class Studio {
     }
     return model.parts.length > 0 && matchedSaved === model.parts.length;
   }
+  private setStageLoading(seq: number, state: StageLoadingState | null): void {
+    if (seq !== this.loadSeq) return;
+    this.set({ stageLoading: state });
+  }
+
   private async fetchDecodedParts(
     id: string,
     parts: { file: string; hash?: string; id: string }[],
     version: number | undefined,
     draft: boolean,
     lookId?: string,
+    onProgress?: (done: number, total: number) => void,
   ): Promise<{
     entries: { image: RawImage; name: string }[];
     fetchedById: Map<string, { blob?: Blob; hash?: string; raw: RawImage }>;
@@ -351,17 +365,22 @@ export class Studio {
   }> {
     const textures = new Map<string, HTMLCanvasElement>();
     const fetchedById = new Map<string, { blob?: Blob; hash?: string; raw: RawImage }>();
+    const total = parts.length;
+    let done = 0;
+    onProgress?.(0, total);
     const entries = await mapConcurrent(parts, FILE_FETCH_CONCURRENCY, async (p) => {
       const hit = this.getCachedPart(p.hash);
       if (hit) {
         if (hit.canvas) textures.set(p.id, hit.canvas);
         fetchedById.set(p.id, { blob: hit.blob, hash: p.hash, raw: hit.raw });
+        onProgress?.(++done, total);
         return { image: hit.raw, name: p.file };
       }
-      const blob = await fetchProjectFile(id, p.file, version, draft, lookId);
+      const blob = await fetchProjectFile(id, p.file, version, draft, lookId, p.hash);
       const raw = await blobToRaw(blob, 4096);
       this.setCachedPart(p.hash, { blob, raw });
       fetchedById.set(p.id, { blob, hash: p.hash, raw });
+      onProgress?.(++done, total);
       return { image: raw, name: p.file };
     });
     return { entries, fetchedById, textures };
@@ -824,7 +843,14 @@ export class Studio {
     await run();
   };
 
-  private async guard(label: string, fn: () => Promise<Model> | Model, openInspector: boolean, pristine = false, after?: (m: Model) => void): Promise<void> {
+  private async guard(
+    label: string,
+    fn: (seq: number) => Promise<Model> | Model,
+    openInspector: boolean,
+    pristine = false,
+    after?: (m: Model) => void,
+    hintName?: string,
+  ): Promise<void> {
     const seq = ++this.loadSeq;
     this.pendingHydrate = null;
     this.hasSplitMeta = false;
@@ -835,12 +861,11 @@ export class Studio {
     this.pendingLooks = [];
     this.pendingLookName = '';
     this.pendingPrimaryLookId = 'main';
-    this.set({ loading: true, splitLoading: null });
-    this.say(t('loading'));
-    await new Promise((r) => setTimeout(r, 30));
+    this.set({ loading: true, splitLoading: null, stageLoading: { done: 0, ...(hintName ? { name: hintName } : {}), phase: 'meta', total: 0 } });
+    await (typeof requestAnimationFrame === 'function' ? new Promise<void>((r) => requestAnimationFrame(() => r())) : Promise.resolve());
     if (seq !== this.loadSeq) return;
     try {
-      const m = await fn();
+      const m = await fn(seq);
       if (seq !== this.loadSeq) return;
       this.splitToken++;
       this.lookPending = null;
@@ -859,26 +884,74 @@ export class Studio {
       const msg = (e as Error).message;
       this.say(`${t('failed')}: ${msg === 'noForeground' ? t('noForeground') : msg}`);
     } finally {
-      if (seq === this.loadSeq) this.set({ loading: false });
+      if (seq === this.loadSeq) this.set({ loading: false, stageLoading: null });
     }
   }
 
-  loadSample = (id?: string): Promise<void> =>
+  /** Hydrates a built-in sample's raw split layers in the background after the stage renders so cold boot never stalls behind ~8 MB of split WebPs. */
+  private startSampleSplitHydrate(seq: number, base: string, manifest: unknown): void {
+    const split = (manifest as { split?: { layers?: unknown[]; source?: { file?: string } } } | null)?.split;
+    if (!split?.source?.file || !Array.isArray(split.layers) || split.layers.length === 0) return;
+    this.hasSplitMeta = true;
+    const total = 1 + split.layers.length;
+    if (seq === this.loadSeq && this.snap.model) {
+      this.set({ splitLoading: { done: 0, total } });
+    }
+    const task = (async () => {
+      // Yield one frame so the newly loaded WebGL stage paints cleanly before background split fetches begin.
+      if (typeof requestAnimationFrame === 'function') {
+        await new Promise<void>((r) => requestAnimationFrame(() => r()));
+        if (seq !== this.loadSeq || !this.snap.model) return;
+      }
+      const loaded = await readSampleSplit(base, manifest, (done, tot) => {
+        if (seq !== this.loadSeq || !this.snap.model) return;
+        this.set({ splitLoading: { done, total: tot } });
+      });
+      if (seq !== this.loadSeq || !this.snap.model) return;
+      if (loaded) this.holdSplit(loaded);
+      this.set({
+        splitLoading: null,
+        ...(loaded ? { splitReadyRev: this.snap.splitReadyRev + 1 } : {}),
+      });
+    })();
+    this.pendingHydrate = task;
+    void task.finally(() => {
+      if (this.pendingHydrate === task) this.pendingHydrate = null;
+    });
+  }
+
+  loadSample = (id?: string, hintName?: string): Promise<void> =>
     this.guardUnsaved(() => {
       let resolvedId: string | null = null;
-      return this.guard('sample', async () => {
+      let resolvedBase = '';
+      let resolvedManifest: PartManifest | null = null;
+      return this.guard('sample', async (seq) => {
         const samples = await fetchSamples();
         const entry = samples.find((x) => x.id === id) ?? samples[0];
         resolvedId = entry.id;
-        // the split kept with the pack is read alongside its parts, so the layer list is there once the sample is open
-        const manifest = await fetch(`${entry.base}manifest.json`).then((r) => (r.ok ? r.json() : null)).catch(() => null);
-        const [model, split] = await Promise.all([loadLayeredFromUrl(entry.id, entry.base), readSampleSplit(entry.base, manifest)]);
-        this.holdSplit(split);
+        resolvedBase = entry.base;
+        const displayName = hintName || (this.snap.lang === 'zh' && entry.nameZh ? entry.nameZh : entry.name);
+        this.setStageLoading(seq, { done: 0, name: displayName, phase: 'meta', total: 0 });
+        const manifest = (await fetch(`${entry.base}manifest.json`).then((r) => (r.ok ? r.json() : null)).catch(() => null)) as PartManifest | null;
+        resolvedManifest = manifest;
+        const model = await loadLayeredFromUrl(entry.id, entry.base, {
+          manifest,
+          onProgress: (done, total) => {
+            this.setStageLoading(seq, {
+              done,
+              name: displayName,
+              phase: done >= total && total > 0 ? 'build' : 'parts',
+              total,
+            });
+          },
+        });
         return model;
       }, false, true, () => {
+        const seq = this.loadSeq;
         this.loadedSampleId = resolvedId;
         this.rememberCurrentWork();
-      });
+        if (resolvedBase && resolvedManifest) this.startSampleSplitHydrate(seq, resolvedBase, resolvedManifest);
+      }, hintName);
     });
   loadImageFile = (f: File): Promise<void> => this.ask(() => this.guard(f.name, async () => { this.loadedSampleId = null; return splitLocal(f.name.replace(/\.[^.]+$/, ''), await blobToRaw(f)); }, true));
   loadLayered = (files: File[]): Promise<void> => this.ask(() => this.guard(files[0].name, () => { this.loadedSampleId = null; return importLayered(files); }, true));
@@ -1007,8 +1080,7 @@ export class Studio {
   addLookFromImage = (f: File): Promise<void> => this.addLookFrom(f.name, async () => splitLocal(f.name.replace(/\.[^.]+$/, ''), await blobToRaw(f)));
   addLookFromLayers = (files: File[]): Promise<void> => this.addLookFrom(files[0].name, () => importLayered(files));
   private async addLookFrom(label: string, make: () => Promise<Model> | Model): Promise<void> {
-    this.set({ loading: true, splitLoading: null });
-    this.say(t('loading'));
+    this.set({ loading: true, splitLoading: null, stageLoading: { done: 0, name: label.replace(/\.[^.]+$/, ''), phase: 'build', total: 0 } });
     try {
       const m = await make();
       this.addLook(m, label.replace(/\.[^.]+$/, ''));
@@ -1016,7 +1088,7 @@ export class Studio {
     } catch (e) {
       this.say(`${t('failed')}: ${(e as Error).message}`);
     } finally {
-      this.set({ loading: false });
+      this.set({ loading: false, stageLoading: null });
     }
   }
   renameLook = (id: string, name: string): void => {
@@ -1325,14 +1397,14 @@ export class Studio {
     const total = 1 + split.layers.length;
     let done = 0;
     try {
-      const source = await fetchProjectFile(id, split.source.file, version, draft, lookId);
+      const source = await fetchProjectFile(id, split.source.file, version, draft, lookId, (split.source as { hash?: string }).hash);
       if (seq !== undefined && seq !== this.loadSeq) return false;
       const sourceHash = (split.source as { hash?: string }).hash;
       if (sourceHash && SHA256_HEX.test(sourceHash)) this.blobHashes.set(source, sourceHash);
       onProgress?.(++done, total);
       const layers = new Map<string, File>();
       await mapConcurrent(split.layers, FILE_FETCH_CONCURRENCY, async (l) => {
-        const blob = await fetchProjectFile(id, l.file, version, draft, lookId);
+        const blob = await fetchProjectFile(id, l.file, version, draft, lookId, (l as { hash?: string }).hash);
         if (seq !== undefined && seq !== this.loadSeq) return;
         const file = new File([blob], `${l.id}.png`, { type: 'image/png' });
         const layerHash = (l as { hash?: string }).hash;
@@ -1408,8 +1480,13 @@ export class Studio {
     this.activeUserId = userId;
   };
 
-  setBootLoading = (loading: boolean): void => {
-    if (!this.snap.model && this.snap.loading !== loading) this.set({ loading });
+  setBootLoading = (loading: boolean, name?: string): void => {
+    if (!this.snap.model && (this.snap.loading !== loading || (loading && name && this.snap.stageLoading?.name !== name))) {
+      this.set({
+        loading,
+        stageLoading: loading ? { done: 0, ...(name ? { name } : {}), phase: 'meta', total: 0 } : null,
+      });
+    }
   };
 
   private rememberCurrentWork(): void {
@@ -1430,8 +1507,12 @@ export class Studio {
    */
   restoreLastWork = async (userId: string | null): Promise<void> => {
     this.activeUserId = userId;
-    this.setBootLoading(true);
     const saved = readLastWork(userId);
+    const cachedWorks = userId ? readWorksCache(userId) : null;
+    const cachedName = saved && cachedWorks
+      ? (cachedWorks.items.find((p) => p.id === saved.id)?.name ?? cachedWorks.drafts.find((d) => d.id === saved.id)?.name)
+      : undefined;
+    this.setBootLoading(true, cachedName);
     try {
       if (userId) {
         if (saved?.kind === 'sample') {
@@ -1440,6 +1521,9 @@ export class Studio {
         } else {
           // Warm the samples index in the background so opening the character switcher does not wait for it later.
           void fetchSamples();
+          // Speculatively prefetch the remembered character's manifest in parallel with the works list to save one full RTT.
+          const prefetchedDraft = saved?.kind === 'draft' ? getDraft(saved.id).catch(() => null) : null;
+          const prefetchedProject = saved?.kind === 'project' ? getProject(saved.id).catch(() => null) : null;
           let projectsOk = true;
           let draftsOk = true;
           const [projects, drafts] = await Promise.all([
@@ -1450,18 +1534,24 @@ export class Studio {
           const projIds = new Set(projects.map((p) => p.id));
           const draftIds = new Set(drafts.map((d) => d.id));
           if (saved && (saved.kind === 'project' || saved.kind === 'draft')) {
-            if (draftIds.has(saved.id)) await this.openDraft(saved.id, projIds.has(saved.id), saved.lookId);
-            else if (projIds.has(saved.id)) await this.openProject(saved.id, undefined, saved.lookId);
+            const name = projects.find((p) => p.id === saved.id)?.name ?? drafts.find((d) => d.id === saved.id)?.name ?? cachedName;
+            if (draftIds.has(saved.id)) {
+              const detail = prefetchedDraft ? (await prefetchedDraft) ?? undefined : undefined;
+              await this.openDraft(saved.id, projIds.has(saved.id), saved.lookId, { detail, name });
+            } else if (projIds.has(saved.id)) {
+              const detail = prefetchedProject ? (await prefetchedProject) ?? undefined : undefined;
+              await this.openProject(saved.id, undefined, saved.lookId, { detail, name });
+            }
           }
           if (this.snap.model) return;
           const newest = [
-            ...projects.map((p) => ({ at: p.updatedAt, draft: draftIds.has(p.id), id: p.id, project: true })),
-            ...drafts.filter((d) => !projIds.has(d.id)).map((d) => ({ at: d.updatedAt, draft: true, id: d.id, project: false })),
+            ...projects.map((p) => ({ at: p.updatedAt, draft: draftIds.has(p.id), id: p.id, name: p.name, project: true })),
+            ...drafts.filter((d) => !projIds.has(d.id)).map((d) => ({ at: d.updatedAt, draft: true, id: d.id, name: d.name, project: false })),
           ].sort((a, b) => (a.at < b.at ? 1 : -1))[0];
           if (newest) {
             const lookId = readLastLook(userId, newest.id);
-            if (newest.draft) await this.openDraft(newest.id, newest.project, lookId);
-            else await this.openProject(newest.id, undefined, lookId);
+            if (newest.draft) await this.openDraft(newest.id, newest.project, lookId, { name: newest.name });
+            else await this.openProject(newest.id, undefined, lookId, { name: newest.name });
             if (this.snap.model) return;
           }
         }
@@ -1616,11 +1706,11 @@ export class Studio {
   };
 
   /** Opens an autosaved draft so work can go on from where it stopped. */
-  openDraft = (id: string, ofProject = false, lookId?: string): Promise<void> =>
+  openDraft = (id: string, ofProject = false, lookId?: string, opts?: { detail?: DraftDetail; name?: string }): Promise<void> =>
     this.guardUnsaved(() => {
       let loadedManifest: { looks?: unknown; lookName?: string; split?: SplitMeta; voice?: unknown } | null = null;
-      return this.guard('', async () => {
-        const detail = await getDraft(id);
+      return this.guard('', async (seq) => {
+        const detail = opts?.detail ?? (await getDraft(id));
         loadedManifest = detail.manifest as { looks?: unknown; lookName?: string; split?: SplitMeta; voice?: unknown };
         this.pendingCharacter = (detail.manifest as { character?: unknown }).character;
         this.pendingLookName = (detail.manifest as { lookName?: string }).lookName ?? '';
@@ -1628,7 +1718,11 @@ export class Studio {
         this.hasSplitMeta = !!detail.manifest.split;
         const draftParts = detail.manifest.parts as { file: string; hash?: string; id: string }[];
         const draftThumbHash = detail.thumb && SHA256_HEX.test(detail.thumb) ? detail.thumb : undefined;
-        const { entries, fetchedById, textures } = await this.fetchDecodedParts(id, draftParts, undefined, true);
+        const displayName = opts?.name || detail.name;
+        const { entries, fetchedById, textures } = await this.fetchDecodedParts(id, draftParts, undefined, true, undefined, (done, total) => {
+          this.setStageLoading(seq, { done, name: displayName, phase: done >= total && total > 0 ? 'build' : 'parts', total });
+        });
+        this.setStageLoading(seq, { done: draftParts.length, name: displayName, phase: 'build', total: draftParts.length });
         const model = layeredModel(detail.name, entries, detail.manifest as unknown as PartManifest, { refine: false, textures });
         const allUnmodified = this.rememberModelTextures(draftParts, model, fetchedById);
         if (allUnmodified && draftThumbHash) {
@@ -1645,7 +1739,7 @@ export class Studio {
         if (targetLook && targetLook !== this.primaryLookId()) this.switchLook(targetLook);
         this.rememberCurrentWork();
         if (loadedManifest) this.startBackgroundHydrate(seq, id, loadedManifest, undefined, true, targetLook);
-      }).then(() => this.hintNoSplit());
+      }, opts?.name).then(() => this.hintNoSplit());
     });
 
   removeDraft = async (id: string): Promise<void> => {
@@ -1715,11 +1809,11 @@ export class Studio {
   }
 
   /** Opens a saved project: its pictures come back from the account and the model is rebuilt from them. */
-  openProject = (id: string, version?: number, lookId?: string): Promise<void> =>
+  openProject = (id: string, version?: number, lookId?: string, opts?: { detail?: ProjectDetail; name?: string }): Promise<void> =>
     this.guardUnsaved(() => {
       let loadedManifest: { looks?: unknown; lookName?: string; split?: SplitMeta; voice?: unknown } | null = null;
-      return this.guard('', async () => {
-        const detail = await getProject(id, version);
+      return this.guard('', async (seq) => {
+        const detail = opts?.detail ?? (await getProject(id, version));
         loadedManifest = detail.manifest as { looks?: unknown; lookName?: string; split?: SplitMeta; voice?: unknown };
         this.pendingCharacter = (detail.manifest as { character?: unknown }).character;
         this.pendingLookName = (detail.manifest as { lookName?: string }).lookName ?? '';
@@ -1727,7 +1821,11 @@ export class Studio {
         this.hasSplitMeta = !!detail.manifest.split;
         const projParts = detail.manifest.parts as { file: string; hash?: string; id: string }[];
         const projThumbHash = detail.thumb && SHA256_HEX.test(detail.thumb) ? detail.thumb : undefined;
-        const { entries, fetchedById, textures } = await this.fetchDecodedParts(id, projParts, version, false);
+        const displayName = opts?.name || detail.name;
+        const { entries, fetchedById, textures } = await this.fetchDecodedParts(id, projParts, version, false, undefined, (done, total) => {
+          this.setStageLoading(seq, { done, name: displayName, phase: done >= total && total > 0 ? 'build' : 'parts', total });
+        });
+        this.setStageLoading(seq, { done: projParts.length, name: displayName, phase: 'build', total: projParts.length });
         const model = layeredModel(detail.name, entries, detail.manifest as unknown as PartManifest, { refine: false, textures });
         const allUnmodified = this.rememberModelTextures(projParts, model, fetchedById);
         if (allUnmodified && projThumbHash) {
@@ -1744,7 +1842,7 @@ export class Studio {
         if (targetLook && targetLook !== this.primaryLookId()) this.switchLook(targetLook);
         this.rememberCurrentWork();
         if (loadedManifest) this.startBackgroundHydrate(seq, id, loadedManifest, version, false, targetLook);
-      }).then(() => this.hintNoSplit());
+      }, opts?.name).then(() => this.hintNoSplit());
     });
 
   /**
@@ -1759,15 +1857,18 @@ export class Studio {
       }
       if (this.pendingHydrate) await this.pendingHydrate;
       const seq = ++this.loadSeq;
-      this.set({ loading: true, splitLoading: null });
-      this.say(t('loading'));
+      const hintName = this.snap.projectName || undefined;
+      this.set({ loading: true, splitLoading: null, stageLoading: { done: 0, ...(hintName ? { name: hintName } : {}), phase: 'meta', total: 0 } });
       try {
         const detail = await getProject(id, version, lookId);
         if (seq !== this.loadSeq) return;
         const projParts = detail.manifest.parts as { file: string; hash?: string; id: string }[];
-        const { entries, fetchedById, textures } = await this.fetchDecodedParts(id, projParts, version, false, lookId);
-        if (seq !== this.loadSeq) return;
         const displayName = this.snap.projectName || detail.name;
+        const { entries, fetchedById, textures } = await this.fetchDecodedParts(id, projParts, version, false, lookId, (done, total) => {
+          this.setStageLoading(seq, { done, name: displayName, phase: done >= total && total > 0 ? 'build' : 'parts', total });
+        });
+        if (seq !== this.loadSeq) return;
+        this.setStageLoading(seq, { done: projParts.length, name: displayName, phase: 'build', total: projParts.length });
         const nextModel = layeredModel(displayName, entries, detail.manifest as unknown as PartManifest, { refine: false, textures });
         this.rememberModelTextures(projParts, nextModel, fetchedById);
         if (seq !== this.loadSeq) return;
@@ -1818,7 +1919,7 @@ export class Studio {
         if (seq !== this.loadSeq) return;
         this.say(`${t('failed')}: ${(e as Error).message}`);
       } finally {
-        if (seq === this.loadSeq) this.set({ loading: false });
+        if (seq === this.loadSeq) this.set({ loading: false, stageLoading: null });
       }
     };
     return opts?.skipGuard ? run() : this.guardUnsaved(run);

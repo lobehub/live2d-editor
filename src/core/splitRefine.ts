@@ -9553,32 +9553,46 @@ export function separateBackSkirt(
 
   let legLTop = bh;
   let legLBot = -1;
+  let legLMinX = bw;
+  let legLMaxX = -1;
   let legRTop = bh;
   let legRBot = -1;
+  let legRMinX = bw;
+  let legRMaxX = -1;
+  const rowLMax = new Int32Array(bh).fill(-1);
+  const rowRMin = new Int32Array(bh).fill(bw);
   for (const lp of legParts) {
     const isL = /^leg_l/i.test(lp.id);
     const targetMask = isL ? legLMask : legRMask;
     const ox = Math.round(lp.x) - bx0;
     const oy = Math.round(lp.y) - by0;
     const { width: lw, height: lh, data: ld } = lp.image;
-    for (let y = 0; y < lh; y++) {
+    const yStart = Math.max(0, -oy);
+    const yEnd = Math.min(lh, bh - oy);
+    const xStart = Math.max(0, -ox);
+    const xEnd = Math.min(lw, bw - ox);
+    for (let y = yStart; y < yEnd; y++) {
       const ly = oy + y;
-      if (ly < 0 || ly >= bh) continue;
       const lRow = y * lw;
       const bRow = ly * bw;
-      for (let x = 0; x < lw; x++) {
+      for (let x = xStart; x < xEnd; x++) {
         const o = (lRow + x) * 4;
         if (ld[o + 3] < 128) continue;
         const lx = ox + x;
-        if (lx < 0 || lx >= bw) continue;
         const bi = bRow + lx;
         targetMask[bi] = 1;
         if (isL) {
           if (ly < legLTop) legLTop = ly;
           if (ly > legLBot) legLBot = ly;
+          if (lx < legLMinX) legLMinX = lx;
+          if (lx > legLMaxX) legLMaxX = lx;
+          if (lx > rowLMax[ly]) rowLMax[ly] = lx;
         } else {
           if (ly < legRTop) legRTop = ly;
           if (ly > legRBot) legRBot = ly;
+          if (lx < legRMinX) legRMinX = lx;
+          if (lx > legRMaxX) legRMaxX = lx;
+          if (lx < rowRMin[ly]) rowRMin[ly] = lx;
         }
         if (legRGB) {
           const o3 = bi * 3;
@@ -9628,15 +9642,39 @@ export function separateBackSkirt(
   const srcH = source?.height ?? 0;
   const srcD = source?.data ?? null;
 
-  const isPixelExposed = (bi: number, lx: number, ly: number): boolean => {
-    const sa = skirtAlpha[bi];
-    if (sa < 96) return true;
-    if (srcD && legRGB && skirtRGB) {
-      const gx = bx0 + lx;
-      const gy = by0 + ly;
-      if (gx >= 0 && gx < srcW && gy >= 0 && gy < srcH) {
-        const so = (gy * srcW + gx) * 4;
-        if (srcD[so + 3] >= 180) {
+  const legAnyMinY = Math.min(legLTop, legRTop);
+  const legAnyMaxY = Math.max(legLBot, legRBot);
+  const legAnyMinX = Math.min(legLMinX, legRMinX);
+  const legAnyMaxX = Math.max(legLMaxX, legRMaxX);
+  if (legAnyMinY <= legAnyMaxY && legAnyMinX <= legAnyMaxX) {
+    if (!srcD || !legRGB || !skirtRGB) {
+      for (let ly = legAnyMinY; ly <= legAnyMaxY; ly++) {
+        const row = ly * bw;
+        for (let lx = legAnyMinX; lx <= legAnyMaxX; lx++) {
+          const bi = row + lx;
+          if ((legLMask[bi] || legRMask[bi]) && skirtAlpha[bi] < 96) {
+            legExposed[bi] = 1;
+          }
+        }
+      }
+    } else {
+      for (let ly = legAnyMinY; ly <= legAnyMaxY; ly++) {
+        const row = ly * bw;
+        const gy = by0 + ly;
+        const gyOk = gy >= 0 && gy < srcH;
+        const sRowOff = gy * srcW;
+        for (let lx = legAnyMinX; lx <= legAnyMaxX; lx++) {
+          const bi = row + lx;
+          if (!legLMask[bi] && !legRMask[bi]) continue;
+          if (skirtAlpha[bi] < 96) {
+            legExposed[bi] = 1;
+            continue;
+          }
+          if (!gyOk) continue;
+          const gx = bx0 + lx;
+          if (gx < 0 || gx >= srcW) continue;
+          const so = (sRowOff + gx) * 4;
+          if (srcD[so + 3] < 180) continue;
           const o3 = bi * 3;
           const lr = legRGB[o3];
           const lg = legRGB[o3 + 1];
@@ -9648,20 +9686,9 @@ export function separateBackSkirt(
           if (abDiff >= 20) {
             const errL = (Math.abs(lr - srcD[so]) + Math.abs(lg - srcD[so + 1]) + Math.abs(lb - srcD[so + 2])) / 3;
             const errS = (Math.abs(kr - srcD[so]) + Math.abs(kg - srcD[so + 1]) + Math.abs(kb - srcD[so + 2])) / 3;
-            if (errL + 10 < errS) return true;
+            if (errL + 10 < errS) legExposed[bi] = 1;
           }
         }
-      }
-    }
-    return false;
-  };
-
-  for (let ly = 0; ly < bh; ly++) {
-    const row = ly * bw;
-    for (let lx = 0; lx < bw; lx++) {
-      const bi = row + lx;
-      if ((legLMask[bi] || legRMask[bi]) && isPixelExposed(bi, lx, ly)) {
-        legExposed[bi] = 1;
       }
     }
   }
@@ -9682,29 +9709,27 @@ export function separateBackSkirt(
     height: number;
   }
 
-  const extractLegCurve = (mask: Uint8Array, topY: number, botY: number, side: 'l' | 'r'): LegHemCurve | null => {
+  const extractLegCurve = (mask: Uint8Array, topY: number, botY: number, minX: number, maxX: number, side: 'l' | 'r'): LegHemCurve | null => {
     const legH = botY - topY + 1;
-    if (legH < 24) return null;
+    if (legH < 24 || maxX < minX) return null;
     const minRun = Math.max(10, Math.min(24, Math.round(legH * 0.08)));
     const minExpInRun = Math.ceil(minRun * 0.8);
     const raw = new Float32Array(bw).fill(-1);
-    const ysBuf: number[] = [];
-    const expBuf: number[] = [];
-    const pref = new Int32Array(bh + 1);
+    const ysBuf = new Int32Array(legH);
+    const expBuf = new Uint8Array(legH);
+    const pref = new Int32Array(legH + 1);
     let validCols = 0;
     let x0 = bw;
     let x1 = -1;
 
-    for (let lx = 0; lx < bw; lx++) {
-      ysBuf.length = 0;
-      expBuf.length = 0;
-      for (let ly = topY; ly <= botY; ly++) {
-        const bi = ly * bw + lx;
+    for (let lx = minX; lx <= maxX; lx++) {
+      let n = 0;
+      for (let ly = topY, bi = topY * bw + lx; ly <= botY; ly++, bi += bw) {
         if (!mask[bi]) continue;
-        ysBuf.push(ly);
-        expBuf.push(legExposed[bi]);
+        ysBuf[n] = ly;
+        expBuf[n] = legExposed[bi];
+        n++;
       }
-      const n = ysBuf.length;
       if (n < minRun) continue;
       // Ignore distal shoe/boot-only columns whose top leg pixel starts completely below the skirt
       if (ysBuf[0] > skirtLocalY1 + 8) continue;
@@ -9794,8 +9819,8 @@ export function separateBackSkirt(
     };
   };
 
-  const curveL = extractLegCurve(legLMask, legLTop, legLBot, 'l');
-  const curveR = extractLegCurve(legRMask, legRTop, legRBot, 'r');
+  const curveL = extractLegCurve(legLMask, legLTop, legLBot, legLMinX, legLMaxX, 'l');
+  const curveR = extractLegCurve(legRMask, legRTop, legRBot, legRMinX, legRMaxX, 'r');
   if (!curveL && !curveR) {
     return { addedBackSkirt: false, parts: nextParts, touchedIds };
   }
@@ -9866,23 +9891,6 @@ export function separateBackSkirt(
   // 8. Measure genuine back-skirt evidence below `hemY` using per-row inter-leg bounds
   // (works even when hips or shoes touch/overlap horizontally on other rows!)
   const refLegH = Math.max(curveL?.height ?? 0, curveR?.height ?? 0);
-  const rowLMax = new Int32Array(bh).fill(-1);
-  const rowRMin = new Int32Array(bh).fill(bw);
-  for (let ly = 0; ly < bh; ly++) {
-    const row = ly * bw;
-    for (let lx = bw - 1; lx >= 0; lx--) {
-      if (legLMask[row + lx]) {
-        rowLMax[ly] = lx;
-        break;
-      }
-    }
-    for (let lx = 0; lx < bw; lx++) {
-      if (legRMask[row + lx]) {
-        rowRMin[ly] = lx;
-        break;
-      }
-    }
-  }
 
   const dropHist = new Int32Array(bh + 1);
   const betweenHist = new Int32Array(bh + 1);

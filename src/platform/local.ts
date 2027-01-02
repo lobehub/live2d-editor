@@ -243,7 +243,11 @@ export function createLocalPlatform({ db = memoryDb(), ai = {} }: LocalPlatformO
   const projects: PlatformServices['projects'] = {
     async deleteDraft(id) { await db.delete('drafts', id); },
     async deleteProject(id) { await load(id); await db.delete('projects', id); },
-    async fetchProjectFile(id, name, version, draft = false, lookId) {
+    async fetchProjectFile(id, name, version, draft = false, lookId, knownHash) {
+      if (knownHash) {
+        const direct = await db.get<Blob>('blobs', knownHash);
+        if (direct) return direct;
+      }
       let hash: string | undefined;
       if (draft) {
         hash = (await db.get<StoredDraft>('drafts', id))?.files[name];

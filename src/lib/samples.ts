@@ -142,13 +142,21 @@ export function layoutHintOf(manifest: unknown): SplitLayoutHint | undefined {
 }
 
 /** Reads the split kept with a sample pack, or null when the pack has none (or it cannot be read: the sample still opens). */
-export async function readSampleSplit(base: string, manifest: unknown): Promise<SampleSplit | null> {
+export async function readSampleSplit(
+  base: string,
+  manifest: unknown,
+  onProgress?: (done: number, total: number) => void,
+): Promise<SampleSplit | null> {
   const split = (manifest as { split?: { layers?: { file: string; id: string }[]; source?: { file: string }; tier?: string } })?.split;
   if (!split?.source?.file || !Array.isArray(split.layers) || !split.layers.length) return null;
+  const total = 1 + split.layers.length;
+  let done = 0;
   const get = async (file: string): Promise<Blob> => {
     const res = await fetch(new URL(file, base).toString());
     if (!res.ok) throw new Error(`fetch ${file}: ${res.status}`);
-    return res.blob();
+    const blob = await res.blob();
+    onProgress?.(++done, total);
+    return blob;
   };
   try {
     const [source, files] = await Promise.all([get(split.source.file), Promise.all(split.layers.map(async (l) => [l.id, new File([await get(l.file)], `${l.id}.png`, { type: 'image/png' })] as const))]);
