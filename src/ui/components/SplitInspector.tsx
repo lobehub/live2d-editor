@@ -190,9 +190,9 @@ export function SplitInspector() {
   if (!m) return null;
   const modeKey = m.mode === 'layered' ? 'modeLayered' : m.mode === 'ai' ? 'modeAi' : 'modeLocal';
   return (
-    <Modal footer={null} onCancel={studio.closeInspector} open={s.inspector} title={t('split')} width={1080}>
+    <Modal footer={null} onCancel={studio.closeInspector} open={s.inspector} title={t('split')} width={'min(1080px, 95vw)'}>
       <Flexbox data-testid="inspector" gap={16} horizontal style={{ alignItems: 'flex-start', flexWrap: 'wrap' }}>
-        <Flexbox flex={1} gap={8} style={{ minWidth: 320 }}>
+        <Flexbox flex={1} gap={8} style={{ minWidth: 'min(320px, 100%)' }}>
           <div className={styles.checker} style={{ overflow: 'hidden', touchAction: 'none' }}>
             <canvas onPointerCancel={onUp} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} ref={setCanvas} style={{ display: 'block', height: 'auto', width: '100%' }} />
           </div>
@@ -209,7 +209,7 @@ export function SplitInspector() {
             })}
           </Flexbox>
         </Flexbox>
-        <Flexbox flex={1} gap={12} style={{ minWidth: 320 }}>
+        <Flexbox flex={1} gap={12} style={{ minWidth: 'min(320px, 100%)' }}>
           <Flexbox align={'center'} horizontal justify={'space-between'}>
             <Checkbox checked={showMask} id="mask-toggle" onChange={(v) => { setShowMask(v); }}>{t('showMask')}</Checkbox>
             <Button id="redetect" onClick={studio.redetect} size={'small'}>{t('autoDetect')}</Button>
@@ -225,7 +225,7 @@ export function SplitInspector() {
             items={[{ key: 'all', label: `${t('cat.all')} ${m.parts.length}` }, ...CATEGORIES.map((c) => ({ c, n: m.parts.filter((p) => categoryOf(p) === c).length })).filter((x) => x.n > 0).map((x) => ({ key: x.c, label: `${t(`cat.${x.c}`)} ${x.n}` }))]}
             onChange={(k) => setCat(k as 'all' | Category)}
           />
-          <div style={{ display: 'grid', gap: 8, gridTemplateColumns: 'repeat(3, 1fr)' }}>
+          <div style={{ display: 'grid', gap: 8, gridTemplateColumns: 'repeat(auto-fill, minmax(100px, 1fr))' }}>
             {m.parts.filter((p) => cat === 'all' || categoryOf(p) === cat).map((p) => {
               const mesh = m.rig.parts.find((r) => r.id === p.id)!.mesh;
               const label = partDisplayName(p);

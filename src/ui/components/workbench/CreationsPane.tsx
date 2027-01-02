@@ -1,4 +1,4 @@
-import { Button, DropdownMenu, Flexbox, Segmented, Text } from '@lobehub/ui';
+import { Button, createStaticStyles, DropdownMenu, Flexbox, Segmented, Text } from '@lobehub/ui';
 import { Download, ImagePlus, Loader2, MoreHorizontal, ScanFace, Sparkles, Trash2, Wand2 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
@@ -10,6 +10,14 @@ import type { Workbench } from './useWorkbench.ts';
 
 const GRID_HEIGHT = 'min(68vh, 640px)';
 const SKELETON_FILL = 'var(--lobe-color-fill-tertiary, rgba(128,128,128,.16))';
+
+const creationsStyles = createStaticStyles(({ css }) => ({
+  responsiveGrid: css`
+    @media (max-width: 640px) {
+      grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    }
+  `,
+}));
 
 export const GALLERY_GRID_STYLE = {
   alignContent: 'start',
@@ -113,7 +121,7 @@ function Gallery({ onAiSplit, onClose, onGenerate, refreshKey }: { onAiSplit: (i
           <div style={{ animation: 'creations-pulse 1.4s ease-in-out infinite', background: SKELETON_FILL, borderRadius: 8, flex: 1, height: 32 }} />
           <div style={{ animation: 'creations-pulse 1.4s ease-in-out infinite', background: SKELETON_FILL, borderRadius: 8, height: 32, width: 92 }} />
         </Flexbox>
-        <div data-testid="creations-skeleton-grid" style={{ ...GALLERY_GRID_STYLE, overflow: 'hidden' }}>
+        <div className={creationsStyles.responsiveGrid} data-testid="creations-skeleton-grid" style={{ ...GALLERY_GRID_STYLE, overflow: 'hidden' }}>
           {Array.from({ length: 8 }, (_, i) => (
             <div key={i} style={{ animation: 'creations-pulse 1.4s ease-in-out infinite', animationDelay: `${i * 80}ms`, aspectRatio: '1 / 1', background: SKELETON_FILL, borderRadius: 8 }} />
           ))}
@@ -126,12 +134,12 @@ function Gallery({ onAiSplit, onClose, onGenerate, refreshKey }: { onAiSplit: (i
   const bar = { background: 'rgba(0,0,0,.55)', borderRadius: 6, color: '#fff' } as const;
   return (
     <Flexbox data-testid="creations" gap={10}>
-      <Flexbox align={'center'} gap={8} horizontal>
+      <Flexbox align={'center'} gap={8} horizontal wrap={'wrap'}>
         <Segmented
           onChange={(v) => setFilter(v as GalleryFilter)}
           options={[{ label: t('origin.all'), value: 'all' }, { label: t('origin.generated'), value: 'generated' }, { label: t('origin.uploaded'), value: 'uploaded' }]}
           size={'small'}
-          style={{ flex: 1 }}
+          style={{ flex: 1, minWidth: 180 }}
           value={filter}
         />
         {actions.generate && (
@@ -149,7 +157,7 @@ function Gallery({ onAiSplit, onClose, onGenerate, refreshKey }: { onAiSplit: (i
           {filter === 'uploaded' ? t('art.noUploads') : filter === 'generated' ? t('art.noGenerated') : t('wb.noCreations')}
         </Text>
       )}
-      <div data-testid="creations-grid" style={{ ...GALLERY_GRID_STYLE, overflowY: 'auto' }}>
+      <div className={creationsStyles.responsiveGrid} data-testid="creations-grid" style={{ ...GALLERY_GRID_STYLE, overflowY: 'auto' }}>
         {shown.map((c) => (
           <div data-creation={c.id} data-origin={c.origin} key={c.id} style={{ aspectRatio: '1 / 1', background: '#fff', borderRadius: 8, overflow: 'hidden', position: 'relative' }} title={`${c.name}\n${timeAgo(c.createdAt)}`}>
             <img alt="" loading="lazy" src={galleryFileUrl(c.id, 'thumb')} style={{ height: '100%', objectFit: 'cover', objectPosition: 'top', width: '100%' }} />

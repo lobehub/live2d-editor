@@ -48,7 +48,7 @@ export const styles = createStaticStyles(({ css, cssVar }) => ({
         inset-inline: 8px;
         overflow: hidden;
         width: auto;
-        max-height: min(48dvh, 420px);
+        max-height: min(52dvh, 460px);
         padding: 10px;
         background: ${cssVar.colorBgLayout};
         border: 1px solid ${cssVar.colorBorderSecondary};
@@ -68,6 +68,8 @@ export const styles = createStaticStyles(({ css, cssVar }) => ({
         inset-block-start: calc(8px + env(safe-area-inset-top));
         inset-inline: 8px;
         justify-content: flex-start;
+        padding-inline-end: 8px;
+        -webkit-overflow-scrolling: touch;
       }
       & > [data-dock] {
         position: fixed;
@@ -520,6 +522,10 @@ export const styles = createStaticStyles(({ css, cssVar }) => ({
     inset-inline: 0;
     display: flex;
     justify-content: center;
+
+    @media (max-width: 768px) {
+      inset-block-end: calc(68px + env(safe-area-inset-bottom));
+    }
   `,
   drop: css`
     position: absolute;
