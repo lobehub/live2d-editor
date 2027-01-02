@@ -152,6 +152,7 @@ export function explodeAxisWeights(axis: ExplodeAxis): ExplodeAxisWeights {
 
 /** Tailored studio camera orbit angles for each explode axis and camera preset. */
 export function explodeCameraPreset(axis: ExplodeAxis, preset: ExplodeCameraPreset): { yaw: number; pitch: number } {
+  if (preset === 'front') return { yaw: 0, pitch: 0 };
   if (axis === 'x') {
     if (preset === 'iso') return { yaw: -0.48, pitch: -0.36 };
     if (preset === 'side') return { yaw: 0.0, pitch: 0.0 };

@@ -18,7 +18,7 @@ import { styles } from '../styles.ts';
 export const EXPLODE_PANEL_WIDTH = 280;
 export const EXPLODE_PANEL_MARGIN = 12;
 
-const CAMERA_PRESETS: readonly ExplodeCameraPreset[] = ['perspective', 'iso', 'side'];
+const CAMERA_PRESETS: readonly ExplodeCameraPreset[] = ['front', 'perspective', 'iso', 'side'];
 
 export interface FloatingPos {
   x: number;

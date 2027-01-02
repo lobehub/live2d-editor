@@ -2504,7 +2504,7 @@ export class Studio {
       this.orbit = { yaw: 0, pitch: 0 };
       const preset = this.snap.explodePreset ?? 'perspective';
       this.orbitTarget = explodeCameraPreset(this.snap.explodeAxis, preset);
-      this.set({ explode: true, explodePreset: preset, explodeView: null, explodeHover: null, explodeFocus: null });
+      this.set({ explode: true, explodePreset: preset, explodeView: preset === 'front' ? '+z' : null, explodeHover: null, explodeFocus: null });
     } else {
       this.orbitTarget = null;
       this.lastExplodeScene = null;
@@ -2521,7 +2521,7 @@ export class Studio {
       this.orbit = { ...this.orbitTarget };
       this.orbitTarget = null;
     }
-    this.set({ explodeAxis: axis, explodePreset: preset, explodeView: null });
+    this.set({ explodeAxis: axis, explodePreset: preset, explodeView: preset === 'front' ? '+z' : null });
   };
   setExplodePreset = (preset: ExplodeCameraPreset): void => {
     this.orbitTarget = explodeCameraPreset(this.snap.explodeAxis, preset);
@@ -2529,7 +2529,7 @@ export class Studio {
       this.orbit = { ...this.orbitTarget };
       this.orbitTarget = null;
     }
-    this.set({ explodePreset: preset, explodeView: null });
+    this.set({ explodePreset: preset, explodeView: preset === 'front' ? '+z' : null });
   };
   /** Snaps the 3D viewport camera to look down a 3D editor axis pole (+X/-X/+Y/-Y/+Z/-Z); clicking the active pole flips to the opposite side. */
   snapExplodeView = (pole: ExplodeViewPole): void => {
@@ -2537,7 +2537,7 @@ export class Studio {
     const target = explodeViewAngles(nextPole);
     this.orbitTarget = this.snap.explode ? target : null;
     if (!this.snap.explode) this.orbit = target;
-    this.set({ explodeView: nextPole, explodePreset: null });
+    this.set({ explodeView: nextPole, explodePreset: nextPole === '+z' ? 'front' : null });
   };
   /** Incremental camera orbit driven by dragging the 3D viewport orientation gizmo. */
   orbitExplodeBy = (dYaw: number, dPitch: number): void => {

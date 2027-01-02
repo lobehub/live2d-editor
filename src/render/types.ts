@@ -22,7 +22,7 @@ export interface DrawOptions {
 }
 
 export type ExplodeAxis = 'x' | 'y' | 'z';
-export type ExplodeCameraPreset = 'perspective' | 'iso' | 'side';
+export type ExplodeCameraPreset = 'front' | 'perspective' | 'iso' | 'side';
 
 export interface ExplodeAxisWeights {
   x: number;

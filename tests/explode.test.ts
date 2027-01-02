@@ -157,12 +157,16 @@ describe('3D explode scene layout & 3-axis projection', () => {
     expect(picked[picked.length - 1].index).toBe(scene.strata.length - 1);
   });
 
-  it('provides distinct camera presets for all 3 axes and 3 presets', () => {
+  it('provides distinct camera presets for all 3 axes including pure front (+Z)', () => {
+    const frontView = explodeViewAngles('+z');
     for (const axis of ['z', 'x', 'y'] as const) {
       expect(explodeAxisWeights(axis)[axis]).toBe(1);
+      const front = explodeCameraPreset(axis, 'front');
       const p = explodeCameraPreset(axis, 'perspective');
       const iso = explodeCameraPreset(axis, 'iso');
       const side = explodeCameraPreset(axis, 'side');
+      expect(front).toEqual(frontView);
+      expect(front).toEqual({ yaw: 0, pitch: 0 });
       expect(Number.isFinite(p.yaw) && Number.isFinite(p.pitch)).toBe(true);
       expect(iso.pitch).toBeLessThan(p.pitch); // isometric looks down steeper than default perspective
       expect(side).not.toEqual(iso);
@@ -186,8 +190,23 @@ describe('Studio 3D explode state controls', () => {
     studio.setExplodeAxis('y');
     expect(studio.getSnapshot().explodeAxis).toBe('y');
 
+    studio.setExplodePreset('front');
+    expect(studio.getSnapshot().explodePreset).toBe('front');
+    expect(studio.getSnapshot().explodeView).toBe('+z');
+
+    // Clicking +Z on gizmo while in front preset flips cleanly to back (-Z)
+    studio.snapExplodeView('+z');
+    expect(studio.getSnapshot().explodeView).toBe('-z');
+    expect(studio.getSnapshot().explodePreset).toBeNull();
+
+    // Snapping back to +Z re-syncs the front preset
+    studio.snapExplodeView('+z');
+    expect(studio.getSnapshot().explodeView).toBe('+z');
+    expect(studio.getSnapshot().explodePreset).toBe('front');
+
     studio.setExplodePreset('iso');
     expect(studio.getSnapshot().explodePreset).toBe('iso');
+    expect(studio.getSnapshot().explodeView).toBeNull();
 
     studio.setExplodeGuides(false);
     expect(studio.getSnapshot().explodeGuides).toBe(false);
