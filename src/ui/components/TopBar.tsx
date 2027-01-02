@@ -226,27 +226,12 @@ export function TopBar() {
 
   return (
     <Flexbox className={styles.top} data-top="" horizontal>
-      {/* Island 1: Icon-only view controls (mesh, framing, stage bg, 3D explode) + reset, snapshot & QA */}
+      {/* Island 1: Labeled view controls (framing, stage bg, 3D explode) + icon-only mesh, reset, snapshot & QA */}
       <div className={styles.topIsland} data-top-island="view">
-        <Tooltip title={t('meshBtn')}>
-          <Button
-            aria-label={t('meshBtn')}
-            aria-pressed={s.mesh}
-            data-active={s.mesh ? '' : undefined}
-            data-icon-only=""
-            data-toggle="mesh"
-            icon={Grid3x3}
-            onClick={() => studio.setMesh(!s.mesh)}
-            shape={'round'}
-            size={'small'}
-            variant={'text'}
-          />
-        </Tooltip>
         <Tooltip title={framingLabel}>
           <Button
             aria-label={framingLabel}
             data-framing={s.framing}
-            data-icon-only=""
             data-testid="framing"
             disabled={!s.model}
             icon={s.framing === 'half' ? UserRound : PersonStanding}
@@ -254,7 +239,9 @@ export function TopBar() {
             shape={'round'}
             size={'small'}
             variant={'text'}
-          />
+          >
+            {t(`framing.${s.framing}`)}
+          </Button>
         </Tooltip>
         <Popover
           content={stageBgPopover}
@@ -269,22 +256,21 @@ export function TopBar() {
               aria-haspopup="dialog"
               aria-label={stageBgLabel}
               data-active={bgOpen ? '' : undefined}
-              data-icon-only=""
               data-stage-bg={s.stageBg}
               data-testid="stage-bg"
               icon={Wallpaper}
               shape={'round'}
               size={'small'}
               variant={'text'}
-            />
+            >
+              {t('stageBg.short')}
+            </Button>
           </Tooltip>
         </Popover>
-        <Tooltip title={`${t('explode.btn')} · ${t('explode.hint')}`}>
+        <Tooltip title={t('explode.hint')}>
           <Button
-            aria-label={t('explode.btn')}
             aria-pressed={s.explode}
             data-active={s.explode ? '' : undefined}
-            data-icon-only=""
             data-toggle="explode"
             disabled={!s.model}
             icon={Box}
@@ -292,9 +278,25 @@ export function TopBar() {
             shape={'round'}
             size={'small'}
             variant={'text'}
-          />
+          >
+            {t('explode.btn')}
+          </Button>
         </Tooltip>
         <div aria-hidden className={styles.topSep} />
+        <Tooltip title={t('meshBtn')}>
+          <Button
+            aria-label={t('meshBtn')}
+            aria-pressed={s.mesh}
+            data-active={s.mesh ? '' : undefined}
+            data-icon-only=""
+            data-toggle="mesh"
+            icon={Grid3x3}
+            onClick={() => studio.setMesh(!s.mesh)}
+            shape={'round'}
+            size={'small'}
+            variant={'text'}
+          />
+        </Tooltip>
         <Tooltip title={t('resetView')}>
           <Button
             aria-label={t('resetView')}

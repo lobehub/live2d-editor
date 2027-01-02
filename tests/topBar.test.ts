@@ -15,15 +15,14 @@ describe('TopBar compact view helpers', () => {
     expect(nextFraming('half')).toBe('full');
   });
 
-  it('exposes mesh, framing, stage background, and 3D explode as icon-only top bar controls without a view dropdown', () => {
+  it('exposes framing, stage background, and 3D explode with visible labels and mesh as icon-only without a view dropdown', () => {
     const src = readFileSync(resolve(ROOT, 'src/ui/components/TopBar.tsx'), 'utf8');
     expect(src).not.toContain('data-testid="view-menu"');
     expect(src).not.toContain('data-testid="view-popover"');
+    expect(src).toMatch(/data-testid="framing"[\s\S]{0,360}\{t\(`framing\.\$\{s\.framing\}`\)\}/);
+    expect(src).toMatch(/data-testid="stage-bg"[\s\S]{0,360}\{t\('stageBg\.short'\)\}/);
+    expect(src).toMatch(/data-toggle="explode"[\s\S]{0,360}\{t\('explode\.btn'\)\}/);
     expect(src).toMatch(/data-icon-only=""[\s\S]{0,120}data-toggle="mesh"/);
-    expect(src).toMatch(/data-icon-only=""[\s\S]{0,120}data-testid="framing"/);
-    expect(src).toMatch(/data-icon-only=""[\s\S]{0,120}data-testid="stage-bg"/);
-    expect(src).toMatch(/data-icon-only=""[\s\S]{0,120}data-toggle="explode"/);
-    expect(src).not.toContain("{t('explode.btn')}\n          </Button>");
   });
 
   it('allows setting the stage background directly without cycling', () => {
