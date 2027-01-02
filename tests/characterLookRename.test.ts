@@ -164,11 +164,25 @@ describe('character & look renaming', () => {
     reloaded.switchLook('main');
     expect(reloaded.currentLookName()).toBe('哥特礼服');
 
-    // Removing the first look promotes the surviving look's name to single-look lookName
-    reloaded.removeLook('main');
-    expect(reloaded.getSnapshot().looks).toEqual([]);
-    expect(reloaded.currentLookName()).toBe('泳装');
-    expect(reloaded.looksWithModels()[0].name).toBe('泳装');
+    // Promoting the second look to default puts it first, updates characterModel/primaryLookId, and survives save/reload
+    reloaded.setDefaultLook(secondId!);
+    expect(reloaded.primaryLookId()).toBe(secondId);
+    expect(reloaded.getSnapshot().looks.map((l) => l.id)).toEqual([secondId, 'main']);
+    expect(reloaded.characterModel()?.name).toBe('泳装模型');
+    await reloaded.saveProject('蔷薇少女');
+    const afterDefault = new Studio();
+    await afterDefault.openProject(projectId);
+    expect(afterDefault.primaryLookId()).toBe(secondId);
+    await vi.waitFor(() => {
+      expect(afterDefault.getSnapshot().looks.map((l) => l.id)).toEqual([secondId, 'main']);
+    });
+    expect(afterDefault.getSnapshot().lookName).toBe('泳装');
+
+    // Removing the default look promotes the surviving look's name to single-look lookName
+    afterDefault.removeLook(secondId!);
+    expect(afterDefault.getSnapshot().looks).toEqual([]);
+    expect(afterDefault.currentLookName()).toBe('哥特礼服');
+    expect(afterDefault.looksWithModels()[0].name).toBe('哥特礼服');
   });
 
   it('auto-generates a stable LobePet-valid character id and keeps it unchanged across renames and reloads', async () => {
