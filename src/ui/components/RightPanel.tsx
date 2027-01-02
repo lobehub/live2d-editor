@@ -1,11 +1,11 @@
-import { ActionIcon, Button, Flexbox, Input, Segmented, Slider, Switch, Tabs, Tag, Text, TextArea } from '@lobehub/ui';
+import { ActionIcon, Button, Flexbox, Segmented, Slider, Switch, Tabs, Tag, Text, TextArea } from '@lobehub/ui';
 import { RightSkeleton, useBooting } from './LoadingSkeleton.tsx';
 import { PanelBlock } from './PanelBlock';
 import { LayerPreviewModal, type PreviewLayerItem, PreviewThumbButton } from './LayerPreviewModal.tsx';
 import { LayerPaintModal } from './LayerPaintModal.tsx';
 import { LayerSplitModal } from './LayerSplitModal.tsx';
 import { ProductionQaModal } from './ProductionQaModal.tsx';
-import { ArrowDown, ArrowUp, Camera, ChevronDown, Eraser, Layers, Merge, Paintbrush, Redo2, Scissors, Send, ShieldCheck, SlidersHorizontal, Sparkles, Square, Trash2, Undo2, Eye, FileArchive, FileJson, EyeOff, RotateCcw, ScanSearch } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChevronDown, Eraser, Merge, Paintbrush, Redo2, Scissors, Send, ShieldCheck, SlidersHorizontal, Sparkles, Square, Trash2, Undo2, Eye, EyeOff, RotateCcw, ScanSearch } from 'lucide-react';
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { Controller } from '../../core/controller.ts';
@@ -527,8 +527,8 @@ function PhysicsTab() {
   );
 }
 
-/** The work being edited: its saved versions (go back to any of them) and the ways to take the model out. */
-function SettingsTab({ onPaintPart }: { onPaintPart: (id: string) => void }) {
+/** The work being edited: its saved versions (go back to any of them). */
+function SettingsTab() {
   const studio = useStudio();
   const s = useSnapshot();
   const [project, setProject] = useState<ProjectRow | null>(null);
@@ -538,37 +538,8 @@ function SettingsTab({ onPaintPart }: { onPaintPart: (id: string) => void }) {
     listProjects().then((rows) => { if (live) setProject(rows.find((p) => p.id === s.projectId) ?? null); }, () => { if (live) setProject(null); });
     return () => { live = false; };
   }, [s.projectId, s.projectsRev]);
-  const [confirming, setConfirming] = useState(false);
-  const [removing, setRemoving] = useState(false);
-  const [qaOpen, setQaOpen] = useState(false);
-  const [name, setName] = useState('');
-  const [renaming, setRenaming] = useState(false);
-  useEffect(() => { setName(project?.name ?? ''); }, [project?.id, project?.name]);
-  const trimmed = name.trim();
-  const saveName = async () => {
-    if (!project || !trimmed || trimmed === project.name || renaming) return;
-    setRenaming(true);
-    await studio.renameProject(project.id, trimmed).catch((e: Error) => studio.say(e.message));
-    setRenaming(false);
-  };
-  const currentId = s.projectId ?? s.draftId ?? undefined;
-  const rows = [
-    { icon: Camera, id: 'btn-export-png', label: t('snapshot'), run: () => void studio.takeSnapshot() },
-    { icon: Layers, id: 'btn-export-psd', label: t('exportPsd'), run: () => studio.exportPsd() },
-    { icon: FileArchive, id: 'btn-export-zip', label: t('exportZip'), run: () => void studio.exportZip() },
-    { icon: FileJson, id: 'btn-export-json', label: t('exportJson'), run: () => studio.exportJson() },
-  ];
   return (
     <Flexbox gap={8}>
-      {project && (
-        <PanelBlock data-testid="settings-name" gap={8} padding={12}>
-          <Text weight={600}>{t('proj.nameLabel')}</Text>
-          <Flexbox gap={6} horizontal>
-            <Input data-testid="settings-name-input" maxLength={80} onChange={(e) => setName(e.target.value)} onPressEnter={() => void saveName()} placeholder={t('proj.namePlaceholder')} value={name} />
-            <Button data-testid="settings-name-save" disabled={!trimmed || trimmed === project.name} loading={renaming} onClick={() => void saveName()} variant={'primary'}>{t('proj.ok')}</Button>
-          </Flexbox>
-        </PanelBlock>
-      )}
       <PanelBlock data-testid="settings-versions" gap={8} padding={12}>
         <Flexbox align={'center'} gap={8} horizontal justify={'space-between'}>
           <Text weight={600}>{t('ver.title')}</Text>
@@ -576,43 +547,6 @@ function SettingsTab({ onPaintPart }: { onPaintPart: (id: string) => void }) {
         </Flexbox>
         {project ? <VersionList lookId={s.lookId} project={project} rev={s.projectsRev} /> : <Text fontSize={12} type={'secondary'}>{t('ver.none')}</Text>}
       </PanelBlock>
-      <PanelBlock gap={8} padding={12}>
-        <Text weight={600}>{t('tab.export')}</Text>
-        <Button block data-testid="settings-prod-qa" disabled={!s.model} icon={ShieldCheck} onClick={() => setQaOpen(true)} variant={'primary'}>
-          {t('prodQa.openBtn')}
-        </Button>
-        {rows.map((r) => (
-          <Button block disabled={!s.model} icon={r.icon} id={r.id} key={r.id} onClick={r.run}>{r.label}</Button>
-        ))}
-      </PanelBlock>
-      <ProductionQaModal onClose={() => setQaOpen(false)} onTouchUpPart={onPaintPart} open={qaOpen} />
-      {currentId && (
-        <PanelBlock data-testid="settings-advanced" gap={8} padding={12}>
-          <Text weight={600}>{t('tab.advanced')}</Text>
-          {confirming ? (
-            <Flexbox align={'center'} data-testid="confirm-delete-project" gap={6} horizontal justify={'space-between'}>
-              <Text fontSize={12}>{t('proj.deleteAsk')}</Text>
-              <Flexbox gap={6} horizontal>
-                <Button disabled={removing} onClick={() => setConfirming(false)} size={'small'}>{t('art.cancel')}</Button>
-                <Button danger loading={removing} onClick={async () => {
-                  if (removing) return;
-                  setRemoving(true);
-                  try {
-                    await (s.projectId ? studio.removeProject(currentId) : studio.removeDraft(currentId));
-                    setConfirming(false);
-                  } catch (e) {
-                    studio.say((e as Error).message);
-                  } finally {
-                    setRemoving(false);
-                  }
-                }} size={'small'} variant={'primary'}>{t('wb.confirmDelete')}</Button>
-              </Flexbox>
-            </Flexbox>
-          ) : (
-            <Button block danger data-testid="delete-project" icon={Trash2} onClick={() => setConfirming(true)}>{t('proj.delete')}</Button>
-          )}
-        </PanelBlock>
-      )}
     </Flexbox>
   );
 }
@@ -726,8 +660,13 @@ export function RightPanel() {
   const booting = useBooting();
   useEffect(() => {
     const on = (e: Event) => setTab((e as CustomEvent<string>).detail);
+    const onPaint = (e: Event) => setPaintId((e as CustomEvent<string>).detail);
     window.addEventListener('studio:right-tab', on);
-    return () => window.removeEventListener('studio:right-tab', on);
+    window.addEventListener('studio:paint-part', onPaint);
+    return () => {
+      window.removeEventListener('studio:right-tab', on);
+      window.removeEventListener('studio:paint-part', onPaint);
+    };
   }, []);
   const paintTarget = useMemo(() => (paintId && s.model ? s.model.parts.find((p) => p.id === paintId) ?? null : null), [s.model, s.modelId, paintId]);
   const paintTargetLabel = useMemo(() => {
@@ -757,7 +696,7 @@ export function RightPanel() {
       <Flexbox gap={8} style={{ flex: 1, minHeight: 0, overflowY: 'auto', scrollbarWidth: 'thin' }}>
         {/* the chat stays mounted so a conversation (and a redraw in flight) survives a visit to another tab */}
         <div hidden={booting || tab !== 'assistant'}><AssistantTab /></div>
-        {booting ? <RightSkeleton /> : tab === 'params' ? <ParamsTab /> : tab === 'layers' ? <LayersTab onPaintPart={setPaintId} /> : tab === 'settings' ? <SettingsTab onPaintPart={setPaintId} /> : tab === 'physics' ? <PhysicsTab /> : null}
+        {booting ? <RightSkeleton /> : tab === 'params' ? <ParamsTab /> : tab === 'layers' ? <LayersTab onPaintPart={setPaintId} /> : tab === 'settings' ? <SettingsTab /> : tab === 'physics' ? <PhysicsTab /> : null}
       </Flexbox>
       <LayerPaintModal
         canvasSize={s.model?.canvas ?? { height: 1, width: 1 }}

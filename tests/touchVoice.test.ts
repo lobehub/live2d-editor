@@ -120,6 +120,22 @@ it('hosts CharacterPane, VoicePane, and TouchPane in LeftPanel tabs and retires 
   expect(charPane).not.toContain('pack.framing');
   expect(charPane).toContain('studio.renameCharacter');
   expect(charPane).toContain('<PackExport />');
+  expect(charPane).toContain('data-testid="settings-prod-qa"');
+  expect(charPane).toContain('btn-export-png');
+  expect(charPane).toContain('btn-export-psd');
+  expect(charPane).toContain('btn-export-zip');
+  expect(charPane).toContain('btn-export-json');
+  expect(charPane).toContain('data-testid="settings-advanced"');
+  expect(charPane).toContain('data-testid="delete-project"');
+  expect(charPane).toContain("studio:paint-part");
+
+  const rightPanel = readFileSync(resolve(ROOT, 'src/ui/components/RightPanel.tsx'), 'utf8');
+  expect(rightPanel).toContain('data-testid="settings-versions"');
+  expect(rightPanel).not.toContain('data-testid="settings-name"');
+  expect(rightPanel).not.toContain('data-testid="settings-prod-qa"');
+  expect(rightPanel).not.toContain('data-testid="settings-advanced"');
+  expect(rightPanel).not.toContain('btn-export-png');
+  expect(rightPanel).toContain("studio:paint-part");
 
   expect(voicePane).not.toContain('VoiceCloneForm');
   expect(voicePane).toContain("detail: { mode: 'clone' }");

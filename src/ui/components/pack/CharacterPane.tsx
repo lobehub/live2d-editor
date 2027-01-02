@@ -1,11 +1,12 @@
-import { CopyButton, Flexbox, Input, Segmented, Tag, Text, TextArea, Tooltip, createStaticStyles } from '@lobehub/ui';
-import { ChevronRight } from 'lucide-react';
+import { Button, CopyButton, Flexbox, Input, Segmented, Tag, Text, TextArea, Tooltip, createStaticStyles } from '@lobehub/ui';
+import { Camera, ChevronRight, FileArchive, FileJson, Layers, ShieldCheck, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
 import { t } from '../../i18n.ts';
 import { usePack } from '../../packDraft.ts';
 import { useSnapshot, useStudio } from '../../store.tsx';
 import { PanelBlock } from '../PanelBlock.tsx';
+import { ProductionQaModal } from '../ProductionQaModal.tsx';
 import { PackExport, packIdentity } from './PackExport.tsx';
 
 const charStyles = createStaticStyles(({ css, cssVar }) => ({
@@ -249,12 +250,83 @@ export function InfoBlock() {
   );
 }
 
-/** 左侧边栏「角色」Tab：角色基础信息 + 导出 / 发布角色包 */
+/** 模型导出：生产质检 / Cubism PSD、拍照、分层 PSD、PNG 部件包、模型 JSON */
+function ModelExportBlock() {
+  const studio = useStudio();
+  const s = useSnapshot();
+  const [qaOpen, setQaOpen] = useState(false);
+  const rows = [
+    { icon: Camera, id: 'btn-export-png', label: t('snapshot'), run: () => void studio.takeSnapshot() },
+    { icon: Layers, id: 'btn-export-psd', label: t('exportPsd'), run: () => studio.exportPsd() },
+    { icon: FileArchive, id: 'btn-export-zip', label: t('exportZip'), run: () => void studio.exportZip() },
+    { icon: FileJson, id: 'btn-export-json', label: t('exportJson'), run: () => studio.exportJson() },
+  ];
+  return (
+    <>
+      <PanelBlock data-testid="character-export" gap={8} padding={12}>
+        <Text fontSize={12} type={'secondary'} weight={600}>{t('tab.export')}</Text>
+        <Button block data-testid="settings-prod-qa" disabled={!s.model} icon={ShieldCheck} onClick={() => setQaOpen(true)} size={'small'} variant={'primary'}>
+          {t('prodQa.openBtn')}
+        </Button>
+        {rows.map((r) => (
+          <Button block disabled={!s.model} icon={r.icon} id={r.id} key={r.id} onClick={r.run} size={'small'}>{r.label}</Button>
+        ))}
+      </PanelBlock>
+      <ProductionQaModal
+        onClose={() => setQaOpen(false)}
+        onTouchUpPart={(id) => window.dispatchEvent(new CustomEvent('studio:paint-part', { detail: id }))}
+        open={qaOpen}
+      />
+    </>
+  );
+}
+
+/** 高级操作：删除当前角色或草稿 */
+function AdvancedBlock() {
+  const studio = useStudio();
+  const s = useSnapshot();
+  const currentId = s.projectId ?? s.draftId ?? undefined;
+  const [confirming, setConfirming] = useState(false);
+  const [removing, setRemoving] = useState(false);
+  useEffect(() => { setConfirming(false); }, [currentId]);
+  if (!currentId) return null;
+  return (
+    <PanelBlock data-testid="settings-advanced" gap={8} padding={12}>
+      <Text fontSize={12} type={'secondary'} weight={600}>{t('tab.advanced')}</Text>
+      {confirming ? (
+        <Flexbox align={'center'} data-testid="confirm-delete-project" gap={6} horizontal justify={'space-between'}>
+          <Text fontSize={12}>{t('proj.deleteAsk')}</Text>
+          <Flexbox gap={6} horizontal>
+            <Button disabled={removing} onClick={() => setConfirming(false)} size={'small'}>{t('art.cancel')}</Button>
+            <Button danger loading={removing} onClick={async () => {
+              if (removing) return;
+              setRemoving(true);
+              try {
+                await (s.projectId ? studio.removeProject(currentId) : studio.removeDraft(currentId));
+                setConfirming(false);
+              } catch (e) {
+                studio.say((e as Error).message);
+              } finally {
+                setRemoving(false);
+              }
+            }} size={'small'} variant={'primary'}>{t('wb.confirmDelete')}</Button>
+          </Flexbox>
+        </Flexbox>
+      ) : (
+        <Button block danger data-testid="delete-project" icon={Trash2} onClick={() => setConfirming(true)} size={'small'}>{t('proj.delete')}</Button>
+      )}
+    </PanelBlock>
+  );
+}
+
+/** 左侧边栏「角色」Tab：角色基础信息 + 导出 / 发布角色包 + 模型导出 + 高级管理 */
 export function CharacterPane() {
   return (
     <>
       <InfoBlock />
       <PackExport />
+      <ModelExportBlock />
+      <AdvancedBlock />
     </>
   );
 }
