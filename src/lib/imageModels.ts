@@ -34,6 +34,9 @@ export function styleLoraHintKey(
   if (!dualCompare && modelId !== WAI_ILLUSTRIOUS_V17_ID) return null;
   if (artStyle === 'semi_impasto') return 'wb.style.loraSemiImpasto';
   if (artStyle === 'korean_soft') return 'wb.style.loraKoreanSoft';
+  if (artStyle === 'guofeng') return 'wb.style.loraGuofeng';
+  if (artStyle === 'retro') return 'wb.style.loraRetro';
+  if (artStyle === 'watercolor') return 'wb.style.loraWatercolor';
   return null;
 }
 
