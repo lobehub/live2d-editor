@@ -1,5 +1,5 @@
 import { ActionIcon, Button, Flexbox, Segmented, Slider, Switch, Tabs, Tag, Text, TextArea, createStaticStyles } from '@lobehub/ui';
-import { RightSkeleton, useBooting } from './LoadingSkeleton.tsx';
+import { RightSkeleton, useBooting, VersionListSkeleton } from './LoadingSkeleton.tsx';
 import { PanelBlock } from './PanelBlock';
 import { LayerPreviewModal, type PreviewLayerItem, PreviewThumbButton } from './LayerPreviewModal.tsx';
 import { LayerPaintModal } from './LayerPaintModal.tsx';
@@ -16,7 +16,7 @@ import { PARAMS } from '../../core/params.ts';
 import { DEFAULT_SETTINGS, type PhysicsSettings } from '../../core/physics.ts';
 import type { BlendMode, ParamDef, RigPart } from '../../core/types.ts';
 import { isInsufficientCredits } from '../../lib/billing.ts';
-import { listProjects, NotSignedInError, type ProjectRow } from '../../platform/index.ts';
+import { NotSignedInError } from '../../platform/index.ts';
 import { useAccount } from '../account.tsx';
 import { CreditNotice } from './workbench/CreditNotice.tsx';
 import { InlineSignInBar } from './workbench/Gate.tsx';
@@ -556,13 +556,10 @@ function PhysicsTab() {
 function HistoryTab() {
   const studio = useStudio();
   const s = useSnapshot();
-  const [project, setProject] = useState<ProjectRow | null>(null);
-  useEffect(() => {
-    if (!s.projectId) { setProject(null); return; }
-    let live = true;
-    listProjects().then((rows) => { if (live) setProject(rows.find((p) => p.id === s.projectId) ?? null); }, () => { if (live) setProject(null); });
-    return () => { live = false; };
-  }, [s.projectId, s.projectsRev]);
+  const project = useMemo(
+    () => (s.projectId ? { id: s.projectId, name: s.projectName || s.model?.name || s.projectId } : null),
+    [s.projectId, s.projectName, s.model?.name],
+  );
   return (
     <Flexbox gap={8}>
       <PanelBlock data-testid="settings-versions" gap={8} padding={12}>
@@ -570,7 +567,13 @@ function HistoryTab() {
           <Text weight={600}>{t('ver.title')}</Text>
           {project && <Text ellipsis fontSize={12} type={'secondary'}>{studio.currentLookName() || t('looks.main')}</Text>}
         </Flexbox>
-        {project ? <VersionList lookId={s.lookId} project={project} rev={s.projectsRev} /> : <Text fontSize={12} type={'secondary'}>{t('ver.none')}</Text>}
+        {project ? (
+          <VersionList lookId={s.lookId} project={project} rev={s.projectsRev} />
+        ) : s.loading ? (
+          <VersionListSkeleton />
+        ) : (
+          <Text fontSize={12} type={'secondary'}>{t('ver.none')}</Text>
+        )}
       </PanelBlock>
     </Flexbox>
   );
