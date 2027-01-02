@@ -68,12 +68,12 @@ export function CharacterCard({ onPrefetch, onSwitch }: { onPrefetch?: () => voi
   if (!model) return null;
   const who = packIdentity(p, studio.characterName());
   const allLooks = studio.looksWithModels();
-  const currentLabel = studio.currentLookName() || t('looks.defaultTag');
+  const currentLabel = studio.currentLookName() || t('looks.main');
   const lookMenuItems = [
     ...allLooks.map((l, idx) => ({
       icon: l.id === lookId ? Check : undefined,
       key: l.id,
-      label: idx === 0 && allLooks.length > 1 ? `${l.name} (${t('looks.defaultTag')})` : l.name,
+      label: idx === 0 && allLooks.length > 1 && l.name !== t('looks.main') ? `${l.name} (${t('looks.defaultTag')})` : l.name,
       onClick: () => { if (l.id !== lookId) studio.switchLook(l.id); },
     })),
     { type: 'divider' as const },

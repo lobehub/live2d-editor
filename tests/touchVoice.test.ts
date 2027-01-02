@@ -108,6 +108,7 @@ it('hosts CharacterPane, VoicePane, and TouchPane in LeftPanel tabs and retires 
   expect(charCard).not.toContain('open-character-panel');
   expect(charCard).toContain('DropdownMenu');
   expect(charCard).toContain('data-testid="current-look-tag"');
+  expect(charCard).toContain("studio.currentLookName() || t('looks.main')");
   expect(charCard).toContain('studio.switchLook');
   // overflow-x: auto inside a column flexbox must not shrink vertically when content overflows
   expect(leftPanel).toMatch(/tabBar:\s*css`[\s\S]*?flex:\s*none;[\s\S]*?overflow-x:\s*auto;[\s\S]*?overflow-y:\s*hidden;/);
