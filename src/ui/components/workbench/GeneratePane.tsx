@@ -3,18 +3,23 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  Copy,
   Dices,
   Download,
   Heart,
   ImagePlus,
+  Layers,
   LayoutGrid,
   Loader2,
+  Lock,
   Paintbrush,
   RotateCcw,
   ScanFace,
+  Search,
   Share2,
   Sparkles,
   Trash2,
+  Unlock,
   Upload,
   Wand2,
   X,
@@ -28,11 +33,15 @@ import {
   CHARACTER_ART_STYLES,
   CHARACTER_FRAMINGS,
   CHARACTER_TRAIT_IDS,
+  NEGATIVE_TRAIT_IDS,
 } from '../../../lib/characterPrompt.ts';
 import { CREDITS_PER_DOLLAR, describeImageModelPrice, formatCredits, formatUsd } from '../../../lib/imageCost.ts';
 import {
+  COMMERCIAL_STYLE_LORAS,
   describeCharacterEngine,
   estimatePreviewAspectRatio,
+  findCommercialLora,
+  formatModelShortName,
   formatParamChoice,
   humanizeParamKey,
   imageModelKey,
@@ -42,6 +51,7 @@ import {
   styleLoraHintKey,
   type VisibleImageParam,
   visibleImageParams,
+  WAI_ILLUSTRIOUS_V17_ID,
 } from '../../../lib/imageModels.ts';
 import {
   type CharacterArtStyle,
@@ -323,6 +333,61 @@ const styles = createStaticStyles(({ css }) => ({
     &::-webkit-scrollbar {
       display: none;
     }
+  `,
+  infoBar: css`
+    padding: 8px 16px;
+    border-top: 1px solid ${cssVar.colorBorderSecondary};
+    background: ${cssVar.colorBgElevated};
+  `,
+  infoChip: css`
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 8px;
+    border-radius: 6px;
+    border: 1px solid ${cssVar.colorBorderSecondary};
+    background: ${cssVar.colorFillQuaternary};
+    color: ${cssVar.colorTextSecondary};
+    font-size: 11px;
+    line-height: 1.4;
+    white-space: nowrap;
+  `,
+  infoSeedBtn: css`
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 8px;
+    border-radius: 6px;
+    border: 1px solid ${cssVar.colorBorderSecondary};
+    background: ${cssVar.colorBgContainer};
+    color: ${cssVar.colorText};
+    font-size: 11px;
+    line-height: 1.4;
+    cursor: pointer;
+    transition: border-color 150ms ease, background 150ms ease, color 150ms ease;
+
+    &:hover {
+      border-color: ${cssVar.colorPrimary};
+      color: ${cssVar.colorPrimary};
+    }
+  `,
+  infoSeedBtnActive: css`
+    border-color: ${cssVar.colorPrimaryBorder};
+    background: ${cssVar.colorPrimaryBg};
+    color: ${cssVar.colorPrimary};
+    font-weight: 600;
+  `,
+  loraRack: css`
+    padding: 8px 12px;
+    border-radius: 10px;
+    border: 1px solid ${cssVar.colorBorderSecondary};
+    background: ${cssVar.colorFillQuaternary};
+  `,
+  loraRow: css`
+    padding: 6px 8px;
+    border-radius: 8px;
+    border: 1px solid ${cssVar.colorBorderSecondary};
+    background: ${cssVar.colorBgContainer};
   `,
   likeBtn: css`
     display: inline-flex;
@@ -1001,16 +1066,20 @@ function ColdStartProgressCard({
 }
 
 function ShareRecipeModal({
+  candidate,
   defaultFraming,
   onClose,
   onPublish,
   open,
+  parentRecipeName,
   publishing,
 }: {
+  candidate: Workbench['selectedCandidate'];
   defaultFraming: CharacterFraming;
   onClose: () => void;
   onPublish: (input: { gender: CharacterGender; tags: string[]; title: string }) => Promise<void>;
   open: boolean;
+  parentRecipeName?: string | null;
   publishing: boolean;
 }) {
   const [title, setTitle] = useState('');
@@ -1045,9 +1114,42 @@ function ShareRecipeModal({
   };
 
   return (
-    <Modal footer={null} onCancel={onClose} open={open} title={t('wb.community.shareTitle')} width={420}>
+    <Modal footer={null} onCancel={onClose} open={open} title={t('wb.community.shareTitle')} width={440}>
       <Flexbox gap={12}>
         <Text fontSize={12} type={'secondary'}>{t('wb.community.shareHint')}</Text>
+        {parentRecipeName && (
+          <Tag color={'blue'} style={{ alignSelf: 'flex-start', margin: 0 }}>
+            {t('wb.community.remixBadge').replace('{name}', parentRecipeName)}
+          </Tag>
+        )}
+        {candidate && (
+          <Flexbox
+            gap={6}
+            style={{
+              background: cssVar.colorFillQuaternary,
+              border: `1px solid ${cssVar.colorBorderSecondary}`,
+              borderRadius: 8,
+              padding: '8px 12px',
+            }}
+          >
+            <Text fontSize={11} type={'secondary'}>{t('wb.community.shareMetaHint')}</Text>
+            <Flexbox gap={4} horizontal wrap={'wrap'}>
+              <span className={styles.infoChip}>{formatModelShortName(candidate.modelId)}</span>
+              <span className={styles.infoChip}>{t(`wb.style.${candidate.artStyle}`)}</span>
+              {candidate.loras?.map((l) => (
+                <span className={styles.infoChip} key={l.id}>
+                  {`${findCommercialLora(l.id)?.shortName ?? l.id} ${l.weight.toFixed(2)}`}
+                </span>
+              ))}
+              {typeof candidate.seed === 'number' && (
+                <span className={`${styles.infoChip} mono`}>{`Seed ${candidate.seed}`}</span>
+              )}
+              {candidate.hiresFix && (
+                <span className={styles.infoChip}>{t('wb.info.hiresBadge')}</span>
+              )}
+            </Flexbox>
+          </Flexbox>
+        )}
         <Flexbox gap={6}>
           <Text fontSize={12} weight={500}>{t('wb.community.nameLabel')}</Text>
           <Input
@@ -1097,6 +1199,132 @@ function ShareRecipeModal({
   );
 }
 
+function CommunityRecipeDetailModal({
+  onApply,
+  onClose,
+  recipe,
+}: {
+  onApply: (recipe: CommunityRecipe, mode: 'full' | 'style') => void;
+  onClose: () => void;
+  recipe: CommunityRecipe | null;
+}) {
+  const [copied, setCopied] = useState(false);
+  if (!recipe) return null;
+  const gp = recipe.genParams;
+
+  const copyPrompt = async () => {
+    await navigator.clipboard?.writeText(recipe.prompt).catch(() => undefined);
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1600);
+  };
+
+  return (
+    <Modal footer={null} onCancel={onClose} open={Boolean(recipe)} title={recipe.title} width={560}>
+      <Flexbox gap={14}>
+        <Flexbox gap={14} horizontal style={{ alignItems: 'flex-start' }}>
+          <img
+            alt={recipe.title}
+            src={recipe.coverUrl}
+            style={{
+              aspectRatio: '3 / 4',
+              background: cssVar.colorFillTertiary,
+              borderRadius: 10,
+              flex: 'none',
+              objectFit: 'cover',
+              objectPosition: 'top center',
+              width: 148,
+            }}
+          />
+          <Flexbox flex={1} gap={10} style={{ minWidth: 0 }}>
+            <Flexbox gap={4} horizontal wrap={'wrap'}>
+              <Tag color={'blue'} size={'small'} style={{ margin: 0 }}>{formatModelShortName(recipe.modelId)}</Tag>
+              <Tag color={'purple'} size={'small'} style={{ margin: 0 }}>{t(`wb.style.${recipe.artStyle}`)}</Tag>
+              <Tag size={'small'} style={{ margin: 0 }}>{t(`wb.framing.${recipe.framing}`)}</Tag>
+              {gp?.hiresFix && <Tag color={'green'} size={'small'} style={{ margin: 0 }}>{t('wb.info.hiresBadge')}</Tag>}
+            </Flexbox>
+            <Text fontSize={12} type={'secondary'}>
+              {`${recipe.authorName || 'Creator'} · ${t('wb.community.remixCount').replace('{n}', String(recipe.remixCount))}`}
+            </Text>
+            {(gp?.loras?.length || typeof gp?.seed === 'number' || typeof gp?.steps === 'number' || typeof gp?.cfg === 'number') && (
+              <Flexbox gap={4} horizontal wrap={'wrap'}>
+                {gp?.loras?.map((l) => (
+                  <span className={styles.infoChip} key={l.id}>
+                    {`${findCommercialLora(l.id)?.shortName ?? l.id} ${l.weight.toFixed(2)}`}
+                  </span>
+                ))}
+                {typeof gp?.steps === 'number' && <span className={`${styles.infoChip} mono`}>{`Steps ${gp.steps}`}</span>}
+                {typeof gp?.cfg === 'number' && <span className={`${styles.infoChip} mono`}>{`CFG ${gp.cfg}`}</span>}
+                {typeof gp?.seed === 'number' && <span className={`${styles.infoChip} mono`}>{`Seed ${gp.seed}`}</span>}
+              </Flexbox>
+            )}
+            <Flexbox gap={4}>
+              <Flexbox align={'center'} horizontal justify={'space-between'}>
+                <Text fontSize={11} type={'secondary'} weight={500}>{t('wb.prompt')}</Text>
+                <Button icon={copied ? Check : Copy} onClick={() => void copyPrompt()} size={'small'} variant={'text'}>
+                  {copied ? t('wb.info.copied') : t('wb.info.copyPrompt')}
+                </Button>
+              </Flexbox>
+              <div
+                style={{
+                  background: cssVar.colorFillQuaternary,
+                  border: `1px solid ${cssVar.colorBorderSecondary}`,
+                  borderRadius: 8,
+                  color: cssVar.colorTextSecondary,
+                  fontSize: 12,
+                  lineHeight: 1.5,
+                  maxHeight: 112,
+                  overflowY: 'auto',
+                  padding: '8px 12px',
+                }}
+              >
+                {recipe.prompt}
+              </div>
+            </Flexbox>
+            {recipe.negativePrompt && (
+              <Flexbox gap={4}>
+                <Text fontSize={11} type={'secondary'} weight={500}>{t('wb.neg.title')}</Text>
+                <div
+                  style={{
+                    background: cssVar.colorFillQuaternary,
+                    border: `1px solid ${cssVar.colorBorderSecondary}`,
+                    borderRadius: 8,
+                    color: cssVar.colorTextSecondary,
+                    fontSize: 11,
+                    lineHeight: 1.45,
+                    padding: '6px 12px',
+                  }}
+                >
+                  {recipe.negativePrompt}
+                </div>
+              </Flexbox>
+            )}
+          </Flexbox>
+        </Flexbox>
+        <Flexbox gap={8} horizontal justify={'flex-end'}>
+          <Button
+            onClick={() => {
+              onApply(recipe, 'style');
+              onClose();
+            }}
+          >
+            {t('wb.preset.applyStyle')}
+          </Button>
+          <Button
+            icon={Wand2}
+            onClick={() => {
+              onApply(recipe, 'full');
+              onClose();
+            }}
+            variant={'primary'}
+          >
+            {t('wb.preset.applyFull')}
+          </Button>
+        </Flexbox>
+      </Flexbox>
+    </Modal>
+  );
+}
+
 /**
  * Professional Live2D Character Creation Workbench:
  * - Left console (4 airy zones): character prompt + active recipe badge + AI polish, framing & art style + rig toggle,
@@ -1107,12 +1335,18 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
   const [picking, setPicking] = useState(false);
   const [sharingModal, setSharingModal] = useState(false);
   const [showMoreParams, setShowMoreParams] = useState(false);
+  const [showNegPrompt, setShowNegPrompt] = useState(false);
+  const [showLoraRack, setShowLoraRack] = useState(false);
   const [backdrop, setBackdrop] = useState<StageBackdrop>('white');
   const [zoomFace, setZoomFace] = useState(false);
   const [compareGrid, setCompareGrid] = useState(false);
   const [stageMode, setStageMode] = useState<StageMode>(() => (wb.candidates.length > 0 ? 'preview' : 'presets'));
   const [genderFilter, setGenderFilter] = useState<PresetGenderFilter>('all');
   const [communitySort, setCommunitySort] = useState<CommunityRecipeSort>('hot');
+  const [communityQuery, setCommunityQuery] = useState('');
+  const [communityStyle, setCommunityStyle] = useState<CharacterArtStyle | 'all'>('all');
+  const [inspectRecipe, setInspectRecipe] = useState<CommunityRecipe | null>(null);
+  const [copiedCandPrompt, setCopiedCandPrompt] = useState(false);
   const [communityItems, setCommunityItems] = useState<CommunityRecipe[]>([]);
   const [communityLoading, setCommunityLoading] = useState(false);
   const [communityError, setCommunityError] = useState('');
@@ -1127,6 +1361,8 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
     busy,
     cancelRun,
     candidates,
+    customLoras,
+    denoise,
     description,
     dualCompare,
     dualComparePair,
@@ -1134,6 +1370,7 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
     errorObj,
     framing,
     generationStartedAt,
+    hiresFix,
     image,
     imageCount,
     lastRunWasDual,
@@ -1142,6 +1379,7 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
     modelParams,
     models,
     modelsLoading,
+    negativePrompt,
     phase,
     polishError,
     polishUndo,
@@ -1157,6 +1395,11 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
     totalCredits,
     user,
   } = wb;
+
+  // Auto-open negative prompt drawer if populated via remix
+  useEffect(() => {
+    if (negativePrompt.trim()) setShowNegPrompt(true);
+  }, [negativePrompt]);
 
   // Auto-switch right stage to Preview when generation starts or errors; open Compare Grid after dual-engine runs
   useEffect(() => {
@@ -1175,7 +1418,9 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
     try {
       const items = await listCommunityRecipes({
         gender: genderFilter === 'all' ? undefined : genderFilter,
+        query: communityQuery.trim() || undefined,
         sort: communitySort,
+        style: communityStyle === 'all' ? undefined : communityStyle,
       });
       setCommunityItems(items);
     } catch (e) {
@@ -1183,7 +1428,7 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
     } finally {
       setCommunityLoading(false);
     }
-  }, [communityEnabled, communitySort, genderFilter]);
+  }, [communityEnabled, communityQuery, communitySort, communityStyle, genderFilter]);
 
   useEffect(() => {
     if (stageMode === 'community' && communityEnabled) {
@@ -1260,7 +1505,12 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
 
   const modelByKey = useMemo(() => new Map(models.map((m) => [imageModelKey(m), m])), [models]);
   const animeComfyActive = dualCompare || isAnimeComfyModel(selectedModel.id);
+  const waiLoraActive = dualCompare || selectedModel.id === WAI_ILLUSTRIOUS_V17_ID;
   const activeStyleLoraKey = styleLoraHintKey(selectedModel.id, artStyle, dualCompare);
+  const availableAddLoras = useMemo(
+    () => COMMERCIAL_STYLE_LORAS.filter((l) => !customLoras.some((active) => active.id === l.id)),
+    [customLoras],
+  );
 
   const selectOptions = useMemo(() => {
     const hasCustomProviders = models.some((m) => m.providerId !== LOBEHUB_IMAGE_PROVIDER);
@@ -1375,6 +1625,23 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
                       {activeRecipe.mode === 'style' ? t('wb.preset.modeStyleBadge') : t('wb.preset.modeFullBadge')}
                     </Text>
                   </Flexbox>
+                  {typeof activeRecipe.seed === 'number' && (
+                    <Tooltip title={`Seed #${activeRecipe.seed}`}>
+                      <Button
+                        icon={modelParams.seed === activeRecipe.seed ? Lock : Unlock}
+                        onClick={() =>
+                          wb.setModelParam(
+                            'seed',
+                            modelParams.seed === activeRecipe.seed ? undefined : activeRecipe.seed,
+                          )
+                        }
+                        size={'small'}
+                        variant={modelParams.seed === activeRecipe.seed ? 'secondary' : 'text'}
+                      >
+                        {t('wb.seed.lockOrigin')}
+                      </Button>
+                    </Tooltip>
+                  )}
                   <Button
                     aria-label={t('wb.reference.remove')}
                     icon={X}
@@ -1409,6 +1676,56 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
                     </button>
                   );
                 })}
+              </Flexbox>
+
+              {/* Liblib-style Collapsible Negative Prompt */}
+              <Flexbox data-testid="wb-negative-prompt" gap={6}>
+                <Flexbox align={'center'} gap={6} horizontal justify={'space-between'}>
+                  <Button
+                    icon={showNegPrompt ? ChevronUp : ChevronDown}
+                    onClick={() => setShowNegPrompt((v) => !v)}
+                    size={'small'}
+                    style={{ paddingInline: 4 }}
+                    variant={'text'}
+                  >
+                    {t('wb.neg.title')}
+                  </Button>
+                  {negativePrompt.trim() && (
+                    <Button
+                      onClick={() => wb.setNegativePrompt('')}
+                      size={'small'}
+                      variant={'text'}
+                    >
+                      {t('wb.reference.remove')}
+                    </Button>
+                  )}
+                </Flexbox>
+                {showNegPrompt && (
+                  <Flexbox gap={6}>
+                    <TextArea
+                      autoSize={{ maxRows: 3, minRows: 2 }}
+                      id="wb-negative-prompt"
+                      onChange={(e) => wb.setNegativePrompt(e.target.value)}
+                      placeholder={t('wb.neg.placeholder')}
+                      value={negativePrompt}
+                    />
+                    <Flexbox className={styles.traitRow} gap={6} horizontal>
+                      {NEGATIVE_TRAIT_IDS.map((id) => {
+                        const val = t(`wb.neg.trait.${id}`);
+                        return (
+                          <button
+                            className={styles.traitBtn}
+                            key={id}
+                            onClick={() => wb.appendNegativeTrait(val)}
+                            type="button"
+                          >
+                            {`− ${val}`}
+                          </button>
+                        );
+                      })}
+                    </Flexbox>
+                  </Flexbox>
+                )}
               </Flexbox>
             </Flexbox>
 
@@ -1500,6 +1817,106 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
                   size={'small'}
                 />
               </Flexbox>
+
+              {/* Liblib-style Commercial-Safe LoRA Stack Rack (WAI v17 / Dual Compare) */}
+              {waiLoraActive && (
+                <Flexbox className={styles.loraRack} data-testid="wb-lora-rack" gap={8}>
+                  <Flexbox align={'center'} gap={6} horizontal justify={'space-between'}>
+                    <Button
+                      icon={showLoraRack ? ChevronUp : ChevronDown}
+                      onClick={() => setShowLoraRack((v) => !v)}
+                      size={'small'}
+                      style={{ paddingInline: 2 }}
+                      variant={'text'}
+                    >
+                      <Flexbox align={'center'} gap={6} horizontal>
+                        <Layers size={12} />
+                        <span>{`${t('wb.lora.title')} (${customLoras.length}/3)`}</span>
+                      </Flexbox>
+                    </Button>
+                    <Flexbox align={'center'} gap={4} horizontal>
+                      {showLoraRack && (
+                        <Button onClick={wb.resetLorasToStyle} size={'small'} variant={'text'}>
+                          {t('wb.lora.reset')}
+                        </Button>
+                      )}
+                    </Flexbox>
+                  </Flexbox>
+
+                  {!showLoraRack ? (
+                    customLoras.length > 0 ? (
+                      <Flexbox gap={4} horizontal wrap={'wrap'}>
+                        {customLoras.map((l) => {
+                          const meta = findCommercialLora(l.id);
+                          return (
+                            <span className={styles.infoChip} key={l.id}>
+                              {`${meta?.shortName ?? l.id} ${l.weight.toFixed(2)}`}
+                            </span>
+                          );
+                        })}
+                      </Flexbox>
+                    ) : (
+                      <Text fontSize={11} type={'secondary'}>{t('wb.lora.empty')}</Text>
+                    )
+                  ) : (
+                    <Flexbox gap={8}>
+                      {customLoras.length === 0 ? (
+                        <Text fontSize={11} type={'secondary'}>{t('wb.lora.empty')}</Text>
+                      ) : (
+                        customLoras.map((l) => {
+                          const meta = findCommercialLora(l.id);
+                          return (
+                            <Flexbox className={styles.loraRow} gap={4} key={l.id}>
+                              <Flexbox align={'center'} gap={6} horizontal justify={'space-between'}>
+                                <Tooltip title={meta ? t(meta.descKey) : l.id}>
+                                  <Text ellipsis fontSize={12} weight={500}>
+                                    {meta ? t(meta.labelKey) : l.id}
+                                  </Text>
+                                </Tooltip>
+                                <Flexbox align={'center'} gap={4} horizontal style={{ flex: 'none' }}>
+                                  <Text className="mono" fontSize={11} type={'secondary'}>
+                                    {l.weight.toFixed(2)}
+                                  </Text>
+                                  <Button
+                                    aria-label={t('wb.reference.remove')}
+                                    icon={X}
+                                    onClick={() => wb.removeLora(l.id)}
+                                    size={'small'}
+                                    variant={'text'}
+                                  />
+                                </Flexbox>
+                              </Flexbox>
+                              <Slider
+                                max={1.0}
+                                min={0.1}
+                                onChange={(val) => { if (typeof val === 'number') wb.setLoraWeight(l.id, val); }}
+                                step={0.05}
+                                value={l.weight}
+                              />
+                            </Flexbox>
+                          );
+                        })
+                      )}
+
+                      {customLoras.length < 3 && availableAddLoras.length > 0 && (
+                        <Select
+                          onChange={(val) => {
+                            if (typeof val === 'string') wb.addLora(val);
+                          }}
+                          options={availableAddLoras.map((l) => ({
+                            label: `${t(l.labelKey)} — ${t(l.descKey)}`,
+                            value: l.id,
+                          }))}
+                          placeholder={`+ ${t('wb.lora.add')}`}
+                          size={'small'}
+                          style={{ width: '100%' }}
+                          value={null}
+                        />
+                      )}
+                    </Flexbox>
+                  )}
+                </Flexbox>
+              )}
             </Flexbox>
 
             {/* Zone 3: Multi-Reference Images (1-line when empty, expands when populated) */}
@@ -1696,6 +2113,44 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
                     ))}
                   </Flexbox>
                 )
+              )}
+
+              {waiLoraActive && activeRefs.length === 0 && (
+                <Flexbox
+                  align={'center'}
+                  data-testid="wb-hires-fix"
+                  gap={12}
+                  horizontal
+                  justify={'space-between'}
+                >
+                  <Flexbox gap={2} style={{ flex: 1, minWidth: 0 }}>
+                    <Text fontSize={12} weight={500}>{t('wb.hires.title')}</Text>
+                    <Text ellipsis fontSize={11} type={'secondary'}>{t('wb.hires.desc')}</Text>
+                  </Flexbox>
+                  <Switch
+                    checked={hiresFix}
+                    onChange={(checked) => wb.setHiresFix(checked)}
+                    size={'small'}
+                  />
+                </Flexbox>
+              )}
+
+              {animeComfyActive && activeRefs.length > 0 && (
+                <Flexbox data-testid="wb-denoise-strength" gap={4}>
+                  <Flexbox align={'center'} horizontal justify={'space-between'}>
+                    <Tooltip title={t('wb.denoise.desc')}>
+                      <Text fontSize={12} type={'secondary'}>{t('wb.denoise.title')}</Text>
+                    </Tooltip>
+                    <Text className="mono" fontSize={12} type={'secondary'}>{denoise.toFixed(2)}</Text>
+                  </Flexbox>
+                  <Slider
+                    max={0.95}
+                    min={0.25}
+                    onChange={(v) => { if (typeof v === 'number') wb.setDenoise(v); }}
+                    step={0.05}
+                    value={denoise}
+                  />
+                </Flexbox>
               )}
 
               {advancedParams.length > 0 && (
@@ -1942,7 +2397,28 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
               </div>
             </Flexbox>
           ) : stageMode === 'community' ? (
-            <Flexbox className={styles.presetGallery} data-testid="wb-community-gallery" gap={16}>
+            <Flexbox className={styles.presetGallery} data-testid="wb-community-gallery" gap={14}>
+              <Flexbox align={'center'} gap={8} horizontal wrap={'wrap'}>
+                <Input
+                  data-testid="wb-community-search"
+                  onChange={(e) => setCommunityQuery(e.target.value)}
+                  placeholder={t('wb.community.searchPh')}
+                  prefix={<Search size={13} />}
+                  size={'small'}
+                  style={{ flex: 1, minWidth: 160 }}
+                  value={communityQuery}
+                />
+                <Select
+                  onChange={(v) => setCommunityStyle(v as CharacterArtStyle | 'all')}
+                  options={[
+                    { label: t('wb.community.allStyles'), value: 'all' },
+                    ...CHARACTER_ART_STYLES.map((s) => ({ label: t(s.labelKey), value: s.id })),
+                  ]}
+                  size={'small'}
+                  style={{ width: 120 }}
+                  value={communityStyle}
+                />
+              </Flexbox>
               <Flexbox gap={6} horizontal wrap={'wrap'}>
                 {PRESET_GENDER_FILTERS.map((cat) => {
                   const on = genderFilter === cat.id;
@@ -1993,12 +2469,13 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
                           <img
                             alt={item.title}
                             loading="lazy"
+                            onClick={() => setInspectRecipe(item)}
                             src={item.coverUrl}
-                            style={{ display: 'block', height: '100%', objectFit: 'cover', objectPosition: 'top center', width: '100%' }}
+                            style={{ cursor: 'pointer', display: 'block', height: '100%', objectFit: 'cover', objectPosition: 'top center', width: '100%' }}
                           />
                           <div className={styles.presetTopOverlay}>
                             <span className={styles.presetFramingBadge}>
-                              {t(`wb.framing.${item.framing}`)}
+                              {formatModelShortName(item.modelId)}
                             </span>
                             <Flexbox align={'center'} gap={4} horizontal>
                               <button
@@ -2044,7 +2521,15 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
                         </div>
                         <div className={styles.presetMeta}>
                           <Flexbox align={'center'} gap={6} horizontal justify={'space-between'}>
-                            <Text ellipsis fontSize={13} weight={600}>{item.title}</Text>
+                            <Text
+                              ellipsis
+                              fontSize={13}
+                              onClick={() => setInspectRecipe(item)}
+                              style={{ cursor: 'pointer' }}
+                              weight={600}
+                            >
+                              {item.title}
+                            </Text>
                             <Text fontSize={11} style={{ color: cssVar.colorPrimary, flex: 'none' }} weight={500}>
                               {t(`wb.style.${item.artStyle}`)}
                             </Text>
@@ -2171,6 +2656,79 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
                 )}
               </div>
 
+              {/* Liblib-style Generation Metadata / PNG Info Bar */}
+              {selectedCandidate && phase !== 'generating' && (
+                <Flexbox
+                  align={'center'}
+                  className={styles.infoBar}
+                  data-testid="wb-candidate-info"
+                  gap={6}
+                  horizontal
+                  justify={'space-between'}
+                  wrap={'wrap'}
+                >
+                  <Flexbox align={'center'} gap={6} horizontal wrap={'wrap'} style={{ minWidth: 0 }}>
+                    <span className={styles.infoChip}>{formatModelShortName(selectedCandidate.modelId)}</span>
+                    <span className={styles.infoChip}>{t(`wb.style.${selectedCandidate.artStyle}`)}</span>
+                    {selectedCandidate.loras?.map((l) => (
+                      <span className={styles.infoChip} key={l.id}>
+                        {`${findCommercialLora(l.id)?.shortName ?? l.id} ${l.weight.toFixed(2)}`}
+                      </span>
+                    ))}
+                    {selectedCandidate.hiresFix && (
+                      <span className={styles.infoChip}>{t('wb.info.hiresBadge')}</span>
+                    )}
+                    {typeof selectedCandidate.steps === 'number' && (
+                      <span className={`${styles.infoChip} mono`}>{`Steps ${selectedCandidate.steps}`}</span>
+                    )}
+                    {typeof selectedCandidate.cfg === 'number' && (
+                      <span className={`${styles.infoChip} mono`}>{`CFG ${selectedCandidate.cfg}`}</span>
+                    )}
+                    {typeof selectedCandidate.seed === 'number' && (() => {
+                      const locked = modelParams.seed === selectedCandidate.seed;
+                      return (
+                        <Tooltip title={locked ? t('wb.seed.unlock') : t('wb.seed.lock')}>
+                          <button
+                            className={[styles.infoSeedBtn, locked ? styles.infoSeedBtnActive : ''].filter(Boolean).join(' ')}
+                            data-testid="wb-lock-seed"
+                            onClick={() => {
+                              if (locked) wb.setModelParam('seed', undefined);
+                              else wb.lockCandidateSeed(selectedCandidate);
+                            }}
+                            type="button"
+                          >
+                            {locked ? <Lock size={11} /> : <Unlock size={11} />}
+                            <span className="mono">{`Seed ${selectedCandidate.seed}`}</span>
+                          </button>
+                        </Tooltip>
+                      );
+                    })()}
+                  </Flexbox>
+                  <Flexbox align={'center'} gap={4} horizontal style={{ flex: 'none' }}>
+                    <Button
+                      icon={copiedCandPrompt ? Check : Copy}
+                      onClick={() => {
+                        void navigator.clipboard?.writeText(selectedCandidate.prompt).catch(() => undefined);
+                        setCopiedCandPrompt(true);
+                        window.setTimeout(() => setCopiedCandPrompt(false), 1500);
+                      }}
+                      size={'small'}
+                      variant={'text'}
+                    >
+                      {copiedCandPrompt ? t('wb.info.copied') : t('wb.info.copyPrompt')}
+                    </Button>
+                    <Button
+                      icon={RotateCcw}
+                      onClick={() => wb.reuseCandidateParams(selectedCandidate)}
+                      size={'small'}
+                      variant={'text'}
+                    >
+                      {t('wb.info.reuseBtn')}
+                    </Button>
+                  </Flexbox>
+                </Flexbox>
+              )}
+
               {/* Unified Bottom Dock: Session Filmstrip (left) + Candidate Actions (right) */}
               {(image || candidates.length > 0) && (
                 <Flexbox align={'center'} className={styles.dock} gap={12} horizontal justify={'space-between'}>
@@ -2240,6 +2798,7 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
 
       {communityEnabled && (
         <ShareRecipeModal
+          candidate={selectedCandidate}
           defaultFraming={selectedCandidate?.framing ?? framing}
           onClose={() => setSharingModal(false)}
           onPublish={async (input) => {
@@ -2247,9 +2806,16 @@ export function GeneratePane({ onAiSplit, wb }: { onAiSplit: (url: string) => vo
             setCommunityItems((prev) => [published, ...prev]);
           }}
           open={sharingModal}
+          parentRecipeName={activeRecipe?.source === 'community' ? activeRecipe.name : null}
           publishing={sharing}
         />
       )}
+
+      <CommunityRecipeDetailModal
+        onApply={(recipe, mode) => wb.applyCommunityRecipe(recipe, mode)}
+        onClose={() => setInspectRecipe(null)}
+        recipe={inspectRecipe}
+      />
     </Gate>
   );
 }

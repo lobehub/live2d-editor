@@ -4,6 +4,7 @@ import {
   type ImageModelOption,
   type ImageModelParamConstraint,
   type ImageModelParamsSchema,
+  type RecipeLoraWeight,
 } from '../platform/contract.ts';
 import type { ModelPricing } from './imageCost.ts';
 
@@ -38,6 +39,158 @@ export function styleLoraHintKey(
   if (artStyle === 'retro') return 'wb.style.loraRetro';
   if (artStyle === 'watercolor') return 'wb.style.loraWatercolor';
   return null;
+}
+
+export interface CommercialLoraOption {
+  defaultWeight: number;
+  descKey: string;
+  id: 'usnr_thin' | 'semi_realism' | 'micro_details' | 'yottea_wai' | 'screencap';
+  labelKey: string;
+  shortName: string;
+}
+
+/** 5 100% commercial-safe (`Rent`-verified on Civitai) Illustrious LoRAs hosted on the Modal ComfyUI worker. */
+export const COMMERCIAL_STYLE_LORAS: readonly CommercialLoraOption[] = [
+  {
+    defaultWeight: 0.7,
+    descKey: 'wb.lora.usnr_thin.desc',
+    id: 'usnr_thin',
+    labelKey: 'wb.lora.usnr_thin.label',
+    shortName: 'USNR 薄涂',
+  },
+  {
+    defaultWeight: 0.45,
+    descKey: 'wb.lora.semi_realism.desc',
+    id: 'semi_realism',
+    labelKey: 'wb.lora.semi_realism.label',
+    shortName: 'Semi-realism',
+  },
+  {
+    defaultWeight: 0.3,
+    descKey: 'wb.lora.micro_details.desc',
+    id: 'micro_details',
+    labelKey: 'wb.lora.micro_details.label',
+    shortName: 'Micro Details',
+  },
+  {
+    defaultWeight: 0.65,
+    descKey: 'wb.lora.yottea_wai.desc',
+    id: 'yottea_wai',
+    labelKey: 'wb.lora.yottea_wai.label',
+    shortName: '96YOTTEA',
+  },
+  {
+    defaultWeight: 0.7,
+    descKey: 'wb.lora.screencap.desc',
+    id: 'screencap',
+    labelKey: 'wb.lora.screencap.label',
+    shortName: 'Anime Screencap',
+  },
+];
+
+const COMMERCIAL_LORA_MAP = new Map<string, CommercialLoraOption>(
+  COMMERCIAL_STYLE_LORAS.map((l) => [l.id, l]),
+);
+
+export const findCommercialLora = (id: string): CommercialLoraOption | undefined =>
+  COMMERCIAL_LORA_MAP.get(id);
+
+/** Returns the golden calibrated commercial LoRA stack for a given art style on `wai-illustrious-v17`. */
+export function defaultLorasForArtStyle(artStyle: CharacterArtStyle): RecipeLoraWeight[] {
+  switch (artStyle) {
+    case 'korean_soft':
+      return [
+        { id: 'usnr_thin', weight: 0.7 },
+        { id: 'semi_realism', weight: 0.35 },
+        { id: 'micro_details', weight: 0.3 },
+      ];
+    case 'semi_impasto':
+      return [
+        { id: 'semi_realism', weight: 0.65 },
+        { id: 'usnr_thin', weight: 0.45 },
+        { id: 'micro_details', weight: 0.3 },
+      ];
+    case 'guofeng':
+      return [
+        { id: 'yottea_wai', weight: 0.65 },
+        { id: 'micro_details', weight: 0.35 },
+      ];
+    case 'retro':
+      return [{ id: 'screencap', weight: 0.7 }];
+    case 'watercolor':
+      return [
+        { id: 'usnr_thin', weight: 0.55 },
+        { id: 'yottea_wai', weight: 0.4 },
+      ];
+    default:
+      return [];
+  }
+}
+
+/** Compact display badge name for a character generation model id (for Community & Recipe cards). */
+export function formatModelShortName(modelId: string | undefined | null): string {
+  const id = (modelId ?? '').trim();
+  if (!id) return 'WAI v17';
+  if (id === WAI_ILLUSTRIOUS_V17_ID) return 'WAI v17';
+  if (id === NETAYUME_LUMINA_V4_ID) return 'NetaYume v4';
+  if (id === DEFAULT_MODEL.model || id.includes('nano-banana') || id.includes('gemini-3.1-flash-image')) return 'Nano Banana 3';
+  if (id.startsWith('gpt-image-2.6')) return 'GPT Image 2.6';
+  if (id.startsWith('gpt-image-2.5')) return 'GPT Image 2.5';
+  if (id.startsWith('gpt-image')) return 'GPT Image';
+  return id.length > 24 ? `${id.slice(0, 22)}…` : id;
+}
+
+const COMFY_DIRECTIVE_RE = /\s*\[l2d:(?:style|loras|neg|hires|denoise)=[^\]]*\]/gi;
+
+/** Removes `[l2d:...]` worker control directives from a prompt string for display or translation. */
+export const stripComfyDirectives = (prompt: string): string =>
+  prompt.replace(COMFY_DIRECTIVE_RE, '').trim();
+
+export interface ComfyDirectiveOptions {
+  artStyle?: CharacterArtStyle;
+  denoise?: number;
+  hiresFix?: boolean;
+  /** Pass explicit array (including `[]` to disable LoRAs), or `undefined` to let backend resolve from style. */
+  loras?: readonly RecipeLoraWeight[];
+  negativePrompt?: string;
+}
+
+/**
+ * Encodes structured Liblib-style generation controls as clean `[l2d:...]` directives at the tail
+ * of the prompt so they survive LobeHub's standard OpenAI image proxy and are parsed & stripped
+ * cleanly by the Modal ComfyUI worker before CLIP encoding.
+ */
+export function encodeComfyDirectives(prompt: string, opts: ComfyDirectiveOptions): string {
+  const base = stripComfyDirectives(prompt);
+  const tags: string[] = [];
+  if (opts.artStyle) {
+    tags.push(`[l2d:style=${opts.artStyle}]`);
+  }
+  if (opts.loras !== undefined) {
+    const clean = opts.loras
+      .filter((l) => COMMERCIAL_LORA_MAP.has(l.id) && Number.isFinite(l.weight))
+      .slice(0, 3)
+      .map((l) => `${l.id}:${Math.max(0.05, Math.min(1.2, l.weight)).toFixed(2)}`);
+    tags.push(`[l2d:loras=${clean.length > 0 ? clean.join(',') : 'none'}]`);
+  }
+  if (typeof opts.hiresFix === 'boolean') {
+    tags.push(`[l2d:hires=${opts.hiresFix ? 'on' : 'off'}]`);
+  }
+  if (typeof opts.denoise === 'number' && Number.isFinite(opts.denoise)) {
+    tags.push(`[l2d:denoise=${Math.max(0.25, Math.min(0.95, opts.denoise)).toFixed(2)}]`);
+  }
+  const cleanNeg = (opts.negativePrompt ?? '').replaceAll('[', '').replaceAll(']', '').replaceAll(/\s+/g, ' ').trim();
+  if (cleanNeg) {
+    tags.push(`[l2d:neg=${cleanNeg.slice(0, 400)}]`);
+  }
+  return tags.length > 0 ? `${base} ${tags.join(' ')}` : base;
+}
+
+/** Appends a user negative prompt cleanly for natural-language image models (Nano Banana 3 / GPT Image). */
+export function appendNaturalNegativePrompt(prompt: string, negativePrompt: string): string {
+  const cleanNeg = negativePrompt.trim();
+  if (!cleanNeg) return prompt;
+  return `${prompt.trim()} Avoid: ${cleanNeg}.`;
 }
 
 export interface CharacterEngineMeta {
