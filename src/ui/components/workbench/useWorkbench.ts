@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import type { CroppedEdge } from '../../../core/edgeOutpaint.ts';
 import { isInsufficientCredits } from '../../../lib/billing.ts';
 import { appendCharacterTrait, hasCjkText, polishCharacterPrompt } from '../../../lib/characterPrompt.ts';
 import { imageCredits, type ModelPricing } from '../../../lib/imageCost.ts';
@@ -20,7 +21,20 @@ import {
   referenceCapability,
   WAI_ILLUSTRIOUS_V17_ID,
 } from '../../../lib/imageModels.ts';
+import {
+  analyzeRigReadiness,
+  buildInpaintPrompt,
+  compositeInpaintResult,
+  resizeMask,
+  type RigReadinessReport,
+} from '../../../lib/rigReadiness.ts';
 import { peekSignInIntent } from '../../../lib/signInIntent.ts';
+import { nearestRatio } from '../../../lib/splitPlan.ts';
+import {
+  clearWorkbenchHistory,
+  loadWorkbenchHistory,
+  saveWorkbenchHistory,
+} from '../../../lib/workbenchHistory.ts';
 import {
   addToGallery,
   buildPrototypePrompt,
@@ -30,6 +44,7 @@ import {
   type CommunityRecipe,
   fetchGeneratedBlob,
   fetchImagePricing,
+  generateImage,
   generateImages,
   type GeneratedImage,
   type ImageModelOption,
@@ -44,9 +59,12 @@ import {
 } from '../../../platform/index.ts';
 import { useAccount } from '../../account.tsx';
 import { t } from '../../i18n.ts';
+import { bitmapToRaw, blobToRaw, rawToCanvas } from '../../imageio.ts';
+import { outpaintCroppedEdges } from '../../nbSplit.ts';
 import { shrinkForUpload } from '../../refImage.ts';
 import { useSnapshot, useStudio } from '../../store.tsx';
 import { findVisualPreset, type VisualCharacterPreset } from './characterPresets.ts';
+import type { InpaintMaskPayload } from './InpaintMaskStage.tsx';
 
 export type Phase = 'idle' | 'generating' | 'loading' | 'error';
 
@@ -149,6 +167,12 @@ export function useWorkbench(active: boolean) {
   const [candidates, setCandidates] = useState<SessionCandidate[]>([]);
   const [selectedCandidateId, setSelectedCandidateId] = useState<string | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
+  const [inpainting, setInpainting] = useState(false);
+  const [outpainting, setOutpainting] = useState(false);
+  const [readiness, setReadiness] = useState<RigReadinessReport | null>(null);
+  const [readinessLoading, setReadinessLoading] = useState(false);
+  const readinessCacheRef = useRef<Map<string, RigReadinessReport>>(new Map());
+  const hydratedHistoryUserRef = useRef<string | null | undefined>(undefined);
   // reference images: uploaded to the account on demand when a generation uses them
   const [references, setReferences] = useState<ReferenceItem[]>([]);
   const [referenceError, setReferenceError] = useState('');
@@ -181,6 +205,66 @@ export function useWorkbench(active: boolean) {
   const image: GeneratedImage | null = selectedCandidate
     ? { generationId: selectedCandidate.generationId, url: selectedCandidate.url }
     : null;
+
+  // Hydrate persistent workbench history for the signed-in user
+  const historyUserId = user?.id ?? null;
+  useEffect(() => {
+    if (!user) return;
+    if (hydratedHistoryUserRef.current === historyUserId) return;
+    hydratedHistoryUserRef.current = historyUserId;
+    const stored = loadWorkbenchHistory(historyUserId);
+    if (stored.length === 0) return;
+    setCandidates((prev) => {
+      if (prev.length === 0) return stored;
+      const seen = new Set(prev.map((c) => c.url));
+      return [...prev, ...stored.filter((c) => !seen.has(c.url))].slice(0, 36);
+    });
+  }, [historyUserId, user]);
+
+  // Persist candidates whenever they change for the signed-in user
+  useEffect(() => {
+    if (!user || hydratedHistoryUserRef.current !== historyUserId) return;
+    saveWorkbenchHistory(historyUserId, candidates);
+  }, [candidates, historyUserId, user]);
+
+  // Automatically run fast client-side Live2D rig-readiness preflight on the selected candidate
+  useEffect(() => {
+    if (!active || !selectedCandidate) {
+      setReadiness(null);
+      setReadinessLoading(false);
+      return;
+    }
+    const cacheKey = `${selectedCandidate.url}|${selectedCandidate.framing}`;
+    const cached = readinessCacheRef.current.get(cacheKey);
+    if (cached) {
+      setReadiness(cached);
+      setReadinessLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setReadinessLoading(true);
+    void fetchGeneratedBlob(selectedCandidate.url)
+      .then(async (blob) => {
+        const bmp = await createImageBitmap(blob);
+        const origDims = { height: bmp.height, width: bmp.width };
+        const raw = bitmapToRaw(bmp, 768);
+        bmp.close();
+        return { origDims, raw };
+      })
+      .then(({ origDims, raw }) => {
+        if (cancelled) return;
+        const report = analyzeRigReadiness(raw, selectedCandidate.framing, origDims);
+        readinessCacheRef.current.set(cacheKey, report);
+        setReadiness(report);
+      })
+      .catch(() => {
+        if (!cancelled) setReadiness(null);
+      })
+      .finally(() => {
+        if (!cancelled) setReadinessLoading(false);
+      });
+    return () => { cancelled = true; };
+  }, [active, selectedCandidate]);
 
   // the prompt box starts in the interface language unless restored from a sign-in redirect
   useEffect(() => {
@@ -833,7 +917,7 @@ export function useWorkbench(active: boolean) {
       }
 
       if (added.length > 0) {
-        setCandidates((prev) => [...added, ...prev].slice(0, 24));
+        setCandidates((prev) => [...added, ...prev].slice(0, 36));
         setSelectedCandidateId(added[0].id);
       }
       setPhase('idle');
@@ -865,6 +949,167 @@ export function useWorkbench(active: boolean) {
     }
   }, [account, activeDualCompare, activeRecipe, artStyle, customLoras, denoise, description, dualComparePair, framing, hiresFix, imageCount, maxReferences, modelParams, negativePrompt, ratio, referenceCap, references, rigFriendly, selectedModel, studio]);
 
+  const removeCandidate = useCallback((id: string) => {
+    setCandidates((prev) => {
+      const next = prev.filter((c) => c.id !== id);
+      if (selectedCandidateId === id) {
+        setSelectedCandidateId(next[0]?.id ?? null);
+      }
+      return next;
+    });
+  }, [selectedCandidateId]);
+
+  const clearCandidates = useCallback(() => {
+    setCandidates([]);
+    setSelectedCandidateId(null);
+    if (user) clearWorkbenchHistory(user.id);
+  }, [user]);
+
+  /** Runs surgical mask-locked local inpainting via Nano Banana 3 (2K), preserving 100% of unmasked pixels. */
+  const inpaintCandidate = useCallback(async (
+    payload: InpaintMaskPayload,
+    cand: SessionCandidate | null = selectedCandidate,
+  ): Promise<boolean> => {
+    if (!cand || inpainting || outpainting) return false;
+    abort.current?.abort();
+    const ctl = (abort.current = new AbortController());
+    setInpainting(true);
+    setError('');
+    setErrorObj(null);
+    try {
+      const origBlob = await fetchGeneratedBlob(cand.url);
+      const origRaw = await blobToRaw(origBlob, 2048);
+      if (ctl.signal.aborted) return false;
+
+      const origUploadBlob = await shrinkForUpload(origBlob);
+      const guideUploadBlob = await shrinkForUpload(payload.guideBlob);
+      const [origRefUrl, guideRefUrl] = await Promise.all([
+        uploadReference(origUploadBlob, 'live2d-inpaint-source.png'),
+        uploadReference(guideUploadBlob, 'live2d-inpaint-mask.png'),
+      ]);
+      if (ctl.signal.aborted) return false;
+
+      const prompt = buildInpaintPrompt(payload.instruction, cand.rigFriendly);
+      const res = await generateImage(
+        {
+          aspectRatio: nearestRatio(origRaw.width, origRaw.height),
+          imageUrls: [origRefUrl, guideRefUrl],
+          prompt,
+          resolution: '2K',
+        },
+        { signal: ctl.signal },
+      );
+      if (ctl.signal.aborted) return false;
+
+      const genBlob = await fetchGeneratedBlob(res.url);
+      const genRaw = await blobToRaw(genBlob, 2048);
+      const fullMask = resizeMask(
+        payload.mask,
+        payload.maskWidth,
+        payload.maskHeight,
+        origRaw.width,
+        origRaw.height,
+      );
+      const composited = compositeInpaintResult(origRaw, genRaw, fullMask);
+      const outCanvas = rawToCanvas(composited);
+      const outBlob = await new Promise<Blob>((resolve, reject) => {
+        outCanvas.toBlob(
+          (b) => (b ? resolve(b) : reject(new Error('Failed to encode inpainted image'))),
+          'image/png',
+        );
+      });
+
+      let finalUrl = res.url;
+      try {
+        finalUrl = await uploadReference(outBlob, `live2d-inpaint-${Date.now()}.png`);
+      } catch {
+        // fallback to raw generated URL if upload fails
+      }
+
+      const nextCand: SessionCandidate = {
+        ...cand,
+        createdAt: Date.now(),
+        generationId: res.generationId,
+        id: `cand_${++candSeq}`,
+        modelName: `${cand.modelName} · ${t('wb.inpaint.badge')}`,
+        url: finalUrl,
+      };
+      setCandidates((prev) => [nextCand, ...prev].slice(0, 36));
+      setSelectedCandidateId(nextCand.id);
+      void account.refreshBilling();
+      void addToGallery(outBlob, {
+        description: `${cand.prompt} [${payload.instruction}]`,
+        name: `${cand.prompt.slice(0, 48)} (${t('wb.inpaint.badge')})`,
+        origin: 'generated',
+        sourceId: res.generationId,
+      })
+        .then(() => setRefreshKey((k) => k + 1))
+        .catch(() => undefined);
+      studio.say(t('wb.inpaint.doneToast'));
+      return true;
+    } catch (e) {
+      if ((e as Error).name === 'AbortError') return false;
+      if (e instanceof NotSignedInError) account.expire();
+      else if (isInsufficientCredits(e)) void account.refreshBilling();
+      setErrorObj(e);
+      setError((e as Error).message);
+      studio.say((e as Error).message);
+      return false;
+    } finally {
+      setInpainting(false);
+    }
+  }, [account, inpainting, outpainting, selectedCandidate, studio]);
+
+  /** Runs one-click edge outpainting & studio white backdrop cleanup using the core pixel-locked outpaint pipeline. */
+  const outpaintCandidate = useCallback(async (
+    edges: readonly CroppedEdge[],
+    cand: SessionCandidate | null = selectedCandidate,
+  ): Promise<boolean> => {
+    if (!cand || inpainting || outpainting) return false;
+    abort.current?.abort();
+    const ctl = (abort.current = new AbortController());
+    setOutpainting(true);
+    setError('');
+    setErrorObj(null);
+    try {
+      const targetEdges: readonly CroppedEdge[] = edges.length > 0 ? edges : ['left', 'right', 'top'];
+      const origBlob = await fetchGeneratedBlob(cand.url);
+      const result = await outpaintCroppedEdges(origBlob, targetEdges, ctl.signal);
+      if (ctl.signal.aborted) return false;
+
+      const finalUrl = await uploadReference(result.blob, `live2d-outpaint-${Date.now()}.png`);
+      const nextCand: SessionCandidate = {
+        ...cand,
+        createdAt: Date.now(),
+        id: `cand_${++candSeq}`,
+        modelName: `${cand.modelName} · ${t('wb.outpaint.badge')}`,
+        url: finalUrl,
+      };
+      setCandidates((prev) => [nextCand, ...prev].slice(0, 36));
+      setSelectedCandidateId(nextCand.id);
+      void account.refreshBilling();
+      void addToGallery(result.blob, {
+        description: cand.prompt,
+        name: `${cand.prompt.slice(0, 48)} (${t('wb.outpaint.badge')})`,
+        origin: 'generated',
+      })
+        .then(() => setRefreshKey((k) => k + 1))
+        .catch(() => undefined);
+      studio.say(t('wb.outpaint.doneToast'));
+      return true;
+    } catch (e) {
+      if ((e as Error).name === 'AbortError') return false;
+      if (e instanceof NotSignedInError) account.expire();
+      else if (isInsufficientCredits(e)) void account.refreshBilling();
+      setErrorObj(e);
+      setError((e as Error).message);
+      studio.say((e as Error).message);
+      return false;
+    } finally {
+      setOutpainting(false);
+    }
+  }, [account, inpainting, outpainting, selectedCandidate, studio]);
+
   /** Fetch a generated picture and hand it to the splitter. */
   const rig = useCallback(async (target: { url: string } | null = image) => {
     if (!target) return;
@@ -881,6 +1126,7 @@ export function useWorkbench(active: boolean) {
 
   const leave = useCallback(async () => {
     await account.signOutNow();
+    hydratedHistoryUserRef.current = undefined;
     setCandidates([]);
     setSelectedCandidateId(null);
   }, [account]);
@@ -916,10 +1162,11 @@ export function useWorkbench(active: boolean) {
     applyCommunityRecipe,
     applyPreset,
     artStyle,
-    busy: phase === 'generating' || phase === 'loading',
+    busy: phase === 'generating' || phase === 'loading' || inpainting || outpainting,
     cancelRun,
     candidates,
     clearActivePreset,
+    clearCandidates,
     clearReferences,
     creditsPerImage,
     customLoras,
@@ -935,6 +1182,8 @@ export function useWorkbench(active: boolean) {
     hiresFix,
     image,
     imageCount,
+    inpaintCandidate,
+    inpainting,
     lastRunWasDual,
     leave,
     loadRawPrompt,
@@ -945,6 +1194,8 @@ export function useWorkbench(active: boolean) {
     models,
     modelsLoading,
     negativePrompt,
+    outpaintCandidate,
+    outpainting,
     phase,
     polishError,
     polishPrompt,
@@ -953,6 +1204,8 @@ export function useWorkbench(active: boolean) {
     pricing,
     quality,
     ratio,
+    readiness,
+    readinessLoading,
     reference,
     referenceCap,
     referenceError,
@@ -961,6 +1214,7 @@ export function useWorkbench(active: boolean) {
     refineCandidate,
     refining,
     refreshKey,
+    removeCandidate,
     removeLora,
     removeReference,
     resetLorasToStyle,

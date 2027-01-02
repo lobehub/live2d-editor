@@ -1,11 +1,15 @@
-import { Button, createStaticStyles, cssVar, Flexbox, Input, Modal, Segmented, Select, Slider, Switch, Tag, Text, TextArea, Tooltip } from '@lobehub/ui';
+import { Button, createStaticStyles, cssVar, Flexbox, Input, Modal, Popover, Segmented, Select, Slider, Switch, Tag, Text, TextArea, Tooltip } from '@lobehub/ui';
 import {
+  AlertTriangle,
+  Brush,
   Check,
+  CheckCircle2,
   ChevronDown,
   ChevronUp,
   Copy,
   Dices,
   Download,
+  Expand,
   Heart,
   ImagePlus,
   Layers,
@@ -17,6 +21,7 @@ import {
   ScanFace,
   Search,
   Share2,
+  ShieldCheck,
   Sparkles,
   Store,
   Trash2,
@@ -78,6 +83,7 @@ import {
 } from './characterPresets.ts';
 import { CreditNotice } from './CreditNotice.tsx';
 import { Gate } from './Gate.tsx';
+import { InpaintMaskStage } from './InpaintMaskStage.tsx';
 import type { Workbench } from './useWorkbench.ts';
 
 type StageBackdrop = 'white' | 'grid' | 'dark';
@@ -311,6 +317,37 @@ const styles = createStaticStyles(({ css }) => ({
     font-weight: 600;
     line-height: 14px;
   `,
+  filmItem: css`
+    position: relative;
+    flex: none;
+
+    &:hover [data-film-remove] {
+      opacity: 1;
+    }
+  `,
+  filmRemoveBtn: css`
+    position: absolute;
+    top: -4px;
+    right: -4px;
+    z-index: 2;
+    width: 16px;
+    height: 16px;
+    border: 0;
+    border-radius: 999px;
+    background: ${cssVar.colorBgMask};
+    color: ${cssVar.colorTextLightSolid};
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    cursor: pointer;
+    opacity: 0;
+    transition: opacity 150ms ease;
+
+    &:focus-visible {
+      opacity: 1;
+    }
+  `,
   filmThumb: css`
     position: relative;
     width: 44px;
@@ -529,6 +566,45 @@ const styles = createStaticStyles(({ css }) => ({
     align-items: center;
     justify-content: space-between;
     gap: 4px;
+  `,
+  qaCard: css`
+    width: 320px;
+  `,
+  qaPillReady: css`
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    border: 1px solid ${cssVar.colorSuccessBorder};
+    background: ${cssVar.colorSuccessBg};
+    color: ${cssVar.colorSuccessText};
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 1.4;
+    white-space: nowrap;
+    cursor: pointer;
+  `,
+  qaPillWarn: css`
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    border: 1px solid ${cssVar.colorWarningBorder};
+    background: ${cssVar.colorWarningBg};
+    color: ${cssVar.colorWarningText};
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 1.4;
+    white-space: nowrap;
+    cursor: pointer;
+  `,
+  qaRow: css`
+    padding: 8px 12px;
+    border-radius: 8px;
+    border: 1px solid ${cssVar.colorBorderSecondary};
+    background: ${cssVar.colorFillQuaternary};
   `,
   refCard: css`
     position: relative;
@@ -1378,6 +1454,8 @@ export function GeneratePane({
   const [backdrop, setBackdrop] = useState<StageBackdrop>('white');
   const [zoomFace, setZoomFace] = useState(false);
   const [compareGrid, setCompareGrid] = useState(false);
+  const [inpaintMode, setInpaintMode] = useState(false);
+  const [qaOpen, setQaOpen] = useState(false);
   const [stageMode, setStageMode] = useState<StageMode>(() => (wb.candidates.length > 0 ? 'preview' : 'presets'));
   const [genderFilter, setGenderFilter] = useState<PresetGenderFilter>('all');
   const [communitySort, setCommunitySort] = useState<CommunityRecipeSort>('hot');
@@ -1411,6 +1489,7 @@ export function GeneratePane({
     hiresFix,
     image,
     imageCount,
+    inpainting,
     lastRunWasDual,
     maxReferences,
     modelKey,
@@ -1418,10 +1497,13 @@ export function GeneratePane({
     models,
     modelsLoading,
     negativePrompt,
+    outpainting,
     phase,
     polishError,
     polishUndo,
     polishing,
+    readiness,
+    readinessLoading,
     referenceCap,
     references,
     refining,
@@ -1607,12 +1689,111 @@ export function GeneratePane({
     },
   ];
 
+  // Exit inpaint mode cleanly when leaving preview or switching candidates
+  useEffect(() => {
+    if (stageMode !== 'preview' || phase === 'generating') {
+      setInpaintMode(false);
+      setQaOpen(false);
+    }
+  }, [phase, stageMode]);
+
   const canGenerate = Boolean(description.trim()) && !busy && (dualCompare || !missingRequiredRef);
   const triggerGenerate = () => {
     if (!canGenerate) return;
+    setInpaintMode(false);
     setStageMode('preview');
     void wb.run();
   };
+
+  const formatQaDetail = (item: NonNullable<typeof readiness>['checks'][number]): string => {
+    let text = t(item.detailKey);
+    if (item.detailVars) {
+      for (const [k, v] of Object.entries(item.detailVars)) {
+        const rendered =
+          k === 'edges' && typeof v === 'string'
+            ? v
+                .split(',')
+                .filter(Boolean)
+                .map((e) => t(`wb.qa.edge.${e}`))
+                .join('、')
+            : String(v);
+        text = text.replace(`{${k}}`, rendered);
+      }
+    }
+    return text;
+  };
+
+  const qaPopoverContent = readiness ? (
+    <Flexbox className={styles.qaCard} data-testid="wb-qa-popover" gap={12}>
+      <Flexbox gap={2}>
+        <Flexbox align={'center'} gap={8} horizontal justify={'space-between'}>
+          <Text fontSize={13} weight={600}>{t('wb.qa.title')}</Text>
+          <Tag
+            color={readiness.status === 'ready' ? 'green' : 'orange'}
+            size={'small'}
+            style={{ margin: 0 }}
+          >
+            {readiness.status === 'ready'
+              ? t('wb.qa.ready')
+              : t('wb.qa.warnCount').replace('{n}', String(readiness.warnCount))}
+          </Tag>
+        </Flexbox>
+        <Text fontSize={11} type={'secondary'}>{t('wb.qa.sub')}</Text>
+      </Flexbox>
+
+      <Flexbox gap={8}>
+        {readiness.checks.map((item) => (
+          <Flexbox align={'flex-start'} className={styles.qaRow} gap={8} horizontal key={item.id}>
+            {item.status === 'pass' ? (
+              <CheckCircle2 size={14} style={{ color: cssVar.colorSuccess, flex: 'none', marginTop: 2 }} />
+            ) : (
+              <AlertTriangle size={14} style={{ color: cssVar.colorWarning, flex: 'none', marginTop: 2 }} />
+            )}
+            <Flexbox gap={2} style={{ flex: 1, minWidth: 0 }}>
+              <Text fontSize={12} weight={500}>{t(item.labelKey)}</Text>
+              <Text fontSize={11} type={'secondary'}>{formatQaDetail(item)}</Text>
+            </Flexbox>
+          </Flexbox>
+        ))}
+      </Flexbox>
+
+      {(readiness.clippedEdges.length > 0 || readiness.needsBackdropClean || readiness.status === 'warn') && (
+        <Flexbox align={'center'} gap={8} horizontal>
+          {(readiness.clippedEdges.length > 0 || readiness.needsBackdropClean) && (
+            <Button
+              block
+              data-testid="wb-qa-outpaint"
+              disabled={busy}
+              icon={Expand}
+              loading={outpainting}
+              onClick={() => {
+                setQaOpen(false);
+                void wb.outpaintCandidate(readiness.clippedEdges, selectedCandidate);
+              }}
+              size={'small'}
+              variant={'primary'}
+            >
+              {readiness.clippedEdges.length > 0 ? t('wb.outpaint.btn') : t('wb.outpaint.cleanBgBtn')}
+            </Button>
+          )}
+          <Button
+            block
+            disabled={busy}
+            icon={Brush}
+            onClick={() => {
+              setQaOpen(false);
+              setCompareGrid(false);
+              setZoomFace(false);
+              setInpaintMode(true);
+            }}
+            size={'small'}
+          >
+            {t('wb.qa.fixInpaint')}
+          </Button>
+        </Flexbox>
+      )}
+    </Flexbox>
+  ) : null;
 
   return (
     <div className={styles.studioShell}>
@@ -1643,9 +1824,37 @@ export function GeneratePane({
             />
           </div>
           {stageMode === 'preview' && selectedCandidate && (
-            <Text ellipsis fontSize={12} type={'secondary'}>
-              {`${t('wb.stage.candidate').replace('{n}', String(candidates.length - selectedIndex))} · ${selectedCandidate.modelName}`}
-            </Text>
+            <Flexbox align={'center'} gap={8} horizontal style={{ minWidth: 0 }}>
+              <Text ellipsis fontSize={12} type={'secondary'}>
+                {`${t('wb.stage.candidate').replace('{n}', String(candidates.length - selectedIndex))} · ${selectedCandidate.modelName}`}
+              </Text>
+              {readinessLoading ? (
+                <Text fontSize={11} style={{ flex: 'none', whiteSpace: 'nowrap' }} type={'secondary'}>
+                  {t('wb.qa.checking')}
+                </Text>
+              ) : readiness ? (
+                <Popover
+                  content={qaPopoverContent}
+                  onOpenChange={setQaOpen}
+                  open={qaOpen}
+                  placement={'bottomLeft'}
+                  trigger={'click'}
+                >
+                  <button
+                    className={readiness.status === 'ready' ? styles.qaPillReady : styles.qaPillWarn}
+                    data-testid="wb-rig-readiness"
+                    type="button"
+                  >
+                    {readiness.status === 'ready' ? <ShieldCheck size={12} /> : <AlertTriangle size={12} />}
+                    <span>
+                      {readiness.status === 'ready'
+                        ? t('wb.qa.ready')
+                        : t('wb.qa.warnCount').replace('{n}', String(readiness.warnCount))}
+                    </span>
+                  </button>
+                </Popover>
+              ) : null}
+            </Flexbox>
           )}
         </Flexbox>
 
@@ -1693,10 +1902,26 @@ export function GeneratePane({
                   value={backdrop}
                 />
               </div>
+              <Tooltip title={t('wb.inpaint.openTip')}>
+                <Button
+                  data-testid="wb-inpaint-toggle"
+                  disabled={!selectedCandidate || showCompareView || busy}
+                  icon={Brush}
+                  onClick={() => {
+                    setZoomFace(false);
+                    setCompareGrid(false);
+                    setInpaintMode((v) => !v);
+                  }}
+                  size={'small'}
+                  type={inpaintMode ? 'primary' : 'default'}
+                >
+                  {t('wb.inpaint.open')}
+                </Button>
+              </Tooltip>
               <Tooltip title={t('wb.stage.zoomTip')}>
                 <Button
                   data-testid="wb-stage-zoom"
-                  disabled={!selectedCandidate || showCompareView}
+                  disabled={!selectedCandidate || showCompareView || inpaintMode}
                   icon={ZoomIn}
                   onClick={() => setZoomFace((v) => !v)}
                   size={'small'}
@@ -1710,7 +1935,11 @@ export function GeneratePane({
                   <Button
                     data-testid="wb-stage-grid"
                     icon={LayoutGrid}
-                    onClick={() => { setCompareGrid((v) => !v); setZoomFace(false); }}
+                    onClick={() => {
+                      setInpaintMode(false);
+                      setCompareGrid((v) => !v);
+                      setZoomFace(false);
+                    }}
                     size={'small'}
                     type={compareGrid ? 'primary' : 'default'}
                   >
@@ -2671,10 +2900,27 @@ export function GeneratePane({
               )}
             </Flexbox>
             </>
+          ) : inpaintMode && selectedCandidate && phase !== 'generating' && !outpainting ? (
+            <InpaintMaskStage
+              backdropClass={canvasBackdropClass}
+              busy={inpainting}
+              imageUrl={generatedImageUrl(selectedCandidate.url)}
+              onCancel={() => setInpaintMode(false)}
+              onSubmit={async (payload) => {
+                const ok = await wb.inpaintCandidate(payload, selectedCandidate);
+                if (ok) setInpaintMode(false);
+              }}
+            />
           ) : (
             <>
               <div className={styles.canvasArea}>
-                {phase === 'generating' ? (
+                {outpainting ? (
+                  <Flexbox align={'center'} gap={12} style={{ padding: 24, textAlign: 'center' }}>
+                    <Loader2 size={28} style={{ color: cssVar.colorPrimary }} />
+                    <Text weight={500}>{t('wb.outpaint.running')}</Text>
+                    <Button onClick={cancelRun} size={'small'}>{t('wb.cold.cancel')}</Button>
+                  </Flexbox>
+                ) : phase === 'generating' ? (
                   animeComfyActive ? (
                     <ColdStartProgressCard
                       dual={dualCompare}
@@ -2853,23 +3099,54 @@ export function GeneratePane({
                 </Flexbox>
               )}
 
-              {/* Unified Bottom Dock: Session Filmstrip (left) + Candidate Actions (right) */}
+              {/* Unified Bottom Dock: Persistent History Filmstrip (left) + Candidate Actions (right) */}
               {(image || candidates.length > 0) && (
                 <Flexbox align={'center'} className={styles.dock} gap={12} horizontal justify={'space-between'}>
                   {candidates.length > 0 ? (
-                    <Flexbox align={'center'} className={styles.filmTrack} data-testid="wb-filmstrip" gap={8} horizontal>
-                      {candidates.map((c, idx) => (
-                        <button
-                          className={[styles.filmThumb, c.id === selectedCandidate?.id ? styles.filmThumbActive : ''].filter(Boolean).join(' ')}
-                          key={c.id}
-                          onClick={() => { wb.selectCandidate(c.id); setCompareGrid(false); }}
-                          title={`${c.modelName} · ${t(`wb.framing.${c.framing}`)}`}
-                          type="button"
-                        >
-                          <img alt="" src={generatedImageUrl(c.url)} style={{ height: '100%', objectFit: 'cover', objectPosition: 'top', width: '100%' }} />
-                          <span className={styles.filmBadge}>{candidates.length - idx}</span>
-                        </button>
-                      ))}
+                    <Flexbox align={'center'} gap={8} horizontal style={{ flex: 1, minWidth: 0 }}>
+                      <Flexbox align={'center'} gap={4} style={{ flex: 'none' }}>
+                        <Text className="mono" fontSize={11} type={'secondary'}>
+                          {t('wb.history.label').replace('{n}', String(candidates.length))}
+                        </Text>
+                        {candidates.length > 1 && (
+                          <Button
+                            onClick={wb.clearCandidates}
+                            size={'small'}
+                            style={{ fontSize: 11, height: 20, paddingInline: 4 }}
+                            variant={'text'}
+                          >
+                            {t('wb.history.clear')}
+                          </Button>
+                        )}
+                      </Flexbox>
+                      <Flexbox align={'center'} className={styles.filmTrack} data-testid="wb-filmstrip" gap={8} horizontal>
+                        {candidates.map((c, idx) => (
+                          <div className={styles.filmItem} key={c.id}>
+                            <button
+                              className={[styles.filmThumb, c.id === selectedCandidate?.id ? styles.filmThumbActive : ''].filter(Boolean).join(' ')}
+                              onClick={() => { wb.selectCandidate(c.id); setCompareGrid(false); }}
+                              title={`${c.modelName} · ${t(`wb.framing.${c.framing}`)}`}
+                              type="button"
+                            >
+                              <img alt="" src={generatedImageUrl(c.url)} style={{ height: '100%', objectFit: 'cover', objectPosition: 'top', width: '100%' }} />
+                              <span className={styles.filmBadge}>{candidates.length - idx}</span>
+                            </button>
+                            <button
+                              aria-label={t('wb.history.remove')}
+                              className={styles.filmRemoveBtn}
+                              data-film-remove=""
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                wb.removeCandidate(c.id);
+                              }}
+                              title={t('wb.history.remove')}
+                              type="button"
+                            >
+                              <X size={10} />
+                            </button>
+                          </div>
+                        ))}
+                      </Flexbox>
                     </Flexbox>
                   ) : (
                     <div />
@@ -2880,6 +3157,20 @@ export function GeneratePane({
                       <Button disabled={busy} icon={Wand2} id="wb-ai-split" onClick={() => onAiSplit(image.url)} variant={'primary'}>
                         {t('split.open')}
                       </Button>
+                      <Tooltip title={t('wb.inpaint.openTip')}>
+                        <Button
+                          data-testid="wb-inpaint-dock"
+                          disabled={busy}
+                          icon={Brush}
+                          onClick={() => {
+                            setZoomFace(false);
+                            setCompareGrid(false);
+                            setInpaintMode(true);
+                          }}
+                        >
+                          {t('wb.inpaint.open')}
+                        </Button>
+                      </Tooltip>
                       {referenceCap && (
                         <Button
                           disabled={busy || refining}
