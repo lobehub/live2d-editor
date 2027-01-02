@@ -115,6 +115,11 @@ const styles = createStaticStyles(({ css }) => ({
     align-items: center;
     justify-content: center;
     padding: 24px 32px;
+
+    @media (max-width: 768px) {
+      padding: 12px;
+      min-height: 300px;
+    }
   `,
   checkerBg: css`
     /* lobe-design-ignore LOBE-RAW-COLOR: transparency checkerboard canvas surface for inspecting character edge cutouts */
@@ -188,6 +193,11 @@ const styles = createStaticStyles(({ css }) => ({
     max-height: 100%;
     overflow-y: auto;
     padding: 4px;
+
+    @media (max-width: 640px) {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+    }
   `,
   dualBar: css`
     padding: 8px 12px;
@@ -277,12 +287,22 @@ const styles = createStaticStyles(({ css }) => ({
     min-height: 0;
     border-right: 1px solid ${cssVar.colorBorderSecondary};
     background: ${cssVar.colorBgContainer};
+
+    @media (max-width: 960px) {
+      flex: none;
+      border-right: none;
+      border-bottom: 1px solid ${cssVar.colorBorderSecondary};
+    }
   `,
   consoleFoot: css`
     flex: none;
     padding: 16px 20px;
     border-top: 1px solid ${cssVar.colorBorderSecondary};
     background: ${cssVar.colorBgContainer};
+
+    @media (max-width: 768px) {
+      padding: 12px;
+    }
   `,
   consoleScroll: css`
     scrollbar-gutter: stable;
@@ -291,6 +311,11 @@ const styles = createStaticStyles(({ css }) => ({
     overflow-y: auto;
     padding: 20px;
     scrollbar-width: thin;
+
+    @media (max-width: 960px) {
+      overflow: visible;
+      padding: 12px;
+    }
   `,
   consoleSection: css`
     padding-top: 16px;
@@ -304,6 +329,11 @@ const styles = createStaticStyles(({ css }) => ({
     padding: 12px 20px;
     border-top: 1px solid ${cssVar.colorBorderSecondary};
     background: ${cssVar.colorBgContainer};
+
+    @media (max-width: 768px) {
+      flex-wrap: wrap;
+      padding: 8px 12px calc(12px + env(safe-area-inset-bottom));
+    }
   `,
   filmBadge: css`
     position: absolute;
@@ -383,6 +413,10 @@ const styles = createStaticStyles(({ css }) => ({
     padding: 8px 20px;
     border-top: 1px solid ${cssVar.colorBorderSecondary};
     background: ${cssVar.colorBgElevated};
+
+    @media (max-width: 768px) {
+      padding: 8px 12px;
+    }
   `,
   infoChip: css`
     display: inline-flex;
@@ -464,6 +498,10 @@ const styles = createStaticStyles(({ css }) => ({
     gap: 6px;
     opacity: 0;
     transition: opacity 150ms ease;
+
+    @media (hover: none) {
+      opacity: 1;
+    }
   `,
   presetActionsVisible: css`
     opacity: 1;
@@ -538,11 +576,21 @@ const styles = createStaticStyles(({ css }) => ({
     overflow-y: auto;
     padding: 20px 24px 28px;
     scrollbar-width: thin;
+
+    @media (max-width: 960px) {
+      overflow: visible;
+      padding: 12px 12px calc(24px + env(safe-area-inset-bottom));
+    }
   `,
   presetGrid: css`
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
     gap: 16px;
+
+    @media (max-width: 640px) {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+    }
   `,
   presetMeta: css`
     padding: 12px;
@@ -652,12 +700,23 @@ const styles = createStaticStyles(({ css }) => ({
     min-height: 0;
     overflow: hidden;
     background: ${cssVar.colorBgLayout};
+
+    @media (max-width: 960px) {
+      flex: none;
+      overflow: visible;
+      min-height: 440px;
+    }
   `,
   stageSubBar: css`
     flex: none;
     padding: 12px 24px;
     border-bottom: 1px solid ${cssVar.colorBorderSecondary};
     background: ${cssVar.colorBgContainer};
+
+    @media (max-width: 768px) {
+      padding: 8px 12px;
+      gap: 8px;
+    }
   `,
   studioHeader: css`
     display: flex;
@@ -665,10 +724,53 @@ const styles = createStaticStyles(({ css }) => ({
     gap: 16px;
     align-items: center;
     justify-content: space-between;
-    height: 52px;
-    padding: 0 16px 0 20px;
+    min-height: 52px;
+    padding: 6px 16px 6px 20px;
     border-bottom: 1px solid ${cssVar.colorBorderSecondary};
     background: ${cssVar.colorBgContainer};
+
+    @media (max-width: 960px) {
+      flex-wrap: wrap;
+      gap: 8px;
+      padding: calc(8px + env(safe-area-inset-top)) 12px 8px;
+    }
+  `,
+  studioHeaderDivider: css`
+    background: ${cssVar.colorBorderSecondary};
+    flex: none;
+    height: 16px;
+    width: 1px;
+
+    @media (max-width: 768px) {
+      display: none;
+    }
+  `,
+  studioHeaderHint: css`
+    max-width: 360px;
+
+    @media (max-width: 960px) {
+      display: none;
+    }
+  `,
+  studioHeaderLeft: css`
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 12px;
+    align-items: center;
+    min-width: 0;
+    flex: 1;
+  `,
+  studioHeaderRight: css`
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+    justify-content: flex-end;
+    min-width: 0;
+
+    @media (max-width: 768px) {
+      max-width: 100%;
+    }
   `,
   studioShell: css`
     display: flex;
@@ -736,8 +838,10 @@ const styles = createStaticStyles(({ css }) => ({
     overflow: hidden;
 
     @media (max-width: 960px) {
-      grid-template-columns: 1fr;
+      display: flex;
+      flex-direction: column;
       overflow-y: auto;
+      -webkit-overflow-scrolling: touch;
     }
   `,
 }));
@@ -1799,23 +1903,15 @@ export function GeneratePane({
     <div className={styles.studioShell}>
       {/* Unified 52px Full-Screen Studio Header (mirrors Creator Community shell) */}
       <header className={styles.studioHeader}>
-        <Flexbox align={'center'} gap={12} horizontal style={{ minWidth: 0 }}>
+        <div className={styles.studioHeaderLeft}>
           <Flexbox align={'center'} gap={8} horizontal style={{ flex: 'none' }}>
             <Sparkles size={16} style={{ color: cssVar.colorPrimary, flex: 'none' }} />
             <Text fontSize={14} style={{ whiteSpace: 'nowrap' }} weight={600}>
               {t('wb.workbenchTitle')}
             </Text>
           </Flexbox>
-          <span
-            aria-hidden="true"
-            style={{
-              background: cssVar.colorBorderSecondary,
-              flex: 'none',
-              height: 16,
-              width: 1,
-            }}
-          />
-          <div data-testid="wb-stage-mode" style={{ flex: 'none' }}>
+          <span aria-hidden="true" className={styles.studioHeaderDivider} />
+          <div data-testid="wb-stage-mode" style={{ flex: 'none', maxWidth: '100%', overflowX: 'auto' }}>
             <Segmented
               onChange={(v) => setStageMode(v as StageMode)}
               options={modeOptions}
@@ -1825,7 +1921,7 @@ export function GeneratePane({
           </div>
           {stageMode === 'preview' && selectedCandidate && (
             <Flexbox align={'center'} gap={8} horizontal style={{ minWidth: 0 }}>
-              <Text ellipsis fontSize={12} type={'secondary'}>
+              <Text className={styles.studioHeaderHint} ellipsis fontSize={12} type={'secondary'}>
                 {`${t('wb.stage.candidate').replace('{n}', String(candidates.length - selectedIndex))} · ${selectedCandidate.modelName}`}
               </Text>
               {readinessLoading ? (
@@ -1856,15 +1952,15 @@ export function GeneratePane({
               ) : null}
             </Flexbox>
           )}
-        </Flexbox>
+        </div>
 
-        <Flexbox align={'center'} gap={8} horizontal style={{ flex: 'none', minWidth: 0 }}>
+        <div className={styles.studioHeaderRight}>
           {stageMode === 'presets' ? (
-            <Text ellipsis fontSize={12} style={{ maxWidth: 360 }} type={'secondary'}>
+            <Text className={styles.studioHeaderHint} ellipsis fontSize={12} type={'secondary'}>
               {t('wb.stage.presetHint')}
             </Text>
           ) : stageMode === 'community' ? (
-            <Flexbox align={'center'} gap={8} horizontal>
+            <Flexbox align={'center'} gap={8} horizontal wrap={'wrap'}>
               <Segmented
                 onChange={(v) => setCommunitySort(v as CommunityRecipeSort)}
                 options={[
@@ -1889,7 +1985,7 @@ export function GeneratePane({
               </Button>
             </Flexbox>
           ) : (
-            <Flexbox align={'center'} gap={8} horizontal>
+            <Flexbox align={'center'} gap={6} horizontal wrap={'wrap'}>
               <div data-testid="wb-stage-bg">
                 <Segmented
                   onChange={(v) => setBackdrop(v as StageBackdrop)}
@@ -1952,15 +2048,7 @@ export function GeneratePane({
 
           {onClose && (
             <>
-              <span
-                aria-hidden="true"
-                style={{
-                  background: cssVar.colorBorderSecondary,
-                  flex: 'none',
-                  height: 16,
-                  width: 1,
-                }}
-              />
+              <span aria-hidden="true" className={styles.studioHeaderDivider} />
               <Tooltip title={`${t('wb.close')} (Esc)`}>
                 <Button
                   aria-label={t('wb.close')}
@@ -1973,7 +2061,7 @@ export function GeneratePane({
               </Tooltip>
             </>
           )}
-        </Flexbox>
+        </div>
       </header>
 
       <Gate flush intent={{ modal: 'generate' }} wb={wb}>
@@ -3153,7 +3241,7 @@ export function GeneratePane({
                   )}
 
                   {image && (
-                    <Flexbox align={'center'} gap={8} horizontal style={{ flex: 'none' }}>
+                    <Flexbox align={'center'} gap={8} horizontal style={{ flex: 'none', maxWidth: '100%' }} wrap={'wrap'}>
                       <Button disabled={busy} icon={Wand2} id="wb-ai-split" onClick={() => onAiSplit(image.url)} variant={'primary'}>
                         {t('split.open')}
                       </Button>

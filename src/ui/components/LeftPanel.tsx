@@ -500,7 +500,7 @@ export function LeftPanel() {
         target={wizard?.target ?? 'character'}
         wb={wb}
       />
-      <Modal destroyOnHidden footer={null} onCancel={() => setGalleryOpen(false)} open={galleryOpen} title={t('tab.works')} width={720}>
+      <Modal destroyOnHidden footer={null} onCancel={() => setGalleryOpen(false)} open={galleryOpen} title={t('tab.works')} width={'min(720px, 94vw)'}>
         <CreationsPane
           onAiSplit={(item) => { setGalleryOpen(false); openAi(item); }}
           onClose={() => setGalleryOpen(false)}

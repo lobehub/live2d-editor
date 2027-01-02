@@ -1,6 +1,6 @@
-import { ActionIcon, Block, Button, DropdownMenu, Flexbox, Input, Modal, Skeleton, Tag, Text, Tooltip } from '@lobehub/ui';
+import { ActionIcon, Block, Button, createStaticStyles, DropdownMenu, Flexbox, Input, Modal, Skeleton, Tag, Text, Tooltip } from '@lobehub/ui';
 import { LobeHub } from '@lobehub/icons';
-import { Check, MoreHorizontal, Pencil, Plus, Search, Trash2 } from 'lucide-react';
+import { ArrowLeft, Check, MoreHorizontal, Pencil, Plus, Search, Trash2 } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 
 import { cachedSamples, fetchSamples, type SampleEntry } from '../../lib/samples.ts';
@@ -17,7 +17,83 @@ import type { Workbench } from './workbench/useWorkbench.ts';
 
 import girlBack from './girl-back.svg';
 
-const galleryGrid = { display: 'grid', gap: '16px 12px', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))' };
+const switcherStyles = createStaticStyles(({ css, cssVar }) => ({
+  cardsLayout: css`
+    display: flex;
+    gap: 16px;
+    align-items: flex-start;
+
+    @media (max-width: 768px) {
+      flex-direction: column;
+      gap: 12px;
+    }
+  `,
+  cardsListPane: css`
+    flex: 1;
+    min-width: 0;
+    width: 100%;
+
+    @media (max-width: 768px) {
+      [data-mobile-detail='true'] > & {
+        display: none;
+      }
+    }
+  `,
+  detailPanel: css`
+    flex: none;
+    width: 280px;
+
+    @media (max-width: 768px) {
+      width: 100%;
+
+      [data-mobile-detail='false'] > & {
+        display: none;
+      }
+    }
+  `,
+  galleryGrid: css`
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 16px 12px;
+
+    @media (max-width: 900px) {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+
+    @media (max-width: 640px) {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px 8px;
+    }
+  `,
+  mobileBackBar: css`
+    display: none;
+
+    @media (max-width: 768px) {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding-bottom: 8px;
+      border-bottom: 1px solid ${cssVar.colorBorderSecondary};
+    }
+  `,
+}));
+
+function useIsMobileViewport(breakpoint = 768): boolean {
+  const [mobile, setMobile] = useState(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia(`(max-width: ${breakpoint}px)`).matches
+      : false,
+  );
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mql = window.matchMedia(`(max-width: ${breakpoint}px)`);
+    const update = () => setMobile(mql.matches);
+    update();
+    mql.addEventListener?.('change', update);
+    return () => mql.removeEventListener?.('change', update);
+  }, [breakpoint]);
+  return mobile;
+}
 
 function CharacterCover({ label, src }: { label: string; src?: string }) {
   const [state, setState] = useState<'pending' | 'ready' | 'failed'>('pending');
@@ -43,23 +119,29 @@ const BUILTIN = 'builtin:';
 
 /** “AI Character Studio”: fullscreen two-column character workbench matching Creator Community shell geometry. */
 function GenerateModal({ onAiSplit, onClose, open, wb }: { onAiSplit: (url: string) => void; onClose: () => void; open: boolean; wb: Workbench }) {
+  const isMobile = useIsMobileViewport(768);
   return (
     <Modal
       closable={false}
       draggable={false}
       footer={null}
-      height={'calc(100vh - 24px)'}
+      height={isMobile ? '100dvh' : 'calc(100vh - 24px)'}
       keyboard
       maskClosable
       onCancel={onClose}
       open={open}
-      style={{ maxHeight: 'calc(100vh - 24px)', width: 'calc(100vw - 24px)' }}
+      style={
+        isMobile
+          ? { maxHeight: '100dvh', maxWidth: '100vw', width: '100vw' }
+          : { maxHeight: 'calc(100vh - 24px)', width: 'calc(100vw - 24px)' }
+      }
       styles={{
         body: { display: 'flex', flexDirection: 'column', minHeight: 0, overflow: 'hidden', padding: 0 },
-        wrapper: { padding: 12 },
+        ...(isMobile ? { content: { borderRadius: 0 } } : {}),
+        wrapper: { padding: isMobile ? 0 : 12 },
       }}
       title={false}
-      width={'calc(100vw - 24px)'}
+      width={isMobile ? '100vw' : 'calc(100vw - 24px)'}
     >
       <div data-testid="new-work-generate" style={{ display: 'flex', flex: 1, flexDirection: 'column', minHeight: 0 }}>
         <GeneratePane onAiSplit={(url) => { onClose(); onAiSplit(url); }} onClose={onClose} wb={wb} />
@@ -139,6 +221,7 @@ export function WorksPane({ cards = false, onEdit, onNew, onPicked, wb }: { card
   const [loaded, setLoaded] = useState<boolean>(() => initialCache !== null);
   const [query, setQuery] = useState('');
   const [picked, setPicked] = useState<string | null>(null);
+  const [mobileDetailOpen, setMobileDetailOpen] = useState(false);
   const [details, setDetails] = useState<Record<string, ProjectDetail>>({});
   const loadSeqRef = useRef(0);
   const loadedRef = useRef(loaded);
@@ -263,7 +346,7 @@ export function WorksPane({ cards = false, onEdit, onNew, onPicked, wb }: { card
         data-testid="character-tile"
         data-tile-selected={on}
         key={o.value}
-        onClick={() => setPicked(o.value)}
+        onClick={() => { setPicked(o.value); setMobileDetailOpen(true); }}
         onDoubleClick={() => choose(o.value)}
         style={{ background: 'none', border: 0, color: 'inherit', cursor: 'pointer', display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0, padding: 0, textAlign: 'start', width: '100%' }}
         title={current ? o.label : `${o.label} · ${t('chars.dbl')}`}
@@ -306,8 +389,18 @@ export function WorksPane({ cards = false, onEdit, onNew, onPicked, wb }: { card
   };
   const desc = sel ? (sel.value === currentValue ? live.profile.description : ((details[sel.value]?.manifest as { character?: { profile?: { description?: string } } } | undefined)?.character?.profile?.description ?? '')) : '';
   const panel = sel ? (
-    <Flexbox data-testid="character-panel-detail" gap={14} style={{ flex: 'none', width: 280 }}>
-      <div style={{ alignItems: 'center', aspectRatio: '1 / 1', background: 'var(--lobe-color-fill-quaternary, #8881)', borderRadius: 12, display: 'flex', justifyContent: 'center', overflow: 'hidden', width: '100%' }}>
+    <Flexbox className={switcherStyles.detailPanel} data-testid="character-panel-detail" gap={14}>
+      <div className={switcherStyles.mobileBackBar}>
+        <Button
+          icon={ArrowLeft}
+          onClick={() => setMobileDetailOpen(false)}
+          size={'small'}
+          variant={'text'}
+        >
+          {t('chars.title')}
+        </Button>
+      </div>
+      <div style={{ alignItems: 'center', aspectRatio: '1 / 1', background: 'var(--lobe-color-fill-quaternary, #8881)', borderRadius: 12, display: 'flex', justifyContent: 'center', marginInline: 'auto', maxWidth: 280, overflow: 'hidden', width: '100%' }}>
         <CharacterCover key={sel.thumb} label={sel.label} src={sel.thumb} />
       </div>
       <Flexbox gap={6}>
@@ -345,8 +438,8 @@ export function WorksPane({ cards = false, onEdit, onNew, onPicked, wb }: { card
   ) : null;
   const waiting = samples === null || (usable && !loaded);
   const cardsView = (
-    <Flexbox gap={16} horizontal style={{ alignItems: 'flex-start' }}>
-      <Flexbox gap={12} style={{ flex: 1, minWidth: 0 }}>
+    <div className={switcherStyles.cardsLayout} data-mobile-detail={mobileDetailOpen ? 'true' : 'false'}>
+      <Flexbox className={switcherStyles.cardsListPane} gap={12}>
         <Flexbox align={'center'} gap={8} horizontal>
           <Input allowClear onChange={(e) => setQuery(e.target.value)} placeholder={t('sw.search')} prefix={<Search size={14} />} style={{ flex: 1 }} value={query} />
           {onNew && <Button data-testid="character-new" icon={Plus} onClick={onNew}>{t('sw.new')}</Button>}
@@ -355,7 +448,7 @@ export function WorksPane({ cards = false, onEdit, onNew, onPicked, wb }: { card
           <Text fontSize={12} type={'secondary'}>{t('chars.hint').replace('{n}', String(mine.length + builtin.length))}</Text>
         )}
         {waiting ? (
-          <div aria-busy="true" data-testid="works-skeleton" style={galleryGrid}>
+          <div aria-busy="true" className={switcherStyles.galleryGrid} data-testid="works-skeleton">
             {Array.from({ length: 8 }, (_, i) => (
               <Flexbox gap={6} key={i}>
                 <div style={{ aspectRatio: '1' }}><Skeleton height="100%" radius={12} /></div>
@@ -365,20 +458,20 @@ export function WorksPane({ cards = false, onEdit, onNew, onPicked, wb }: { card
             ))}
           </div>
         ) : all.length ? (
-          <div style={galleryGrid}>{all.map(tile)}</div>
+          <div className={switcherStyles.galleryGrid}>{all.map(tile)}</div>
         ) : (
           <Text fontSize={12} type={'secondary'}>{t('sw.noMatch')}</Text>
         )}
       </Flexbox>
       {waiting ? (
-        <Flexbox gap={14} style={{ flex: 'none', width: 280 }}>
+        <Flexbox className={switcherStyles.detailPanel} gap={14}>
           <Skeleton height={280} radius={12} />
           <Skeleton height={24} width="50%" />
           <Skeleton.Text rows={3} />
           <Skeleton height={32} />
         </Flexbox>
       ) : panel}
-    </Flexbox>
+    </div>
   );
 
   return (
